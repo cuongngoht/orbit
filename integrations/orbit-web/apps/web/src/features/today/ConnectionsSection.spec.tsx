@@ -322,7 +322,7 @@ describe("Settings › Connections", () => {
       contoso: scopePage([], { connectionId: CONN_AZURE, organization: "contoso" }),
     };
     const api = page(() => connectionsOf({}, { connection: azureConnection() }))
-      .on("GET", `/api/today/connections/${CONN_AZURE}/scopes`, (_, url) => inside[url.searchParams.get("organization") ?? ""] ?? scopePage([], { connectionId: CONN_AZURE, organizations: ["contoso", "fabrikam"] }))
+      .on("GET", `/api/today/connections/${CONN_AZURE}/scopes`, (_, url) => inside[url.searchParams.get("organization") ?? ""] ?? scopePage([], { connectionId: CONN_AZURE, organizations: [{ id: "contoso", name: "contoso" }, { id: "fabrikam", name: "fabrikam" }] }))
       .on("POST", "/api/today/sources", () => ({ sources: [], refused: [] }));
     renderLive(<ConnectionsSection />);
     const azure = await card("Azure DevOps");

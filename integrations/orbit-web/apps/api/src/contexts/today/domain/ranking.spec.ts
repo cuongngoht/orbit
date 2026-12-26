@@ -17,7 +17,7 @@ const LONG_AGO = "2026-11-02T02:00:00.000Z";
 
 const item = (n: number, o: Partial<FoundItem> = {}, round: Partial<FoundItem["round"]> = {}): FoundItem => ({
   id: id(n), provider: "github", kind: "issue", label: `#${n}`, title: `Item ${n}`, url: `https://github.com/acme/app/issues/${n}`, place: "acme/app", itemType: null, providerState: "open", draft: false, author: "lan", assignee: "ann",
-  dueAt: null, dueFrom: null, unsure: false, checkedAt: new Date(NOW).toISOString(), firstSeenAt: LONG_AGO, sources: [id(900)], mission: null, ...o,
+  dueAt: null, dueFrom: null, unsure: false, checkedAt: new Date(NOW).toISOString(), firstSeenAt: LONG_AGO, watchedSince: LONG_AGO, talk: null, sources: [id(900)], mission: null, ...o,
   round: { number: 1, reason: "assigned", startedAt: LONG_AGO, basis: "provider", ended: null, ...round },
 });
 const work = (n: number, o: Partial<OrbitWork> = {}): OrbitWork => ({
@@ -37,6 +37,17 @@ test("a day is the person's own, and what is new began with their last working d
   assert.equal(momentOf({ ...WEEK, timezone: "America/New_York" }, NOW).day, "2026-12-27");
 });
 
+const talk = (n: number, lastAt: string, o: Partial<FoundItem> = {}): FoundItem =>
+  item(n, { provider: "microsoft_teams", kind: "conversation", label: "", title: `Chat ${n}`, place: "", talk: { type: "oneOnOne", account: null, messages: 1, lastAt, excerpt: "Hello", mention: false }, ...o }, { reason: "messaged", startedAt: lastAt });
+
+test("somebody who wrote waits: after a review, before what is only new, whoever has waited longest first", () => {
+  const list = placed(listOf([item(1, {}, { startedAt: FRIDAY }), talk(2, "2026-12-28T00:50:00.000Z"), talk(3, "2026-12-28T00:10:00.000Z"), item(4, { kind: "pull_request" }, { reason: "review_requested" })]), MOMENT);
+  assert.deepEqual(list.map((p) => [p.view.title, said(p)]), [["Item 4", "today/review"], ["Chat 3", "today/message"], ["Chat 2", "today/message"], ["Item 1", "today/new"]]);
+  // One they keep after they answered it presses no more than anything else they follow.
+  const kept = talk(5, FRIDAY, { talk: { type: "oneOnOne", account: null, messages: 0, lastAt: null, excerpt: null, mention: false } });
+  assert.notEqual(placed(listOf([kept]), MOMENT)[0]?.tier, "message");
+});
+
 test("the order of what presses: held up, overdue, due today, a review, new, and the rest", () => {
   const list = placed(
     listOf([
@@ -49,7 +60,7 @@ test("the order of what presses: held up, overdue, due today, a review, new, and
     MOMENT,
   );
   assert.deepEqual(list.map((p) => [p.view.label, p.tier]), [["#5", "overdue"], ["#4", "due_today"], ["#3", "review"], ["#2", "new"], ["#1", "follow_up"]]);
-  assert.deepEqual([...new Set(list.map((p) => TODAY_TIERS.indexOf(p.tier)))], [1, 2, 3, 4, 5]);
+  assert.deepEqual([...new Set(list.map((p) => TODAY_TIERS.indexOf(p.tier)))], [1, 2, 3, 5, 6]);
 });
 
 test("a day without a time is over when it ends; a moment is over when it comes", () => {

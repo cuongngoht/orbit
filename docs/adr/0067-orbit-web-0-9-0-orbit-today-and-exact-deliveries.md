@@ -329,15 +329,29 @@ one user only, and the password keeps working. Removing the account, or its app,
 names on a token everything its person ever allowed the app, whichever sign-in asked for it. So a mailbox sends only if its
 person asked for that on the mailbox: a permission they gave elsewhere opens nothing.
 
-**A conversation is one item.** A round begins with the first message that waits for the person and ends when they answered
-or read it in Teams. Ten messages are one notice; a mention gives one of its own. Being told needs no AI, goes no further
-than Orbit Web, and respects the quiet hours: the notice waits, the item does not.
+**A conversation is one item.** The work is a conversation in which somebody wrote to the person after they last caught up
+with it. A round begins with the first message that waits and ends when they answered or read it in Teams, or say here
+that they are done with it. Ten messages are one notice; a mention gives one of its own. Being told needs no AI, goes no
+further than Orbit Web, and respects the quiet hours: the notice waits, the item does not.
 
-- **Microsoft calls Orbit Web; Orbit Web does not keep asking.** A subscription without message content wakes a read of the
-  message by its id, with the person's own sign-in. It is renewed before it ends and made again when it was lost, and one
-  whole reading a day finds what no call told. Where Microsoft cannot reach the installation, Settings says so.
-- **What is kept is who, where and when, and a short excerpt.** The conversation is read live when it is opened. Its text
-  is never in an event, a log, a job or the page's stream.
+- **Microsoft calls Orbit Web; Orbit Web does not keep asking.** An app may look for new messages once a day, and is told
+  of them in between. A subscription without message content wakes a read of that one conversation by its id, with the
+  person's own sign-in. It is renewed before it ends and made again when it was lost, and one whole reading a day finds
+  what no call told. Where Microsoft cannot reach the installation, Settings says so.
+- **A subscription is for a place, not for a person here.** Microsoft keeps one of an app for a person's chats and one for a
+  channel, whoever asks. So one is made for each place, whoever watches it here is woken by it, and each reads with their
+  own sign-in. When the one who asked for it stops watching, another who still watches takes it on.
+- **A call is held to an address nobody can guess and to a secret, and is believed for one thing only: that it is worth
+  looking.** It is kept ("this conversation, again") before it is answered, and answered at once. Twice, late or in the
+  wrong order it is one more look, and a conversation is looked at by its id at most once in thirty seconds.
+- **What nobody tells is looked for when it matters.** Microsoft tells no app that a person read something. Orbit Web looks
+  when they come back to Today, before it reminds them, and once a day. In a channel no app can know it at all, so only
+  what names the person is brought, and it stays until they answer in that thread or say that they are done.
+- **A plan outlives the reading of a message.** What the person pinned, or marked as waiting for somebody, stays until they
+  are done with it; what they put off or set time aside for, until they answered it. Done names the last message the page
+  showed: if more was written since, it is refused and the page shows it.
+- **What is kept is who, where and when, and the first 200 characters of the one message that says why, while it waits.** The
+  conversation is read live when it is opened. Its text is never in an event, a log, a job or the page's stream.
 - A rule may start work on a message, inside the owner's grant and off by default; its event carries facts, never the
   text. An employee reads only a conversation it was granted, and may only propose a message. `teams.send` waits for a
   person's approval of exactly that text to exactly that conversation; what a rule started waits for one even where the

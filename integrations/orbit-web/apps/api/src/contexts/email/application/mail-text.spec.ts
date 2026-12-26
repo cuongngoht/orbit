@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EMAIL_LIMITS } from "@orbit-web/contracts";
 import type { MailMessage, MailSummary } from "./email-provider.port.js";
-import { addressesText, addressText, attachmentText, cutText, headerLine, listingText, mailboxesText, messageText, plainText, readableText, whereText } from "./mail-text.js";
+import { cutText, headerLine, plainText } from "../../../common/plain-text.js";
+import { addressesText, addressText, attachmentText, listingText, mailboxesText, messageText, readableText, whereText } from "./mail-text.js";
 
 // The characters these tests are about, by their code points (none of them is written into this file as itself).
 const ch = (...points: number[]): string => String.fromCodePoint(...points);

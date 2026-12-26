@@ -21,6 +21,12 @@ const list = (name, all) => (arg(name, null) ?? all.join(",")).split(",").filter
 // The card of Microsoft Teams, at the top of what is shown of the settings.
 const teams = (page) => page.getByRole("region", { name: "Microsoft Teams", exact: true });
 const toTeams = (page) => teams(page).evaluate((card) => card.scrollIntoView({ block: "start" }));
+const toChannels = async (page) => {
+  await teams(page).getByRole("button", { name: /^Watch channels/ }).first().click();
+  const picker = teams(page).getByRole("region", { name: "Choose what to watch" });
+  await picker.getByRole("group", { name: "Channels" }).waitFor();
+  await picker.evaluate((el) => el.scrollIntoView({ block: "center" }));
+};
 const toItsApp = async (page) => {
   await teams(page).getByRole("button", { name: "Manage the Microsoft app" }).click();
   await toTeams(page);
@@ -60,6 +66,7 @@ const SCREENS = [
   { id: "today", hash: () => "#/office/today", since: "0.9.0", who: "ann" },
   { id: "today-item", hash: (_, d) => `#/office/today/${encodeURIComponent(d.item)}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "today-question", hash: (_, d) => `#/office/today/${encodeURIComponent(d.question)}`, since: "0.9.0", who: "ann", when: "opened" },
+  { id: "today-conversation", hash: (_, d, m) => `#/office/today/${encodeURIComponent(m.conversation)}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "today-briefing", hash: (_, d) => `#/office/today/${encodeURIComponent(d.briefing)}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "settings-connections", hash: () => "#/?settings=connections", since: "0.9.0", who: "ann" },
   { id: "settings-today", hash: () => "#/?settings=today", since: "0.9.0", who: "ann" },
@@ -68,6 +75,7 @@ const SCREENS = [
   { id: "settings-microsoft-certificate", hash: () => "#/?settings=connections", since: "0.9.0", when: "certificate", act: toTeams },
   { id: "settings-microsoft-app", hash: () => "#/?settings=connections", since: "0.9.0", act: toItsApp },
   { id: "settings-teams", hash: () => "#/?settings=connections", since: "0.9.0", who: "ann", act: toTeams },
+  { id: "settings-teams-channels", hash: () => "#/?settings=connections", since: "0.9.0", who: "ann", act: toChannels },
   { id: "sign-in", hash: () => "#/", since: "0.9.0", who: "nobody" },
 ];
 const MOMENTS = ["certificate", undefined, "opened"];
@@ -187,7 +195,7 @@ const rows = [];
 let browser = null;
 try {
   const of = (who) => screens.filter((s) => (s.who ?? "owner") === who);
-  const microsoft = screens.some((s) => /microsoft|teams|sign-in|connections/.test(s.id));
+  const microsoft = screens.some((s) => /microsoft|teams|sign-in|connections|^today(-conversation)?$/.test(s.id));
   // Ann's day first: her employees run before the acceptance organization's wait fills the host they share.
   const day = of("ann").length === 0 && !microsoft ? null : await seedToday(ctx);
   const seeded = of("owner").length === 0 ? null : await seedAcceptance(ctx);
@@ -206,12 +214,12 @@ try {
     return themes.flatMap((theme) => viewports.flatMap((vp) => now.map((p) => ({ theme, vp, ...p }))));
   });
   for (const { theme, vp, when, open, screens: theirs } of passes) {
-    if (when !== "certificate") await its?.works();
+    const written = when === "certificate" ? undefined : await its?.works();
     const { context, page, problems } = await open({ viewport: VIEWPORTS[vp], theme });
     for (const s of theirs) {
       const name = `${s.id}-${vp}-${theme}`;
       const before = problems.length;
-      await visit(page, `${ctx.h.url}/${s.hash(seeded, day)}`);
+      await visit(page, `${ctx.h.url}/${s.hash(seeded, day, written)}`);
       if (s.act) {
         await s.act(page);
         await page.waitForTimeout(400);

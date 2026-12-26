@@ -1,7 +1,8 @@
-// WHAT TODAY WATCHES WITH ONE CONNECTION (0.9.0): each repository or project with whether it is read, when it last was,
-// and what went wrong -- with when Orbit tries again by itself, and a way to try now; paused, resumed, paced or removed
-// against the version shown. Scopes the identity before this one
-// had chosen wait here, unread, until a person confirms each -- or all of them -- for the one connected now.
+// WHAT TODAY WATCHES WITH ONE CONNECTION (0.9.0): each repository, project or channel -- and the chats of a Teams account --
+// with whether it is read, when it last was, and what went wrong, with when Orbit tries again by itself, and a way to try
+// now; paused, resumed, paced or removed against the version shown. Microsoft Teams has no pace: it says itself when
+// something was written. Scopes the identity before this one had chosen wait here, unread, until a person confirms each --
+// or all of them -- for the one connected now.
 import { Badge, Button, Link, MessageBar, MessageBarActions, MessageBarBody, Select, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import { TODAY_LIMITS, type TodayConnectionView, type TodaySourceReading, type TodaySourceView } from "@orbit-web/contracts";
 import { useI18n, type I18nContextValue } from "../../i18n";
@@ -22,8 +23,12 @@ const useStyles = makeStyles({
 
 const PACES = [5, 15, 30, 60, 120, 240, 720, 1440].filter((m) => m >= TODAY_LIMITS.syncMinutesMin && m <= TODAY_LIMITS.syncMinutesMax);
 
-// Where a source is, as its provider writes it: owner/name, organization/project, organization/project/repository.
+// Where a source is, as its provider writes it: owner/name, organization/project, organization/project/repository,
+// team/channel.
 export const placeOf = (s: { organization: string | null; project: string | null; name: string }): string => [s.organization, s.project, s.name].filter((x) => x !== null).join("/");
+
+// The chats of a Teams account are no place there: they are named with the account they are of.
+const nameOf = (s: TodaySourceView): string => (s.kind === "teams_chats" ? `${s.name} · ${s.organization}` : placeOf(s));
 
 // `usual`: the account's own pace, which a source with none of its own is read at (null: not known here).
 function Pace({ s, usual, busy, onPace }: { s: TodaySourceView; usual: number | null; busy: boolean; onPace: (minutes: number | null) => void }) {
@@ -31,7 +36,7 @@ function Pace({ s, usual, busy, onPace }: { s: TodaySourceView; usual: number | 
   const own = s.syncMinutes === null || PACES.includes(s.syncMinutes) ? PACES : [...PACES, s.syncMinutes].sort((a, b) => a - b);
   const said = (m: number): string => (m % 60 === 0 ? t(m === 60 ? "today.sources.everyHour" : "today.sources.everyHours", { n: m / 60 }) : t("today.sources.everyMinutes", { n: m }));
   return (
-    <Select size="small" aria-label={t("today.sources.paceAria", { source: placeOf(s) })} value={s.syncMinutes === null ? "" : String(s.syncMinutes)} onChange={(_, d) => !busy && onPace(d.value === "" ? null : Number(d.value))}>
+    <Select size="small" aria-label={t("today.sources.paceAria", { source: nameOf(s) })} value={s.syncMinutes === null ? "" : String(s.syncMinutes)} onChange={(_, d) => !busy && onPace(d.value === "" ? null : Number(d.value))}>
       <option value="">{usual === null ? t("today.sources.everyDefault") : t("today.sources.everyDefaultIs", { pace: said(usual) })}</option>
       {own.map((m) => (
         <option key={m} value={m}>
@@ -64,7 +69,7 @@ function SourceRow({ s, usual, reading, readable, onChanged }: { s: TodaySourceV
   };
   const move = (what: SourceMove) => void act(() => today.move(s, what));
   const button = (what: SourceMove, primary = false) => (
-    <Button key={what} size="small" className={c.touch} appearance={primary ? "primary" : "secondary"} disabledFocusable={busy} aria-label={t(`today.sources.${what}Aria`, { source: placeOf(s) })} onClick={() => move(what)}>
+    <Button key={what} size="small" className={c.touch} appearance={primary ? "primary" : "secondary"} disabledFocusable={busy} aria-label={t(`today.sources.${what}Aria`, { source: nameOf(s) })} onClick={() => move(what)}>
       {t(`today.sources.${what}`)}
     </Button>
   );
@@ -73,7 +78,7 @@ function SourceRow({ s, usual, reading, readable, onChanged }: { s: TodaySourceV
       <div className={c.head}>
         <div className={c.grow}>
           <Link href={s.url} target="_blank" rel="noopener noreferrer">
-            {placeOf(s)}
+            {s.kind === "teams_chats" ? s.name : placeOf(s)}
           </Link>
           <Text size={200} className={c.muted}>
             {[t(SOURCE_KIND[s.kind]), readingOf(s, reading, t)].filter((x) => x !== null).join(" · ")}
@@ -91,15 +96,16 @@ function SourceRow({ s, usual, reading, readable, onChanged }: { s: TodaySourceV
       </div>
       <div className={c.buttons}>
         {readable && failed(s) && (
-          <Button size="small" className={c.touch} disabledFocusable={busy || reading !== undefined} aria-label={t("today.sources.retryAria", { source: placeOf(s) })} onClick={() => void act(() => today.retry(s))}>
+          <Button size="small" className={c.touch} disabledFocusable={busy || reading !== undefined} aria-label={t("today.sources.retryAria", { source: nameOf(s) })} onClick={() => void act(() => today.retry(s))}>
             {t("today.sources.retry")}
           </Button>
         )}
-        {s.state === "active" && <Pace s={s} usual={usual} busy={busy} onPace={(m) => void act(() => today.pace(s, m))} />}
+        {s.state === "active" && s.provider !== "microsoft_teams" && <Pace s={s} usual={usual} busy={busy} onPace={(m) => void act(() => today.pace(s, m))} />}
         {s.state === "active" && button("pause")}
         {s.state === "paused" && button("resume")}
         {s.state === "unconfirmed" && button("confirm", true)}
-        {button("remove")}
+        {/* The chats of an account go with the account. */}
+        {s.kind !== "teams_chats" && button("remove")}
       </div>
       <ProblemBar
         problem={problem}

@@ -13,6 +13,8 @@ import { CredentialStore } from "../infra/connections/credentials.js";
 import type { HttpPort } from "../infra/egress/https.js";
 import { allowedPrivate } from "../infra/egress/proxy.js";
 import { MicrosoftApps } from "../infra/microsoft/app-in-use.js";
+import { GRAPH_TOKENS, GraphTransport } from "../infra/microsoft/graph.transport.js";
+import { TeamsApi } from "../infra/microsoft/teams.api.js";
 import { AGENT_PROCESS_PORT, type ProcessPort } from "../infra/process/process.port.js";
 import { ConnectionsModule } from "../modules/connections/connections.module.js";
 import { MissionRepositoryGrants } from "../modules/employee-access/mission-repositories.js";
@@ -140,6 +142,7 @@ import { ExecutiveController } from "./executive/presentation/executive.controll
 import { EventSourcesService } from "./automation/application/event-sources.service.js";
 import { EventKeeper } from "./automation/application/event-keeper.js";
 import { HookIntakeService } from "./automation/application/hook-intake.service.js";
+import { HookRefusals } from "./automation/application/hook-refusals.js";
 import { InternalEvents } from "./automation/application/internal-events.consumer.js";
 import { MailEventKeeper } from "./automation/application/mail-events.js";
 import { IncomingEventRepository } from "./automation/infrastructure/events.repository.js";
@@ -229,6 +232,7 @@ import { TodayBriefingsService } from "./today/application/briefings.service.js"
 import { ConnectionAccess } from "./today/application/connection-access.js";
 import { ConnectionEndings } from "./today/application/connection-endings.js";
 import { TodayConnectionsService } from "./today/application/connections.service.js";
+import { TodayConversationsService } from "./today/application/conversations.service.js";
 import { OrbitWorkReader } from "./today/application/orbit-work.js";
 import { TodayDayKeeper } from "./today/application/day-keeper.js";
 import { TodayMicrosoftKeeper } from "./today/application/microsoft-app-keeper.js";
@@ -244,7 +248,9 @@ import { TodaySourcesService } from "./today/application/sources.service.js";
 import { TodaySyncRunner } from "./today/application/sync-runner.js";
 import { TodaySyncService } from "./today/application/sync.service.js";
 import { TeamsAccess } from "./today/application/teams-access.js";
+import { TeamsNotificationsService } from "./today/application/teams-notifications.service.js";
 import { TeamsSignInService } from "./today/application/teams-sign-in.service.js";
+import { TeamsSubscriptionsService } from "./today/application/teams-subscriptions.service.js";
 import { AzureTodayAdapter } from "./today/infrastructure/azure.adapter.js";
 import { TodayBoardReader } from "./today/infrastructure/board.reader.js";
 import { TodayBriefingRepository } from "./today/infrastructure/briefings.repository.js";
@@ -259,8 +265,12 @@ import { TodayReminderRepository } from "./today/infrastructure/reminders.reposi
 import { TodayRunRepository } from "./today/infrastructure/runs.repository.js";
 import { TodaySourceRepository } from "./today/infrastructure/sources.repository.js";
 import { TeamsSignInRepository } from "./today/infrastructure/teams-sign-ins.repository.js";
+import { TeamsSubscriptionRepository } from "./today/infrastructure/teams-subscriptions.repository.js";
 import { TeamsTodayAdapter } from "./today/infrastructure/teams.adapter.js";
+import { TeamsConversations } from "./today/infrastructure/teams.conversations.js";
+import { TodayWakeRepository } from "./today/infrastructure/wakes.repository.js";
 import { WorkPlacesReader } from "./today/infrastructure/work-places.reader.js";
+import { TeamsHookController } from "./today/presentation/teams-hook.controller.js";
 import { TodayController } from "./today/presentation/today.controller.js";
 
 const PROVIDERS: Provider[] = [
@@ -322,6 +332,7 @@ const PROVIDERS: Provider[] = [
   IncomingEventRepository,
   EventSourcesService,
   EventKeeper,
+  HookRefusals,
   HookIntakeService,
   InternalEvents,
   MailEventKeeper,
@@ -438,12 +449,16 @@ const PROVIDERS: Provider[] = [
   FactoryProvisioningService,
   FactoryRequirementsService,
   { provide: FACTORY_TRANSFER_FAULT, useValue: null },
-  // the providers' own APIs (0.9.0, ADR 0067), asked through their CLIs with the sign-in each request names.
+  // the providers' own APIs (0.9.0, ADR 0067), asked with the sign-in each request names: through their CLIs, and
+  // Microsoft Graph, which has none for this, with the token Today's Teams accounts give it.
   GhTransport,
   AzTransport,
   GitHubApi,
   AzureDevOpsApi,
   ProviderProfiles,
+  { provide: GRAPH_TOKENS, useExisting: TeamsAccess },
+  GraphTransport,
+  TeamsApi,
   // orbit today (0.9.0, ADR 0067): a person's own day -- how it runs, who they are at each provider and what is watched
   // there, and what Orbit found for them: when each source is read, and what a reading keeps. What waits in Orbit itself is
   // read where it is decided, and kept nowhere else.
@@ -452,9 +467,11 @@ const PROVIDERS: Provider[] = [
   GitHubTodayAdapter,
   AzureTodayAdapter,
   TeamsAccess,
+  TeamsConversations,
   TeamsTodayAdapter,
   TodayConnectionRepository,
   TodaySourceRepository,
+  TodayWakeRepository,
   TodayRunRepository,
   TodayItemRepository,
   TodayKeepings,
@@ -464,6 +481,9 @@ const PROVIDERS: Provider[] = [
   TodaySignInService,
   TeamsSignInRepository,
   TeamsSignInService,
+  TeamsSubscriptionRepository,
+  TeamsSubscriptionsService,
+  TeamsNotificationsService,
   ConnectionEndings,
   TodayMicrosoftKeeper,
   TodayConnectionsService,
@@ -480,6 +500,7 @@ const PROVIDERS: Provider[] = [
   TodayBriefingRepository,
   TodayBoardService,
   TodayReminderKeeper,
+  TodayConversationsService,
   TodayPlanService,
   TodayNoticesService,
   TodayBriefingMaker,
@@ -542,7 +563,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, MicrosoftModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],
     };
   }

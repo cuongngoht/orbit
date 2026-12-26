@@ -9,15 +9,15 @@ import type { TodayProvider, TodayRoundEnding } from "./today.js";
 import type { TodayChange, TodayDue, TodayItemView, TodaySourceStanding, TodayTier } from "./today-items.js";
 import type { TodayTrouble } from "./today-sources.js";
 
-// Where things stood, each in one of the first four; and what happened since the briefing before, each in one of the next
+// Where things stood, each in one of the first five; and what happened since the briefing before, each in one of the next
 // three.
 //   decide     decisions inside Orbit that wait for the person
-//   overdue, due_today, review   theirs to do, by why it presses
+//   overdue, due_today, review, messages   theirs to do, by why it presses
 //   new        became theirs
 //   changed    was theirs already, and is something else now
 //   done       ended
 //   stale      nothing happened to it for as many days as the person chose
-export const TODAY_BRIEFING_SECTIONS = ["decide", "overdue", "due_today", "review", "new", "changed", "done", "stale"] as const;
+export const TODAY_BRIEFING_SECTIONS = ["decide", "overdue", "due_today", "review", "messages", "new", "changed", "done", "stale"] as const;
 export type TodayBriefingSection = (typeof TODAY_BRIEFING_SECTIONS)[number];
 
 export const TODAY_BRIEFING_LIMITS = {

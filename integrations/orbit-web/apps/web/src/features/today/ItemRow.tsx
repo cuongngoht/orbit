@@ -1,18 +1,20 @@
 // ONE THING ON A PERSON'S LIST (0.9.0): where it is from, what it is, why it stands where it does, whose move it is, until
 // when, how fresh that is, what the person plans with it -- and the one place it is dealt with. A thing at a provider is
 // dealt with there; a decision inside Orbit where Orbit has always decided it: nothing is settled from this list, so
-// nothing can be settled twice.
+// nothing can be settled twice. Only that they are done with a conversation is said here: it is the person's own word, and
+// changes nothing in Teams.
 import { Badge, Button, Link, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { Pin16Filled } from "@fluentui/react-icons";
-import type { TodayItemView } from "@orbit-web/contracts";
+import type { TodayItemView, TodayProvider } from "@orbit-web/contracts";
 import type { MouseEvent, ReactNode } from "react";
 import { FriendlyErrorText } from "../../components/FriendlyError";
 import { SourceMark } from "../../components/SourceMark";
 import { hrefOf, officeHref, settingsHref, type OfficeGo } from "../../hooks/useHashRoute";
 import { useI18n, type I18nContextValue, type MessageKey } from "../../i18n";
 import { ProblemBar, useOfficeStyles } from "../office/parts";
+import { DoneButton, useDone } from "./Conversation";
 import { PlanLine, PlanMenu, usePlan, type PinnedAt } from "./Planning";
-import { ago, endedText, exactly, MISSION_STATE, originName, outside, PROVIDER_MARK, REASON, sinceText, TIER, untilText, whatItIs, type Moment } from "./words";
+import { ago, endedText, exactly, MENTION, MISSION_STATE, originName, outside, PROVIDER_MARK, REASON, sinceText, talkText, TIER, untilText, whatItIs, type Moment } from "./words";
 
 type T = I18nContextValue["t"];
 
@@ -71,10 +73,12 @@ function decisionDeed(i: TodayItemView): Deed {
   return inOffice("today.do.decide", "inbox", null, null, { category: "other" });
 }
 
+const OPEN: Readonly<Record<TodayProvider, MessageKey>> = { github: "today.do.openGithub", azure_devops: "today.do.openAzure", microsoft_teams: "today.do.openTeams" };
+
 export function deedOf(i: TodayItemView): Deed | null {
   if (i.origin !== "orbit") {
     const href = outside(i);
-    return href === null ? null : { key: i.origin === "github" ? "today.do.openGithub" : "today.do.openAzure", href, outside: true };
+    return href === null ? null : { key: OPEN[i.origin], href, outside: true };
   }
   if (i.kind === "approval") return { key: i.done === null ? "today.do.decide" : "today.do.approvals", href: hrefOf({ view: { view: "governance", page: "approvals", item: null }, settings: null }), outside: false };
   if (i.done !== null) return i.mission === null ? null : inOffice("today.do.mission", "mission", i.mission.id);
@@ -136,6 +140,7 @@ const line = (...parts: (string | null)[]): string => parts.filter((p) => p !== 
 // What it is and where, in one line.
 function about(i: TodayItemView, t: T): string {
   if (i.origin === "orbit") return line(whatItIs(i, t), i.mission === null || i.mission.title === i.title ? null : t("today.row.mission", { title: i.mission.title }));
+  if (i.talk !== null) return line(i.place, whatItIs(i, t), i.talk.account === null ? null : t("today.talk.to", { account: i.talk.account }));
   return line(i.place, whatItIs(i, t), i.state, i.reason === null || i.done !== null ? null : t(REASON[i.reason]), i.author === null ? null : t("today.item.by", { author: i.author }));
 }
 
@@ -144,7 +149,9 @@ function times(i: TodayItemView, m: Moment, t: T): string {
   const { now } = m;
   const due = untilText(i, m, t);
   if (i.done !== null) return line(t("today.ended.when", { how: endedText(i.done.how, i.done.said, t), ago: ago(i.done.at, now, t) }), due);
-  return line(due, i.waiting === null ? null : t("today.row.waits", { name: i.waiting.name }), i.turn === null ? null : t("today.row.turn", { name: i.turn.name }), sinceText(i.since, i.reason, now, t));
+  // A chat of two is called by who waits in it.
+  const waits = i.waiting === null || (i.talk !== null && i.waiting.name === i.title) ? null : t("today.row.waits", { name: i.waiting.name });
+  return line(due, waits, i.turn === null ? null : t("today.row.turn", { name: i.turn.name }), i.talk === null ? sinceText(i.since, i.reason, now, t) : talkText(i.talk, now, t));
 }
 
 // How fresh what is said of a provider's is; one that could not be read since is said as that.
@@ -155,7 +162,7 @@ export function freshness(i: TodayItemView, now: string, t: T): string | null {
 
 export function TierBadge({ item }: { item: TodayItemView }) {
   const { t } = useI18n();
-  const tier = item.done === null ? TIER[item.tier] : undefined;
+  const tier = item.done !== null ? undefined : item.tier === "message" && item.talk?.mention === true ? MENTION : TIER[item.tier];
   if (tier === undefined || item.notice) return null;
   return (
     <Badge appearance="tint" color={tier.color} style={{ borderRadius: "9999px", whiteSpace: "nowrap", flexShrink: 0 }}>
@@ -204,6 +211,9 @@ export function ItemRow({ item, m, pinnedAt, go, onChanged }: ItemRowProps) {
   const s = useStyles();
   const o = useOfficeStyles();
   const plan = usePlan(item, onChanged);
+  const done = useDone(item, item.talk?.lastAt ?? null, onChanged);
+  const problem = plan.problem ?? done.problem;
+  const excerpt = item.talk?.excerpt ?? null;
   const fresh = freshness(item, m.now, t);
   const mission = item.origin === "orbit" ? null : item.mission;
   return (
@@ -226,7 +236,8 @@ export function ItemRow({ item, m, pinnedAt, go, onChanged }: ItemRowProps) {
             <FriendlyErrorText raw={item.said} />
           </div>
         )}
-        <Text size={200} title={exactly(item.done?.at ?? item.since.at, m.timezone)}>
+        {excerpt !== null && <Text className={s.said}>{t("today.talk.excerpt", { text: excerpt })}</Text>}
+        <Text size={200} title={exactly(item.done?.at ?? item.talk?.lastAt ?? item.since.at, m.timezone)}>
           {times(item, m, t)}
         </Text>
         {item.done === null && <PlanLine item={item} m={m} />}
@@ -252,11 +263,12 @@ export function ItemRow({ item, m, pinnedAt, go, onChanged }: ItemRowProps) {
       </div>
       <div className={s.act}>
         <DeedButton item={item} go={go} primary={item.group === "decide"} />
+        <DoneButton item={item} done={done} />
         {item.done === null && <PlanMenu item={item} m={m} plan={plan} pinnedAt={pinnedAt} onChanged={onChanged} />}
       </div>
-      {plan.problem !== null && (
+      {problem !== null && (
         <div className={s.problem}>
-          <ProblemBar problem={plan.problem} onLoadLatest={() => void onChanged()} />
+          <ProblemBar problem={problem} onLoadLatest={() => void onChanged()} />
         </div>
       )}
     </li>

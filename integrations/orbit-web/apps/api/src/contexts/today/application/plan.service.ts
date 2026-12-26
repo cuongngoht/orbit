@@ -11,11 +11,13 @@ import { CLOCK, type Clock } from "../../../core/clock.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, missing, stale, unprocessable } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
+import { itemIdOf } from "../domain/entry.js";
 import { agendaOf, changedPlan, planned } from "../domain/plan.js";
 import { placed } from "../domain/ranking.js";
 import { TodayPlanRepository } from "../infrastructure/plans.repository.js";
 import { TodayReminderRepository } from "../infrastructure/reminders.repository.js";
 import { pinnedOn, TodayBoardService, type TodayList } from "./board.service.js";
+import { TodayConversationsService } from "./conversations.service.js";
 import { TodayReminderKeeper } from "./reminder-keeper.js";
 
 const PINS = "today:pins";
@@ -27,6 +29,7 @@ export class TodayPlanService {
     @Inject(TodayPlanRepository) private readonly plans: TodayPlanRepository,
     @Inject(TodayReminderRepository) private readonly reminders: TodayReminderRepository,
     @Inject(TodayReminderKeeper) private readonly keeper: TodayReminderKeeper,
+    @Inject(TodayConversationsService) private readonly conversations: TodayConversationsService,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -34,11 +37,21 @@ export class TodayPlanService {
 
   async change(actor: Actor, key: string, body: unknown, expected: number): Promise<TodayPlanChanged> {
     const change = accepted(checkChangeTodayPlan(body));
-    return this.command(actor, "today.plan.change", key, async (orbitId, list, now) => {
-      const changed = await this.write(orbitId, list, key, change, now, expected);
-      await this.governance.recorded(actor, "today.plan.change", "today_plan", key, changed.plan.version, saidOf(changed.plan));
-      return changed;
+    const changed = await this.command(actor, "today.plan.change", key, async (orbitId, list, now) => {
+      const written = await this.write(orbitId, list, key, change, now, expected);
+      await this.governance.recorded(actor, "today.plan.change", "today_plan", key, written.plan.version, saidOf(written.plan));
+      return written;
     });
+    if (isNothing(changed.plan)) await this.letGo(actor, key);
+    return changed;
+  }
+
+  // A conversation stays on the list for as long as its person planned something with it. Nothing is any more: whether
+  // something in it still waits for them is looked at.
+  private async letGo(actor: Actor, key: string): Promise<void> {
+    const { orbitId, actor: by, correlationId } = actor.command;
+    const itemId = itemIdOf(key);
+    if (itemId !== null) await this.conversations.lookAgain(orbitId, [itemId], { reason: "visit", by, correlationId });
   }
 
   // The pinned, in the order the person wants them. All of them are named: another page that pinned or unpinned one since
@@ -89,6 +102,8 @@ export class TodayPlanService {
     return { key, plan: after.view.plan, overlaps: agenda.filter((a) => runsInto.includes(a.key)) };
   }
 }
+
+const isNothing = (p: TodayPlan): boolean => !p.pinned && p.slot === null && p.snoozedUntil === null && p.waitingOn === null;
 
 // What of a plan the account's record says: which of it there is, never what the thing is called or whom it waits for.
 function saidOf(p: TodayPlan): string {

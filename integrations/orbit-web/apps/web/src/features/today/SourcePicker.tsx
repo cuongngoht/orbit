@@ -1,8 +1,10 @@
-// CHOOSING WHAT TODAY WATCHES (0.9.0): the repositories -- and, at Azure DevOps, the projects -- the connected person can
-// read, as the provider lists them now. Each can be looked into first. Several are chosen at once; the server reads each
-// again before it is watched, and says of each it could not why. One not in the list is named by hand.
+// CHOOSING WHAT TODAY WATCHES (0.9.0): the repositories -- at Azure DevOps the projects too, and at Microsoft Teams the
+// channels -- the connected person can read, as the provider lists them now. Each can be looked into first, but a channel:
+// what people write to each other is not shown before it is watched. Several are chosen at once; the server reads each
+// again before it is watched, and says of each it could not why. A repository or an organization not in the list is named
+// by hand.
 import { Badge, Button, Checkbox, Field, Input, MessageBar, MessageBarBody, SearchBox, Select, Spinner, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
-import { TODAY_SOURCE_LIMITS, type ChosenTodaySources, type TodayConnectionView, type TodayScopePage, type TodayScopeRef, type TodayScopeView, type TodaySourceKind } from "@orbit-web/contracts";
+import { TODAY_SOURCE_LIMITS, type ChosenTodaySources, type TodayConnectionView, type TodayProvider, type TodayScopeGroup, type TodayScopePage, type TodayScopeRef, type TodayScopeView, type TodaySourceKind } from "@orbit-web/contracts";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useResource } from "../../hooks/useResource";
 import { useI18n, type MessageKey } from "../../i18n";
@@ -34,12 +36,26 @@ const GROUPS: ReadonlyArray<{ kind: TodaySourceKind; title: MessageKey }> = [
   { kind: "github_repository", title: "today.picker.group.githubRepository" },
   { kind: "azure_project", title: "today.picker.group.azureProject" },
   { kind: "azure_repository", title: "today.picker.group.azureRepository" },
+  { kind: "teams_channel", title: "today.picker.group.teamsChannel" },
 ];
+
+const WORDS: Readonly<Record<TodayProvider, { title: MessageKey; about: MessageKey }>> = {
+  github: { title: "today.picker.titleGithub", about: "today.picker.aboutGithub" },
+  azure_devops: { title: "today.picker.titleAzure", about: "today.picker.aboutAzure" },
+  microsoft_teams: { title: "today.picker.titleTeams", about: "today.picker.aboutTeams" },
+};
+
+// What is chosen before what is in it is listed: an organization of Azure DevOps, a team of Microsoft Teams. GitHub lists
+// everything at once.
+const GROUPED: Readonly<Partial<Record<TodayProvider, { label: MessageKey; choose: MessageKey; none: MessageKey }>>> = {
+  azure_devops: { label: "today.picker.organization", choose: "today.picker.chooseOrganization", none: "today.picker.noOrganizations" },
+  microsoft_teams: { label: "today.picker.team", choose: "today.picker.chooseTeam", none: "today.picker.noTeams" },
+};
 
 type Chosen = ReadonlyMap<string, TodayScopeRef>;
 const refOf = (s: TodayScopeView): TodayScopeRef => ({ kind: s.kind, organization: s.organization, project: s.project, name: s.name, scopeKey: s.scopeKey });
 
-// Inside one organization of Azure DevOps, its name is not said again on every row.
+// Inside one organization or team, its name is not said again on every row.
 const shortly = (x: TodayScopeView): string => placeOf(x.kind === "github_repository" ? x : { ...x, organization: null });
 
 // Looked into one at a time: each look is read at the provider.
@@ -62,9 +78,11 @@ function ScopeRows({ connectionId, scopes, chosen, looked, onToggle, onLook }: {
                 {t("today.picker.archived")}
               </Badge>
             )}
-            <Button size="small" appearance="subtle" className={mergeClasses(s.aside, s.touch)} aria-expanded={looked === x.scopeKey} aria-label={t("today.picker.previewAria", { source: shortly(x) })} onClick={() => onLook(looked === x.scopeKey ? null : x.scopeKey)}>
-              {t("today.picker.preview")}
-            </Button>
+            {x.kind !== "teams_channel" && (
+              <Button size="small" appearance="subtle" className={mergeClasses(s.aside, s.touch)} aria-expanded={looked === x.scopeKey} aria-label={t("today.picker.previewAria", { source: shortly(x) })} onClick={() => onLook(looked === x.scopeKey ? null : x.scopeKey)}>
+                {t("today.picker.preview")}
+              </Button>
+            )}
           </div>
           {looked === x.scopeKey && <ScopePreview connectionId={connectionId} scope={refOf(x)} />}
         </Fragment>
@@ -158,17 +176,20 @@ const REPOSITORY = /^[^/\s]+\/[^/\s]+$/;
 export function SourcePicker({ connection, onChanged, onClose }: { connection: TodayConnectionView; onChanged: () => void; onClose: () => void }) {
   const { t } = useI18n();
   const s = useStyles();
-  const azure = connection.provider === "azure_devops";
-  const [organization, setOrganization] = useState<string | null>(null);
+  const { provider } = connection;
+  const grouped = GROUPED[provider];
+  // The one chosen, or named by hand.
+  const [group, setGroup] = useState<TodayScopeGroup | null>(null);
   const [chosen, setChosen] = useState<Chosen>(new Map());
   const [refused, setRefused] = useState<ChosenTodaySources["refused"]>([]);
   const { busy, problem, run } = useAction();
   const top = useResource<TodayScopePage>((signal) => today.scopes(connection.id, {}, signal), [connection.id]);
-  const organizations = [...new Set([...(top.data?.organizations ?? []), ...(organization === null ? [] : [organization])])];
+  const listedGroups = top.data?.organizations ?? [];
+  const groups = group === null || listedGroups.some((g) => g.id === group.id) ? listedGroups : [...listedGroups, group];
   // The only one there is needs no choosing.
-  const at = organization ?? (organizations.length === 1 ? (organizations[0] as string) : null);
-  const inside = useResource<TodayScopePage>(azure && at !== null ? (signal) => today.scopes(connection.id, { organization: at }, signal) : null, [connection.id, at], { keepPrevious: false });
-  const list = azure ? inside : top;
+  const at = group?.id ?? (groups.length === 1 ? groups[0]!.id : null);
+  const inside = useResource<TodayScopePage>(grouped !== undefined && at !== null ? (signal) => today.scopes(connection.id, { organization: at }, signal) : null, [connection.id, at], { keepPrevious: false });
+  const list = grouped !== undefined ? inside : top;
   // The button that opened this is gone from the page: the keyboard is here now, and what there is to choose is in view.
   const root = useRef<HTMLElement>(null);
   const listed = list.data !== null;
@@ -197,28 +218,28 @@ export function SourcePicker({ connection, onChanged, onClose }: { connection: T
 
   return (
     <section ref={root} tabIndex={-1} className={s.root} aria-label={t("today.picker.aria")}>
-      <Text weight="semibold">{t(azure ? "today.picker.titleAzure" : "today.picker.titleGithub")}</Text>
+      <Text weight="semibold">{t(WORDS[provider].title)}</Text>
       <Text size={200} className={s.muted}>
-        {t(azure ? "today.picker.aboutAzure" : "today.picker.aboutGithub")}
+        {t(WORDS[provider].about)}
       </Text>
-      {azure && top.data !== null && organizations.length > 0 && (
-        <Field label={t("today.picker.organization")}>
-          <Select value={at ?? ""} onChange={(_, d) => setOrganization(d.value === "" ? null : d.value)}>
-            {at === null && <option value="">{t("today.picker.chooseOrganization")}</option>}
-            {organizations.map((o) => (
-              <option key={o} value={o}>
-                {o}
+      {grouped !== undefined && top.data !== null && groups.length > 0 && (
+        <Field label={t(grouped.label)}>
+          <Select value={at ?? ""} onChange={(_, d) => setGroup(groups.find((g) => g.id === d.value) ?? null)}>
+            {at === null && <option value="">{t(grouped.choose)}</option>}
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
               </option>
             ))}
           </Select>
         </Field>
       )}
-      {azure && top.data !== null && organizations.length === 0 && (
+      {grouped !== undefined && top.data !== null && groups.length === 0 && (
         <Text size={200} className={s.muted}>
-          {t("today.picker.noOrganizations")}
+          {t(grouped.none)}
         </Text>
       )}
-      {[top.error, azure ? inside.error : null].map((e, i) =>
+      {[top.error, grouped === undefined ? null : inside.error].map((e, i) =>
         e === null ? null : (
           <MessageBar key={i} intent="error">
             <MessageBarBody>{e}</MessageBarBody>
@@ -226,9 +247,8 @@ export function SourcePicker({ connection, onChanged, onClose }: { connection: T
         ),
       )}
       {list.data !== null ? <Scopes key={list.data.organization ?? ""} connectionId={connection.id} first={list.data} chosen={chosen} onToggle={toggle} /> : list.loading && <Spinner className={s.waiting} size="tiny" label={t("today.picker.loading")} />}
-      {azure ? (
-        <ByName label={t("today.picker.otherOrganization")} hint="contoso" action={t("today.picker.look")} busy={busy} valid={(v) => /^[A-Za-z0-9][A-Za-z0-9-]*$/.test(v)} onName={setOrganization} />
-      ) : (
+      {provider === "azure_devops" && <ByName label={t("today.picker.otherOrganization")} hint="contoso" action={t("today.picker.look")} busy={busy} valid={(v) => /^[A-Za-z0-9][A-Za-z0-9-]*$/.test(v)} onName={(name) => setGroup({ id: name, name })} />}
+      {provider === "github" && (
         <ByName
           label={t("today.picker.otherRepository")}
           hint={t("today.picker.repositoryHint")}

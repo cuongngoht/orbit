@@ -15,7 +15,7 @@ export ORBIT_WEB_TEST_DATABASE_URL=…   # node scripts/test-db.mjs starts one i
 | Command | What it writes |
 |---|---|
 | `node tests/ui/capture.mjs --out=tests/ui/results/<label> [--release=<v>] [--screens=…] [--viewports=…] [--themes=…]` | every listed screen, as whom it names (`who`: Ann, nobody yet, or the acceptance organization's owner) and when (`when`), at 1440×900, 834×1112 and 390×844, light and dark (`screens/`), the browser's console errors, and axe-core's automated WCAG 2.x A/AA findings per screen (`axe/`, `REPORT.md`, `evidence.json`). axe is an evaluation aid: passing it is not conformance. |
-| `node tests/ui/flows.mjs [--only=teams] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
+| `node tests/ui/flows.mjs [--only=teams,messages] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
 | `node tests/ui/floor-perf.mjs --out=… [--sizes=10,50,100,200] [--seconds=10]` | the Office overview's cost in a real Chromium at each office size: main-thread script/task/layout/style time per second (Chrome's own metrics), long tasks, frame times, DOM size (`FLOOR.md`, `floor.json`, a screenshot per size) |
 | `node tests/ui/upgrade-fixture.mjs --out=…` | the next release's upgrade fixture: a database as THIS release left it (run on the release's own tree) |
 
@@ -45,15 +45,25 @@ written past the routes. The seed checks how many things stand in each group bef
 
 ## Microsoft (`lib/microsoft.mjs`)
 
-Microsoft is the tests' stand-in (`apps/api/src/testing/fake-microsoft.ts`) behind the one port every request to it goes
-through. It checks each assertion with the very `.cer` file that was downloaded from the page, and keeps what each person
-allowed the app. In the browser its sign-in page is a redirect that answers for the person a flow names: nobody reaches
-`login.microsoftonline.com`.
+Microsoft is the tests' stand-in (`apps/api/src/testing/fake-microsoft.ts`, and `fake-teams.ts` for the chats and channels
+people write in) behind the one port every request to it goes through. It checks each assertion with the very `.cer` file
+that was downloaded from the page, and keeps what each person allowed the app. In the browser its sign-in page is a
+redirect that answers for the person a flow names: nobody reaches `login.microsoftonline.com`. Orbit Web is told that its
+public address is `https://orbit.example.com`; the browser is sent to where it really listens, and so are Microsoft's
+calls, which are real requests made as somebody writes.
 
 `flows/teams.mjs` is ten steps: the owner of a new installation enters an app, takes the certificate to it, adds two
 accounts of two organizations (an administrator allows the app in the second one by the link), lets one open Orbit Web and
 comes back through it; somebody nobody let in is refused; another Orbit Web account sees none of it; the certificate is
 renewed with nobody signing in again; the app is removed.
+
+`flows/messages.mjs` is nine: somebody writes and the open page has it, with a notice that says who; a mention in the other
+organization; the conversation read as it is in Teams and answered there; one only read there, found as the person comes
+back; one they say they are done with; channels allowed, one chosen, and what names them in it; the account removed, with
+all that was written to it.
+
+For the captures Ann's first account watches a channel beside its chats, and three people wrote to her: alone, in a group
+where one names her, and in the channel.
 
 ## The floor organizations
 

@@ -11,13 +11,19 @@
 //                          move of what they wait for. Only what comes about after Orbit first saw the thing, and since
 //                          reminders are on: what was so before is on the list, and is no news. It waits for a moment of
 //                          the person's that is not quiet.
+//   somebody wrote         once for a conversation each time they had caught up with it, however many messages follow; and
+//                          for each message that names them. It is told as it comes -- but a word in the middle of a talk
+//                          the person was in a moment ago is let wait a little: mostly they see it there themselves.
 import type { TodayChange, TodayEventType, TodayPreferences, TodayReminderKind } from "@orbit-web/contracts";
 import { addDays, instantAt } from "./day.js";
 import { speaksFrom } from "./quiet.js";
 import type { Placed } from "./ranking.js";
 
-const HOUR = 3_600_000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+// Somebody who read or wrote in a conversation this lately is taken to be there still.
+export const THERE_MS = 10 * MINUTE;
 const iso = (at: number): string => new Date(at).toISOString();
 
 // How long after its time a reminder is still told (the server was away, or its source): one the person chose longer than
@@ -37,6 +43,9 @@ export interface ReminderRules {
   preferences: TodayPreferences;
   // Since when Orbit reminds of something by itself (null: it does not).
   ownSince: string | null;
+  // Whether the person said how their day runs. Until they did, only what is written to them is told, whatever the hour:
+  // that is what they added the account for, and there are no quiet hours of theirs yet.
+  chosen: boolean;
 }
 
 interface Mark {
@@ -49,7 +58,12 @@ const wanted = (e: Placed, m: Mark, at: number): WantedReminder => ({ subject: e
 
 // `happened`: by the items' ids, what the person has not seen of the last weeks, the first first.
 export function wantedReminders(entries: readonly Placed[], happened: ReadonlyMap<string, readonly TodayChange[]>, rules: ReminderRules, now: number): WantedReminder[] {
-  return entries.filter((e) => e.view.done === null).flatMap((e) => [...chosen(e, now), ...ofItself(e, happened.get(e.itemId ?? "") ?? [], rules, now)]);
+  return entries
+    .filter((e) => e.view.done === null)
+    .flatMap((e) => {
+      const lately = happened.get(e.itemId ?? "") ?? [];
+      return [...chosen(e, now), ...ofItself(e, lately, rules, now), ...written(e, lately, rules, now)];
+    });
 }
 
 function chosen(e: Placed, now: number): WantedReminder[] {
@@ -62,8 +76,8 @@ function chosen(e: Placed, now: number): WantedReminder[] {
 }
 
 function ofItself(e: Placed, happened: readonly TodayChange[], { preferences: p, ownSince }: ReminderRules, now: number): WantedReminder[] {
-  // Somebody else's move is theirs to be reminded of; what is only to be read presses nobody.
-  if (ownSince === null || e.view.turn !== null || e.view.notice) return [];
+  // Somebody else's move is theirs to be reminded of; what is only to be read presses nobody; a conversation has its own.
+  if (ownSince === null || e.view.turn !== null || e.view.notice || e.view.talk !== null) return [];
   const from = Math.max(Date.parse(ownSince), Date.parse(e.firstSeenAt));
   return [...ofItsDue(e, p, now), ...ofItsWait(e, p), ...ofItsChanges(e, happened)]
     .filter((m) => m.at >= from)
@@ -72,6 +86,31 @@ function ofItself(e: Placed, happened: readonly TodayChange[], { preferences: p,
       return at === null || now - at > STILL_TOLD.own ? [] : [wanted(e, m, at)];
     });
 }
+
+// ---- what somebody wrote -------------------------------------------------------------------------------------------------------
+
+const BEGINNINGS: readonly TodayEventType[] = ["found", "round_started", "message"];
+
+function written(e: Placed, happened: readonly TodayChange[], { preferences: p, ownSince, chosen: said }: ReminderRules, now: number): WantedReminder[] {
+  if (e.view.talk === null || e.watchedSince === null || (said && ownSince === null)) return [];
+  const from = Math.max(Date.parse(e.watchedSince), ownSince === null ? 0 : Date.parse(ownSince));
+  return happened
+    .filter((h) => h.round === e.round && BEGINNINGS.includes(h.type) && typeof h.detail.wroteAt === "string" && Date.parse(h.detail.wroteAt) >= from)
+    .flatMap((h) => {
+      const due = toldOf(h);
+      const at = said ? speaksFrom(p, due) : due;
+      return at === null || now - at > STILL_TOLD.own ? [] : [wanted(e, { kind: "message", mark: String(h.seq), at: due }, at)];
+    });
+}
+
+// When one is told: as it was written; unless the person had just been there, and it does not name them.
+function toldOf({ detail }: TodayChange): number {
+  const wrote = Date.parse(String(detail.wroteAt));
+  const there = typeof detail.thereAt === "string" ? Date.parse(detail.thereAt) : Number.NEGATIVE_INFINITY;
+  return detail.mention !== true && wrote - there < THERE_MS ? there + THERE_MS : wrote;
+}
+
+// ---- what comes about at a provider ----------------------------------------------------------------------------------------------
 
 // A day without a time is reached when it begins, and over when it ends.
 function ofItsDue({ view: { due } }: Placed, p: TodayPreferences, now: number): Mark[] {

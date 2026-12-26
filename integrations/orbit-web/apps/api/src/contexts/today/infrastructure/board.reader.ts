@@ -2,7 +2,21 @@
 // missions they were linked to, and what the person has seen of each. Read only, and always by the account; WHICH sources
 // prove it is decided before (domain/showing.ts) and named to every query here.
 import { Inject, Injectable } from "@nestjs/common";
-import type { MissionState, TodayHistoryEntry, TodayItemKind, TodayLinkPurpose, TodayLinkView, TodayMission, TodayProvider, TodayReason, TodayRoundBasis, TodayRoundEnding, TodayRoundView } from "@orbit-web/contracts";
+import type {
+  MissionState,
+  TodayHistoryEntry,
+  TodayItemKind,
+  TodayLinkPurpose,
+  TodayLinkView,
+  TodayMission,
+  TodayProvider,
+  TodayReason,
+  TodayRoundBasis,
+  TodayRoundEnding,
+  TodayRoundView,
+  TodayTalk,
+  TodayTalkType,
+} from "@orbit-web/contracts";
 import { Db, type Row } from "../../../infra/db/db.js";
 import type { FoundItem } from "../domain/entry.js";
 import { changeOf } from "./happenings.reader.js";
@@ -23,6 +37,15 @@ export interface ItemRecord {
   createdAt: string | null;
 }
 
+const talkOf = (r: Row): TodayTalk => ({
+  type: String(r.item_type) as TodayTalkType,
+  account: maybe(r.account_login),
+  messages: Number(r.talk_messages),
+  lastAt: maybe(r.talk_last_at),
+  excerpt: maybe(r.talk_excerpt),
+  mention: r.talk_mention === true,
+});
+
 const recordOf = (r: Row): ItemRecord => ({
   found: {
     id: String(r.id),
@@ -42,6 +65,8 @@ const recordOf = (r: Row): ItemRecord => ({
     unsure: r.status === "unknown",
     checkedAt: String(r.verified_at),
     firstSeenAt: String(r.first_seen_at),
+    watchedSince: maybe(r.watched_since),
+    talk: r.kind === "conversation" ? talkOf(r) : null,
     round: {
       number: Number(r.round),
       reason: String(r.reason) as TodayReason,
@@ -57,6 +82,17 @@ const recordOf = (r: Row): ItemRecord => ({
   fork: r.is_fork === true,
   createdAt: maybe(r.provider_created_at),
 });
+
+// Where an item is found, as whoever asks for it again names it. A conversation is asked for by itself.
+export interface ItemPlace {
+  itemId: string;
+  objectKey: string;
+  talk: boolean;
+  connectionId: string;
+  sourceId: string;
+}
+
+const placeOf = (r: Row): ItemPlace => ({ itemId: String(r.id), objectKey: String(r.object_key), talk: r.kind === "conversation", connectionId: String(r.connection_id), sourceId: String(r.source_id) });
 
 const linkOf = (r: Row): TodayLinkView => ({
   id: String(r.id),
@@ -74,15 +110,19 @@ export class TodayBoardReader {
   constructor(@Inject(Db) private readonly db: Db) {}
 
   // The items that are the person's now, and those that ended since then, as far as one of these sources finds them -- or,
-  // of one that ended, found it. What a connection's end took is not among them. `only`: these of them.
+  // of one that ended, found it. What a connection's end took is not among them. `only`: these of them. A conversation
+  // says which account it was written to when the person has several.
   async items(orbitId: string, sources: readonly string[], endedSince: string, only: readonly string[] | null = null): Promise<ItemRecord[]> {
     if (sources.length === 0 || only?.length === 0) return [];
     const rows = await this.db.query(
-      `SELECT i.*, r.reason, r.started_at, r.started_basis, r.ended_at, r.ended_reason, f.source_ids
+      `SELECT i.*, r.reason, r.started_at, r.started_basis, r.ended_at, r.ended_reason, f.source_ids, f.watched_since, t.login AS account_login
          FROM today.items i
          JOIN today.rounds r ON r.account_id = i.account_id AND r.item_id = i.id AND r.number = i.round
-         CROSS JOIN LATERAL (SELECT array_agg(DISTINCT m.source_id::text) AS source_ids FROM today.item_matches m
+         CROSS JOIN LATERAL (SELECT array_agg(DISTINCT m.source_id::text) AS source_ids, min(s.created_at) AS watched_since
+                               FROM today.item_matches m JOIN today.sources s ON s.account_id = m.account_id AND s.id = m.source_id
                               WHERE m.account_id = i.account_id AND m.item_id = i.id AND m.source_id = ANY($2::uuid[]) AND (m.matching OR r.ended_at IS NOT NULL)) f
+         LEFT JOIN LATERAL (SELECT max(c.login) FILTER (WHERE c.id = i.connection_id) AS login FROM today.connections c
+                             WHERE c.account_id = i.account_id AND c.provider = 'microsoft_teams' AND c.state <> 'ended' HAVING count(*) > 1) t ON i.kind = 'conversation'
         WHERE i.account_id = $1 AND i.emptied_at IS NULL AND f.source_ids IS NOT NULL AND ($4::uuid[] IS NULL OR i.id = ANY($4))
           AND ((i.status IN ('open', 'unknown') AND r.ended_at IS NULL) OR (i.status <> 'access_lost' AND r.ended_at >= $3 AND r.ended_reason <> 'connection_ended'))`,
       [orbitId, sources, endedSince, only],
@@ -113,6 +153,26 @@ export class TodayBoardReader {
       [orbitId, itemIds],
     );
     return new Map(rows.map((r) => [String(r.item_id), r.source_ids as string[]]));
+  }
+
+  // Where each of these can be read again now: by every source that finds it and is read.
+  async places(orbitId: string, itemIds: readonly string[]): Promise<ItemPlace[]> {
+    if (itemIds.length === 0) return [];
+    const rows = await this.db.query(
+      `SELECT DISTINCT i.id, i.object_key, i.kind, s.connection_id, s.id AS source_id FROM today.items i
+         JOIN today.item_matches m ON m.account_id = i.account_id AND m.item_id = i.id AND m.matching
+         JOIN today.sources s ON s.account_id = m.account_id AND s.id = m.source_id AND s.state = 'active'
+         JOIN today.connections c ON c.account_id = s.account_id AND c.id = s.connection_id AND c.state = 'connected'
+        WHERE i.account_id = $1 AND i.id = ANY($2::uuid[]) ORDER BY i.id, s.id`,
+      [orbitId, itemIds],
+    );
+    return rows.map(placeOf);
+  }
+
+  // The conversations that are the person's now and were last looked at before then, the one looked at longest ago first.
+  async conversationsSeenBefore(orbitId: string, before: string, limit: number): Promise<string[]> {
+    const rows = await this.db.query("SELECT id FROM today.items WHERE account_id = $1 AND kind = 'conversation' AND status IN ('open', 'unknown') AND verified_at < $2 ORDER BY verified_at, id LIMIT $3", [orbitId, before, limit]);
+    return rows.map((r) => String(r.id));
   }
 
   // The mission each of these was linked to: one still at work, else one that came to a result, else the last there was.

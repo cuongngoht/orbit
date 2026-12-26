@@ -33,13 +33,16 @@ import type { Row } from "../infra/db/db.js";
 import { NodeProcessPort } from "../infra/process/node-process.js";
 import { FakeAzureDevOps, type AzureOrganization, type AzurePerson, type AzureRepo, type AzureTeamProject } from "./fake-azure-devops.js";
 import { FakeGitHub, type GitHubPerson, type GitHubRepo } from "./fake-github.js";
-import { FakeMicrosoft, type EntraApp, type MicrosoftDirectory, type MicrosoftPerson } from "./fake-microsoft.js";
+import type { EntraApp, MicrosoftDirectory, MicrosoftPerson } from "./fake-microsoft.js";
 import { FakeProcessPort } from "./fake-process.js";
+import { FakeTeams, type TeamsChannelOf } from "./fake-teams.js";
 import { eventually, signedIn, startHarness, type Browser, type Harness, type HarnessOptions, type Reply } from "./harness.js";
 
 export const ifMatch = (v: number): Record<string, string> => ({ "if-match": `"${v}"` });
-// The address Microsoft sends a browser back to: this installation's own.
+// The address Microsoft sends a browser back to: this installation's own. At the first one Microsoft cannot call it (it
+// calls https addresses only); at the second it can.
 export const PUBLIC_ORIGIN = "http://localhost:8799";
+export const PUBLIC_HTTPS_ORIGIN = "https://orbit.example.com";
 export const codeOf = (r: Reply): string => (r.body as { error: { code: string } }).error.code;
 
 // The answer's body, of a request that must have been taken.
@@ -51,14 +54,15 @@ export function ok<T>(r: Reply, status = 200): T {
 export class TodayKit {
   readonly github = new FakeGitHub();
   readonly azure = new FakeAzureDevOps();
-  readonly microsoft = new FakeMicrosoft();
+  readonly microsoft = new FakeTeams();
   readonly fake: FakeProcessPort;
   // How far ahead of this machine's the clock is that Orbit Web and both providers go by.
   private ahead = 0;
   readonly now = (): Date => new Date(Date.now() + this.ahead);
   h!: Harness;
 
-  constructor() {
+  constructor(readonly origin: typeof PUBLIC_ORIGIN | typeof PUBLIC_HTTPS_ORIGIN = PUBLIC_ORIGIN) {
+    this.microsoft.reach = () => (origin === PUBLIC_HTTPS_ORIGIN ? this.h.url : null);
     this.fake = signedIn(new FakeProcessPort(new NodeProcessPort()));
     this.github.install(this.fake).now = this.now;
     this.azure.install(this.fake).now = this.now;
@@ -90,7 +94,8 @@ export class TodayKit {
 
   // Another server of the same installation, beside this one.
   another(o: HarnessOptions = {}): Promise<Harness> {
-    return startHarness({ fake: this.fake, account: { connect: false }, ...o, env: { ORBIT_WEB_PUBLIC_ORIGIN: PUBLIC_ORIGIN, ...o.env }, overrides: [[CLOCK, { now: this.now }], [PUBLIC_HTTPS, this.microsoft.http], ...(o.overrides ?? [])] });
+    const at = { ORBIT_WEB_PUBLIC_ORIGIN: this.origin, ORBIT_WEB_ALLOWED_HOSTS: new URL(this.origin).hostname };
+    return startHarness({ fake: this.fake, account: { connect: false }, ...o, env: { ...at, ...o.env }, overrides: [[CLOCK, { now: this.now }], [PUBLIC_HTTPS, this.microsoft.http], ...(o.overrides ?? [])] });
   }
 
   async restart(o: HarnessOptions = {}): Promise<Harness> {
@@ -130,7 +135,7 @@ export class TodayKit {
 
   // The app a person registered in `directory`, set up here: its ids saved, its certificate put on it, and checked.
   async setUp(b: Browser, directory: MicrosoftDirectory, o: { severalOrganizations?: boolean } = {}): Promise<EntraApp> {
-    const app = this.microsoft.register(directory, `${PUBLIC_ORIGIN}/oauth/microsoft/callback.html`, o);
+    const app = this.microsoft.register(directory, `${this.origin}/oauth/microsoft/callback.html`, o);
     const audience = app.severalOrganizations ? "organizations" : "tenant";
     ok(await b.send("PUT", "/api/microsoft/app", { clientId: app.clientId, tenantId: directory.id, audience }, ifMatch((await this.app(b)).version)));
     await this.certify(b, app);
@@ -157,9 +162,9 @@ export class TodayKit {
   startTeams = async (b: Browser, body: unknown = {}): Promise<StartedMicrosoftSignIn> => ok(await b.send("POST", "/api/today/microsoft/sign-in", body), 201);
   finishTeams = (b: Browser, returned: unknown): Promise<Reply> => b.send("POST", "/api/today/microsoft/sign-in/finish", returned);
 
-  // Adds one of the person's Teams accounts (or signs in to that one again).
-  async teams(b: Browser, person: MicrosoftPerson, connectionId: string | null = null): Promise<TodayConnectionView> {
-    const { authorizationUrl } = await this.startTeams(b, { connectionId });
+  // Adds one of the person's Teams accounts (or signs in to that one again, and with `channels` for its channels too).
+  async teams(b: Browser, person: MicrosoftPerson, connectionId: string | null = null, channels = false): Promise<TodayConnectionView> {
+    const { authorizationUrl } = await this.startTeams(b, { connectionId, channels });
     return ok(await this.finishTeams(b, this.microsoft.signIn(authorizationUrl, person)));
   }
 
@@ -218,6 +223,7 @@ export class TodayKit {
 
   repo = (r: GitHubRepo): TodayScopeRef => ({ kind: "github_repository", organization: r.owner, project: null, name: r.name, scopeKey: `github:repo:${r.id}` });
   project = (o: AzureOrganization, p: AzureTeamProject): TodayScopeRef => ({ kind: "azure_project", organization: o.name, project: null, name: p.name, scopeKey: `azure:project:${o.id}:${p.id}` });
+  teamsChannel = (c: TeamsChannelOf): TodayScopeRef => ({ kind: "teams_channel", organization: c.team.name, project: null, name: c.name, scopeKey: `teams:channel:${c.team.directory.id}:${c.team.id}:${c.id}` });
   azureRepo = (o: AzureOrganization, p: AzureTeamProject, name: string): TodayScopeRef => ({ kind: "azure_repository", organization: o.name, project: p.name, name, scopeKey: `azure:repo:${o.id}:${(p.repositories.find((r) => r.name === name) as AzureRepo).id}` });
 
   // ---- as it is kept ---------------------------------------------------------------------------------------------------

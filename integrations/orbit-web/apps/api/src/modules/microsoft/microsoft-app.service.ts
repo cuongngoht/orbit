@@ -29,7 +29,7 @@ import type { HttpPort } from "../../infra/egress/https.js";
 import { authorityOf, MicrosoftApps, microsoftRedirectOf, microsoftUnavailable } from "../../infra/microsoft/app-in-use.js";
 import { makeCertificate } from "../../infra/microsoft/certificate.js";
 import { appRefusalOf, approvalUrl, proveApp, type AppRefusal } from "../../infra/microsoft/platform.js";
-import { approvedScopes, TEAMS_ACCOUNT_SCOPES } from "../../infra/microsoft/scopes.js";
+import { approvedScopes, CHANNEL_SCOPES, TEAMS_ACCOUNT_SCOPES } from "../../infra/microsoft/scopes.js";
 import { certificateKeyBinding, MicrosoftAppStore, type MicrosoftAppIds, type MicrosoftAppRecord, type MicrosoftCertificateRecord, type NewMicrosoftCertificate } from "../../infra/microsoft/stores.js";
 import { OAuthError } from "../../infra/oauth/oauth.js";
 import { SecretBox } from "../../infra/security/secret-box.js";
@@ -89,7 +89,7 @@ export class MicrosoftAppService {
     const unavailable = microsoftUnavailable(this.config);
     const redirectUri = microsoftRedirectOf(this.config);
     const state = app === null ? "none" : works && unavailable === null ? "ready" : "certificate";
-    const link = state === "ready" && app !== null && redirectUri !== null ? approvalUrl(authorityOf(app), app.clientId, { state: APPROVAL_STATE, redirectUri, scopes: approvedScopes(TEAMS_ACCOUNT_SCOPES) }) : null;
+    const link = (scopes: readonly string[]): string | null => (state === "ready" && app !== null && redirectUri !== null ? approvalUrl(authorityOf(app), app.clientId, { state: APPROVAL_STATE, redirectUri, scopes: approvedScopes(scopes) }) : null);
     const theirs = mayEdit && app !== null ? app : null;
     return {
       state,
@@ -102,7 +102,8 @@ export class MicrosoftAppService {
       certificates: theirs === null ? [] : certificates.map((c) => certificateView(c, theirs.clientId)),
       uses: theirs === null ? null : await this.uses(),
       runsOutAt: theirs === null ? null : await this.apps.runsOutAt(),
-      approvalUrl: link,
+      approvalUrl: link(TEAMS_ACCOUNT_SCOPES),
+      channelsApprovalUrl: link([...TEAMS_ACCOUNT_SCOPES, ...CHANNEL_SCOPES]),
       version: record.version,
     };
   }

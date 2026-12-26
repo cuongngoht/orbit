@@ -46,13 +46,8 @@ import type { IncomingHttpHeaders } from "node:http";
 import { ApiError } from "../../../common/errors.js";
 import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
-import { SYSTEM_ACCOUNT_ID } from "../../../infra/accounts/stores.js";
 import { Db } from "../../../infra/db/db.js";
-import { ApiRateStore, type RateAnswer, type RateRule } from "../../../infra/enterprise/api-keys.js";
 import { SecretBox, SecretBoxError } from "../../../infra/security/secret-box.js";
-import { AuthHooks } from "../../../modules/auth/auth-hooks.js";
-import { contextOf } from "../../../modules/auth/principal.js";
-import { limited } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { placeOf, type EventPlace } from "../domain/event-place.js";
 import { projectPayload } from "../domain/projection.js";
@@ -62,11 +57,11 @@ import { azureEventOf, MAX_DEPTH, readHeaders, sameHex, sameSecret, withinTolera
 import { sourceSecretBinding } from "../infrastructure/source-secrets.js";
 import { EventSourceRepository, type HookSource } from "../infrastructure/sources.repository.js";
 import { EventKeeper } from "./event-keeper.js";
+import { HookRefusals } from "./hook-refusals.js";
 import { PROVIDER_SIGNALS, type ProviderSignal, type ProviderSignalListener } from "./provider-signals.port.js";
 
-const MINUTE_MS = 60_000;
 // How often the operator is told, per source, that its secret cannot be opened.
-const WARN_EVERY_MS = 10 * MINUTE_MS;
+const WARN_EVERY_MS = 10 * 60_000;
 const WARNED_SOURCES = 1_000;
 
 export interface TakenEvent extends HookAnswer {
@@ -90,7 +85,6 @@ interface EventRead {
   place: (EventPlace & { provider: ProviderSignal["provider"] }) | null;
 }
 
-const unmapped = (address: string): string => (address.startsWith("::ffff:") ? address.slice(7) : address);
 const mediaTypeOf = (headers: IncomingHttpHeaders): string => String(headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
 const sourceUnknown = (): ApiError => new ApiError(HttpStatus.NOT_FOUND, "source_unknown", "No event source takes events at this address.");
 
@@ -106,10 +100,9 @@ export class HookIntakeService {
     @Inject(EventSourceRepository) private readonly sources: EventSourceRepository,
     @Inject(IncomingEventRepository) private readonly events: IncomingEventRepository,
     @Inject(SecretBox) private readonly box: SecretBox,
-    @Inject(ApiRateStore) private readonly rates: ApiRateStore,
+    @Inject(HookRefusals) private readonly refusals: HookRefusals,
     @Inject(EventKeeper) private readonly keeper: EventKeeper,
     @Inject(Outbox) private readonly outbox: Outbox,
-    @Inject(AuthHooks) private readonly hooks: AuthHooks,
     @Inject(PROVIDER_SIGNALS) private readonly listeners: readonly ProviderSignalListener[],
   ) {}
 
@@ -119,26 +112,26 @@ export class HookIntakeService {
       throw tooLarge();
     }
     const src = isWorkforceId(sourceId) ? await this.sources.forHook(sourceId) : null;
-    if (src === null || !isWebhookKind(src.kind) || src.state === "retired") return this.failed(req, sourceUnknown());
+    if (src === null || !isWebhookKind(src.kind) || src.state === "retired") return this.refusals.failed(req, sourceUnknown());
     const h = readHeaders(src.kind, req.headers);
-    if (h.problem !== null) return this.failed(req, new ApiError(HttpStatus.BAD_REQUEST, "hook_invalid", h.problem));
+    if (h.problem !== null) return this.refusals.failed(req, new ApiError(HttpStatus.BAD_REQUEST, "hook_invalid", h.problem));
     const form = mediaTypeOf(req.headers) === "application/x-www-form-urlencoded";
-    if (form && src.kind !== "github") return this.failed(req, new ApiError(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "json_required", "This source's events are sent as JSON."));
+    if (form && src.kind !== "github") return this.refusals.failed(req, new ApiError(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "json_required", "This source's events are sent as JSON."));
     const secrets = this.secretsOf(src, Date.now());
     // Basic authentication is checked before a body is read: nothing an unsigned sender sends is read through.
     if (src.kind === "azure_devops" && !secrets.some((secret) => sameSecret(h.password ?? "", secret))) return this.unsigned(req);
     const body = await readBody(req, { keep: src.settings.maxBodyBytes, secrets: src.kind === "azure_devops" ? [] : secrets, prefix: h.signedPrefix });
     if (!signedBy(src, h, body)) return this.unsigned(req);
     if (h.generic !== null && !withinTolerance(h.generic.t, Date.now(), src.settings.toleranceSeconds)) {
-      return this.failed(req, new ApiError(HttpStatus.UNAUTHORIZED, "signature_stale", `The signature's time is more than ${src.settings.toleranceSeconds} s from this server's: sign the event as you send it.`));
+      return this.refusals.failed(req, new ApiError(HttpStatus.UNAUTHORIZED, "signature_stale", `The signature's time is more than ${src.settings.toleranceSeconds} s from this server's: sign the event as you send it.`));
     }
     const event = eventOf(src, h, body, form);
     // The same event again is the event as it stands, whatever the rates: only a new event is counted.
     const prior = await this.events.prior(src.accountId, src.id, event.externalEventId, event.bodyKey);
     if (prior !== null) return again(src, prior, body.digest);
     const at = new Date().toISOString();
-    this.within(await this.rates.count(src.accountId, `hook:${src.id}`, at, { limit: this.config.enterpriseApi.hooksPerSourcePerMinute, windowMs: MINUTE_MS }), "events from this source");
-    this.within(await this.rates.count(src.accountId, "hooks", at, { limit: this.config.enterpriseApi.perAccountPerMinute, windowMs: MINUTE_MS }), "events for this account");
+    await this.refusals.counted(src.accountId, `hook:${src.id}`, this.config.enterpriseApi.hooksPerSourcePerMinute, "events from this source", at);
+    await this.refusals.counted(src.accountId, "hooks", this.config.enterpriseApi.perAccountPerMinute, "events for this account", at);
     const taken = await this.keep(src, event, body, at);
     if (taken.created && taken.state === "received" && event.place !== null) await this.told({ orbitId: src.accountId, eventType: event.eventType, eventId: taken.eventId, ...event.place });
     return taken;
@@ -213,25 +206,8 @@ export class HookIntakeService {
     });
   }
 
-  private within(answer: RateAnswer, what: string): void {
-    if (answer.allowed) return;
-    throw limited("rate_limited", `Too many ${what}: try again in ${answer.retryAfterSeconds} s.`, answer.retryAfterSeconds);
-  }
-
   private unsigned(req: HookRequest): Promise<never> {
-    return this.failed(req, new ApiError(HttpStatus.UNAUTHORIZED, "signature_invalid", "The event is not signed by this source's secret."));
-  }
-
-  private failureRule(): RateRule {
-    return { limit: this.config.enterpriseApi.failuresPerMinute, windowMs: MINUTE_MS };
-  }
-
-  // A failure, counted against the address it came from: each minute's first is recorded, and one past the limit waits.
-  private async failed(req: HookRequest, refusal: ApiError): Promise<never> {
-    const answer = await this.rates.count(SYSTEM_ACCOUNT_ID, `failed:${unmapped(req.address).slice(0, 64)}`, new Date().toISOString(), this.failureRule());
-    if (answer.count === 1) await this.hooks.refused(contextOf({ kind: "anonymous", agentNetwork: false }), { kind: "authz", route: req.route, cause: `hook_${refusal.code}`, change: true });
-    this.within(answer, "failed requests from this address");
-    throw refusal;
+    return this.refusals.failed(req, new ApiError(HttpStatus.UNAUTHORIZED, "signature_invalid", "The event is not signed by this source's secret."));
   }
 }
 

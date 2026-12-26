@@ -1,8 +1,9 @@
 // SETTINGS › CONNECTIONS (0.9.0): who the person is at GitHub, at Azure DevOps and at Microsoft Teams (TeamsCard.tsx) -- by
-// signing in there themselves, never the sign-in this installation has under Connectors -- and which of their repositories
-// and projects Orbit watches to find their work. Each connection says as whom, whether it works and when it was last checked, and offers a check, a sign-in
-// again, another account and a disconnect; the last two say what they end, and are asked once more first. What is watched
-// is read by itself at its own pace, and when the person asks; how the last reading went is said beside it.
+// signing in there themselves, never the sign-in this installation has under Connectors -- and which of their repositories,
+// projects and channels Orbit watches to find their work. Each connection says as whom, whether it works and when it was
+// last checked, and offers a check, a sign-in again, another account and a disconnect; the last two say what they end, and
+// are asked once more first. What is watched is read by itself at its own pace, and when the person asks; how the last
+// reading went is said beside it.
 import { Badge, Button, Field, Input, MessageBar, MessageBarBody, Spinner, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import type { TodayConnectionEnding, TodayConnectionsView, TodayConnectionView, TodayPreferencesView, TodayProviderView, TodaySourceView } from "@orbit-web/contracts";
 import { useCallback, useState } from "react";
@@ -298,7 +299,7 @@ export function ConnectionsSection({ go }: { go?: (url: string) => void }) {
       {view.data === null || sources.data === null
         ? failed === null && <Spinner size="tiny" label={t("today.connections.loading")} />
         : view.data.providers.map((p) => <ProviderCard key={p.provider} p={p} sources={(sources.data ?? []).filter((x) => x.connectionId === p.connection?.id)} usual={day.data?.syncMinutes ?? null} onChanged={reload} />)}
-      {view.data !== null && <TeamsCard teams={view.data.teams} onChanged={reload} {...(go === undefined ? {} : { go })} />}
+      {view.data !== null && sources.data !== null && <TeamsCard teams={view.data.teams} sources={sources.data} onChanged={reload} {...(go === undefined ? {} : { go })} />}
       {view.data !== null && <Ended ended={view.data.ended} />}
     </div>
   );

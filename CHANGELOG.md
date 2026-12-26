@@ -55,8 +55,17 @@ at start and left exactly as it is, with how to back up and start afresh.
   server, and asks Microsoft whether the two belong together. Then each person adds their own Teams accounts, up to ten in
   as many organizations, each by its own sign-in at Microsoft. Delegated permissions only, no client secret. An
   administrator who has to allow the app gets a link, and needs no account here. A certificate about to run out is said
-  thirty days before, and replacing it signs nobody out. **Nothing of Teams is read yet**: that is the next phase
-  (`/api/microsoft/app`, `/api/today/microsoft/sign-in`, `/api/today/connections/:id/orbit-sign-in`).
+  thirty days before, and replacing it signs nobody out (`/api/microsoft/app`, `/api/today/microsoft/sign-in`,
+  `/api/today/connections/:id/orbit-sign-in`).
+- **What people write to you in Teams is on Today, as they write it.** A chat, a group or a meeting's chat in which
+  somebody wrote since you last read or answered is one row, with who, how it begins, how much waits and to which of your
+  accounts. It ends when you answer or read it in Teams, or say **Done** here. You are told in Orbit Web at once, one notice
+  for a conversation and one for each message that names you, outside your quiet hours; the 08:00 briefing has a part for
+  what waits. A row's page shows the conversation as it is in Teams now, read with your own sign-in. A channel is watched
+  if you choose it, and brings what names you. Microsoft calls Orbit Web when something is written, and only says where;
+  everything is read whole once a day besides, so a call that never came costs a day at most. No AI is asked, nothing is
+  written at Teams, and of what was written Orbit Web keeps the beginning of one message, while it waits
+  (`/api/v1/hooks/microsoft-graph/…`, `GET /api/today/items/:key/messages`, `POST …/handled`, `POST /api/today/visit`).
 - **Sign in with Microsoft.** A person may let one of their Teams accounts open their Orbit Web, after giving their
   password. It is found by directory and object id, never by an address, makes no account for a stranger, and the password
   goes on working (`POST /api/auth/microsoft/start` and `/finish`, `GET` and `DELETE /api/auth/identities`).

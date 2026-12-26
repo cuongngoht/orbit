@@ -8,7 +8,7 @@ import type { GitHubApi, GitHubCall, GitHubEvent, GitHubIssue, GitHubMilestone, 
 import { ProviderError } from "../../../infra/providers/transport.js";
 import type { KnownObject, ProviderScope, ScopeReader, StreamPage } from "../application/provider.port.js";
 import { inParallel } from "../application/provider-refusals.js";
-import { factsOf, type Facts, type Observation, type Settled, type Since, type Standing } from "../domain/observation.js";
+import { factsOf, NO_CONVERSATION, type Facts, type Observation, type Settled, type Since, type Standing } from "../domain/observation.js";
 import { githubRepositoryScope, objectKeyOf, objectNumberOf, scopeIdOf, sourceTitle, sourceUrl } from "../domain/scopes.js";
 import { GONE, notRead } from "./not-read.js";
 
@@ -85,7 +85,7 @@ export class GitHubScopeReader implements ScopeReader {
       if (at === -1) return null;
       const last = mine[at] as GitHubEvent;
       const before = mine[at - 1];
-      return { at: last.at, by: last.requestedBy, after: before === undefined ? null : before.event === REQUESTED ? "reviewed" : "request_withdrawn" };
+      return { at: last.at, by: last.requestedBy, after: before === undefined ? null : { how: before.event === REQUESTED ? "reviewed" : "request_withdrawn", at: null } };
     } catch (err) {
       // Without its events the request is there all the same: when it was made is not known.
       notRead(err);
@@ -126,7 +126,7 @@ export class GitHubScopeReader implements ScopeReader {
   private async pullRequestNow(o: KnownObject): Promise<Settled> {
     const { api, profile, ask } = this.at;
     const pr = await api.pullRequest(profile, this.name, objectNumberOf(o.objectKey), ask);
-    const standing: Standing = !pr.open ? "closed" : this.asksMe(pr) ? "mine" : (await this.iReviewed(pr.number, o.roundStartedAt)) ? "reviewed" : "request_withdrawn";
+    const standing: Standing = !pr.open ? "closed" : this.asksMe(pr) ? "mine" : o.roundStartedAt !== null && (await this.iReviewed(pr.number, o.roundStartedAt)) ? "reviewed" : "request_withdrawn";
     return { objectKey: o.objectKey, read: this.pullRequestSaid(pr, standing), movedTo: null };
   }
 
@@ -169,6 +169,7 @@ export class GitHubScopeReader implements ScopeReader {
       headSha: null,
       isDraft: null,
       isFork: null,
+      ...NO_CONVERSATION,
       createdAt: i.createdAt,
       revision: i.updatedAt,
       order: Date.parse(i.updatedAt),
@@ -192,6 +193,7 @@ export class GitHubScopeReader implements ScopeReader {
       headSha: p.head.sha,
       isDraft: p.draft,
       isFork: p.head.repositoryId === null || String(p.head.repositoryId) !== scopeIdOf(this.scope.scopeKey),
+      ...NO_CONVERSATION,
       createdAt: p.createdAt,
       revision: p.updatedAt,
       order: Date.parse(p.updatedAt),

@@ -12,6 +12,8 @@ export interface HttpRequest {
   // Defaults: 30 seconds, 4 MB.
   timeoutMs?: number;
   maxBytes?: number;
+  // Nobody waits for it any more: its connection is closed, whether or not it was answered.
+  signal?: AbortSignal;
 }
 
 export interface HttpAnswer {
@@ -29,7 +31,7 @@ const flat = (headers: Record<string, string | string[] | undefined>): Record<st
 export function publicInternet(): HttpPort {
   const policy = destinationPolicy({ installationAllows: null, ownerAllowsPrivate: false });
   return async (r) => {
-    const a = await pinnedRequest(r.url, { method: r.method, headers: r.headers, body: r.body, timeoutMs: r.timeoutMs ?? 30_000, maxBytes: r.maxBytes ?? 4 * 1024 * 1024, policy });
+    const a = await pinnedRequest(r.url, { method: r.method, headers: r.headers, body: r.body, timeoutMs: r.timeoutMs ?? 30_000, maxBytes: r.maxBytes ?? 4 * 1024 * 1024, signal: r.signal, policy });
     return { status: a.status, headers: flat(a.headers), body: a.body };
   };
 }

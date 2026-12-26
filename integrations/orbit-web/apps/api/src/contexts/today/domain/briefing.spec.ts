@@ -21,7 +21,7 @@ const WEEK = { timezone: HCM, workDays: [1, 2, 3, 4, 5], daysOff: [] as string[]
 
 const item = (n: number, o: Partial<FoundItem> = {}, round: Partial<FoundItem["round"]> = {}): FoundItem => ({
   id: id(n), provider: "github", kind: "issue", label: `#${n}`, title: `A provider's title ${n}`, url: `https://github.com/acme/app/issues/${n}`, place: "acme/app", itemType: null, providerState: "open", draft: false, author: "lan", assignee: "ann",
-  dueAt: null, dueFrom: null, unsure: false, checkedAt: iso(NOW), firstSeenAt: LONG_AGO, sources: [A], mission: null, ...o, round: { number: 1, reason: "assigned", startedAt: LONG_AGO, basis: "provider", ended: null, ...round },
+  dueAt: null, dueFrom: null, unsure: false, checkedAt: iso(NOW), firstSeenAt: LONG_AGO, watchedSince: LONG_AGO, talk: null, sources: [A], mission: null, ...o, round: { number: 1, reason: "assigned", startedAt: LONG_AGO, basis: "provider", ended: null, ...round },
 });
 const work = (n: number, o: Partial<OrbitWork> = {}): OrbitWork => ({
   key: orbitKey("decision", id(n)), kind: "decision", type: "delivery_channel", title: `Decision ${n}`, reason: null, mission: null, assignmentId: null, turn: null, waiting: null, needs: [], since: LONG_AGO, dueAt: null, notice: false, settled: null, ...o,
@@ -137,4 +137,19 @@ test("every part is counted whole and named in part; the document stays small", 
   const d = briefingOf(facts(entriesOf(many, own)));
   assert.deepEqual(d.parts.map((p) => [p.section, p.total, p.lines.length]), [["decide", 1_000, TODAY_BRIEFING_LIMITS.lines], ["overdue", 1_000, TODAY_BRIEFING_LIMITS.lines]]);
   assert.ok(Buffer.byteLength(JSON.stringify(d)) < 200_000);
+});
+
+test("who wrote and waits is told by itself, and not once more as something new", () => {
+  const chat = (n: number, messages: number, round: Partial<FoundItem["round"]> = {}): FoundItem =>
+    item(n, { provider: "microsoft_teams", kind: "conversation", label: "", place: "", itemType: "oneOnOne", providerState: "", talk: { type: "oneOnOne", account: null, messages, lastAt: messages === 0 ? null : iso(NOW - 3_600_000), excerpt: null, mention: false } }, { reason: "messaged", startedAt: iso(NOW - 3_600_000), ...round });
+  const d = briefingOf(
+    facts(entriesOf([chat(1, 2), item(2, {}, { startedAt: iso(NOW - 3_600_000) }), chat(3, 0, { ended: { at: iso(NOW - 60_000), how: "answered" } })]), {
+      before: before(),
+      news: news([1, { began: true }], [2, { began: true }], [3, { began: true }]),
+    }),
+  );
+  assert.deepEqual([part(d, "messages"), part(d, "new"), part(d, "changed"), part(d, "done")], [[key(1)], [key(2)], [], [key(3)]]);
+  assert.deepEqual([d.needsYou, d.pressing.message, d.news], [2, 1, { new: 1, changed: 0, done: 1 }]);
+  // Nothing of what was written is in the document: it is kept for months.
+  assert.ok(!JSON.stringify(d).includes("provider's title"));
 });

@@ -9,16 +9,17 @@ import { Db } from "../../../infra/db/db.js";
 import { eventsLock, HOLD_EVENTS } from "./items.repository.js";
 
 // What letting go of an object's text sets (Maintenance does it too, long after the object was handled).
-export const EMPTY = "label = '', title = '', url = '', place = '', item_type = NULL, author = NULL, assignee = NULL, due_from = NULL, base_ref = NULL";
+export const EMPTY = "label = '', title = '', url = '', place = '', item_type = NULL, author = NULL, assignee = NULL, due_from = NULL, base_ref = NULL, talk_excerpt = NULL";
 
 @Injectable()
 export class TodayKeepings {
   constructor(@Inject(Db) private readonly db: Db) {}
 
   // A connection ended: what was read with it is emptied, its open rounds end, its reminders are not told, and its
-  // person's plans of it go.
+  // person's plans of it go. So does what was to be read by itself.
   async connectionEnded(orbitId: string, connectionId: string, at: string): Promise<void> {
     const items = "SELECT id FROM today.items WHERE account_id = $1 AND connection_id = $2";
+    await this.db.run("DELETE FROM today.source_wakes WHERE account_id = $1 AND source_id IN (SELECT id FROM today.sources WHERE account_id = $1 AND connection_id = $2)", [orbitId, connectionId]);
     await this.db.query(HOLD_EVENTS, [eventsLock(orbitId)]);
     await this.db.run(`UPDATE today.rounds SET ended_at = $3, ended_reason = 'connection_ended' WHERE account_id = $1 AND ended_at IS NULL AND item_id IN (${items})`, [orbitId, connectionId, at]);
     await this.db.run(`UPDATE today.reminders SET state = 'cancelled', settled_at = $3, settled_reason = 'connection_ended' WHERE account_id = $1 AND state = 'scheduled' AND item_id IN (${items})`, [orbitId, connectionId, at]);
@@ -45,7 +46,7 @@ export class TodayKeepings {
     await this.db.query(HOLD_EVENTS, [eventsLock(orbitId)]);
     return this.db.run(
       `WITH hidden AS (
-         UPDATE today.items i SET status = 'access_lost', status_at = $3, version = version + 1
+         UPDATE today.items i SET status = 'access_lost', status_at = $3, talk_excerpt = NULL, version = version + 1
           WHERE i.account_id = $1 AND i.status IN ('open', 'unknown')
             AND EXISTS (SELECT 1 FROM today.item_matches m WHERE m.account_id = i.account_id AND m.item_id = i.id AND m.matching AND m.source_id = ANY($2::uuid[]))
             AND NOT EXISTS (SELECT 1 FROM today.item_matches m JOIN today.sources s ON s.account_id = m.account_id AND s.id = m.source_id AND s.state = 'active' WHERE m.account_id = i.account_id AND m.item_id = i.id AND m.matching)

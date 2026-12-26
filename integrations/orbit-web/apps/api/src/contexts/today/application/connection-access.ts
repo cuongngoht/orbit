@@ -83,10 +83,10 @@ export class ConnectionAccess {
     }
   }
 
-  // Who the sign-in is now, as the provider says. Somebody else than the connection is for: it is given up, and nothing is
-  // read with it.
-  async identified(c: TodayConnection, s: SignInInUse): Promise<ProviderIdentity> {
-    const who = await s.provider.identify(s.profile, s.ask);
+  // Who the sign-in is now, as the provider says (`brief`: or said a short while ago). Somebody else than the connection is
+  // for: it is given up, and nothing is read with it.
+  async identified(c: TodayConnection, s: SignInInUse, o: { brief?: boolean } = {}): Promise<ProviderIdentity> {
+    const who = await s.provider.identify(s.profile, { ...s.ask, ...o });
     if (who.key === c.identityKey) return who;
     await this.lose(c, c.profile as string, ANOTHER_IDENTITY);
     throw new ProviderError(c.view.provider, ANOTHER_IDENTITY.message, { problem: "stopped", hint: ANOTHER_IDENTITY.code });
@@ -107,13 +107,13 @@ export class ConnectionAccess {
     if (err.problem === "unauthorized") return this.lose(c, profile, troubleOf(err));
     if (err.problem !== "rate_limited") return;
     const now = this.clock.now().getTime();
-    await this.connections.troubled(c.orbitId, c.view.id, profile, troubleOf(err), new Date(now + (err.retryAfterMs ?? WAIT_MS)).toISOString(), new Date().toISOString());
+    await this.connections.troubled(c.orbitId, c.view.id, profile, troubleOf(err), new Date(now + (err.retryAfterMs ?? WAIT_MS)).toISOString(), this.clock.now().toISOString());
   }
 
   // The provider no longer honours the sign-in: forgotten, and the connection asks its person back.
   async lose(c: TodayConnection, profile: string, why: TodayTrouble): Promise<void> {
     const orbitId = c.orbitId;
-    if (!(await this.connections.lost(orbitId, c.view.id, profile, why, new Date().toISOString()))) return;
+    if (!(await this.connections.lost(orbitId, c.view.id, profile, why, this.clock.now().toISOString()))) return;
     this.forget(c.view.provider, orbitId, profile);
     await this.outbox.touched(orbitId, ["today"]);
   }

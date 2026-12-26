@@ -74,11 +74,13 @@ export interface NewRun {
   at: string;
 }
 
-// How the sources of a run stand: read, not read, and left over (still to read, or not come to).
+// How the sources of a run stand: read, not read, and left over (still to read, or not come to); and how much of what they
+// hold it found changed.
 export interface RunTally {
   read: number;
   failed: number;
   left: number;
+  changed: number;
 }
 
 @Injectable()
@@ -169,14 +171,23 @@ export class TodayRunRepository {
     );
   }
 
+  // Something of a source that was read is to be read again now: the run takes it up once more.
+  async again(run: SyncRun, sourceId: string): Promise<void> {
+    await this.db.run(
+      `UPDATE today.sync_run_sources q SET state = 'queued', finished_at = NULL FROM today.sync_runs r
+        WHERE q.account_id = $1 AND q.run_id = $2 AND q.source_id = $3 AND q.state = 'completed' AND r.account_id = q.account_id AND r.id = q.run_id AND r.retries = $4`,
+      [run.orbitId, run.id, sourceId, run.retries],
+    );
+  }
+
   // Of the sources that are still watched (one a person paused or removed meanwhile is not a reading that failed).
   async tally(orbitId: string, id: string): Promise<RunTally> {
     const r = (await this.db.one(
-      `SELECT count(*) FILTER (WHERE q.state = 'completed') AS read, count(*) FILTER (WHERE q.state = 'failed') AS failed, count(*) FILTER (WHERE q.state IN ('queued', 'running') AND s.state = 'active') AS left
+      `SELECT count(*) FILTER (WHERE q.state = 'completed') AS read, count(*) FILTER (WHERE q.state = 'failed') AS failed, count(*) FILTER (WHERE q.state IN ('queued', 'running') AND s.state = 'active') AS left, coalesce(sum(q.changed), 0) AS changed
          FROM today.sync_run_sources q JOIN today.sources s ON s.account_id = q.account_id AND s.id = q.source_id WHERE q.account_id = $1 AND q.run_id = $2`,
       [orbitId, id],
     )) as Row;
-    return { read: Number(r.read), failed: Number(r.failed), left: Number(r.left) };
+    return { read: Number(r.read), failed: Number(r.failed), left: Number(r.left), changed: Number(r.changed) };
   }
 
   // It is over; what it did not come to is said so.

@@ -2,10 +2,11 @@
 // Microsoft Teams, checked when they ask, and ended when they say. What is ended is gone at once: the sign-in is deleted,
 // whatever was being read with it stops, and what Orbit kept of what it read is emptied (connection-endings.ts).
 import { Inject, Injectable } from "@nestjs/common";
-import { checkSetTodaySignsIn, isWorkforceId, TODAY_CLI_PROVIDERS, type TodayCliProvider, type TodayConnectionsView, type TodayConnectionView, type TodayProviderView, type TodaySourceView, type TodayTeamsAccount } from "@orbit-web/contracts";
+import { checkSetTodaySignsIn, isWorkforceId, TODAY_CLI_PROVIDERS, type TodayCliProvider, type TodayConnectionsView, type TodayConnectionView, type TodayHearing, type TodayProviderView, type TodaySourceView, type TodayTeamsAccount } from "@orbit-web/contracts";
 import { accepted } from "../../../common/errors.js";
 import { ExternalIdentityStore } from "../../../infra/accounts/stores.js";
 import { Db } from "../../../infra/db/db.js";
+import { mayReadChannels } from "../../../infra/microsoft/scopes.js";
 import { ProviderError } from "../../../infra/providers/transport.js";
 import { ExternalIdentities, type ProvenIdentity } from "../../../modules/auth/external-identities.service.js";
 import type { Owner } from "../../../modules/auth/principal.js";
@@ -23,8 +24,10 @@ import type { FoundScope, ProviderIdentity } from "./provider.port.js";
 import { asRequestError, isAccessLost, ofTheSignIn, troubleOf } from "./provider-refusals.js";
 import { TodaySignInService } from "./sign-in.service.js";
 import { TodaySyncRunner } from "./sync-runner.js";
+import { TeamsSubscriptionsService } from "./teams-subscriptions.service.js";
 
 const CONNECTION = "The connection";
+const NOT_HEARD: TodayHearing = { state: "off", lastAt: null, trouble: null };
 
 @Injectable()
 export class TodayConnectionsService {
@@ -39,6 +42,7 @@ export class TodayConnectionsService {
     @Inject(TodaySignInService) private readonly signIns: TodaySignInService,
     @Inject(ConnectionAccess) private readonly access: ConnectionAccess,
     @Inject(TodaySyncRunner) private readonly runner: TodaySyncRunner,
+    @Inject(TeamsSubscriptionsService) private readonly subscriptions: TeamsSubscriptionsService,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -54,12 +58,19 @@ export class TodayConnectionsService {
       ended: await this.connections.ended(orbitId),
       counts: await this.sources.counts(orbitId),
       waysIn: await this.identities.keysOf(orbitId),
+      hearing: await this.subscriptions.hearing(orbitId),
     }));
     const providerView = (provider: TodayCliProvider): TodayProviderView => {
       const connection = kept.live.find((c) => c.view.provider === provider)?.view ?? null;
       return { provider, connection, sources: (connection === null ? undefined : kept.counts.get(connection.id)) ?? NO_SOURCES, signIn: this.signIns.view(orbitId, sessionId, provider) };
     };
-    const teamsView = (c: TodayConnection): TodayTeamsAccount => ({ connection: c.view, sources: kept.counts.get(c.view.id) ?? NO_SOURCES, signsIn: kept.waysIn.has(c.identityKey) });
+    const teamsView = (c: TodayConnection): TodayTeamsAccount => ({
+      connection: c.view,
+      sources: kept.counts.get(c.view.id) ?? NO_SOURCES,
+      hearing: kept.hearing.get(c.view.id) ?? NOT_HEARD,
+      channels: mayReadChannels(c.granted),
+      signsIn: kept.waysIn.has(c.identityKey),
+    });
     return { providers: TODAY_CLI_PROVIDERS.map(providerView), teams: kept.live.filter((c) => c.view.provider === "microsoft_teams").map(teamsView), ended: kept.ended, asOf: this.clock.now().toISOString() };
   }
 
@@ -89,7 +100,7 @@ export class TodayConnectionsService {
   private async checked(actor: Actor, c: TodayConnection, watched: TodaySource[], identity: ProviderIdentity, scopes: FoundScope[]): Promise<void> {
     const { orbitId } = c;
     const used = c.profile as string;
-    const at = new Date().toISOString();
+    const at = this.clock.now().toISOString();
     if (identity.key !== c.identityKey) return this.access.lose(c, used, ANOTHER_IDENTITY);
     const back = await this.db.tx(async () => {
       await this.governance.holdChain(actor);
@@ -110,7 +121,7 @@ export class TodayConnectionsService {
     for (const [i, { view }] of watched.entries()) {
       const answer = scopes[i] as FoundScope;
       if (answer.found !== null && view.state === "access_lost") {
-        await this.sources.activate(orbitId, view.id, answer.found, at, this.clock.now().toISOString());
+        await this.sources.activate(orbitId, view.id, answer.found, at);
         regained.push(view.id);
       } else if (answer.found !== null) await this.sources.renamed(orbitId, view.id, answer.found, at);
       else if (view.state !== "access_lost" && isAccessLost(answer.why)) {
@@ -123,7 +134,7 @@ export class TodayConnectionsService {
 
   // A check that failed for a reason other than the sign-in's own (written by whoever used it) is said on the connection.
   private async failed(c: TodayConnection, err: unknown): Promise<void> {
-    if (err instanceof ProviderError && !ofTheSignIn(err) && c.profile !== null) await this.connections.troubled(c.orbitId, c.view.id, c.profile, troubleOf(err), null, new Date().toISOString());
+    if (err instanceof ProviderError && !ofTheSignIn(err) && c.profile !== null) await this.connections.troubled(c.orbitId, c.view.id, c.profile, troubleOf(err), null, this.clock.now().toISOString());
   }
 
   // Ends it: its sign-in is deleted, its reads stop, and nothing it proved is shown again.
@@ -137,12 +148,15 @@ export class TodayConnectionsService {
       await this.governance.authorize(actor, "today.source.manage", `today:connection:${c.view.provider}`, { target: c.view.provider });
       if (c.view.version !== expected) throw stale("This connection changed since you read it: reload and try again.");
       if (c.view.state === "ended") return null;
-      const said = await this.endings.end(c, "disconnected", actor.command.actor, new Date().toISOString());
+      const said = await this.endings.end(c, "disconnected", actor.command.actor, this.clock.now().toISOString());
       await this.outbox.touched(orbitId, ["today"]);
       await this.governance.recorded(actor, "today.connection.end", "today_connection", id, expected + 1, said);
       return c.profile;
     });
-    if (profile !== null) this.access.forget(read.view.provider, orbitId, profile);
+    if (profile !== null) {
+      if (read.view.provider === "microsoft_teams") this.subscriptions.part(orbitId, id, profile);
+      this.access.forget(read.view.provider, orbitId, profile);
+    }
     return (await this.record(orbitId, id)).view;
   }
 

@@ -8,6 +8,8 @@
 //   - What is the sign-in's own trouble -- it ended, the provider asks to wait -- ends the run: every source it had not
 //     come to stays due, and is read once the connection can be. A provider that does not answer who the sign-in is counts
 //     as a failure of each: it is asked again later, and later again.
+//   - One conversation can be read by itself (`wake`): it is kept that it is to be, and a run comes to it like to any
+//     source -- at once, or after its short rest when it was read a moment ago.
 //
 // Nothing here writes to a provider, starts work or asks a model: a reading only learns.
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
@@ -25,10 +27,11 @@ import { TodayConnectionRepository, type TodayConnection } from "../infrastructu
 import { TodayPreferencesRepository } from "../infrastructure/preferences.repository.js";
 import { TodayRunRepository, type RunTally, type SyncRun } from "../infrastructure/runs.repository.js";
 import { TodaySourceRepository } from "../infrastructure/sources.repository.js";
+import { TodayWakeRepository } from "../infrastructure/wakes.repository.js";
 import { ConnectionAccess, type SignInInUse } from "./connection-access.js";
 import { ofTheSignIn, troubleOf } from "./provider-refusals.js";
 import type { ProviderIdentity } from "./provider.port.js";
-import { LEASE_MS, SourceReading, TODAY_ACTOR } from "./source-reading.js";
+import { LEASE_MS, SourceReading, TODAY_ACTOR, WAKE_REST_MS } from "./source-reading.js";
 
 export const TODAY_SYNC_JOB = "today.sync";
 
@@ -46,6 +49,8 @@ const SOURCES_AT_ONCE = 4;
 const RUNS_AT_ONCE = 4;
 const SCHEDULED_AT_ONCE = 3;
 const NO_ROOM_MS = 2_000;
+// What only looks at a few things again takes the provider's word on the sign-in from a short while ago.
+const BRIEF: readonly TodaySyncReason[] = ["webhook", "reminder", "visit"];
 
 export interface RunAsked {
   orbitId: string;
@@ -55,6 +60,12 @@ export interface RunAsked {
   correlationId: string;
   // Read whatever their time (none: what is due).
   sourceIds: readonly string[];
+}
+
+// Some things of one source, by their ids.
+export interface WakeAsked extends Omit<RunAsked, "sourceIds"> {
+  sourceId: string;
+  objectKeys: readonly string[];
 }
 
 // The account's pace for a source that has none of its own, and whether anything is read by itself.
@@ -69,13 +80,17 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
   private readonly stopping = new AbortController();
   private underWay = 0;
   private timer: NodeJS.Timeout | null = null;
+  // The next look for what rests, and when that is by this machine's own count.
+  private rested: { fires: number; timer: NodeJS.Timeout } | null = null;
   private ticking: Promise<void> | null = null;
+  private changed: ((orbitId: string) => Promise<void>) | null = null;
 
   constructor(
     @Inject(Db) private readonly db: Db,
     @Inject(JobQueue) private readonly jobs: JobQueue,
     @Inject(TodayConnectionRepository) private readonly connections: TodayConnectionRepository,
     @Inject(TodaySourceRepository) private readonly sources: TodaySourceRepository,
+    @Inject(TodayWakeRepository) private readonly wakes: TodayWakeRepository,
     @Inject(TodayRunRepository) private readonly runs: TodayRunRepository,
     @Inject(TodayPreferencesRepository) private readonly preferences: TodayPreferencesRepository,
     @Inject(SourceReading) private readonly reading: SourceReading,
@@ -101,15 +116,26 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
   // The runs under way are left where they stand: whoever starts next takes them up again.
   async onModuleDestroy(): Promise<void> {
     if (this.timer !== null) clearInterval(this.timer);
+    if (this.rested !== null) clearTimeout(this.rested.timer);
     this.stopping.abort();
     await this.ticking?.catch(() => undefined);
+  }
+
+  // Who is told of an account that a run found something new for, before the run's job is over.
+  onChanged(listener: (orbitId: string) => Promise<void>): void {
+    this.changed = listener;
   }
 
   // ---- asking for a run -----------------------------------------------------------------------------------------------
 
   // The run that reads these sources: the connection's, when it has one that is not over, or a new one. In the caller's
   // transaction when there is one. Returns its id.
-  async ask(a: RunAsked): Promise<string> {
+  ask(a: RunAsked): Promise<string> {
+    return this.begun(a, true);
+  }
+
+  // `whole`: everything of each is read, whatever its time; otherwise only what is to be read of it by itself.
+  private async begun(a: RunAsked, whole: boolean): Promise<string> {
     return this.db.tx(async () => {
       for (;;) {
         const live = await this.runs.live(a.orbitId, a.connectionId);
@@ -117,7 +143,7 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
         // Another transaction gave the connection a run since: that one, then.
         if (live === null && !(await this.runs.insert({ ...a, id, at: this.now() }))) continue;
         if (live === null) await this.jobs.enqueue(a.orbitId, TODAY_SYNC_JOB, id, { runId: id });
-        await this.sources.due(a.orbitId, a.sourceIds, this.now());
+        if (whole) await this.sources.due(a.orbitId, a.sourceIds, this.now());
         await this.runs.ask(a.orbitId, id, a.sourceIds);
         await this.outbox.touched(a.orbitId, ["today"]);
         return id;
@@ -148,6 +174,37 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
     }
   }
 
+  // These things of one source are read again, each by its id: the provider said that something happened in them, one is
+  // about to be told of, or their person came to look. That they are to be is kept first -- so whoever told of it may be
+  // answered -- and then a run is asked for. Only the keeping can fail who asks.
+  async wake(a: WakeAsked): Promise<void> {
+    const now = this.clock.now().getTime();
+    const due = Date.parse(await this.wakes.ask(a.orbitId, a.sourceId, a.objectKeys, new Date(now).toISOString(), WAKE_REST_MS));
+    if (due > now) return this.whenRested(due);
+    try {
+      const c = await this.connections.get(a.orbitId, a.connectionId);
+      // What a reminder is about is asked for though nothing is read by itself.
+      if (c === null || !this.canBeRead(c) || (a.reason !== "reminder" && !(await this.paceOf(a.orbitId)).discoveryOn)) return;
+      await this.begun({ ...a, sourceIds: [a.sourceId] }, false);
+    } catch (err) {
+      this.logger.warn(`a conversation that could be read now waits for the next round: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // A round each minute finds what has rested; one that looks as soon as it has finds it sooner.
+  private whenRested(at: number): void {
+    const ms = Math.max(0, at - this.clock.now().getTime()) + 50;
+    const fires = performance.now() + ms;
+    if (this.timer === null || ms >= TICK_MS || (this.rested !== null && this.rested.fires <= fires)) return;
+    if (this.rested !== null) clearTimeout(this.rested.timer);
+    const timer = setTimeout(() => {
+      this.rested = null;
+      void this.tick();
+    }, ms);
+    this.rested = { fires, timer };
+    timer.unref();
+  }
+
   private canBeRead(c: TodayConnection): boolean {
     try {
       this.access.usable(c);
@@ -176,6 +233,8 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
   }
 
   private async round(): Promise<void> {
+    const rests = await this.wakes.next(this.now());
+    if (rests !== null) this.whenRested(Date.parse(rests));
     const live = await this.runs.allLive();
     for (const r of live) await this.orphaned(r);
     const room = SCHEDULED_AT_ONCE - live.filter((r) => r.reason === "schedule").length;
@@ -232,6 +291,12 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
     return undefined;
   }
 
+  // What a run found is told of at once, not at the next look. That it could not be is no failure of the run: whoever
+  // tells looks again by itself.
+  private async tell(orbitId: string): Promise<void> {
+    await this.changed?.(orbitId).catch((err: unknown) => this.logger.error(`what a reading found could not be told of yet: ${err instanceof Error ? err.message : String(err)}`));
+  }
+
   private async run(orbitId: string, id: string, signal: AbortSignal): Promise<void> {
     const run = await this.runs.begin(orbitId, id, this.now());
     if (run === null) return;
@@ -245,8 +310,9 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
       const meter = new RequestMeter(c.view.provider);
       const why = await this.stoppedBy(run, c, () => this.access.use(c, (use) => this.readAll(run, c, use, until), { signal, meter }), signal);
       calls += meter.calls;
-      if (await this.ended(run, why, calls, round < ROUNDS ? until : 0)) return;
+      if (await this.ended(run, why, calls, round < ROUNDS ? until : 0)) break;
     }
+    if ((await this.runs.tally(orbitId, id)).changed > 0) await this.tell(orbitId);
   }
 
   // What ended the run before every source was read (null: nothing did). A failure of Orbit Web's own is the job's: it is
@@ -276,15 +342,15 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
   private async unanswered(run: SyncRun, c: TodayConnection, err: ProviderError): Promise<TodayTrouble> {
     const why = troubleOf(err);
     if (ofTheSignIn(err)) return why;
-    await this.connections.troubled(run.orbitId, c.view.id, c.profile as string, why, null, new Date().toISOString());
+    await this.connections.troubled(run.orbitId, c.view.id, c.profile as string, why, null, this.now());
     await this.sources.failedAll(run.orbitId, run.connectionId, why, this.now(), (await this.paceOf(run.orbitId)).usualMinutes);
     return why;
   }
 
   // Each source of the run, several at once, until there is none left or no time.
   private async readAll(run: SyncRun, c: TodayConnection, use: SignInInUse, until: number): Promise<void> {
-    const who = await this.access.identified(c, use);
-    await this.connections.verified(run.orbitId, c.view.id, c.profile as string, who, new Date().toISOString());
+    const who = await this.access.identified(c, use, { brief: BRIEF.includes(run.reason) });
+    await this.connections.verified(run.orbitId, c.view.id, c.profile as string, who, this.now());
     const pace = await this.paceOf(run.orbitId);
     let stopped: { err: unknown } | null = null;
     const lane = async (): Promise<void> => {
@@ -305,10 +371,11 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
     await this.allowed(run);
     const holder = randomUUID();
     const now = this.now();
-    const source = await this.sources.take(run.orbitId, run.connectionId, { run: run.id, all: pace.discoveryOn, holder, now, until: new Date(Date.parse(now) + LEASE_MS).toISOString(), usualMinutes: pace.usualMinutes });
-    if (source === null) return false;
+    const taken = await this.sources.take(run.orbitId, run.connectionId, { run: run.id, all: pace.discoveryOn, holder, now, until: new Date(Date.parse(now) + LEASE_MS).toISOString(), usualMinutes: pace.usualMinutes });
+    if (taken === null) return false;
+    const { source, whole } = taken;
     await this.runs.reading(run, source.view.id, now);
-    await this.reading.read({ run, source, holder, who, use, every: source.view.syncMinutes ?? pace.usualMinutes, until });
+    await this.reading.read({ run, source, whole, holder, who, use, every: source.view.syncMinutes ?? pace.usualMinutes, until });
     return true;
   }
 

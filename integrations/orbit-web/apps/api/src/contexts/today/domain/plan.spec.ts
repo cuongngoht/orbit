@@ -27,7 +27,7 @@ const refusal = (c: ChangeTodayPlan, p = WEEK, now = NOW): string => {
 };
 const found = (n: number, round = 1): FoundItem => ({
   id: id(n), provider: "github", kind: "issue", label: `#${n}`, title: `Item ${n}`, url: "https://github.com/acme/app/issues/1", place: "acme/app", itemType: null, providerState: "open", draft: false, author: null, assignee: null, dueAt: null, dueFrom: null,
-  unsure: false, checkedAt: iso(NOW), firstSeenAt: iso(NOW), sources: [], mission: null, round: { number: round, reason: "assigned", startedAt: iso(NOW), basis: "provider", ended: null },
+  unsure: false, checkedAt: iso(NOW), firstSeenAt: iso(NOW), watchedSince: iso(NOW), talk: null, sources: [], mission: null, round: { number: round, reason: "assigned", startedAt: iso(NOW), basis: "provider", ended: null },
 });
 const entry = (n: number, k?: KeptPlan, now = NOW): Entry => planned([ofItem(found(n), HCM)], new Map(k === undefined ? [] : [[`item:${id(n)}`, k]]), now)[0] as Entry;
 

@@ -52,6 +52,7 @@ function tierOf(e: Entry, needed: boolean, m: Moment): TodayTier {
   if (isOverdue(e.view, m)) return "overdue";
   if (e.view.due?.day === m.day) return "due_today";
   if (e.reviews) return "review";
+  if (e.talks) return "message";
   return isNew(e.view, m) ? "new" : "follow_up";
 }
 

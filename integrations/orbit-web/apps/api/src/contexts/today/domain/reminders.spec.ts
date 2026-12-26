@@ -6,7 +6,7 @@ import { orbitKey, type OrbitWork } from "./orbit-work.js";
 import { planned, type KeptPlan } from "./plan.js";
 import { suggestedPreferences } from "./preferences.js";
 import { momentOf, placed } from "./ranking.js";
-import { wantedReminders, type ReminderRules } from "./reminders.js";
+import { THERE_MS, wantedReminders, type ReminderRules } from "./reminders.js";
 
 const HCM = "Asia/Ho_Chi_Minh";
 const MINUTE = 60_000;
@@ -18,11 +18,11 @@ const iso = (at: number): string => new Date(at).toISOString();
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const LONG_AGO = iso(NOW - 40 * DAY);
 const P: TodayPreferences = suggestedPreferences(HCM);
-const rules = (o: Partial<TodayPreferences> = {}, ownSince: string | null = LONG_AGO): ReminderRules => ({ preferences: { ...P, ...o }, ownSince });
+const rules = (o: Partial<TodayPreferences> = {}, ownSince: string | null = LONG_AGO, chosen = true): ReminderRules => ({ preferences: { ...P, ...o }, ownSince, chosen });
 
 const item = (o: Partial<FoundItem> = {}, round: Partial<FoundItem["round"]> = {}): FoundItem => ({
   id: id(1), provider: "azure_devops", kind: "work_item", label: "#1", title: "Item 1", url: "https://dev.azure.com/acme/shop/_workitems/edit/1", place: "acme/shop", itemType: "Bug", providerState: "Doing", draft: false, author: "lan", assignee: "ann",
-  dueAt: null, dueFrom: null, unsure: false, checkedAt: iso(NOW), firstSeenAt: LONG_AGO, sources: [id(9)], mission: null, ...o, round: { number: 1, reason: "assigned", startedAt: LONG_AGO, basis: "provider", ended: null, ...round },
+  dueAt: null, dueFrom: null, unsure: false, checkedAt: iso(NOW), firstSeenAt: LONG_AGO, watchedSince: LONG_AGO, talk: null, sources: [id(9)], mission: null, ...o, round: { number: 1, reason: "assigned", startedAt: LONG_AGO, basis: "provider", ended: null, ...round },
 });
 const review = (at: number, o: Partial<FoundItem> = {}, round: Partial<FoundItem["round"]> = {}): FoundItem => item({ kind: "pull_request", ...o }, { reason: "review_requested", startedAt: iso(at), ...round });
 const own = (o: Partial<OrbitWork>): Entry[] =>
@@ -125,4 +125,53 @@ test("a reminder is the same one however often it is worked out", () => {
   assert.deepEqual(wanted(i), wanted(i));
   // Its moment moves with the preferences; what it marks does not.
   assert.deepEqual(wanted(i).map((w) => w[1]), wanted(i, rules({ reviewWaitHours: 8, dueSoonHours: 2 })).map((w) => w[1]));
+});
+
+// ---- what somebody wrote ---------------------------------------------------------------------------------------------------
+
+const AT = NOW - MINUTE;
+const chat = (o: Partial<FoundItem> = {}, round: Partial<FoundItem["round"]> = {}): FoundItem =>
+  item(
+    { provider: "microsoft_teams", kind: "conversation", label: "", title: "Lan", place: "", itemType: "oneOnOne", providerState: "", author: "Lan", assignee: null, talk: { type: "oneOnOne", account: null, messages: 1, lastAt: iso(AT), excerpt: "Hello", mention: false }, ...o },
+    { reason: "messaged", startedAt: iso(AT), ...round },
+  );
+const wrote = (seq: number, at = AT, o: { type?: TodayEventType; round?: number; mention?: boolean; thereAt?: string | null } = {}): TodayChange => ({
+  seq, round: o.round ?? 1, type: o.type ?? "round_started", at: iso(at + 5_000), detail: { by: "Lan", wroteAt: iso(at), mention: o.mention ?? false, thereAt: o.thereAt ?? null },
+});
+
+test("somebody who writes is told of as it comes: once for the talk they begin, and for each message that names the person", () => {
+  assert.deepEqual(wanted(chat(), rules(), undefined, [wrote(7)]), [["message", "7", iso(AT)]]);
+  assert.deepEqual(wanted(chat(), rules(), undefined, [wrote(7), wrote(9, AT + 10_000, { type: "message", mention: true })]).map((w) => w[1]), ["7", "9"]);
+  assert.deepEqual(wanted(chat({}, { number: 2 }), rules(), undefined, [wrote(7), wrote(9, AT, { round: 2 })]).map((w) => w[1]), ["9"], "what they caught up with since is over");
+  assert.deepEqual(wanted(chat({}, { ended: { at: iso(NOW), how: "read" } }), rules(), undefined, [wrote(7)]), []);
+  assert.deepEqual(wanted(chat(), rules(), undefined, [wrote(7, NOW - 8 * DAY)]), [], "a week late is not told");
+  // Nothing else is told of a conversation by itself: that it changed, or waits long, is what the message says.
+  assert.deepEqual(wanted(chat(), rules(), undefined, [{ ...wrote(7), type: "state" }]), []);
+});
+
+test("in the person's quiet hours it waits for them to end; before they said what those are, it is told at once", () => {
+  const night = Date.parse("2027-01-06T15:00:00Z");
+  const told = (r: ReminderRules): [string, string, string][] => wanted(chat(), r, undefined, [wrote(7, night)], night + MINUTE);
+  assert.deepEqual(told(rules()), [["message", "7", "2027-01-07T00:30:00.000Z"]]);
+  assert.deepEqual(told(rules({}, null, false)), [["message", "7", iso(night)]], "never saved: this is what the account was added for");
+  assert.deepEqual(told(rules({ remindersOn: false }, null)), [], "turned off");
+});
+
+test("a word in the middle of a talk the person was just in waits a little; one that names them does not", () => {
+  const there = AT - 2 * MINUTE;
+  assert.deepEqual(wanted(chat(), rules(), undefined, [wrote(7, AT, { thereAt: iso(there) })]), [["message", "7", iso(there + THERE_MS)]]);
+  assert.deepEqual(wanted(chat(), rules(), undefined, [wrote(7, AT, { thereAt: iso(there), mention: true })]), [["message", "7", iso(AT)]]);
+  assert.deepEqual(wanted(chat(), rules(), undefined, [wrote(7, AT, { thereAt: iso(AT - THERE_MS) })]), [["message", "7", iso(AT)]]);
+});
+
+test("what was written before the account was watched, or before reminders were on, is no news", () => {
+  const h = [wrote(7, NOW - 2 * HOUR, { type: "found" })];
+  assert.equal(wanted(chat(), rules(), undefined, h).length, 1);
+  assert.deepEqual(wanted(chat({ watchedSince: iso(NOW - HOUR) }), rules(), undefined, h), []);
+  assert.deepEqual(wanted(chat(), rules({}, iso(NOW - HOUR)), undefined, h), []);
+});
+
+test("a time the person chose with a conversation is told like any other", () => {
+  const until = iso(NOW + HOUR);
+  assert.deepEqual(wanted(chat(), rules(), plan({ snoozedUntil: until }), []), [["snooze", until, until]]);
 });

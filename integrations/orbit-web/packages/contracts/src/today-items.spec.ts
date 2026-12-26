@@ -23,7 +23,7 @@ test("what is not one is said, name by name", () => {
   assert.deepEqual(errorsOf(checkTodayQuery({ group: "later" })), [`group must be one of ${TODAY_GROUPS.join(", ")}`]);
   assert.deepEqual(errorsOf(checkTodayQuery({ group: ["today", "done"] })), [`group must be one of ${TODAY_GROUPS.join(", ")}`]);
   assert.match(errorsOf(checkTodayQuery({ origin: "gitlab" }))[0] ?? "", /^origin must be one of github, azure_devops, microsoft_teams, orbit$/);
-  assert.match(errorsOf(checkTodayQuery({ kind: "secret" }))[0] ?? "", /^kind must be one of issue, pull_request, work_item, decision, approval, review, email$/);
+  assert.match(errorsOf(checkTodayQuery({ kind: "secret" }))[0] ?? "", /^kind must be one of issue, pull_request, work_item, conversation, decision, approval, review, email$/);
   assert.deepEqual(errorsOf(checkTodayQuery({ source: "acme/app" })), ["source must be a source's id"]);
   for (const limit of ["0", "101", "1.5", "ten"]) assert.deepEqual(errorsOf(checkTodayQuery({ limit })), ["limit must be 1-100"], limit);
   assert.deepEqual(errorsOf(checkTodayQuery({ state: "x".repeat(81), cursor: "x".repeat(601) })), ["state must be at most 80 characters", "cursor must be at most 600 characters"]);

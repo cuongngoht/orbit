@@ -28,6 +28,19 @@ export interface FoundIn {
   reason: TodayReason;
 }
 
+export interface KeptConversation {
+  id: string;
+  connectionId: string;
+  objectKey: string;
+  round: number;
+  version: number;
+  // Its round is under way; when the last message that waits in it was written; and up to when its person said that they
+  // are done with it.
+  open: boolean;
+  lastAt: string | null;
+  handledAt: string | null;
+}
+
 type KeptFacts = Facts & { order: number };
 
 const factsOfRow = (r: Row): KeptFacts => ({
@@ -46,13 +59,42 @@ const factsOfRow = (r: Row): KeptFacts => ({
   headSha: maybe(r.head_sha),
   isDraft: flag(r.is_draft),
   isFork: flag(r.is_fork),
+  messages: r.talk_messages === null ? null : Number(r.talk_messages),
+  lastMessageAt: maybe(r.talk_last_at),
+  mention: flag(r.talk_mention),
+  excerpt: maybe(r.talk_excerpt),
   createdAt: maybe(r.provider_created_at),
   revision: String(r.revision),
   order: Number(r.revision_order),
 });
 
-const FACT_COLUMNS = ["label", "title", "url", "place", "item_type", "provider_state", "author", "assignee", "due_at", "due_from", "base_ref", "base_sha", "head_sha", "is_draft", "is_fork", "provider_created_at", "revision", "revision_order"];
-const factParams = (f: KeptFacts): Param[] => [f.label, f.title, f.url, f.place, f.itemType, f.providerState, f.author, f.assignee, f.dueAt, f.dueFrom, f.baseRef, f.baseSha, f.headSha, f.isDraft, f.isFork, f.createdAt, f.revision, f.order];
+// Each fact in its column.
+const FACTS: readonly [string, (f: KeptFacts) => Param][] = [
+  ["label", (f) => f.label],
+  ["title", (f) => f.title],
+  ["url", (f) => f.url],
+  ["place", (f) => f.place],
+  ["item_type", (f) => f.itemType],
+  ["provider_state", (f) => f.providerState],
+  ["author", (f) => f.author],
+  ["assignee", (f) => f.assignee],
+  ["due_at", (f) => f.dueAt],
+  ["due_from", (f) => f.dueFrom],
+  ["base_ref", (f) => f.baseRef],
+  ["base_sha", (f) => f.baseSha],
+  ["head_sha", (f) => f.headSha],
+  ["is_draft", (f) => f.isDraft],
+  ["is_fork", (f) => f.isFork],
+  ["talk_messages", (f) => f.messages],
+  ["talk_last_at", (f) => f.lastMessageAt],
+  ["talk_mention", (f) => f.mention],
+  ["talk_excerpt", (f) => f.excerpt],
+  ["provider_created_at", (f) => f.createdAt],
+  ["revision", (f) => f.revision],
+  ["revision_order", (f) => f.order],
+];
+const FACT_COLUMNS = FACTS.map(([name]) => name);
+const factParams = (f: KeptFacts): Param[] => FACTS.map(([, of]) => of(f));
 
 const knownOf = (r: Row): KnownItem => ({
   id: String(r.id),
@@ -63,7 +105,14 @@ const knownOf = (r: Row): KnownItem => ({
   status: String(r.status) as TodayItemStatus,
   round: { number: Number(r.round), open: r.round_open === true, startedAt: String(r.round_started_at) },
   emptied: r.emptied_at !== null,
+  handledAt: maybe(r.handled_at),
+  kept: r.kept as KnownItem["kept"],
 });
+
+// What the person planned with a conversation this time it is theirs, by how long it stays on their list for that.
+const KEPT = `CASE WHEN i.kind = 'conversation' THEN (
+             SELECT CASE WHEN p.pinned OR p.waiting_on IS NOT NULL THEN 'until_done' WHEN p.slot_start IS NOT NULL OR p.snoozed_until IS NOT NULL THEN 'until_answered' END
+               FROM today.personal_states p WHERE p.account_id = i.account_id AND p.item_id = i.id AND p.round = i.round) END`;
 
 @Injectable()
 export class TodayItemRepository {
@@ -78,12 +127,45 @@ export class TodayItemRepository {
   async known(orbitId: string, connectionId: string, keys: readonly string[]): Promise<Map<string, KnownItem>> {
     if (keys.length === 0) return new Map();
     const rows = await this.db.query(
-      `SELECT i.*, r.started_at AS round_started_at, r.ended_at IS NULL AS round_open FROM today.items i
+      `SELECT i.*, r.started_at AS round_started_at, r.ended_at IS NULL AS round_open, ${KEPT} AS kept FROM today.items i
          JOIN today.rounds r ON r.account_id = i.account_id AND r.item_id = i.id AND r.number = i.round
         WHERE i.account_id = $1 AND i.connection_id = $2 AND i.object_key = ANY($3::text[])`,
       [orbitId, connectionId, keys],
     );
     return new Map(rows.map((r) => [String(r.object_key), knownOf(r)]));
+  }
+
+  // Which of these have been read since then.
+  async readSince(orbitId: string, connectionId: string, keys: readonly string[], since: string): Promise<Set<string>> {
+    if (keys.length === 0) return new Set();
+    const rows = await this.db.query("SELECT object_key FROM today.items WHERE account_id = $1 AND connection_id = $2 AND object_key = ANY($3::text[]) AND asked_at >= $4", [orbitId, connectionId, keys, since]);
+    return new Set(rows.map((r) => String(r.object_key)));
+  }
+
+  // ---- a conversation, by its id here ---------------------------------------------------------------------------------------
+
+  async conversation(orbitId: string, id: string): Promise<KeptConversation | null> {
+    const r = await this.db.one(
+      `SELECT i.connection_id, i.object_key, i.round, i.version, i.talk_last_at, i.handled_at, r.ended_at IS NULL AS open FROM today.items i
+         JOIN today.rounds r ON r.account_id = i.account_id AND r.item_id = i.id AND r.number = i.round
+        WHERE i.account_id = $1 AND i.id = $2 AND i.kind = 'conversation'`,
+      [orbitId, id],
+    );
+    if (r === null) return null;
+    return { id, connectionId: String(r.connection_id), objectKey: String(r.object_key), round: Number(r.round), version: Number(r.version), open: r.open === true, lastAt: maybe(r.talk_last_at), handledAt: maybe(r.handled_at) };
+  }
+
+  // Its person is done with it, up to then (null: with nothing new): the round under way ends, and of what was written
+  // nothing is kept.
+  async handled(orbitId: string, c: KeptConversation, upTo: string | null, now: string): Promise<void> {
+    await this.db.run(
+      `UPDATE today.items SET status = 'handled', status_at = $4, handled_at = coalesce($3, handled_at), author = NULL, talk_messages = 0, talk_last_at = NULL, talk_mention = false, talk_excerpt = NULL, version = version + 1
+        WHERE account_id = $1 AND id = $2`,
+      [orbitId, c.id, upTo, now],
+    );
+    await this.db.run("UPDATE today.rounds SET ended_at = $4, ended_reason = 'handled' WHERE account_id = $1 AND item_id = $2 AND number = $3 AND ended_at IS NULL", [orbitId, c.id, c.round, now]);
+    await this.db.run("UPDATE today.item_matches SET matching = false WHERE account_id = $1 AND item_id = $2", [orbitId, c.id]);
+    await this.db.run("INSERT INTO today.item_events (account_id, item_id, round, type, detail, observed_at) VALUES ($1, $2, $3, 'round_ended', $4::jsonb, $5)", [orbitId, c.id, c.round, jsonParam({ reason: "handled" }), now]);
   }
 
   // ---- what one answer said ---------------------------------------------------------------------------------------------
@@ -102,10 +184,11 @@ export class TodayItemRepository {
     return id;
   }
 
-  // What an answer concluded of an object that is known.
+  // What an answer concluded of an object that is known. Of a message only what waits is kept: over, or not to be seen any
+  // more, its words go.
   async update(at: FoundIn, known: KnownItem, c: Conclusion, askedAt: string, now: string): Promise<void> {
     const facts = c.facts === null ? [] : factParams(c.facts);
-    const columns = facts.length === 0 ? "" : `, asked_at = $6, emptied_at = NULL, ${FACT_COLUMNS.map((name, i) => `${name} = $${i + 7}`).join(", ")}`;
+    const columns = facts.length === 0 ? ", talk_excerpt = CASE WHEN $3 IN ('open', 'unknown') THEN talk_excerpt END" : `, asked_at = $6, emptied_at = NULL, ${FACT_COLUMNS.map((name, i) => `${name} = $${i + 7}`).join(", ")}`;
     await this.db.run(
       `UPDATE today.items SET status = $3, status_at = CASE WHEN status = $3 THEN status_at ELSE $4 END, round = $5, verified_at = CASE WHEN $3 = 'unknown' THEN verified_at ELSE $4 END, version = version + 1${columns}
         WHERE account_id = $1 AND id = $2`,

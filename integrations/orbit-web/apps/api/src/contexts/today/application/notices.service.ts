@@ -2,7 +2,7 @@
 // checked, and the newest briefing until it is read. All of it is looked up as it stands: a reminder of something that was
 // handled since says nothing any more, and one of something the person may not see now says no more than where it is from.
 import { Inject, Injectable } from "@nestjs/common";
-import { checkReadTodayReminders, TODAY_NOTICES_SHOWN, type TodayChange, type TodayNotices, type TodayOrigin, type TodayReminderView, type TodaySourceStanding } from "@orbit-web/contracts";
+import { checkReadTodayReminders, TODAY_NOTICES_SHOWN, type TodayChange, type TodayNotices, type TodayOrigin, type TodayReminderKind, type TodayReminderView, type TodaySourceStanding } from "@orbit-web/contracts";
 import { accepted } from "../../../common/errors.js";
 import { Db } from "../../../infra/db/db.js";
 import { CLOCK, type Clock } from "../../../core/clock.js";
@@ -23,6 +23,8 @@ const UNREAD = 500;
 // While it is being asked for, one whose time has just come is not said to be unknown.
 const ASKING_MS = 5 * 60_000;
 const READABLE: readonly TodaySourceStanding[] = ["updated", "reading", "late"];
+// What is told for something that happened: its mark is the number of that event.
+const OF_AN_EVENT: readonly TodayReminderKind[] = ["changed", "message"];
 
 @Injectable()
 export class TodayNoticesService {
@@ -47,7 +49,7 @@ export class TodayNoticesService {
       const told = (await this.reminders.unread(orbitId, UNREAD)).filter((r) => stands(on.get(r.subject), r));
       const shown = told.slice(0, TODAY_NOTICES_SHOWN);
       const held = (await this.reminders.scheduled(orbitId)).filter((r) => r.open && Date.parse(r.dueAt) <= now && !((e) => e !== undefined && isFresh(e, now))(on.get(r.subject)));
-      const changes = await this.happenings.events(orbitId, [...shown, ...held].flatMap((r) => (r.kind === "changed" ? [Number(r.mark)] : [])));
+      const changes = await this.happenings.events(orbitId, [...shown, ...held].flatMap((r) => (OF_AN_EVENT.includes(r.kind) ? [Number(r.mark)] : [])));
       const newest = await this.briefings.newest(orbitId);
       return {
         day: list.moment.day,
@@ -96,7 +98,7 @@ const stands = (e: Placed | undefined, r: KeptReminder): boolean => e !== undefi
 function viewOf(r: KeptReminder, e: Placed | undefined, list: TodayList, changes: ReadonlyMap<number, TodayChange>, held: { why?: WatchedSource; any?: WatchedSource } | null): TodayReminderView {
   const from = held?.why ?? held?.any;
   const origin: TodayOrigin = e?.view.origin ?? from?.view.provider ?? "orbit";
-  const change = r.kind === "changed" && e !== undefined ? changes.get(Number(r.mark)) : undefined;
+  const change = OF_AN_EVENT.includes(r.kind) && e !== undefined ? changes.get(Number(r.mark)) : undefined;
   return {
     id: r.id,
     kind: r.kind,

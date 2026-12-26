@@ -3,9 +3,9 @@
 // each thing is called, and what became of it, is as it is now -- and what the person may not see now is not named.
 //
 // On Orbit Today it is one line until it is read; before the person said how their day runs, what it would be is offered.
-import { Badge, Button, MessageBar, MessageBarBody, Text, makeStyles } from "@fluentui/react-components";
+import { Button, MessageBar, MessageBarBody, Text, makeStyles } from "@fluentui/react-components";
 import type { TodayBoard, TodayBriefingLine, TodayBriefingPage as Page, TodayBriefingPart, TodayBriefingSummary, TodayBriefingView, TodayPreferencesView } from "@orbit-web/contracts";
-import { useEffect, useId, type ReactNode } from "react";
+import { useEffect, useId } from "react";
 import { browserTimeZone } from "../../components/TimeZoneSelect";
 import { settingsHref, type OfficeGo } from "../../hooks/useHashRoute";
 import { useI18n, type I18nContextValue } from "../../i18n";
@@ -15,6 +15,7 @@ import { AsOf, EmptyState, ProblemBar, useAction, useOfficeStyles } from "../off
 import { briefingKey, likelyZone, preferencesOf } from "./day";
 import { OfficeLink, OriginMark } from "./ItemRow";
 import { useTodayRead } from "./reads";
+import { Section } from "./Section";
 import { Denied, NotYet } from "./states";
 import { useSaid } from "./toasts";
 import { today } from "./todayApi";
@@ -165,33 +166,6 @@ function Line({ l, said, now, go }: { l: TodayBriefingLine; said: string[]; now:
         )}
       </span>
     </li>
-  );
-}
-
-function Section({ title, count, about, children }: { title: string; count?: number; about?: string; children: ReactNode }) {
-  const o = useOfficeStyles();
-  const id = useId();
-  return (
-    <section className={o.card} aria-labelledby={id}>
-      <div className={o.stack}>
-        <span className={o.row}>
-          <Text as="h2" id={id} size={400} weight="semibold" className={o.headingReset}>
-            {title}
-          </Text>
-          {count !== undefined && (
-            <Badge appearance="tint" color="informative" style={{ borderRadius: "9999px" }}>
-              {count}
-            </Badge>
-          )}
-        </span>
-        {about !== undefined && (
-          <Text size={200} className={o.muted}>
-            {about}
-          </Text>
-        )}
-      </div>
-      {children}
-    </section>
   );
 }
 

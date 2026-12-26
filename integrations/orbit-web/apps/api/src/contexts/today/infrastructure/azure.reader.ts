@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { PULL_REQUESTS_A_PAGE, WORK_ITEMS_A_PAGE, type AzureCall, type AzureDevOpsApi, type AzurePullRequest, type AzureRepository, type AzureWorkItem, type AzureWorkItemType } from "../../../infra/providers/azure-devops.api.js";
 import type { KnownObject, ProviderScope, ScopeReader, StreamPage } from "../application/provider.port.js";
 import { inParallel } from "../application/provider-refusals.js";
-import { factsOf, type Observation, type Settled, type Since, type Standing } from "../domain/observation.js";
+import { factsOf, NO_CONVERSATION, type Observation, type Settled, type Since, type Standing } from "../domain/observation.js";
 import { azureProjectScope, objectKeyOf, objectNumberOf, organizationIdOf, scopeIdOf, sourceTitle, sourceUrl } from "../domain/scopes.js";
 import { notRead } from "./not-read.js";
 
@@ -129,6 +129,7 @@ export class AzureProjectReader implements ScopeReader {
       headSha: null,
       isDraft: null,
       isFork: null,
+      ...NO_CONVERSATION,
       createdAt: w.createdAt,
       revision: String(w.revision),
       order: w.revision,
@@ -197,6 +198,7 @@ export class AzureRepositoryReader implements ScopeReader {
       headSha: p.head.sha,
       isDraft: p.draft,
       isFork: p.fromFork,
+      ...NO_CONVERSATION,
       createdAt: p.createdAt,
       // Azure DevOps numbers no revisions of a pull request: what of it a person decides by is its revision here, and the
       // time each answer was asked orders them.

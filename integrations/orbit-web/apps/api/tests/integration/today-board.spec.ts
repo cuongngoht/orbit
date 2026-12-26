@@ -109,7 +109,7 @@ describe("Orbit Today: what waits for a person, in one list", () => {
     assert.equal(x.needsYou, 5);
     assert.deepEqual(counts(x), [1, 5, 0, 0, 0]);
     assert.deepEqual(x.groups.today.items.map((i) => [i.title, i.tier]), [["Refund twice", "overdue"], ["Totals are wrong", "due_today"], ["Round half up", "review"], ["Show the refund", "review"], ["The weekly report", "follow_up"]]);
-    assert.deepEqual(x.pressing, { blocking: 1, overdue: 1, due_today: 1, review: 2, new: 0, follow_up: 0 });
+    assert.deepEqual(x.pressing, { blocking: 1, overdue: 1, due_today: 1, review: 2, message: 0, new: 0, follow_up: 0 });
 
     const issue = find(x, "Totals are wrong");
     assert.deepEqual([issue.origin, issue.kind, issue.label, issue.place, issue.state, issue.reason, issue.assignee, issue.author], ["github", "issue", "#1", `acme/${r.name}`, "open", "assigned", p.gh.login, "cara-codes"]);
@@ -124,7 +124,7 @@ describe("Orbit Today: what waits for a person, in one list", () => {
     assert.deepEqual([question.origin, question.kind, question.type, question.title, question.said, question.tier, question.url, question.checkedAt], ["orbit", "decision", "information", "Which price point?", "A reason.", "blocking", null, null]);
     assert.deepEqual(question.mission, { id: price, title: "Price the product", state: "open", purpose: null });
     assert.equal(find(x, "The weekly report").notice, true);
-    assert.deepEqual(x.waitingForYou, [{ name: "cara-codes", employeeId: null, items: 1 }, { name: other.az.name, employeeId: null, items: 1 }]);
+    assert.deepEqual(x.waitingForYou, [{ name: "cara-codes", employeeId: null, origin: "github", items: 1 }, { name: other.az.name, employeeId: null, origin: "azure_devops", items: 1 }]);
     assert.deepEqual([x.coverage.sources, x.coverage.updated, x.coverage.behind, x.coverage.hidden, x.coverage.complete, x.coverage.readingOn], [3, 3, [], 0, true, false]);
 
     // The other person's list is their own: nothing of this one's, by name or by key.

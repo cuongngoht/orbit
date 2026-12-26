@@ -11,7 +11,10 @@
 //
 // Looking and telling are one transaction that holds the account's events, which every reading holds to write: nothing
 // about a thing changes between the two. Nothing here asks a model, and nothing leaves Orbit Web.
-import { Inject, Injectable, Logger } from "@nestjs/common";
+//
+// An account is looked at every minute, and at once when a reading found something new for it: what somebody wrote is told
+// as it comes.
+import { Inject, Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import type { TodayPreferences } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { Db } from "../../../infra/db/db.js";
@@ -30,9 +33,10 @@ import { TodaySyncRunner } from "./sync-runner.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-// How long before its time what a reminder is about is asked for: the answer is there when the time comes. And for how
-// long an answer is good for telling.
+// How long before its time what a reminder is about is asked for, unless what is known then will still be good when the
+// time comes, and at the look that follows it: the answer is there when it is told. And for how long an answer is good.
 const AHEAD = 2 * MINUTE;
+const LOOKS = MINUTE;
 export const FRESH = 5 * MINUTE;
 // How long after one was asked for it is asked for again, while nothing says how it stands.
 const ASK_AGAIN = 15 * MINUTE;
@@ -46,7 +50,7 @@ const sameAs = (r: Pick<WantedReminder, "subject" | "round" | "kind" | "mark">):
 export const isFresh = (e: Placed, now: number): boolean => e.itemId === null || (e.view.checkedAt !== null && !e.view.unsure && now - Date.parse(e.view.checkedAt) <= FRESH);
 
 @Injectable()
-export class TodayReminderKeeper {
+export class TodayReminderKeeper implements OnModuleInit {
   private readonly logger = new Logger("TodayReminders");
   // How often each account's office had changed when it was last looked at: one that has not changed, and has nothing up,
   // needs no look.
@@ -63,6 +67,10 @@ export class TodayReminderKeeper {
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
+
+  onModuleInit(): void {
+    this.runner.onChanged((orbitId) => this.look(orbitId));
+  }
 
   // Looks at every account that something changed for, or that has a reminder up. One that fails is looked at again the
   // next time; the others are not kept waiting.
@@ -87,8 +95,9 @@ export class TodayReminderKeeper {
       await this.reminders.hold(orbitId);
       const now = this.clock.now().getTime();
       const list = await this.board.list(orbitId, now);
-      const ownSince = (await this.preferences.get(orbitId))?.remindFrom ?? null;
-      const wanted = wantedReminders(list.entries, await this.happenings.unseen(orbitId, iso(now - STILL_TOLD.chosen)), { preferences: list.preferences, ownSince }, now);
+      const kept = await this.preferences.get(orbitId);
+      const rules = { preferences: list.preferences, ownSince: kept?.remindFrom ?? null, chosen: kept !== null };
+      const wanted = wantedReminders(list.entries, await this.happenings.unseen(orbitId, iso(now - STILL_TOLD.chosen)), rules, now);
       await this.takeBack(orbitId, await this.reminders.scheduled(orbitId), wanted, list, now);
       await this.reminders.want(orbitId, wanted, iso(now));
       return this.up(orbitId, list, now);
@@ -99,7 +108,7 @@ export class TodayReminderKeeper {
   // The times a person chose with a thing are kept with the plan they are in, in the caller's transaction: they come
   // whatever becomes of this server the next minute.
   async planned(orbitId: string, entry: Placed, preferences: TodayPreferences, now: number): Promise<void> {
-    const wanted = wantedReminders([entry], new Map(), { preferences, ownSince: null }, now);
+    const wanted = wantedReminders([entry], new Map(), { preferences, ownSince: null, chosen: true }, now);
     const names = new Set(wanted.map(sameAs));
     const gone = (await this.reminders.scheduled(orbitId)).filter((r) => r.subject === entry.view.key && (r.kind === "snooze" || r.kind === "slot") && !names.has(sameAs(r)));
     await this.reminders.cancel(orbitId, gone.map((r) => r.id), "planned otherwise", iso(now));
@@ -125,23 +134,25 @@ export class TodayReminderKeeper {
   private async up(orbitId: string, list: TodayList, now: number): Promise<string[]> {
     const on = new Map(list.entries.map((e) => [e.view.key, e]));
     const up = (await this.reminders.scheduled(orbitId)).filter((r) => Date.parse(r.dueAt) <= now + AHEAD);
-    const holds = (r: ScheduledReminder): boolean => ((e) => e !== undefined && isFresh(e, now))(on.get(r.subject));
-    const told = await this.reminders.tell(orbitId, up.filter((r) => holds(r) && Date.parse(r.dueAt) <= now).map((r) => r.id), iso(now));
-    const ask = up.filter((r) => !holds(r) && r.itemId !== null && (r.askedAt === null || now - Date.parse(r.askedAt) >= ASK_AGAIN));
+    const holds = (r: ScheduledReminder, at: number): boolean => ((e) => e !== undefined && isFresh(e, at))(on.get(r.subject));
+    const [due, soon] = [up.filter((r) => Date.parse(r.dueAt) <= now), up.filter((r) => Date.parse(r.dueAt) > now)];
+    const told = await this.reminders.tell(orbitId, due.filter((r) => holds(r, now)).map((r) => r.id), iso(now));
+    const ask = [...due.filter((r) => !holds(r, now)), ...soon.filter((r) => !holds(r, Date.parse(r.dueAt) + LOOKS))].filter((r) => r.itemId !== null && (r.askedAt === null || now - Date.parse(r.askedAt) >= ASK_AGAIN));
     await this.reminders.asked(orbitId, ask.map((r) => r.id), iso(now));
     // One that is held is something to see too.
     if (told > 0 || ask.length > 0) await this.outbox.touched(orbitId, ["today"]);
     return ask.flatMap((r) => r.itemId ?? []);
   }
 
-  // Has the sources that find these read, each connection in one reading. After the look's own transaction: a reading holds
-  // its source before the account's events.
+  // Has the sources that find these read, each connection in one reading; of a conversation, that one alone. After the
+  // look's own transaction: a reading holds its source before the account's events.
   private async askFor(orbitId: string, itemIds: readonly string[]): Promise<void> {
-    if (itemIds.length === 0) return;
-    const wanted = new Set([...(await this.kept.foundBy(orbitId, itemIds)).values()].flat());
-    const by = new Map<string, string[]>();
-    for (const { view } of await this.board.watching(orbitId)) if (wanted.has(view.id) && view.state === "active") by.set(view.connectionId, [...(by.get(view.connectionId) ?? []), view.id]);
-    for (const [connectionId, sourceIds] of by) await this.runner.verify({ orbitId, connectionId, reason: "reminder", by: TODAY_ACTOR, correlationId: `today:reminder:${randomUUID()}`, sourceIds });
+    const places = await this.kept.places(orbitId, itemIds);
+    const asked = { orbitId, reason: "reminder", by: TODAY_ACTOR, correlationId: `today:reminder:${randomUUID()}` } as const;
+    const by = new Map<string, Set<string>>();
+    for (const p of places.filter((x) => !x.talk)) by.set(p.connectionId, (by.get(p.connectionId) ?? new Set()).add(p.sourceId));
+    for (const [connectionId, sourceIds] of by) await this.runner.verify({ ...asked, connectionId, sourceIds: [...sourceIds] });
+    for (const p of places.filter((x) => x.talk)) await this.runner.wake({ ...asked, connectionId: p.connectionId, sourceId: p.sourceId, objectKeys: [p.objectKey] });
   }
 }
 

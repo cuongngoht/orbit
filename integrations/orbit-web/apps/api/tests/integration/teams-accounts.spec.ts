@@ -75,7 +75,8 @@ describe("a person's Teams accounts", () => {
       [lan.username, lan.name, contoso.id, "connected", false, false],
       [lanElsewhere.username, lanElsewhere.name, fabrikam.id, "connected", false, false],
     ]);
-    assert.deepEqual((await teams())[0]?.sources, { active: 0, paused: 0, unconfirmed: 0, accessLost: 0, failing: 0 });
+    // What is written in its chats is watched from then on: nobody has to choose that.
+    assert.deepEqual((await teams()).map((t) => t.sources.active), [1, 1]);
     assert.deepEqual(await teams(bob), []);
   });
 

@@ -1,6 +1,7 @@
-// WHAT ORBIT REMINDS A PERSON OF (Orbit Web 0.9.0, ADR 0067, F4). A reminder says that something needs them NOW: a time
-// they chose has come, a due date is near or past, a review has waited long, something that matters changed. So it is told
-// only once it is known to hold still: what it is about is asked for again first, and one that is over is never told.
+// WHAT ORBIT REMINDS A PERSON OF (Orbit Web 0.9.0, ADR 0067, F4 and F9). A reminder says that something needs them NOW: a
+// time they chose has come, a due date is near or past, a review has waited long, something that matters changed, somebody
+// wrote to them. So it is told only once it is known to hold still: what it is about is asked for again first, and one that
+// is over is never told.
 //
 // It is told in Orbit Web alone, whether a page is open or not, and each only once. Nothing is mailed, posted or written.
 import type { TodayReminderKind } from "./today.js";
@@ -22,8 +23,8 @@ export interface TodayReminderView {
   title: string | null;
   // The repository or the project it was found in (null: it is Orbit's own).
   place: string | null;
-  // What it says of it: the time a person chose, or since when a review waits (at); the due date (due); what changed
-  // (change).
+  // What it says of it: the time a person chose, or since when a review waits (at); the due date (due); what changed, or who
+  // wrote (change).
   at: string | null;
   due: TodayDue | null;
   change: TodayChange | null;

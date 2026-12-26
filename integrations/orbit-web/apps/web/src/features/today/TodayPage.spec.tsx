@@ -9,7 +9,7 @@ import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { FakeEventSource } from "../../testing/fakeEventSource";
 import { authSession } from "../../testing/fixtures";
 import { renderLive } from "../../testing/render";
-import { CONN_AZURE, DECISION, ITEM_REVIEW, orbitItem, reviewItem, SOURCE_APP, sourceBehind, syncRun, syncRuns, TODAY_MISSION, TODAY_NOW, todayBoard, todayCoverage, todayItem } from "../../testing/todayFixtures";
+import { CONN_AZURE, DECISION, ITEM_REVIEW, orbitItem, reviewItem, SOURCE_APP, sourceBehind, syncRun, syncRuns, talkItem, TODAY_MISSION, TODAY_NOW, todayBoard, todayCoverage, todayItem } from "../../testing/todayFixtures";
 import { useMoment } from "./reads";
 import { filterOf, TodayPage } from "./TodayPage";
 import { calendarDay } from "./words";
@@ -123,7 +123,7 @@ describe("Orbit Today", () => {
   });
 
   test("a lead's review is the lead's: it waits under the others, and only the decision it needs is the person's", async () => {
-    api().on("GET", "/api/today", () => todayBoard([orbitItem(), LEAD_REVIEW], { waitingForYou: [{ name: "Lan", employeeId: LAN, items: 2 }] }));
+    api().on("GET", "/api/today", () => todayBoard([orbitItem(), LEAD_REVIEW], { waitingForYou: [{ name: "Lan", employeeId: LAN, origin: "orbit", items: 2 }] }));
     const { go } = open();
     expect(await screen.findByRole("heading", { name: "1 thing needs you" })).toBeInTheDocument();
     const review = within(group("Waiting"));
@@ -133,6 +133,14 @@ describe("Orbit Today", () => {
     expect(go).toHaveBeenLastCalledWith("today", DECISION);
     await userEvent.click(screen.getByRole("link", { name: "Lan (2)" }));
     expect(go).toHaveBeenLastCalledWith("employee", LAN);
+  });
+
+  test("people of one name at two places are said with where they wait, and a name there once is only the name", async () => {
+    api()
+      .on("GET", "/api/today", () => todayBoard([reviewItem({ waiting: { name: "Lan", employeeId: null } }), reviewItem({ key: id(7), waiting: { name: "Lan", employeeId: null } }), talkItem(), WORK_ITEM, { ...WORK_ITEM, key: id(8), waiting: { name: "Cuong Le", employeeId: null } }]))
+      .on("POST", "/api/today/visit", () => ({ looking: 0 }));
+    open();
+    expect(await screen.findByText(/^Waiting for you:/)).toHaveTextContent("Waiting for you: Lan at GitHub (2), Lan at Microsoft Teams, Cuong Le");
   });
 
   test("a thing with a mission of Orbit's keeps both states apart; what ended is said with how, and presses nothing", async () => {
@@ -165,7 +173,7 @@ describe("Orbit Today", () => {
     // What the address chose is asked for, and shown as chosen.
     const from = await screen.findByRole("combobox", { name: "From" });
     expect(a.calls.map((c) => c.path)).toContain(`/api/today?source=${SOURCE_APP}&state=open`);
-    expect(screen.getByRole("combobox", { name: "Repository or project" })).toHaveValue(SOURCE_APP);
+    expect(screen.getByRole("combobox", { name: "Source" })).toHaveValue(SOURCE_APP);
     expect(screen.getByRole("combobox", { name: "State" })).toHaveValue("open");
     await userEvent.click(screen.getByRole("button", { name: "Show everything" }));
     await waitFor(() => expect(keep).toHaveBeenLastCalledWith({ origin: undefined, source: undefined, kind: undefined, state: undefined }));

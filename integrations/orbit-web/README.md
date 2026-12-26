@@ -138,8 +138,10 @@ docker run -d --name orbit-web --hostname orbit-web \
 | delete the employees' storage (the allocator made it) | `docker compose run --rm --entrypoint node orbit-allocator /opt/orbit-web/apps/api/dist/allocator/main.js destroy-storage --confirm=orbit-web-workforce` |
 
 **A public address.** Out of the box Orbit Web answers this machine alone. Some of what it does needs an https address
-other people's servers can use: Microsoft and Google send a person back to it after a sign-in, and webhooks come in there.
-Put an https reverse proxy in front of `127.0.0.1:3000` that passes the `Host` header on, and write in `.env`:
+other people's servers can use: Microsoft and Google send a person back to it after a sign-in, webhooks come in there, and
+Microsoft calls it when somebody writes to you in Teams. Put an https reverse proxy in front of `127.0.0.1:3000` that
+passes the `Host` header on, lets calls from the internet through to `/api/v1/hooks/` (each is held to a secret of its
+own), and write in `.env`:
 
 ```bash
 ORBIT_WEB_ALLOWED_HOSTS=orbit.example.com
@@ -1248,26 +1250,27 @@ loss counters, and how many running attempts each protection state holds -- coun
 ## Orbit Today: what needs you, and why
 
 **Today** in the sidebar (0.9.0, `#/office/today`) puts what waits for you in one list: the issues, work items and pull
-requests Orbit found at your providers ([Connections](#connections-who-you-are-at-github-azure-devops-and-microsoft-teams)), and what
-waits for you inside Orbit. It opens with no company and asks no AI. Without a company it says what one would add, and
-makes none.
+requests Orbit found at your providers and the conversations in which somebody wrote to you in Microsoft Teams
+([Connections](#connections-who-you-are-at-github-azure-devops-and-microsoft-teams)), and what waits for you inside Orbit.
+It opens with no company and asks no AI. Without a company it says what one would add, and makes none.
 
 - **The first lines** say how many things need you, what presses, who waits for you, how many of your sources are up to
   date and when anything was last read. A source that is behind is named with why.
 - **Five groups**, by whose move it is. *Needs your decision*: a question, a result to review, an approval, a mail nobody
-  knows the fate of. *Today*: yours to do at a provider, and what was delivered to you to read. *Waiting for others*: a
-  result its lead reviews, for one; when that review needs a decision of yours, the decision is listed by itself and
-  named there. *Handed over*: yours at the provider, with a mission working on it. *Handled*: what ended in the last 7
-  days, and how.
-- **The order** is always the same: what blocks work, what is overdue, what is due today, reviews that wait, what became
-  yours since your last working day began, the rest. Within each, the nearest date, then the longest wait.
+  knows the fate of. *Today*: yours to do at a provider, a conversation that waits for you, and what was delivered to you
+  to read. *Waiting for others*: a result its lead reviews, for one; when that review needs a decision of yours, the
+  decision is listed by itself and named there. *Handed over*: yours at the provider, with a mission working on it.
+  *Handled*: what ended in the last 7 days, and how; a conversation, for 24 hours.
+- **The order** is always the same: what blocks work, what is overdue, what is due today, reviews that wait, conversations
+  that wait, what became yours since your last working day began, the rest. Within each, the nearest date, then the
+  longest wait.
 - **A row** says where the thing is, what it is, its state, why it is yours, its date with what gives it that date, who
   waits, and when the provider last said so. No date is made up. Where Orbit only noticed something, it says *noticed*,
   and for what was already there at the first reading, *first seen*. Azure Boards keeps a date as the midnight it began
   at where it was picked; the page reads it in your account's time zone, so one picked far from there can be a day off.
 - **Each thing is dealt with where it is kept.** Its button opens the provider's own page, Needs me, the mission or
-  Governance; nothing is settled from the list. A mission and the ticket it works on keep their own states: a completed
-  mission closes nothing at the provider.
+  Governance; nothing is settled from the list, but that you may say you are *done* with a conversation. A mission and the
+  ticket it works on keep their own states: a completed mission closes nothing at the provider.
 - **One thing's page** has everything known of it, what happened to it, what is new since you last opened it, each time
   it was yours, and the missions linked to it.
 - **Filters** by where it is from, repository or project, kind and state are kept in the address, so a reload, a link and
@@ -1307,6 +1310,31 @@ no briefing is made.
 - A briefing keeps references and the names of Orbit's own things, not a provider's texts. Opened later, it names only
   what you may still see. It is kept for 90 days, the newest always.
 
+### Messages in Microsoft Teams
+
+Once you added a [Teams account](#microsoft-teams-one-app-its-certificate-and-your-accounts), what people write to you there
+is on Today, with no company and no AI.
+
+- **A conversation is one row**, however much is written in it: a chat, a group or a meeting's chat in which somebody wrote
+  since you last read or answered there. It says who, how the message begins, how much waits, and, with several accounts,
+  to which of them. What you wrote yourself, and what an app or Teams itself put there, counts for nothing. A chat you hid
+  stays away until somebody writes again. When you add an account, Orbit looks 14 days back.
+- **You are told at once**, wherever in Orbit Web you are: one notice for a conversation each time you had caught up with
+  it, and one more for every message that names you. It says who, never what. Quiet hours and days off hold the notice and
+  never the row. If you were in that conversation less than ten minutes ago, one that does not name you waits until the ten
+  minutes are over: mostly you see it there yourself.
+- **Its page** shows what was written, read from Teams for that page with your own sign-in, and where it begins to wait for
+  you. You answer in Teams: Orbit Web sends nothing there.
+- **It ends** when you answered it or read it there, or when you press **Done** here. Done counts up to what you were
+  shown: if more was written since, the page says so instead. What you pinned, or marked as waiting for somebody, stays
+  until you are done with it; what you put off or set time aside for, until you answered it.
+- **That you read something in Teams nobody tells Orbit Web.** It looks when you come back to Today, before it reminds you,
+  and once a day. That you answered, it hears at once.
+- **A channel** is watched only if you choose it (*Watch channels*, on the account), and brings only what names you. Teams
+  tells no app how far you read in a channel, so a thread stays until you answer in it, or say Done.
+- **What is kept** is who wrote, where and when, and the first 200 characters of the one message that says why it is
+  there, for as long as it waits. A conversation's text is in no event, log, job or briefing.
+
 ### Reminders
 
 They stand on Today, and the number beside **Today** in the sidebar counts them, by thing, with a briefing you have not
@@ -1314,9 +1342,10 @@ read. Nothing is mailed, posted or sent to your browser's own notifications.
 
 - **A time you chose** (put off until, set aside) is told when it comes, whatever the hour and whatever is set.
 - **What Orbit reminds you of by itself** can be turned off: a due date that is near or past, a review that waits longer
-  than you said, and a change that matters (a due date given or moved, a thing that is yours again, a move of what you
-  wait for). It waits for a working day and for the end of your quiet hours. What was so before you turned it on, and
-  what is somebody else's move, is on the list and reminds you of nothing.
+  than you said, a change that matters (a due date given or moved, a thing that is yours again, a move of what you wait
+  for), and that somebody wrote to you in Teams. It waits for a working day and for the end of your quiet hours. What was
+  so before you turned it on, and what is somebody else's move, is on the list and reminds you of nothing. Until you
+  saved how your day runs, only messages are told, whatever the hour.
 - **Checked first.** Shortly before its time a thing is read again at its provider. Closed, given to somebody else or
   withdrawn meanwhile, nothing is told. Its source gives no answer: the page says the reminder could not be checked, and
   why, and tells it once it is known to hold.
@@ -1394,7 +1423,8 @@ done.
    token of the app's own and throws it away: that proves the two ids and the certificate belong together. If they do not,
    the page says which one is wrong. The private key is sealed on the server, and nothing hands it out.
 3. **Teams accounts.** Each person adds their own: *Add account at Microsoft* opens Microsoft's sign-in page, and back
-   here the account is listed. One person may have up to ten, in as many organizations.
+   here the account is listed, and what is [written to it](#messages-in-microsoft-teams) comes to its person's Today. One
+   person may have up to ten, in as many organizations.
 
 **Who may do what.** Only the first account set up here enters, changes or removes the app; everybody else uses it.
 
@@ -1404,11 +1434,21 @@ done.
 |---|---|---|
 | signing in to Orbit Web | `openid`, `profile` | at the button on the sign-in page |
 | a Teams account | the same, with `Chat.Read` and `offline_access` | when you add it |
+| its channels | `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Read.All` | when you press *Watch channels* |
 | an Outlook mailbox | `User.Read`, `Mail.Read`, `offline_access`, and `Mail.Send` if it may send | when you connect it |
 
 None of them has to be entered on the app by hand. Many organizations let only an administrator allow an app to read
-chats: *Copy the approval link* and send it to them. They sign in there, allow it once for everybody in their
-organization, and need no account here; then add the account again.
+chats, and Microsoft itself asks for one before an app may read channels. *Copy the approval link* (there is one for each)
+and send it to them. They sign in there, allow it once for everybody in their organization, and need no account here; then
+add the account, or sign in for channels, again.
+
+**How Orbit Web hears of a message.** Microsoft lets an app look for new messages once a day, and tells it of them in
+between: it calls `https://<your address>/api/v1/hooks/microsoft-graph/…`, says that something was written and where, and
+never what; Orbit Web then reads that one conversation with your sign-in. Orbit Web asks Microsoft for this by itself when
+an account is added or a channel chosen, renews it every day, asks again when it was lost and reads what was missed. Each
+account's card says how it hears: that Microsoft tells, and when it last did, or why it does not. Without it, an account
+is read once a day, when you open Today, and with *Read now*. The calls come in at the door for calls from outside, so
+`ORBIT_WEB_ENTERPRISE_API` must be on, as it is unless you turned it off.
 
 - **Signing in again** goes on where the account was, and is only for the same person: somebody else's sign-in is another
   account to add. Microsoft ending one account's session stops that account alone.
@@ -1420,6 +1460,8 @@ organization, and need no account here; then add the account again.
 - **Another app** (*Manage → Change the IDs*) is another consent: everybody signs in again, through it. **Removing the app**
   removes the Teams accounts and what was found through them, and nobody signs in with Microsoft any more; mailboxes wait
   for an app that works. Orbit Web says first how many of each there are. Nothing changes in Entra.
+- **Pausing** an account's chats, or a channel, stops their reading and has Microsoft told that nobody wants to hear of them.
+  *Remove…* on an account does the same for all of it, and empties what was found.
 - **Not here**: personal Microsoft accounts have no Teams chats an app could read, and a guest's chats in somebody else's
   organization belong to that organization's directory. There is no Teams tab, bot or app package.
 
@@ -1625,6 +1667,12 @@ For one person, on their own machine, by default:
   sends people back to is a static file that keeps the answer for its own tab and takes it out of the address bar. The
   app proves itself with a signature made by a key that never leaves the server. Refresh tokens are sealed in the database,
   each bound to its own row; access tokens live in memory. No page, log, audit record or event ever carries one.
+- **A call of Microsoft's is a wake-up, never news** (0.9.0): each subscription has an address of 256 random bits and a
+  secret of its own, of which only a digest is kept. A call to another address, with another secret or of another shape is
+  refused and counted against whoever made it. One that holds is kept as "this conversation, again", and what is there is
+  then asked of Microsoft with the person's own sign-in: a call that is repeated, late or out of order is one more reading
+  and nothing else, and its answer says nothing of what is here. An address that is called too often is refused for a
+  while, that one alone.
 - **Changes need proof of origin**: every POST/PUT/PATCH/DELETE needs the `X-Orbit-Web` header (a cross-site page
   cannot send it without a CORS preflight, which is never answered), the session's CSRF token (`X-Orbit-Csrf`), a
   matching Origin when the browser sends one, and a JSON body; bodies are limited to 256 KB. An API answer is never
@@ -1784,6 +1832,10 @@ For one person, on their own machine, by default:
 | The certificate's check fails | the page names what is wrong: the Application ID, the Directory ID, or a certificate that is not on the app. A file uploaded a moment ago can take Microsoft some minutes: check again |
 | Microsoft says *Need admin approval* | the organization lets only an administrator allow this: send them the approval link of Settings → Connections → Microsoft Teams, then add the account again |
 | Microsoft's servers cannot be reached | Orbit Web asks them directly (`login.microsoftonline.com`, `graph.microsoft.com`, port 443), never through `HTTPS_PROXY`: let the server out to them |
+| A Teams account says that Microsoft called and got no answer | your reverse proxy does not let calls from the internet through to `/api/v1/hooks/`, or answers them itself (a sign-in page, for one). Once it does, Orbit Web asks Microsoft again by itself, within the hour |
+| A Teams account says that Microsoft cannot call this server | the address is not https, or `ORBIT_WEB_ENTERPRISE_API` is off: messages are found once a day, when you open Today and with *Read now* |
+| A Teams account says that Microsoft keeps a subscription Orbit Web cannot see | another installation uses the same app for that person or channel: give each installation an app of its own. An old one runs out by itself within three days |
+| A message you read in Teams is still on Today | Microsoft tells no app that you read something: open Today again, or press *Done* |
 | *Sign in with Microsoft* is not on the sign-in page | no account was let in yet: Settings → Connections, *Also signs me in to Orbit Web*. The password always works |
 | no briefing is made, and nothing reminds you | nothing is set until **Settings → Today** is saved once; a day off, and the days you do not work, have none. It says when the next one is |
 | *Reminders Orbit could not check* | their time has come and the source they are in gives no answer: it is named there, with why. Orbit asks again every quarter of an hour, and reminds you once it knows |

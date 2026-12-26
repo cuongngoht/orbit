@@ -7,6 +7,10 @@
 //   GET    /api/today/items                                   more of one group, or of everything in turn (?group=&cursor=, and those)
 //   GET    /api/today/items/:key                              one of them: what became of it, and the missions made from it
 //   POST   /api/today/items/:key/seen                         the person has seen its history {upTo} (reading alone never says so)
+//   GET    /api/today/items/:key/messages                     a conversation as it is at Microsoft now; nothing of it is kept
+//   POST   /api/today/items/:key/handled                      the person is done with a conversation, as far as they were shown it
+//                                                             {upTo} (409 more_was_written) (today.plan.change)
+//   POST   /api/today/visit                                   202  the person came to look: their conversations are looked at again
 //   PATCH  /api/today/items/:key/plan             (If-Match)  what the person plans with it: pinned, a time set aside, put off,
 //                                                             waiting for somebody ("0" when nothing is yet) (today.plan.change)
 //   PUT    /api/today/pins                                    the pinned, in the order the person wants them {keys} (today.plan.change)
@@ -22,7 +26,8 @@
 //   GET    /api/today/connections/:provider/sign-in           how it stands (its address and code: only for the browser that started it)
 //   POST   /api/today/connections/:provider/sign-in/cancel
 //   POST   /api/today/microsoft/sign-in                       a Teams account of the person's: where to sign in at Microsoft {loginHint,
-//                                                             connectionId}, to add one or to sign in to that one again
+//                                                             connectionId, channels}, to add one, to sign in to that one
+//                                                             again, or to let its channels be read too
 //   POST   /api/today/microsoft/sign-in/finish                what Microsoft sent the browser back with {state, code | error}
 //   POST   /api/today/connections/:id/orbit-sign-in           whether that Teams account signs them in to Orbit Web too {on, password}
 //   POST   /api/today/connections/:id/check                   asks the provider now who it is and what it still reads
@@ -43,6 +48,7 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Put, Query, Req } from "@nestjs/common";
 import type {
   ChosenTodaySources,
+  HandledTodayConversation,
   StartedMicrosoftSignIn,
   TodayBoard,
   TodayBriefingPage,
@@ -50,6 +56,7 @@ import type {
   TodayBriefingView,
   TodayConnectionsView,
   TodayConnectionView,
+  TodayConversationView,
   TodayItemDetail,
   TodayItemPage,
   TodayNotices,
@@ -65,6 +72,7 @@ import type {
   TodaySyncAccepted,
   TodaySyncRunPage,
   TodaySyncRunView,
+  TodayVisited,
 } from "@orbit-web/contracts";
 import type { Request } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
@@ -72,6 +80,7 @@ import { expectedVersion } from "../../shared/presentation/http.js";
 import { TodayBoardService } from "../application/board.service.js";
 import { TodayBriefingsService } from "../application/briefings.service.js";
 import { TodayConnectionsService } from "../application/connections.service.js";
+import { TodayConversationsService } from "../application/conversations.service.js";
 import { TodayNoticesService } from "../application/notices.service.js";
 import { TodayPlanService } from "../application/plan.service.js";
 import { TodayPreferencesService } from "../application/preferences.service.js";
@@ -85,6 +94,7 @@ export class TodayController {
   constructor(
     @Inject(TodayBoardService) private readonly today: TodayBoardService,
     @Inject(TodayPlanService) private readonly plans: TodayPlanService,
+    @Inject(TodayConversationsService) private readonly conversations: TodayConversationsService,
     @Inject(TodayNoticesService) private readonly reminders: TodayNoticesService,
     @Inject(TodayBriefingsService) private readonly briefings: TodayBriefingsService,
     @Inject(TodayPreferencesService) private readonly preferences: TodayPreferencesService,
@@ -114,6 +124,23 @@ export class TodayController {
   @HttpCode(HttpStatus.OK)
   itemSeen(@Param("key") key: string, @Body() body: unknown): Promise<TodaySeen> {
     return this.today.seen(ownerActor(), key, body);
+  }
+
+  @Get("items/:key/messages")
+  readMessages(@Param("key") key: string): Promise<TodayConversationView> {
+    return this.conversations.messages(ownerActor(), key);
+  }
+
+  @Post("items/:key/handled")
+  @HttpCode(HttpStatus.OK)
+  itemHandled(@Param("key") key: string, @Body() body: unknown): Promise<HandledTodayConversation> {
+    return this.conversations.handled(ownerActor(), key, body);
+  }
+
+  @Post("visit")
+  @HttpCode(HttpStatus.ACCEPTED)
+  visit(): Promise<TodayVisited> {
+    return this.conversations.visit(ownerActor());
   }
 
   @Patch("items/:key/plan")

@@ -93,7 +93,8 @@ const isTheirsToWatch = (e: Placed): boolean => e.view.done === null && e.view.t
 
 function newsOf(e: Placed, f: BriefingFacts): News | null {
   const { before } = f;
-  if (before === null) return null;
+  // Who wrote is said in a part of its own, whenever they did.
+  if (before === null || (e.talks && e.view.done === null)) return null;
   if (e.itemId === null) return ownNews(e, before.own);
   if (!e.sources.some((s) => s in before.seen)) return firstShown(e, before.madeAt);
   const n = f.news.get(e.itemId);
@@ -131,6 +132,7 @@ export function briefingOf(f: BriefingFacts): BriefingDocument {
     overdue: presses("overdue").map((e) => line(e)),
     due_today: presses("due_today").map((e) => line(e)),
     review: theirs.filter((e) => e.group === "today" && e.tier === "review").map((e) => line(e)),
+    messages: theirs.filter((e) => e.group === "today" && e.tier === "message").map((e) => line(e)),
     new: are("new").map((e) => line(e)),
     changed: are("changed").map((e) => line(e, { events: f.news.get(e.itemId ?? "")?.events ?? [] })),
     done: are("done").map((e) => line(e)),

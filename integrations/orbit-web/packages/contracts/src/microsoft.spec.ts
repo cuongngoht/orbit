@@ -2,7 +2,7 @@
 // what Microsoft sent them back with -- each held to what it can be, and nothing else taken.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { checkFinishMicrosoftSignIn, checkSaveMicrosoftApp, checkStartMicrosoftSignIn, MICROSOFT_ANSWER_KEYS, MICROSOFT_CALLBACK_PATH, MICROSOFT_ERRANDS, type Checked } from "./index.js";
+import { checkFinishMicrosoftSignIn, checkSaveMicrosoftApp, checkStartMicrosoftSignIn, isTeamsId, MICROSOFT_ANSWER_KEYS, MICROSOFT_CALLBACK_PATH, MICROSOFT_ERRANDS, type Checked } from "./index.js";
 
 const CLIENT = "3f2a1c04-1111-4222-8333-0123456789ab";
 const TENANT = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -25,12 +25,23 @@ describe("the installation's Microsoft app, as a page asks for it", () => {
   });
 
   test("a sign-in names nobody, or the address to suggest, and the account it is again", () => {
-    assert.deepEqual(checkStartMicrosoftSignIn(undefined), { ok: true, value: { loginHint: null, connectionId: null } });
-    assert.deepEqual(checkStartMicrosoftSignIn({ loginHint: " lan@contoso.example ", connectionId: CONNECTION }), { ok: true, value: { loginHint: "lan@contoso.example", connectionId: CONNECTION } });
-    assert.deepEqual(checkStartMicrosoftSignIn({ loginHint: "  " }), { ok: true, value: { loginHint: null, connectionId: null } });
+    assert.deepEqual(checkStartMicrosoftSignIn(undefined), { ok: true, value: { loginHint: null, connectionId: null, channels: false } });
+    assert.deepEqual(checkStartMicrosoftSignIn({ loginHint: " lan@contoso.example ", connectionId: CONNECTION }), { ok: true, value: { loginHint: "lan@contoso.example", connectionId: CONNECTION, channels: false } });
+    assert.deepEqual(checkStartMicrosoftSignIn({ loginHint: "  " }), { ok: true, value: { loginHint: null, connectionId: null, channels: false } });
     for (const loginHint of ["lan", "@contoso.example", "a@b@c", "lan@contoso.example\u0000", "la n@contoso.example", 7, `${"a".repeat(201)}@b.example`]) assert.match(errorsOf(checkStartMicrosoftSignIn({ loginHint })), /loginHint/, String(loginHint));
     assert.match(errorsOf(checkStartMicrosoftSignIn({ connectionId: "1" })), /connectionId must be/);
     assert.match(errorsOf(checkStartMicrosoftSignIn({ scope: "Mail.Read" })), /scope is not a field/);
+  });
+
+  test("channels are more than chats: they are asked for with an account that is there, and only when it is said", () => {
+    assert.deepEqual(checkStartMicrosoftSignIn({ connectionId: CONNECTION, channels: true }), { ok: true, value: { loginHint: null, connectionId: CONNECTION, channels: true } });
+    assert.match(errorsOf(checkStartMicrosoftSignIn({ channels: true })), /name its connectionId/);
+    assert.match(errorsOf(checkStartMicrosoftSignIn({ connectionId: CONNECTION, channels: "yes" })), /channels must be true or false/);
+  });
+
+  test("an id of Teams is one part of an address, and nothing that leaves it", () => {
+    for (const id of ["19:4a95f7d8db4c4e7fae857bcebe0623e6@thread.v2", "48:notes", "1616964509832", "19:meeting_MjdhNjM4YzUtYzExZi00@thread.v2", "x"]) assert.equal(isTeamsId(id), true, id);
+    for (const id of ["", "../me", "a/b", "19:x@thread.v2?$expand=members", "a b", "a%2Fb", ".hidden", "x".repeat(151), 7, null]) assert.equal(isTeamsId(id), false, String(id));
   });
 
   test("what Microsoft sent back is the state with a code or with its own word, never both and never its sentence", () => {

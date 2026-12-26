@@ -1,7 +1,7 @@
 // ORBIT TODAY, AS THE OWNER'S PAGES ASK FOR IT (0.9.0): what waits for the person, what they plan with it, what Orbit
 // reminds them of and briefs them on, who they are at each provider, what of theirs is watched, and how its readings go.
 // Every route is the signed-in person's own; a change names the version it was made against (`If-Match`).
-import type { AskTodaySync, ChangeTodayPlan, ChosenTodaySources, FinishMicrosoftSignIn, SetTodaySignsIn, StartedMicrosoftSignIn, StartTodaySignIn, TodayBoard, TodayBriefingPage, TodayBriefingSummary, TodayBriefingView, TodayCliProvider, TodayConnectionsView, TodayConnectionView, TodayFilter, TodayGroup, TodayItemDetail, TodayItemPage, TodayNotices, TodayPins, TodayPlanChanged, TodayPreferences, TodayPreferencesView, TodayScopePage, TodayScopePreview, TodayScopeRef, TodaySeen, TodaySignInView, TodaySourceRetried, TodaySourceView, TodaySyncAccepted, TodaySyncRunPage } from "@orbit-web/contracts";
+import type { AskTodaySync, ChangeTodayPlan, ChosenTodaySources, FinishMicrosoftSignIn, HandledTodayConversation, SetTodaySignsIn, StartedMicrosoftSignIn, StartTodaySignIn, TodayBoard, TodayBriefingPage, TodayBriefingSummary, TodayBriefingView, TodayCliProvider, TodayConnectionsView, TodayConnectionView, TodayConversationView, TodayFilter, TodayGroup, TodayItemDetail, TodayItemPage, TodayNotices, TodayPins, TodayPlanChanged, TodayPreferences, TodayPreferencesView, TodayScopePage, TodayScopePreview, TodayScopeRef, TodaySeen, TodaySignInView, TodaySourceRetried, TodaySourceView, TodaySyncAccepted, TodaySyncRunPage, TodayVisited } from "@orbit-web/contracts";
 import { get, ifMatch, send } from "../../services/api";
 
 const BASE = "/api/today";
@@ -25,6 +25,12 @@ export const today = {
   more: (group: TodayGroup, filter: TodayFilter, cursor: string, signal?: AbortSignal) => get<TodayItemPage>(`${BASE}/items${query({ group, ...filter, cursor })}`, signal),
   item: (key: string, signal?: AbortSignal) => get<TodayItemDetail>(item(key), signal),
   seen: (key: string, upTo: number) => send<TodaySeen>("POST", `${item(key)}/seen`, { upTo }),
+  // What was written in a conversation, read from where it is kept; and that the person is done with it, up to what was
+  // written when they were shown it.
+  messages: (key: string, signal?: AbortSignal) => get<TodayConversationView>(`${item(key)}/messages`, signal),
+  handled: (key: string, upTo: string | null) => send<HandledTodayConversation>("POST", `${item(key)}/handled`, { upTo }),
+  // The person came to look: what waits for them in conversations is looked at again.
+  visit: () => send<TodayVisited>("POST", `${BASE}/visit`),
   // `version`: of the plan that was read (0: nothing was planned with it yet).
   plan: (key: string, change: ChangeTodayPlan, version: number) => send<TodayPlanChanged>("PATCH", `${item(key)}/plan`, change, ifMatch(version)),
   order: (keys: string[]) => send<TodayPins>("PUT", `${BASE}/pins`, { keys }),
@@ -40,8 +46,9 @@ export const today = {
   signIn: (provider: TodayCliProvider, signal?: AbortSignal) => get<TodaySignInView>(signInAt(provider), signal),
   startSignIn: (provider: TodayCliProvider, asked: StartTodaySignIn) => send<TodaySignInView>("POST", signInAt(provider), asked),
   cancelSignIn: (provider: TodayCliProvider) => send<TodaySignInView>("POST", `${signInAt(provider)}/cancel`),
-  // Where the person's browser goes to add a Teams account (`connectionId` null) or to sign in to one again.
-  startTeams: (loginHint: string | null, connectionId: string | null) => send<StartedMicrosoftSignIn>("POST", `${BASE}/microsoft/sign-in`, { loginHint, connectionId }),
+  // Where the person's browser goes to add a Teams account (`connectionId` null), or to sign in to one again -- for its
+  // channels too, when they want them.
+  startTeams: (loginHint: string | null, connectionId: string | null, channels = false) => send<StartedMicrosoftSignIn>("POST", `${BASE}/microsoft/sign-in`, { loginHint, connectionId, channels }),
   finishTeams: (answer: FinishMicrosoftSignIn) => send<TodayConnectionView>("POST", `${BASE}/microsoft/sign-in/finish`, answer),
   // Whether a Teams account signs its person in to Orbit Web too.
   signsIn: (c: TodayConnectionView, asked: SetTodaySignsIn) => send<TodayConnectionsView>("POST", `${connection(c.id)}/orbit-sign-in`, asked),

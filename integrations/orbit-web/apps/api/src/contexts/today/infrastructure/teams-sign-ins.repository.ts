@@ -8,8 +8,9 @@ import { Db } from "../../../infra/db/db.js";
 
 export interface TeamsSignIn {
   id: string;
-  // The connection it signs in to again (null: another account).
+  // The connection it signs in to again (null: another account), and whether channels are asked for with it too.
   connectionId: string | null;
+  channels: boolean;
   verifierSealed: string;
   expiresAt: string;
 }
@@ -37,15 +38,15 @@ export class TeamsSignInRepository {
 
   async insert(orbitId: string, n: NewTeamsSignIn): Promise<void> {
     await this.db.run(
-      `INSERT INTO today.sign_ins (id, account_id, session_id, connection_id, state_digest, verifier_sealed, created_by, created_at, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [n.id, orbitId, n.sessionId, n.connectionId, n.stateDigest, n.verifierSealed, n.createdBy, n.createdAt, n.expiresAt],
+      `INSERT INTO today.sign_ins (id, account_id, session_id, connection_id, channels, state_digest, verifier_sealed, created_by, created_at, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [n.id, orbitId, n.sessionId, n.connectionId, n.channels, n.stateDigest, n.verifierSealed, n.createdBy, n.createdAt, n.expiresAt],
     );
   }
 
   // One that ran out is taken too, and answered as such.
   async take(orbitId: string, sessionId: string, stateDigest: string): Promise<TeamsSignIn | null> {
     const r = await this.db.one("DELETE FROM today.sign_ins WHERE state_digest = $1 AND account_id = $2 AND session_id = $3 RETURNING *", [stateDigest, orbitId, sessionId]);
-    return r === null ? null : { id: String(r.id), connectionId: r.connection_id === null ? null : String(r.connection_id), verifierSealed: String(r.verifier_sealed), expiresAt: String(r.expires_at) };
+    return r === null ? null : { id: String(r.id), connectionId: r.connection_id === null ? null : String(r.connection_id), channels: r.channels === true, verifierSealed: String(r.verifier_sealed), expiresAt: String(r.expires_at) };
   }
 }

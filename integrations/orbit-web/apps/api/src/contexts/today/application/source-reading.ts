@@ -9,22 +9,27 @@
 // asked for by its id, and what that answer says is concluded (domain/observation.ts) -- closed, given to somebody else,
 // reviewed, moved, not to be seen any more, or not to be read just now.
 //
+// SOMETIMES ONLY SOME THINGS OF IT ARE TO BE READ: the provider said that something was written in a conversation, one is
+// about to be told of, its person came to look (wakes.repository.ts). Each is asked for by its id, whether it was known or
+// not, and nothing is said of the rest. A reading of everything brings them too.
+//
 // Whatever a reading writes, it writes while it still holds the source (its lease's holder, checked with the source's row
 // held): a person who pauses, removes or disconnects it, and a reading that took it over, end this one there.
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import { STREAMS_OF, type TodayReason, type TodayStream, type TodayTrouble } from "@orbit-web/contracts";
+import { STREAMS_OF, type TodayStream, type TodayTrouble } from "@orbit-web/contracts";
 import { Db } from "../../../infra/db/db.js";
 import { ProviderError } from "../../../infra/providers/transport.js";
 import { CLOCK, type Clock } from "../../../core/clock.js";
 import { OfficeGovernance, systemActor } from "../../shared/application/commands.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
-import { firstSight, gone, isStale, read, saysNothingNew, unread, type Asked, type Conclusion, type KnownItem, type Observation, type Settled, type Since } from "../domain/observation.js";
+import { firstSight, gone, heard, isStale, read, saysNothingNew, unread, type Asked, type Conclusion, type KnownItem, type Observation, type Settled, type Since } from "../domain/observation.js";
 import { afterFailure } from "../domain/pace.js";
-import { sourceTitle } from "../domain/scopes.js";
+import { reasonOf, sourceTitle } from "../domain/scopes.js";
 import { TodayItemRepository, type FoundIn } from "../infrastructure/items.repository.js";
 import { TodayKeepings } from "../infrastructure/keepings.repository.js";
 import { TodayRunRepository, type SyncRun } from "../infrastructure/runs.repository.js";
 import { TodaySourceRepository, type SourceStream, type TodaySource } from "../infrastructure/sources.repository.js";
+import { TodayWakeRepository, type Wake } from "../infrastructure/wakes.repository.js";
 import type { SignInInUse } from "./connection-access.js";
 import type { ProviderIdentity, ScopeReader, StreamPage } from "./provider.port.js";
 import { isAccessLost, ofTheSignIn, troubleOf } from "./provider-refusals.js";
@@ -38,8 +43,12 @@ const RESUME_MS = 15 * MINUTE;
 const UNCHANGED_FOR_MS = 24 * 60 * MINUTE;
 // How many of those a pass did not list are asked for by their id in one reading (the others in the next).
 const SETTLED_AT_ONCE = 100;
+// How long a thing that was read by itself rests before it is again: what is asked of it meanwhile is one reading then.
+export const WAKE_REST_MS = 30_000;
+// One of them that could not be read: everything of its source is read again this much later.
+const MISSED_MS = 2 * MINUTE;
 
-export const REASON_OF: Record<TodayStream, TodayReason> = { issues: "assigned", work_items: "assigned", reviews: "review_requested" };
+const iso = (at: number): string => new Date(at).toISOString();
 
 // Orbit Web's own readings, as the actor of what they come to.
 export const TODAY_ACTOR = "system:today";
@@ -51,6 +60,8 @@ class NoLongerHeld extends Error {}
 export interface Reading {
   run: SyncRun;
   source: TodaySource;
+  // Everything of it, or only what is to be read by itself.
+  whole: boolean;
   // The word this reading holds it by.
   holder: string;
   who: ProviderIdentity;
@@ -68,6 +79,7 @@ export class SourceReading {
   constructor(
     @Inject(Db) private readonly db: Db,
     @Inject(TodaySourceRepository) private readonly sources: TodaySourceRepository,
+    @Inject(TodayWakeRepository) private readonly wakes: TodayWakeRepository,
     @Inject(TodayItemRepository) private readonly items: TodayItemRepository,
     @Inject(TodayRunRepository) private readonly runs: TodayRunRepository,
     @Inject(TodayKeepings) private readonly keepings: TodayKeepings,
@@ -80,24 +92,60 @@ export class SourceReading {
 
   // Reads it, and writes what came of it. Only what is the whole sign-in's is thrown: nothing else would fare better.
   async read(r: Reading): Promise<void> {
-    const { run, source, holder } = r;
+    const { run, source } = r;
     const began = this.now();
     try {
-      const reader = await r.use.provider.open(r.use.profile, { ...source.view, member: source.member }, r.who, r.use.ask);
+      const reader = await r.use.provider.open(r.use.profile, { ...source.view, member: source.member }, r.who, { ...r.use.ask, brief: !r.whole });
       await this.writing(r, () => this.sources.renamed(run.orbitId, source.view.id, reader.scope, this.now()));
+      const asked = await this.wakes.toRead(run.orbitId, source.view.id, r.whole ? null : began, SETTLED_AT_ONCE);
       let whole = true;
-      for (const stream of STREAMS_OF[source.view.kind]) {
+      for (const stream of r.whole ? STREAMS_OF[source.view.kind] : []) {
         const done = await this.pass(r, reader, stream);
         if (done === "out of time") return await this.left(r);
         whole = done === "whole" && whole;
       }
-      await this.db.tx(async () => {
-        if (!(await this.sources.wasRead(run.orbitId, source.view.id, holder, whole, began))) throw new NoLongerHeld();
-        await this.runs.sourceEnded(run, source.view.id, "completed", null, this.now());
-      });
+      const missed = await this.woken(r, reader, asked, began);
+      await this.over(r, { whole, asked, missed, began });
     } catch (err) {
       await this.notRead(r, err);
     }
+  }
+
+  // It is over, and so is what was to be read by itself -- but for what was asked for while it read: the run takes that up
+  // once more. The run's word on the source is written first: whoever asks for something of it meanwhile waits for that
+  // row, so either it is seen here, or the run is asked again.
+  private over(r: Reading, o: { whole: boolean; asked: readonly Wake[]; missed: boolean; began: string }): Promise<void> {
+    const { orbitId } = r.run;
+    const { id } = r.source.view;
+    return this.db.tx(async () => {
+      const now = this.clock.now().getTime();
+      const held = r.whole ? await this.sources.wasRead(orbitId, id, r.holder, o.whole, o.began) : await this.sources.released(orbitId, id, r.holder);
+      if (!held) throw new NoLongerHeld();
+      if (o.missed) await this.sources.due(orbitId, [id], iso(now + MISSED_MS));
+      await this.runs.sourceEnded(r.run, id, "completed", null, iso(now));
+      await this.wakes.settled(orbitId, id, o.asked, iso(now), WAKE_REST_MS);
+      if (r.whole) await this.wakes.rested(orbitId, id, iso(now - WAKE_REST_MS));
+      if (await this.wakes.areDue(orbitId, id, iso(now))) await this.runs.again(r.run, id);
+    });
+  }
+
+  // What was to be read by itself and this reading has not come to: each is asked for by its id. True: one of them could
+  // not be read.
+  private async woken(r: Reading, reader: ScopeReader, asked: readonly Wake[], began: string): Promise<boolean> {
+    const { orbitId } = r.run;
+    const { id, connectionId, kind } = r.source.view;
+    const already = await this.items.readSince(orbitId, connectionId, asked.map((w) => w.objectKey), began);
+    const left = asked.filter((w) => !already.has(w.objectKey)).map(({ objectKey }) => ({ objectKey, roundStartedAt: null }));
+    if (left.length === 0) return false;
+    const [stream] = STREAMS_OF[kind];
+    const { pass } = await this.sources.stream(orbitId, id, stream);
+    const askedAt = this.now();
+    const answers = await reader.settle(stream, left);
+    return this.writing(r, async () => {
+      const { changed, unsettled } = await this.settled(this.foundIn(r, stream), answers, { askedAt, pass, now: this.now() });
+      await this.told(r, { pages: 0, seen: answers.length, changed });
+      return unsettled > 0;
+    });
   }
 
   // ---- one pass over one stream ---------------------------------------------------------------------------------------
@@ -172,25 +220,28 @@ export class SourceReading {
 
   private async found(at: FoundIn, list: readonly Observation[], a: { askedAt: string; since: Map<string, Since>; readBefore: boolean; pass: number; now: string }): Promise<{ seen: number; changed: number }> {
     const known = await this.items.known(at.orbitId, at.connectionId, list.map((o) => o.objectKey));
-    const seen: string[] = [];
-    const older: string[] = [];
+    const [seen, over, older]: [string[], string[], string[]] = [[], [], []];
     const same: { id: string; order: number }[] = [];
     let changed = 0;
-    for (const o of list) {
-      const asked: Asked = { askedAt: a.askedAt, since: a.since.get(o.objectKey) ?? null, readBefore: a.readBefore, reason: at.reason, elsewhere: false };
-      const k = known.get(o.objectKey);
+    for (const given of list) {
+      const k = known.get(given.objectKey);
+      const { o, asked } = beside(given, k, { askedAt: a.askedAt, since: a.since.get(given.objectKey) ?? null, readBefore: a.readBefore, reason: at.reason, elsewhere: false });
       if (k === undefined) {
+        // One in which nothing waits for them, and in which nothing did here before, is nothing to them.
+        if (o.standing !== "mine") continue;
         seen.push(await this.items.insert(at, o, firstSight(o, asked), a.askedAt, a.now));
         changed += 1;
       } else if (isStale(k, o.facts, a.askedAt)) {
         older.push(k.id);
       } else {
-        seen.push(k.id);
-        changed += await this.concluded(at, k, read(k, o, asked), same, a.askedAt, a.now);
+        const c = read(k, o, asked);
+        (c.status === "open" ? seen : over).push(k.id);
+        changed += await this.concluded(at, k, c, same, a.askedAt, a.now);
       }
     }
     await this.items.verified(at.orbitId, same, a.askedAt, a.now);
     await this.items.matched(at, seen, a.pass, a.now);
+    await this.items.unmatched(at, over);
     await this.items.listed(at, older, a.pass);
     return { seen: list.length, changed };
   }
@@ -223,6 +274,8 @@ export class SourceReading {
     });
   }
 
+  // What came of asking for objects by their ids. One nobody knew was asked for because something happened in it: when it
+  // is the person's, this is where it is first seen.
   private async settled(at: FoundIn, answers: readonly Settled[], a: { askedAt: string; pass: number; now: string }): Promise<{ changed: number; unsettled: number }> {
     const known = await this.items.known(at.orbitId, at.connectionId, answers.map((s) => s.objectKey));
     const elsewhere = await this.items.elsewhere(at, [...known.values()].map((k) => k.id));
@@ -232,7 +285,14 @@ export class SourceReading {
     let unsettled = 0;
     for (const s of answers) {
       const k = known.get(s.objectKey);
-      if (k === undefined) continue;
+      if (k === undefined) {
+        if (s.read === null) unsettled += s.gone === null ? 1 : 0;
+        const first = s.read === null ? null : beside(s.read, k, { askedAt: a.askedAt, since: null, readBefore: true, reason: at.reason, elsewhere: false });
+        if (first === null || first.o.standing !== "mine") continue;
+        still.push(await this.items.insert(at, first.o, firstSight(first.o, first.asked), a.askedAt, a.now));
+        changed += 1;
+        continue;
+      }
       const other = elsewhere.has(k.id);
       if (s.read === null && s.gone === null) {
         // Neither open nor closed is claimed, and it is asked for again the next time.
@@ -245,10 +305,13 @@ export class SourceReading {
         unsettled += 1;
       } else {
         const moved = await this.movedTo(at, s.movedTo);
-        const o = moved === null ? s.read : { ...s.read, standing: "mine" as const };
+        const { o, asked } = beside(moved === null ? s.read : { ...s.read, standing: "mine" }, k, { askedAt: a.askedAt, since: null, readBefore: true, reason: at.reason, elsewhere: other });
+        const c = read(k, o, asked);
         if (moved !== null) await this.items.matched({ ...at, sourceId: moved.id }, [k.id], moved.pass, a.now);
-        (o.standing === "mine" && moved === null ? still : ended).push(k.id);
-        changed += await this.concluded(at, k, read(k, o, { askedAt: a.askedAt, since: null, readBefore: true, reason: at.reason, elsewhere: other }), same, a.askedAt, a.now);
+        // A conversation they keep on their list is still theirs here, whatever waits in it.
+        const here = o.standing === "mine" || (asked.waits !== null && c.status === "open");
+        (here && moved === null ? still : ended).push(k.id);
+        changed += await this.concluded(at, k, c, same, a.askedAt, a.now);
       }
     }
     await this.items.verified(at.orbitId, same, a.askedAt, a.now);
@@ -278,10 +341,11 @@ export class SourceReading {
     await this.failed(r, err instanceof ProviderError ? troubleOf(err) : { code: "internal", message: "Orbit Web could not keep what it read here. It is tried again." }, err instanceof ProviderError ? err.retryAfterMs : null);
   }
 
-  // It goes on where it stands, as soon as the connection is read again.
+  // It goes on where it stands, as soon as the connection is read again. What was to be read by itself still is.
   private async left(r: Reading): Promise<void> {
     await this.db.tx(async () => {
-      await this.sources.letGo(r.run.orbitId, r.source.view.id, r.holder, this.now());
+      if (r.whole) await this.sources.letGo(r.run.orbitId, r.source.view.id, r.holder, this.now());
+      else await this.sources.released(r.run.orbitId, r.source.view.id, r.holder);
       await this.runs.sourceLeft(r.run, r.source.view.id);
     });
   }
@@ -334,6 +398,12 @@ export class SourceReading {
 
   private foundIn(r: Reading, stream: TodayStream): FoundIn {
     const { id, connectionId, provider } = r.source.view;
-    return { orbitId: r.run.orbitId, provider, connectionId, sourceId: id, reason: REASON_OF[stream] };
+    return { orbitId: r.run.orbitId, provider, connectionId, sourceId: id, reason: reasonOf(r.source.view.kind, stream) };
   }
+}
+
+// An answer beside what is known of its object: of a conversation, that says what waits in it.
+function beside(given: Observation, known: KnownItem | undefined, a: Omit<Asked, "waits">): { o: Observation; asked: Asked } {
+  const { observation, waits, since } = heard(given, known);
+  return { o: observation, asked: { ...a, since: since ?? a.since, waits } };
 }

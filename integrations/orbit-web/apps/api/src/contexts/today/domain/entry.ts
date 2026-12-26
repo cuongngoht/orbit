@@ -1,7 +1,7 @@
 // ONE THING ON A PERSON'S LIST (pure): what was found at a provider, and what waits inside Orbit, said in the same words --
 // and, beside what is shown of it, the few facts its place on the list is worked out from (ranking.ts). Whether something
 // is a decision, a review or holds up work is what it IS; nothing here reads a title or guesses.
-import { NO_TODAY_PLAN, type InboxKind, type TodayItemKind, type TodayItemView, type TodayMission, type TodayNeed, type TodayProvider, type TodayReason, type TodayRoundBasis, type TodayRoundEnding } from "@orbit-web/contracts";
+import { NO_TODAY_PLAN, type InboxKind, type TodayItemKind, type TodayItemView, type TodayMission, type TodayNeed, type TodayProvider, type TodayReason, type TodayRoundBasis, type TodayRoundEnding, type TodayTalk, type TodayTalkType } from "@orbit-web/contracts";
 import { dueAtProvider, dueInOrbit } from "./due.js";
 import type { EmployeeNamed, OrbitWork } from "./orbit-work.js";
 import type { KeptPlan } from "./plan.js";
@@ -15,11 +15,15 @@ export interface Entry {
   // Which time it is the person's (0: Orbit's own, which is theirs once), and when Orbit first saw it.
   round: number;
   firstSeenAt: string;
+  // Since when what finds it is watched (null: Orbit's own): what was written there before is no news.
+  watchedSince: string | null;
   // What they planned with it this time (null: nothing). Until plan.ts says otherwise, nothing.
   planned: KeptPlan | null;
-  // A decision inside Orbit; a review; and whether nothing goes on until it is settled.
+  // A decision inside Orbit; a review; a conversation in which something waits for them; and whether nothing goes on until
+  // it is settled.
   decides: boolean;
   reviews: boolean;
+  talks: boolean;
   blocks: boolean;
 }
 
@@ -43,6 +47,9 @@ export interface FoundItem {
   unsure: boolean;
   checkedAt: string;
   firstSeenAt: string;
+  watchedSince: string | null;
+  // Of a conversation, what waits in it.
+  talk: TodayTalk | null;
   round: { number: number; reason: TodayReason; startedAt: string; basis: TodayRoundBasis; ended: { at: string; how: TodayRoundEnding } | null };
   sources: string[];
   mission: TodayMission | null;
@@ -53,31 +60,41 @@ const ITEM_KEY = /^item:([0-9a-f-]{36})$/;
 // The item a key names (null: none).
 export const itemIdOf = (key: string): string | null => ITEM_KEY.exec(key)?.[1] ?? null;
 
+// What a provider leaves empty is not shown as something empty.
+const orNone = (s: string): string | null => (s === "" ? null : s);
+
+// A conversation that has no name there is called by what it is.
+const UNNAMED: Record<TodayTalkType, string> = { oneOnOne: "Chat", group: "Group chat", meeting: "Meeting chat", channel: "Thread" };
+const titleOf = ({ title, place, talk }: FoundItem): string => (title !== "" || talk === null ? title : `${UNNAMED[talk.type]}${talk.type === "channel" && place !== "" ? ` in ${place}` : ""}`);
+
 export function ofItem(i: FoundItem, timezone: string): Entry {
   const reviews = i.round.reason === "review_requested";
   const { ended } = i.round;
+  const talks = i.talk !== null && i.talk.messages > 0;
   return {
     view: {
       key: itemKey(i.id),
       origin: i.provider,
       kind: i.kind,
-      type: i.itemType,
-      label: i.label,
-      title: i.title,
-      place: i.place,
+      // How the people of a conversation are together is said with what waits in it.
+      type: i.talk === null ? i.itemType : null,
+      label: orNone(i.label),
+      title: titleOf(i),
+      place: orNone(i.place),
       url: i.url,
-      state: i.providerState,
+      state: orNone(i.providerState),
       draft: i.draft,
       reason: i.round.reason,
       said: null,
       author: i.author,
       assignee: i.assignee,
       turn: null,
-      // Whose change waits for a review is known; that somebody waits for an issue is not.
-      waiting: reviews && ended === null && i.author !== null ? { name: i.author, employeeId: null } : null,
+      // Whose change waits for a review is known, and who wrote to them; that somebody waits for an issue is not.
+      waiting: (reviews || talks) && ended === null && i.author !== null ? { name: i.author, employeeId: null } : null,
       needs: [],
       due: dueAtProvider(i.provider, i.dueAt, i.dueFrom, timezone),
       since: { at: i.round.startedAt, basis: i.round.basis },
+      talk: i.talk,
       checkedAt: i.checkedAt,
       unsure: i.unsure,
       mission: i.mission,
@@ -89,11 +106,20 @@ export function ofItem(i: FoundItem, timezone: string): Entry {
     sources: i.sources,
     round: i.round.number,
     firstSeenAt: i.firstSeenAt,
+    watchedSince: i.watchedSince,
     planned: null,
     decides: false,
     reviews,
+    talks,
     blocks: false,
   };
+}
+
+// Whether a list says of it that it ended. A person reads and answers many conversations a day: only one they answered, or
+// said they are done with, since `talksSince` was something they did -- one they only read is over, and no more is said.
+export function isListed({ view: { done, talk } }: Entry, talksSince: number): boolean {
+  if (done === null || talk === null) return true;
+  return (done.how === "answered" || done.how === "handled") && Date.parse(done.at) >= talksSince;
 }
 
 // The decisions nothing goes on without: work waits for the answer, or cannot start, or nobody knows what it did.
@@ -131,6 +157,7 @@ function entryOf(w: OrbitWork, needs: TodayNeed[], timezone: string): Entry {
       needs,
       due: dueInOrbit(w.dueAt, timezone),
       since: { at: w.since, basis: "provider" },
+      talk: null,
       checkedAt: null,
       unsure: false,
       mission: w.mission === null ? null : { ...w.mission, purpose: null },
@@ -142,9 +169,11 @@ function entryOf(w: OrbitWork, needs: TodayNeed[], timezone: string): Entry {
     sources: [],
     round: 0,
     firstSeenAt: w.since,
+    watchedSince: null,
     planned: null,
     decides: w.turn === null && !w.notice,
     reviews: w.kind === "review" || w.type === "acceptance",
+    talks: false,
     blocks: holdsUp(w),
   };
 }

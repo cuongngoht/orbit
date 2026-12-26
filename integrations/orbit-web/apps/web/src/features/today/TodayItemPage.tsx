@@ -1,21 +1,23 @@
 // ONE THING OF ORBIT TODAY (0.9.0), at an address of its own: what it is and why it is the person's, what they plan with
 // it, what happened to it since they last looked, each time it was theirs, and what of it Orbit works on. That the page was
 // looked at is said to the server once it is shown, up to what was shown; what was new when it was opened stays marked until
-// it is left. A reminder of it is read with it.
+// it is left. A reminder of it is read with it. A conversation shows what was written there (Conversation.tsx).
 import { Badge, Button, Link, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { TODAY_DONE_DAYS, TODAY_LIST_LIMITS, type TodayHistoryEntry, type TodayItemDetail, type TodayItemView, type TodayLinkView } from "@orbit-web/contracts";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { FriendlyErrorText } from "../../components/FriendlyError";
 import type { OfficeGo } from "../../hooks/useHashRoute";
 import { useI18n, type I18nContextValue } from "../../i18n";
 import { AsOf, EmptyState, ProblemBar, useOfficeStyles } from "../office/parts";
+import { Conversation, DoneButton, useConversation, useDone, useVisit } from "./Conversation";
 import { DeedButton, OfficeLink, OriginMark, TierBadge } from "./ItemRow";
 import { useTodayNotices } from "./Notices";
 import { PlanLine, PlanMenu, usePlan } from "./Planning";
 import { useMoment, useTodayRead } from "./reads";
+import { Section } from "./Section";
 import { Denied, NotYet } from "./states";
 import { today } from "./todayApi";
-import { ago, approvalFor, endedText, eventText, exactly, MISSION_STATE, originName, outside, planTexts, REASON, sinceText, untilText, whatItIs, type Moment } from "./words";
+import { ago, approvalFor, endedText, eventText, exactly, MISSION_STATE, originName, outside, planTexts, REASON, sinceText, talkText, untilText, whatItIs, type Moment } from "./words";
 
 const SHA = 12;
 
@@ -84,10 +86,11 @@ function AtProvider({ d, m: { now, timezone } }: { d: TodayItemDetail; m: Moment
         {whatItIs(i, t)}
         {d.fork && `, ${t("today.one.fork")}`}
       </Fact>
-      <Fact name={t("today.one.state")}>{i.state}</Fact>
+      {i.state !== null && <Fact name={t("today.one.state")}>{i.state}</Fact>}
       <Fact name={t("today.one.place")}>{[...new Set([i.place, ...d.foundIn.map((f) => f.title)])].filter((x) => x !== null).join(", ")}</Fact>
-      {i.author !== null && <Fact name={t("today.one.author")}>{i.author}</Fact>}
-      {i.kind !== "pull_request" && <Fact name={t("today.one.assignee")}>{i.assignee ?? t("today.one.nobody")}</Fact>}
+      {i.talk !== null && i.talk.account !== null && <Fact name={t("today.one.to")}>{i.talk.account}</Fact>}
+      {i.author !== null && <Fact name={t(i.talk === null ? "today.one.author" : "today.one.lastBy")}>{i.author}</Fact>}
+      {i.talk === null && i.kind !== "pull_request" && <Fact name={t("today.one.assignee")}>{i.assignee ?? t("today.one.nobody")}</Fact>}
       {d.baseRef !== null && <Fact name={t("today.one.base")}>{d.baseRef}</Fact>}
       {d.headSha !== null && <Fact name={t("today.one.head")}>{d.headSha.slice(0, SHA)}</Fact>}
       {d.createdAt !== null && <Fact name={t("today.one.created")}>{exactly(d.createdAt, timezone)}</Fact>}
@@ -134,6 +137,9 @@ function InOrbit({ item: i, go }: { item: TodayItemView; go: OfficeGo }) {
   );
 }
 
+// Since when it is theirs; or, of a conversation, what waits there.
+const sinceOf = (i: TodayItemView, now: string, t: I18nContextValue["t"]): string => (i.talk === null ? sinceText(i.since, i.reason, now, t) : talkText(i.talk, now, t));
+
 function About({ d, m, go }: { d: TodayItemDetail; m: Moment; go: OfficeGo }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
@@ -142,9 +148,9 @@ function About({ d, m, go }: { d: TodayItemDetail; m: Moment; go: OfficeGo }) {
   return (
     <dl className={o.dl} aria-label={t("today.one.about")}>
       {i.done !== null && <Fact name={t("today.one.ended")}>{`${t("today.ended.when", { how: endedText(i.done.how, i.done.said, t), ago: ago(i.done.at, now, t) })} (${exactly(i.done.at, timezone)})`}</Fact>}
-      {i.done === null && i.reason !== null && <Fact name={t("today.one.why")}>{t(REASON[i.reason])}</Fact>}
-      {i.done === null && <Fact name={t("today.one.since")}>{`${sinceText(i.since, i.reason, now, t)} (${exactly(i.since.at, timezone)})`}</Fact>}
-      <Fact name={t("today.one.due")}>{untilText(i, null, t) ?? t("today.one.noDue")}</Fact>
+      {i.done === null && i.reason !== null && <Fact name={t("today.one.why")}>{t(REASON[i.talk?.mention === true ? "mentioned" : i.reason])}</Fact>}
+      {i.done === null && <Fact name={t("today.one.since")}>{`${sinceOf(i, now, t)} (${exactly(i.talk?.lastAt ?? i.since.at, timezone)})`}</Fact>}
+      {i.talk === null && <Fact name={t("today.one.due")}>{untilText(i, null, t) ?? t("today.one.noDue")}</Fact>}
       {i.waiting !== null && (
         <Fact name={t("today.one.waiting")}>{i.waiting.employeeId === null ? i.waiting.name : <OfficeLink to={["employee", i.waiting.employeeId]} go={go}>{i.waiting.name}</OfficeLink>}</Fact>
       )}
@@ -176,26 +182,6 @@ function Plan({ item, m, reload }: { item: TodayItemView; m: Moment; reload: () 
 }
 
 // ---- what happened to it ---------------------------------------------------------------------------------------------------
-
-function Section({ title, about, children }: { title: string; about?: string; children: ReactNode }) {
-  const o = useOfficeStyles();
-  const id = useId();
-  return (
-    <section className={o.card} aria-labelledby={id}>
-      <div className={o.stack}>
-        <Text as="h2" id={id} size={400} weight="semibold" className={o.headingReset}>
-          {title}
-        </Text>
-        {about !== undefined && (
-          <Text size={200} className={o.muted}>
-            {about}
-          </Text>
-        )}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 function newsText({ before, news }: Look, now: string, t: I18nContextValue["t"]): string {
   if (before === null) return t("today.one.firstLook");
@@ -283,6 +269,11 @@ function Detail({ d, refreshError, reload, go }: { d: TodayItemDetail; refreshEr
   const { item: i, day, timezone } = d;
   const m: Moment = { day, timezone, now };
   useReminded(i.key);
+  useVisit(i.talk !== null);
+  const conversation = useConversation(i);
+  const done = useDone(i, conversation.data?.upTo ?? i.talk?.lastAt ?? null, async () => {
+    await Promise.all([reload(), i.talk === null ? undefined : conversation.reload()]);
+  });
   const href = outside(i);
   return (
     <div className={o.page}>
@@ -303,13 +294,16 @@ function Detail({ d, refreshError, reload, go }: { d: TodayItemDetail; refreshEr
         {i.said !== null && i.said !== "" && <FriendlyErrorText raw={i.said} />}
         <div className={o.row}>
           <DeedButton item={i} go={go} primary />
-          {href !== null && (
+          <DoneButton item={i} done={done} />
+          {href !== null && i.talk === null && (
             <Link href={href} target="_blank" rel="noopener noreferrer" style={{ overflowWrap: "anywhere" }}>
               {href.replace("https://", "")}
             </Link>
           )}
         </div>
+        <ProblemBar problem={done.problem} />
       </article>
+      {i.talk !== null && <Conversation read={conversation} m={m} />}
       <section className={o.card}>
         <About d={d} m={m} go={go} />
       </section>

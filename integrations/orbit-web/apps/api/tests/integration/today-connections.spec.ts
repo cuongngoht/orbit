@@ -241,7 +241,7 @@ describe("Personal Connections: a person's own sign-in at each provider", () => 
     assert.deepEqual([c.login, c.tenant, c.canWrite], ["ann@fabrikam.example", tenant, null]);
 
     const top = ok<TodayScopePage>(await ann.get(`/api/today/connections/${c.id}/scopes`));
-    assert.deepEqual([top.organizations, top.scopes], [["fabrikam"], []]);
+    assert.deepEqual([top.organizations, top.scopes], [[{ id: "fabrikam", name: "fabrikam" }], []]);
     const inside = ok<TodayScopePage>(await ann.get(`/api/today/connections/${c.id}/scopes?organization=fabrikam`));
     assert.deepEqual(inside.scopes.map((s) => [s.kind, s.project, s.name]), [["azure_project", null, "Payments"], ["azure_project", null, "HR portal"], ["azure_repository", "Payments", "ledger"], ["azure_repository", "Payments", "gateway"], ["azure_repository", "HR portal", "portal"]]);
     assert.equal(JSON.stringify(inside).includes(String(fabrikam.members.get(annAtAzure.id))), false, "her id there is not the page's business");

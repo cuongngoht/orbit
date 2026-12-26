@@ -1,22 +1,26 @@
 // SETTINGS › CONNECTIONS › MICROSOFT TEAMS (0.9.0, ADR 0067 F9): the installation's app first (MicrosoftApp.tsx), and only
 // once that works the person's own accounts, as many as they have: each signed in to once, at Microsoft, by them. An account
-// says whether it works, is checked, signed in to again or removed by itself, and signs its person in to Orbit Web too if
-// they allow that with their password. An organization that lets nobody allow an app by themselves has an administrator who
-// can: the link for them is there to pass on.
+// says whether it works and how Orbit Web hears that somebody wrote to it, is checked, read, signed in to again or removed by
+// itself, and signs its person in to Orbit Web too if they allow that with their password. Its chats are watched with it;
+// channels are chosen, once Microsoft lets them be read. An organization that lets nobody allow an app by themselves has an
+// administrator who can: the links for them are there to pass on.
 import { Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, MessageBar, MessageBarBody, Spinner, Switch, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import { MoreHorizontal20Regular } from "@fluentui/react-icons";
-import { MICROSOFT_ANSWER_KEYS, type MicrosoftAppView, type TodayConnectionView, type TodayTeamsAccount } from "@orbit-web/contracts";
+import { MICROSOFT_ANSWER_KEYS, type MicrosoftAppView, type TodayConnectionView, type TodayHearing, type TodayHearingState, type TodaySourceView, type TodayTeamsAccount } from "@orbit-web/contracts";
 import { useEffect, useRef, useState } from "react";
 import { CopyButton } from "../../components/CopyButton";
 import { SourceMark } from "../../components/SourceMark";
 import { useKeptSignIn, type KeptSignIn } from "../../hooks/useKeptSignIn";
-import { useI18n } from "../../i18n";
+import { useI18n, type MessageKey } from "../../i18n";
 import { useOfficeRead } from "../office/api";
 import { ProblemBar, useAction, when } from "../office/parts";
 import { AskAgain } from "./AskAgain";
 import { useOpener } from "./keyboard";
 import { MicrosoftApp } from "./MicrosoftApp";
 import { microsoftApp } from "./microsoftApi";
+import { ReadingLine, useLastReading } from "./Readings";
+import { SourceList } from "./SourceList";
+import { SourcePicker } from "./SourcePicker";
 import { today } from "./todayApi";
 import { CONNECTION_STATE, PROVIDER_MARK } from "./words";
 
@@ -33,6 +37,7 @@ const useStyles = makeStyles({
   add: { display: "flex", alignItems: "flex-end", gap: "10px", flexWrap: "wrap" },
   field: { flexGrow: 1, flexBasis: "220px", maxWidth: "360px" },
   row: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: 0 },
+  ask: { display: "flex", flexDirection: "column", gap: "10px", paddingTop: "12px", paddingRight: "14px", paddingBottom: "14px", paddingLeft: "14px", borderRadius: "10px", ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2), backgroundColor: tokens.colorNeutralBackground2, outlineStyle: "none" },
   dialog: { display: "flex", flexDirection: "column", gap: "12px" },
   switch: { alignSelf: "flex-start", marginLeft: "-8px" },
   muted: { color: tokens.colorNeutralForeground3 },
@@ -101,13 +106,70 @@ function LetItSignIn({ c, onDone, onKeep }: { c: TodayConnectionView; onDone: ()
   );
 }
 
-type Asked = "sign_in" | "remove" | null;
+// How Orbit Web hears that somebody wrote: Microsoft says so, or it is only found when it is looked for.
+const HEARS: Readonly<Record<Exclude<TodayHearingState, "failing">, MessageKey>> = { told: "today.teams.hears.told", starting: "today.teams.hears.starting", unreachable: "today.teams.hears.unreachable", off: "today.teams.hears.off" };
 
-function Account({ a, twice, ready, go, onChanged }: { a: TodayTeamsAccount; twice: boolean; ready: boolean; go: (url: string) => void; onChanged: () => void }) {
+function Hearing({ of: { state, lastAt, trouble } }: { of: TodayHearing }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const said = state === "failing" ? t("today.teams.hears.failing", { why: trouble?.message ?? "" }) : state === "told" && lastAt !== null ? t("today.teams.hears.toldAt", { when: when(lastAt) }) : t(HEARS[state]);
+  if (state === "told" || state === "starting")
+    return (
+      <Text size={200} className={s.muted}>
+        {said}
+      </Text>
+    );
+  return (
+    <MessageBar intent={state === "off" ? "info" : "warning"} layout="multiline">
+      <MessageBarBody>{said}</MessageBarBody>
+    </MessageBar>
+  );
+}
+
+// What it takes to read channels, asked for only by somebody who wants them.
+function AskForChannels({ approvalUrl, busy, onGo, onKeep }: { approvalUrl: string | null; busy: boolean; onGo: () => void; onKeep: () => void }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const root = useRef<HTMLDivElement>(null);
+  // The button that opened this is gone from the page.
+  useEffect(() => {
+    root.current?.focus();
+  }, []);
+  return (
+    <div ref={root} tabIndex={-1} role="group" aria-label={t("today.teams.channels")} className={s.ask}>
+      <Text size={200}>{t("today.teams.channelsWhat")}</Text>
+      <div className={s.row}>
+        {approvalUrl !== null && <CopyButton text={approvalUrl} say={t("today.teams.channelsApprovalCopy")} className={s.touch} />}
+        <Button size="small" appearance="primary" className={s.touch} disabledFocusable={busy} onClick={onGo}>
+          {t("today.teams.channelsGo")}
+        </Button>
+        <Button size="small" className={s.touch} disabledFocusable={busy} onClick={onKeep}>
+          {t("today.teams.channelsNot")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+type Asked = "sign_in" | "remove" | "channels" | null;
+
+interface AccountProps {
+  a: TodayTeamsAccount;
+  sources: readonly TodaySourceView[];
+  twice: boolean;
+  app: MicrosoftAppView;
+  go: (url: string) => void;
+  onChanged: () => void;
+}
+
+function Account({ a, sources, twice, app, go, onChanged }: AccountProps) {
   const { t } = useI18n();
   const s = useStyles();
   const c = a.connection;
+  const ready = app.state === "ready";
+  const reading = useLastReading(c.id);
   const [asked, setAsked] = useState<Asked>(null);
+  const channels = useOpener(asked === "channels");
   const menu = useOpener(asked === "remove");
   const way = useOpener<HTMLInputElement>(asked === "sign_in");
   const { busy, problem, setProblem, run } = useAction();
@@ -121,7 +183,17 @@ function Account({ a, twice, ready, go, onChanged }: { a: TodayTeamsAccount; twi
     await run(() => today.check(c));
     onChanged();
   };
-  const signIn = () => void run(async () => go((await today.startTeams(null, c.id)).authorizationUrl));
+  const moved = (): void => {
+    onChanged();
+    void reading.reload();
+  };
+  const readNow = async (): Promise<void> => {
+    await run(() => today.read({ connectionId: c.id }));
+    moved();
+  };
+  const signIn = (withChannels = false) => void run(async () => go((await today.startTeams(null, c.id, withChannels)).authorizationUrl));
+  const works = c.state === "connected";
+  const watches = works && sources.some((x) => x.state === "active");
   const remove = async (): Promise<void> => {
     if (await run(() => today.disconnect(c))) setAsked(null);
     onChanged();
@@ -151,8 +223,9 @@ function Account({ a, twice, ready, go, onChanged }: { a: TodayTeamsAccount; twi
             </MenuTrigger>
             <MenuPopover>
               <MenuList>
-                {c.state === "connected" && <MenuItem onClick={() => void check()}>{t("today.connections.check")}</MenuItem>}
-                {ready && <MenuItem onClick={signIn}>{t("today.connections.signInAgain")}</MenuItem>}
+                {watches && !reading.live && <MenuItem onClick={() => void readNow()}>{t("today.readings.now")}</MenuItem>}
+                {works && <MenuItem onClick={() => void check()}>{t("today.connections.check")}</MenuItem>}
+                {ready && <MenuItem onClick={() => signIn()}>{t("today.connections.signInAgain")}</MenuItem>}
                 <MenuItem onClick={() => setAsked("remove")}>{t("today.teams.remove")}</MenuItem>
               </MenuList>
             </MenuPopover>
@@ -167,15 +240,31 @@ function Account({ a, twice, ready, go, onChanged }: { a: TodayTeamsAccount; twi
           </MessageBarBody>
         </MessageBar>
       )}
-      {asked === null && <ProblemBar problem={problem} onLoadLatest={onChanged} />}
+      {(asked === null || asked === "channels") && <ProblemBar problem={problem} onLoadLatest={onChanged} />}
       {c.state === "reauth_required" && ready && (
         <div>
-          <Button size="small" appearance="primary" className={s.touch} disabledFocusable={busy} onClick={signIn}>
+          <Button size="small" appearance="primary" className={s.touch} disabledFocusable={busy} onClick={() => signIn()}>
             {t("today.connections.signInAgain")}
           </Button>
         </div>
       )}
-      {(c.state === "connected" || a.signsIn) && <Switch input={{ ref: way }} className={s.switch} checked={a.signsIn} label={t("today.teams.signsIn")} aria-label={t("today.teams.signsInAria", { login: c.login })} onChange={(_, d) => signsIn(d.checked)} />}
+      {works && <Hearing of={a.hearing} />}
+      {(reading.live || c.trouble === null) && <ReadingLine run={reading.run} live={reading.live} />}
+      <SourceList connection={c} sources={sources} usual={null} reading={reading.at} onChanged={moved} />
+      {works &&
+        ready &&
+        (asked !== "channels" ? (
+          <div>
+            <Button ref={channels} size="small" className={s.touch} aria-label={t("today.teams.channelsAria", { login: c.login })} onClick={() => setAsked("channels")}>
+              {t("today.teams.channels")}
+            </Button>
+          </div>
+        ) : a.channels ? (
+          <SourcePicker connection={c} onChanged={moved} onClose={close} />
+        ) : (
+          <AskForChannels approvalUrl={app.channelsApprovalUrl} busy={busy} onGo={() => signIn(true)} onKeep={close} />
+        ))}
+      {(works || a.signsIn) && <Switch input={{ ref: way }} className={s.switch} checked={a.signsIn} label={t("today.teams.signsIn")} aria-label={t("today.teams.signsInAria", { login: c.login })} onChange={(_, d) => signsIn(d.checked)} />}
       {asked === "sign_in" && (
         <LetItSignIn
           c={c}
@@ -229,7 +318,7 @@ function AddAccount({ approvalUrl, go }: { approvalUrl: string | null; go: (url:
   );
 }
 
-function Accounts({ app, teams, focus, go, onChanged }: { app: MicrosoftAppView; teams: readonly TodayTeamsAccount[]; focus: boolean; go: (url: string) => void; onChanged: () => void }) {
+function Accounts({ app, teams, sources, focus, go, onChanged }: { app: MicrosoftAppView; teams: readonly TodayTeamsAccount[]; sources: readonly TodaySourceView[]; focus: boolean; go: (url: string) => void; onChanged: () => void }) {
   const { t } = useI18n();
   const s = useStyles();
   const ready = app.state === "ready";
@@ -253,7 +342,7 @@ function Accounts({ app, teams, focus, go, onChanged }: { app: MicrosoftAppView;
       {teams.length > 0 && (
         <ul className={s.list} aria-label={t("today.teams.accounts")}>
           {teams.map((a) => (
-            <Account key={a.connection.id} a={a} twice={logins.filter((x) => x === a.connection.login).length > 1} ready={ready} go={go} onChanged={onChanged} />
+            <Account key={a.connection.id} a={a} sources={sources.filter((x) => x.connectionId === a.connection.id)} twice={logins.filter((x) => x === a.connection.login).length > 1} app={app} go={go} onChanged={onChanged} />
           ))}
         </ul>
       )}
@@ -287,7 +376,7 @@ function SetUp({ app, moved, onApp }: { app: MicrosoftAppView; moved: boolean; o
   return app.state === "ready" ? null : <Text size={200}>{t("today.teams.askWhoSetUp")}</Text>;
 }
 
-export function TeamsCard({ teams, onChanged, go = goTo }: { teams: readonly TodayTeamsAccount[]; onChanged: () => void; go?: (url: string) => void }) {
+export function TeamsCard({ teams, sources, onChanged, go = goTo }: { teams: readonly TodayTeamsAccount[]; sources: readonly TodaySourceView[]; onChanged: () => void; go?: (url: string) => void }) {
   const { t } = useI18n();
   const s = useStyles();
   const { data: app, error, set, reload } = useOfficeRead<MicrosoftAppView>((signal) => microsoftApp.read(signal), [], ["today"], null, { keepPrevious: true });
@@ -323,7 +412,7 @@ export function TeamsCard({ teams, onChanged, go = goTo }: { teams: readonly Tod
       ) : (
         <>
           <SetUp app={app} moved={moved} onApp={took} />
-          <Accounts app={app} teams={teams} focus={moved && app.state === "ready"} go={go} onChanged={changed} />
+          <Accounts app={app} teams={teams} sources={sources} focus={moved && app.state === "ready"} go={go} onChanged={changed} />
         </>
       )}
     </section>

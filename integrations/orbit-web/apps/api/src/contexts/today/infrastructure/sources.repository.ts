@@ -2,7 +2,7 @@
 // with. Every method takes the account first. A source's version counts what a person changed and what became of its
 // access; a reading moves none.
 import { Inject, Injectable } from "@nestjs/common";
-import { PROVIDER_OF_SOURCE, type TodaySourceCounts, type TodaySourceKind, type TodaySourceState, type TodaySourceView, type TodayStream, type TodayTrouble } from "@orbit-web/contracts";
+import { PROVIDER_OF_SOURCE, TODAY_TEAMS_MINUTES, type TodaySourceCounts, type TodaySourceKind, type TodaySourceState, type TodaySourceView, type TodayStream, type TodayTrouble } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { Db, type Row } from "../../../infra/db/db.js";
 import type { ProviderScope } from "../application/provider.port.js";
@@ -18,14 +18,13 @@ export interface TodaySource {
 
 const recordOf = (r: Row): TodaySource => {
   const kind = String(r.kind) as TodaySourceKind;
-  const names = { kind, organization: String(r.organization), project: maybe(r.project), name: String(r.name) };
+  const names = { kind, organization: String(r.organization), project: maybe(r.project), name: String(r.name), scopeKey: String(r.scope_key) };
   return {
     view: {
       id: String(r.id),
       connectionId: String(r.connection_id),
       provider: PROVIDER_OF_SOURCE[kind],
       ...names,
-      scopeKey: String(r.scope_key),
       url: sourceUrl(names),
       state: String(r.state) as TodaySourceState,
       syncMinutes: r.sync_minutes === null ? null : Number(r.sync_minutes),
@@ -56,6 +55,13 @@ export interface SourceStream {
 }
 
 const NOT_READ_YET: SourceStream = { pass: 0, passStartedAt: null, cursor: null, etag: null, lastSuccessAt: null, readAt: null };
+
+// How often a source is read when it is not for its person to say (null: as the account's preferences do).
+const paceOf = (kind: TodaySourceKind): number | null => (PROVIDER_OF_SOURCE[kind] === "microsoft_teams" ? TODAY_TEAMS_MINUTES : null);
+
+// Whether something of a source is to be read by itself now. One whose last reading failed is read whole soon, and that
+// brings these too.
+const WOKEN = (now: string): string => `s.error_code IS NULL AND EXISTS (SELECT 1 FROM today.source_wakes w WHERE w.account_id = s.account_id AND w.source_id = s.id AND w.due_at <= ${now})`;
 
 export const NO_SOURCES: TodaySourceCounts = { active: 0, paused: 0, unconfirmed: 0, accessLost: 0, failing: 0 };
 
@@ -98,12 +104,12 @@ export class TodaySourceRepository {
   }
 
   // A scope a person chose, read for the first time as soon as it can be (`dueAt`).
-  async insert(orbitId: string, connectionId: string, s: ProviderScope, by: string, at: string, dueAt: string): Promise<string> {
+  async insert(orbitId: string, connectionId: string, s: ProviderScope, by: string, at: string): Promise<string> {
     const id = randomUUID();
     await this.db.run(
-      `INSERT INTO today.sources (id, account_id, connection_id, kind, scope_key, organization, project, name, member, state, next_sync_at, created_at, created_by, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active', $10, $11, $12, $11)`,
-      [id, orbitId, connectionId, s.kind, s.scopeKey, s.organization, s.project, s.name, s.member, dueAt, at, by],
+      `INSERT INTO today.sources (id, account_id, connection_id, kind, scope_key, organization, project, name, member, state, next_sync_at, created_at, created_by, updated_at, sync_minutes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active', $10, $10, $11, $10, $12)`,
+      [id, orbitId, connectionId, s.kind, s.scopeKey, s.organization, s.project, s.name, s.member, at, by, paceOf(s.kind)],
     );
     return id;
   }
@@ -120,11 +126,11 @@ export class TodaySourceRepository {
 
   // Read again from now on, as the provider has it now -- from the start: where its last reading stood says nothing of what
   // happened while it was not read.
-  async activate(orbitId: string, id: string, s: ProviderScope, at: string, dueAt: string): Promise<void> {
+  async activate(orbitId: string, id: string, s: ProviderScope, at: string): Promise<void> {
     await this.db.run(
-      `UPDATE today.sources SET state = 'active', organization = $3, project = $4, name = $5, member = $6, next_sync_at = $7, failures = 0, error_code = NULL, last_error = NULL, updated_at = $8, version = version + 1
+      `UPDATE today.sources SET state = 'active', organization = $3, project = $4, name = $5, member = $6, next_sync_at = $7, failures = 0, error_code = NULL, last_error = NULL, updated_at = $7, version = version + 1
         WHERE account_id = $1 AND id = $2`,
-      [orbitId, id, s.organization, s.project, s.name, s.member, dueAt, at],
+      [orbitId, id, s.organization, s.project, s.name, s.member, at],
     );
     await this.db.run("UPDATE today.source_streams SET cursor = NULL, etag = NULL, updated_at = $3 WHERE account_id = $1 AND source_id = $2", [orbitId, id, at]);
   }
@@ -192,15 +198,20 @@ export class TodaySourceRepository {
     return [...due].map(([connectionId, sourceIds]) => ({ connectionId, sourceIds }));
   }
 
-  // The connections of every account with something due that can be read now, the longest overdue first, and that nobody
-  // reads already.
+  // The connections of every account with something due that can be read now -- a source, or one thing of it -- the longest
+  // overdue first, and that nobody reads already.
   async dueConnections(now: string, limit: number): Promise<{ orbitId: string; connectionId: string }[]> {
     const rows = await this.db.query(
-      `SELECT s.account_id, s.connection_id, min(s.next_sync_at) AS since FROM today.sources s
+      `WITH due AS (
+         SELECT account_id, id, next_sync_at AS at FROM today.sources WHERE state = 'active' AND next_sync_at <= $1
+         UNION ALL
+         SELECT s.account_id, s.id, w.due_at FROM today.source_wakes w JOIN today.sources s ON s.account_id = w.account_id AND s.id = w.source_id AND s.error_code IS NULL WHERE w.due_at <= $1)
+       SELECT s.account_id, s.connection_id, min(due.at) AS since FROM due
+         JOIN today.sources s ON s.account_id = due.account_id AND s.id = due.id
          JOIN app.accounts a ON a.id = s.account_id AND a.status = 'active'
          JOIN today.connections c ON c.account_id = s.account_id AND c.id = s.connection_id AND c.state = 'connected' AND (c.wait_until IS NULL OR c.wait_until <= $1)
          LEFT JOIN today.preferences p ON p.account_id = s.account_id
-        WHERE s.state = 'active' AND s.next_sync_at <= $1 AND (s.lease_until IS NULL OR s.lease_until <= $1) AND coalesce(p.discovery_on, true)
+        WHERE s.state = 'active' AND (s.lease_until IS NULL OR s.lease_until <= $1) AND coalesce(p.discovery_on, true)
           AND NOT EXISTS (SELECT 1 FROM today.sync_runs r WHERE r.account_id = s.account_id AND r.connection_id = s.connection_id AND r.state IN ('queued', 'running'))
         GROUP BY s.account_id, s.connection_id ORDER BY since, s.connection_id LIMIT $2`,
       [now, limit],
@@ -211,20 +222,23 @@ export class TodaySourceRepository {
   // ---- while one is read ----------------------------------------------------------------------------------------------
 
   // Takes one source of a connection that nobody reads: of those a run was asked for (`run`), then -- when what is due by
-  // itself is read too (`all`) -- the longest overdue. From here on only `holder` writes what it brings; its next reading
-  // is a whole interval after this one began. Null: there is none.
-  async take(orbitId: string, connectionId: string, o: { run: string; all: boolean; holder: string; now: string; until: string; usualMinutes: number }): Promise<TodaySource | null> {
+  // itself is read too (`all`) -- the longest overdue. From here on only `holder` writes what it brings. It is read WHOLE,
+  // and its next such reading is a whole interval after this one began -- unless only single things of it are to be read,
+  // which moves none of that. Null: there is none to take.
+  async take(orbitId: string, connectionId: string, o: { run: string; all: boolean; holder: string; now: string; until: string; usualMinutes: number }): Promise<{ source: TodaySource; whole: boolean } | null> {
     const r = await this.db.one(
-      `UPDATE today.sources SET lease_holder = $5, lease_until = $6, last_read_at = $4, next_sync_at = $4::timestamptz + make_interval(mins => coalesce(sync_minutes, $7))
-        WHERE account_id = $1 AND id = (
-          SELECT s.id FROM today.sources s
-            LEFT JOIN today.sync_run_sources q ON q.account_id = s.account_id AND q.source_id = s.id AND q.run_id = $3 AND q.state = 'queued'
-           WHERE s.account_id = $1 AND s.connection_id = $2 AND s.state = 'active' AND (s.lease_until IS NULL OR s.lease_until <= $4) AND (q.run_id IS NOT NULL OR ($8 AND s.next_sync_at <= $4))
-           ORDER BY q.run_id IS NULL, s.next_sync_at, s.id LIMIT 1 FOR NO KEY UPDATE OF s SKIP LOCKED)
-        RETURNING *`,
+      `WITH picked AS MATERIALIZED (
+         SELECT s.id, s.next_sync_at <= $4 OR NOT (${WOKEN("$4")}) AS whole FROM today.sources s
+           LEFT JOIN today.sync_run_sources q ON q.account_id = s.account_id AND q.source_id = s.id AND q.run_id = $3 AND q.state = 'queued'
+          WHERE s.account_id = $1 AND s.connection_id = $2 AND s.state = 'active' AND (s.lease_until IS NULL OR s.lease_until <= $4)
+            AND (q.run_id IS NOT NULL OR ($8 AND (s.next_sync_at <= $4 OR ${WOKEN("$4")})))
+          ORDER BY q.run_id IS NULL, s.next_sync_at, s.id LIMIT 1 FOR NO KEY UPDATE OF s SKIP LOCKED)
+       UPDATE today.sources t SET lease_holder = $5, lease_until = $6, last_read_at = CASE WHEN p.whole THEN $4::timestamptz ELSE t.last_read_at END,
+              next_sync_at = CASE WHEN p.whole THEN $4::timestamptz + make_interval(mins => coalesce(t.sync_minutes, $7)) ELSE t.next_sync_at END
+         FROM picked p WHERE t.account_id = $1 AND t.id = p.id RETURNING t.*, p.whole`,
       [orbitId, connectionId, o.run, o.now, o.holder, o.until, o.usualMinutes, o.all],
     );
-    return r === null ? null : recordOf(r);
+    return r === null ? null : { source: recordOf(r), whole: r.whole === true };
   }
 
   // Whether `holder` still reads it: its row is held to the end of the transaction, so nothing a reading writes there is
@@ -258,6 +272,12 @@ export class TodaySourceRepository {
     await this.db.run("UPDATE today.sources SET lease_holder = NULL, lease_until = NULL, complete = false, next_sync_at = LEAST(next_sync_at, $4::timestamptz) WHERE account_id = $1 AND id = $2 AND lease_holder = $3", [orbitId, id, holder, now]);
   }
 
+  // Only single things of it were read, or were to be: of the source as a whole that says nothing. False: it was no longer
+  // this reading's.
+  async released(orbitId: string, id: string, holder: string): Promise<boolean> {
+    return (await this.db.run("UPDATE today.sources SET lease_holder = NULL, lease_until = NULL WHERE account_id = $1 AND id = $2 AND lease_holder = $3", [orbitId, id, holder])) > 0;
+  }
+
   // Every reading of the connection that stopped without a word (its worker ended): what it held can be read again.
   async reclaim(orbitId: string, connectionId: string, now: string): Promise<void> {
     await this.db.run("UPDATE today.sources SET lease_holder = NULL, lease_until = NULL, next_sync_at = LEAST(next_sync_at, $3::timestamptz) WHERE account_id = $1 AND connection_id = $2 AND lease_holder IS NOT NULL AND state = 'active'", [orbitId, connectionId, now]);
@@ -267,19 +287,20 @@ export class TodaySourceRepository {
   // (domain/pace.ts, for them all at once), and says why.
   async failedAll(orbitId: string, connectionId: string, why: TodayTrouble, now: string, usualMinutes: number): Promise<void> {
     await this.db.run(
-      `UPDATE today.sources SET failures = failures + 1, complete = false, error_code = $3, last_error = $4, updated_at = $5,
+      `UPDATE today.sources s SET failures = failures + 1, complete = false, error_code = $3, last_error = $4, updated_at = $5,
               next_sync_at = $5::timestamptz + make_interval(secs => LEAST(60 * coalesce(sync_minutes, $6), 60 * power(2, LEAST(failures, 16))) * (0.75 + random() * 0.5))
-        WHERE account_id = $1 AND connection_id = $2 AND state = 'active' AND next_sync_at <= $5`,
+        WHERE account_id = $1 AND connection_id = $2 AND state = 'active' AND (next_sync_at <= $5 OR ${WOKEN("$5")})`,
       [orbitId, connectionId, why.code.slice(0, 60), why.message.slice(0, 500), now, usualMinutes],
     );
   }
 
-  // Nothing of the connection may be read now: what is due waits its whole interval, and says why.
+  // Nothing of the connection may be read now: what is due waits its whole interval -- the account's own, when its is a day:
+  // that nothing may be read is asked here, and costs the provider nothing -- and says why.
   async refusedAll(orbitId: string, connectionId: string, why: TodayTrouble, now: string, usualMinutes: number): Promise<void> {
     await this.db.run(
-      `UPDATE today.sources SET next_sync_at = $5::timestamptz + make_interval(mins => coalesce(sync_minutes, $6)), complete = false, error_code = $3, last_error = $4, updated_at = $5
-        WHERE account_id = $1 AND connection_id = $2 AND state = 'active' AND next_sync_at <= $5`,
-      [orbitId, connectionId, why.code.slice(0, 60), why.message.slice(0, 500), now, usualMinutes],
+      `UPDATE today.sources s SET next_sync_at = $5::timestamptz + make_interval(mins => CASE WHEN sync_minutes = $7 THEN $6 ELSE coalesce(sync_minutes, $6) END), complete = false, error_code = $3, last_error = $4, updated_at = $5
+        WHERE account_id = $1 AND connection_id = $2 AND state = 'active' AND (next_sync_at <= $5 OR ${WOKEN("$5")})`,
+      [orbitId, connectionId, why.code.slice(0, 60), why.message.slice(0, 500), now, usualMinutes, TODAY_TEAMS_MINUTES],
     );
   }
 

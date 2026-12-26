@@ -51,6 +51,7 @@ export * from "./microsoft.js";
 export * from "./today.js";
 export * from "./today-sources.js";
 export * from "./today-sync.js";
+export * from "./today-conversations.js";
 export * from "./today-items.js";
 export * from "./today-plan.js";
 export * from "./today-reminders.js";

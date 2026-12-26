@@ -1,8 +1,8 @@
 // ORBIT TODAY'S CONNECTIONS AND SOURCES (Orbit Web 0.9.0, ADR 0067): who the person is at GitHub, at Azure DevOps and at
 // Microsoft Teams, proved by signing in there themselves, and what of theirs Today watches. A connection is one identity:
-// one at GitHub and one at Azure DevOps, and at Teams one for each account the person has. A source is one repository or
-// project chosen with it. Neither gives anybody else anything: watching a repository registers nothing and lets no
-// employee, department or Factory order read it.
+// one at GitHub and one at Azure DevOps, and at Teams one for each account the person has. A source is one repository,
+// project or channel chosen with it -- and the chats of a Teams account, which come with the account. Neither gives anybody
+// else anything: watching a repository registers nothing and lets no employee, department or Factory order read it.
 //
 // Nothing here ever carries a token, a sign-in's directory or, to any browser but the one that is signing in, its code.
 import type { LoginSnapshot } from "./dto.js";
@@ -84,10 +84,31 @@ export interface TodayProviderView {
   signIn: TodaySignInView | null;
 }
 
+// How Orbit Web hears that something was written to an account. Everything is read once a day in any case, and when a person
+// asks for it: this says whether it is heard of as it happens too.
+//   told         Microsoft says so
+//   starting     Microsoft was asked to, or is about to be
+//   failing      it does not at the moment, and why
+//   unreachable  Microsoft cannot call this installation: it has no public https address, or its door for calls from
+//                outside is closed
+//   off          the person turned reading off, or paused what is read of the account
+export const TODAY_HEARING_STATES = ["told", "starting", "failing", "unreachable", "off"] as const;
+export type TodayHearingState = (typeof TODAY_HEARING_STATES)[number];
+
+export interface TodayHearing {
+  state: TodayHearingState;
+  // When Microsoft last said that something was written (null: not yet).
+  lastAt: string | null;
+  trouble: TodayTrouble | null;
+}
+
 // One of the person's accounts at Microsoft Teams. All of them are theirs: what is sent to any of them comes to their Today.
 export interface TodayTeamsAccount {
   connection: TodayConnectionView;
   sources: TodaySourceCounts;
+  hearing: TodayHearing;
+  // Whether channels may be read with it: more than its chats, and asked for only when the person wants them.
+  channels: boolean;
   // Whether it signs them in to Orbit Web too ("Sign in with Microsoft").
   signsIn: boolean;
 }
@@ -133,9 +154,10 @@ export function checkSetTodaySignsIn(body: unknown): Checked<SetTodaySignsIn> {
 // One scope a connection's identity can read, as the provider lists it now.
 export interface TodayScopeView {
   kind: TodaySourceKind;
-  // github:repo:<id> · azure:project:<organization id>:<project id> · azure:repo:<organization id>:<repository id>.
+  // github:repo:<id> · azure:project:<organization id>:<project id> · azure:repo:<organization id>:<repository id> ·
+  // teams:channel:<tenant id>:<team id>:<channel id> · teams:chats:<tenant id>:<user id>.
   scopeKey: string;
-  // GitHub: the owner. Azure DevOps: the organization.
+  // GitHub: the owner. Azure DevOps: the organization. Microsoft Teams: the team (of the chats, the account they are of).
   organization: string;
   // Azure Repos: the project the repository is in.
   project: string | null;
@@ -145,17 +167,26 @@ export interface TodayScopeView {
   sourceId: string | null;
 }
 
+// What a provider keeps its scopes in, by the id it is asked with: an organization of Azure DevOps (its name), a team of
+// Microsoft Teams (two of them may have one name).
+export interface TodayScopeGroup {
+  id: string;
+  name: string;
+}
+
 export interface TodayScopePage {
   connectionId: string;
-  // Azure DevOps: the organizations of the identity, listed when none is named; GitHub lists repositories at once.
-  organizations: string[];
+  // The identity's organizations or teams, listed when none is named; GitHub lists repositories at once.
+  organizations: TodayScopeGroup[];
+  // The one whose scopes these are.
   organization: string | null;
   scopes: TodayScopeView[];
   nextCursor: string | null;
 }
 
-// A scope a person chose: where it is, and the id it was listed with (null: typed by name). The server reads it again
-// from the provider, with the person's own connection, and keeps only what it finds there.
+// A scope a person chose: where it is, and the id it was listed with (null: typed by name; a channel is only ever chosen
+// from the list). The server reads it again from the provider, with the person's own connection, and keeps only what it
+// finds there.
 export interface TodayScopeRef {
   kind: TodaySourceKind;
   organization: string;
@@ -172,17 +203,23 @@ export interface ChooseTodaySources {
 const isKind = (v: unknown): v is TodaySourceKind => typeof v === "string" && (TODAY_SOURCE_KINDS as readonly string[]).includes(v);
 const isName = (v: unknown, max: number): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= max && !CONTROL.test(v);
 
-export const SCOPE_KEY = /^(?:github:repo:[1-9]\d{0,18}|azure:(?:project|repo):[0-9a-f-]{36}:[0-9a-f-]{36})$/;
+// What a person chooses to watch by its id. The chats of an account are not among them: they come with it.
+export const SCOPE_KEY = /^(?:github:repo:[1-9]\d{0,18}|azure:(?:project|repo):[0-9a-f-]{36}:[0-9a-f-]{36}|teams:channel:[0-9a-f-]{36}:[0-9a-f-]{36}:19:[0-9A-Za-z._=-]{1,100}@thread\.[a-z0-9]{1,10})$/;
+
+const NOT_CHOSEN: Partial<Record<TodaySourceKind, string>> = { teams_chats: "is not chosen: the chats of a Teams account come with the account" };
+const CHOSEN = TODAY_SOURCE_KINDS.filter((k) => NOT_CHOSEN[k] === undefined);
 
 function scopeErrors(v: unknown, at: number): string[] {
   const where = `scopes[${at}]`;
   if (!isRecord(v)) return [`${where} must be an object`];
   const errors = unknownFields(v, ["kind", "organization", "project", "name", "scopeKey"]).map((e) => `${where}: ${e}`);
-  if (!isKind(v.kind)) errors.push(`${where}.kind must be one of ${TODAY_SOURCE_KINDS.join(", ")}`);
+  if (!isKind(v.kind)) errors.push(`${where}.kind must be one of ${CHOSEN.join(", ")}`);
+  else if (NOT_CHOSEN[v.kind] !== undefined) errors.push(`${where}.kind ${NOT_CHOSEN[v.kind]}`);
   if (!isName(v.organization, 120)) errors.push(`${where}.organization must be 1 to 120 characters`);
   if (!isName(v.name, 200)) errors.push(`${where}.name must be 1 to 200 characters`);
   if (v.kind === "azure_repository" ? !isName(v.project, 200) : v.project !== null && v.project !== undefined) errors.push(`${where}.project ${v.kind === "azure_repository" ? "must be 1 to 200 characters" : "is only for an Azure Repos repository"}`);
   if (v.scopeKey !== null && v.scopeKey !== undefined && (typeof v.scopeKey !== "string" || !SCOPE_KEY.test(v.scopeKey))) errors.push(`${where}.scopeKey is not one`);
+  if (v.kind === "teams_channel" && (v.scopeKey === null || v.scopeKey === undefined)) errors.push(`${where}.scopeKey must be the channel's, as it was listed`);
   return errors;
 }
 
@@ -211,7 +248,8 @@ export interface TodaySourceView {
   // Its page at the provider.
   url: string;
   state: TodaySourceState;
-  // How often it is read (null: as the account's preferences say).
+  // How often it is read (null: as the account's preferences say). Of Microsoft Teams, once a day: what happens in between
+  // it says itself.
   syncMinutes: number | null;
   nextSyncAt: string | null;
   // The last reading that read all it asked for, and whether the last one did.

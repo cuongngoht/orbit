@@ -5,13 +5,19 @@
 //
 //   ONE RENEWAL AT A TIME for a sign-in: whoever needs a token meanwhile waits for it. Microsoft gives another refresh token
 //   with each renewal, sealed again at once.
+//   WHOEVER ASKS MICROSOFT GRAPH names a sign-in by its handle (`teamsHandle`), and is given a token for one request
+//   (infra/microsoft/graph.transport.ts).
+//   ONE THAT GOES may still be used, by a handle of its own, for a minute and with the token it last had: to tell Microsoft
+//   that nothing more is wanted of it (`parting`). Nobody else can name it.
 //   WHAT A FAILURE MEANS is told apart: a sign-in Microsoft no longer honours, or made through an app that is no longer this
 //   installation's, is lost, and its person signs in again; what this installation itself lacks (its app, the app's
 //   certificate, a secrets key) leaves the sign-in as it is, for when it is put right.
 import { Inject, Injectable, Logger } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
 import { PUBLIC_HTTPS } from "../../../core/tokens.js";
 import type { HttpPort } from "../../../infra/egress/https.js";
 import { MicrosoftApps, type MicrosoftAppInUse } from "../../../infra/microsoft/app-in-use.js";
+import type { GraphTokens } from "../../../infra/microsoft/graph.transport.js";
 import { LASTING_SCOPES, renewSignIn, type MicrosoftIdentity } from "../../../infra/microsoft/platform.js";
 import { OAuthError, type OAuthTokens } from "../../../infra/oauth/oauth.js";
 import { ProviderError, type ProviderProblem } from "../../../infra/providers/transport.js";
@@ -22,8 +28,14 @@ import { refreshTokenBinding } from "../infrastructure/sealing.js";
 const TEAMS = "microsoft_teams" as const;
 // A token is renewed this long before it runs out: a request that starts with it still ends with it.
 const RENEW_BEFORE_MS = 2 * 60_000;
+// How long what is still to be said with a sign-in that goes may take.
+const PARTING_MS = 60_000;
 // The operator is told of one sealed sign-in that cannot be opened at most this often.
 const WARN_EVERY_MS = 60 * 60_000;
+
+// How a sign-in is named to whoever asks Microsoft with it: whose it is, and which.
+export const teamsHandle = (orbitId: string, profile: string): string => `${orbitId}/${profile}`;
+const partsOf = (handle: string): [orbitId: string, profile: string] => handle.split("/") as [string, string];
 
 // A connection signed in through another app than this installation has now.
 export const ANOTHER_APP = { code: "app_changed", message: "Orbit Web uses another Microsoft app now: sign in to this account again." } as const;
@@ -49,11 +61,13 @@ export interface TeamsToken extends Held {
 const changed = (): ProviderError => new ProviderError(TEAMS, "This Teams account's sign-in changed meanwhile", { problem: "stopped" });
 
 @Injectable()
-export class TeamsAccess {
+export class TeamsAccess implements GraphTokens {
   private readonly logger = new Logger(TeamsAccess.name);
   // By the sign-in's id, which no other sign-in is ever given.
   private readonly held = new Map<string, Held>();
   private readonly renewing = new Map<string, Promise<TeamsToken>>();
+  // The tokens of those that go, by the handle each is given for it.
+  private readonly leaving = new Map<string, Held>();
   private warnedAt = 0;
 
   constructor(
@@ -63,11 +77,24 @@ export class TeamsAccess {
     @Inject(PUBLIC_HTTPS) private readonly http: HttpPort,
   ) {}
 
+  // The connection a sign-in is of.
+  async connection(handle: string): Promise<TodayConnection> {
+    return (await this.kept(...partsOf(handle))).connection;
+  }
+
+  async accessToken(handle: string, o: { fresh: boolean }): Promise<string> {
+    const last = this.leaving.get(handle);
+    if (last === undefined) return (await this.token(handle, o)).accessToken;
+    if (o.fresh || last.expiresAt <= Date.now()) throw changed();
+    return last.accessToken;
+  }
+
   // An access token of a sign-in. `fresh`: renewed now, whatever is held, so Microsoft says that it still stands and who
   // it is.
-  async token(orbitId: string, profile: string, o: { fresh?: boolean } = {}): Promise<TeamsToken> {
+  async token(handle: string, o: { fresh?: boolean } = {}): Promise<TeamsToken> {
+    const [orbitId, profile] = partsOf(handle);
     const held = o.fresh === true ? undefined : this.held.get(profile);
-    if (held !== undefined && held.expiresAt - RENEW_BEFORE_MS > Date.now()) return { ...held, identity: null, connection: (await this.kept(orbitId, profile)).connection };
+    if (held !== undefined && held.expiresAt - RENEW_BEFORE_MS > Date.now()) return { ...held, identity: null, connection: await this.connection(handle) };
     let renewal = this.renewing.get(profile);
     if (renewal === undefined) {
       renewal = this.renew(orbitId, profile).finally(() => this.renewing.delete(profile));
@@ -83,6 +110,22 @@ export class TeamsAccess {
 
   forget(profile: string): void {
     this.held.delete(profile);
+  }
+
+  // The handle of a sign-in that is about to be forgotten, for what is still to be said with it (null: it holds no token,
+  // and is asked for none any more).
+  parting(profile: string): string | null {
+    const now = Date.now();
+    for (const [handle, h] of this.leaving) if (h.expiresAt <= now) this.leaving.delete(handle);
+    const held = this.held.get(profile);
+    if (held === undefined || held.expiresAt <= now) return null;
+    const handle = `parting/${randomUUID()}`;
+    this.leaving.set(handle, { accessToken: held.accessToken, expiresAt: Math.min(held.expiresAt, now + PARTING_MS) });
+    return handle;
+  }
+
+  parted(handle: string): void {
+    this.leaving.delete(handle);
   }
 
   private async kept(orbitId: string, profile: string): Promise<{ connection: TodayConnection; sealed: SealedSignIn }> {

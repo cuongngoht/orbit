@@ -4,9 +4,11 @@
 // ceiling is refused as soon as it passes it, and no more of it is read.
 import { HttpStatus } from "@nestjs/common";
 import { AUTOMATION_LIMITS } from "@orbit-web/contracts";
+import type { Request, Response } from "express";
 import { createHash, createHmac, type Hmac } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { ApiError } from "../../../common/errors.js";
+import { routedPath } from "../../../infra/security/guards.js";
 
 // How long one request may take to send its body.
 export const READ_DEADLINE_MS = 30_000;
@@ -22,6 +24,25 @@ export interface HookRequest {
   route: string;
   // No more of it is read: the connection closes once the answer is sent ("close"), or at once with no answer ("drop").
   stop(how: "close" | "drop"): void;
+}
+
+const lengthOf = (v: string | undefined): number | null => (v === undefined || !/^\d+$/.test(v) ? null : Number(v));
+
+// The request as whoever takes it reads it: its body as it arrives, never all at once -- and a way to stop reading it
+// that still lets an answer be sent ("close": the connection ends after the answer) or sends none ("drop").
+export function hookRequestOf(req: Request, res: Response): HookRequest {
+  return {
+    headers: req.headers,
+    contentLength: lengthOf(req.headers["content-length"]),
+    // Not destroyed when the reading stops early: the answer still goes out on its connection.
+    body: req.iterator({ destroyOnReturn: false }),
+    address: req.socket.remoteAddress ?? "unknown",
+    route: `${req.method} ${routedPath(req.path)}`.slice(0, 200),
+    stop(how) {
+      if (how === "close") res.setHeader("Connection", "close");
+      else req.socket.destroy();
+    },
+  };
 }
 
 export interface BodyReading {

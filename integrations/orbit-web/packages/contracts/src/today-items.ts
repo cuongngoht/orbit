@@ -16,6 +16,7 @@ import {
   type TodayRoundEnding,
 } from "./today.js";
 import type { TodayBriefingSummary } from "./today-briefings.js";
+import type { TodayTalk } from "./today-conversations.js";
 import type { TodayAgendaEntry, TodayPlan } from "./today-plan.js";
 import type { TodayTrouble } from "./today-sources.js";
 import type { Checked } from "./validate.js";
@@ -23,7 +24,8 @@ import { isWorkforceId, type MissionState } from "./workforce.js";
 
 // WHOSE MOVE IT IS.
 //   decide     a decision inside Orbit that is the person's
-//   today      theirs to do: work and reviews at a provider, and what was delivered to them to read
+//   today      theirs to do: work and reviews at a provider, conversations that wait for them, and what was delivered to
+//              them to read
 //   waiting    somebody else's move, which they wait for; and what they put off themselves, until its time comes
 //   delegated  theirs at the provider, with a mission of Orbit's working on it
 //   done       what ended in the last days, and how
@@ -34,8 +36,9 @@ export type TodayGroup = (typeof TODAY_GROUPS)[number];
 export const TODAY_NEEDS_YOU: readonly TodayGroup[] = ["decide", "today"];
 
 // WHY SOMETHING STANDS WHERE IT DOES, the most pressing first: nothing goes on until the person decides; it is past its
-// day; it is due today; a review waits for them; it became theirs since their last working day began; all the rest.
-export const TODAY_TIERS = ["blocking", "overdue", "due_today", "review", "new", "follow_up"] as const;
+// day; it is due today; a review waits for them; somebody wrote to them; it became theirs since their last working day
+// began; all the rest.
+export const TODAY_TIERS = ["blocking", "overdue", "due_today", "review", "message", "new", "follow_up"] as const;
 export type TodayTier = (typeof TODAY_TIERS)[number];
 
 // What waits inside Orbit: a decision in Needs me, an approval in Governance, a result its lead reviews, a mail nobody
@@ -50,9 +53,10 @@ export const TODAY_ORIGINS: readonly TodayOrigin[] = [...TODAY_PROVIDERS, "orbit
 export const TODAY_ENTRY_KINDS: readonly (TodayItemKind | TodayOrbitKind)[] = [...TODAY_ITEM_KINDS, ...TODAY_ORBIT_KINDS];
 
 // How long what was found is shown without its source having been read again: past that, the right to see it is not proven
-// any more. And how long what ended is still listed.
+// any more. And how long what ended is still listed: a conversation that was read or answered, for a day.
 export const TODAY_PROOF_HOURS = 72;
 export const TODAY_DONE_DAYS = 7;
+export const TODAY_TALK_DONE_HOURS = 24;
 
 // How much of each group one look brings, and at most; how much of an item's history; how many sources that are behind.
 export const TODAY_LIST_LIMITS = { first: 20, max: 100, history: 50, behind: 10 } as const;
@@ -104,8 +108,9 @@ export interface TodayItemView {
   type: string | null;
   // What the provider calls it (#12, !34).
   label: string | null;
+  // Of a conversation: what it is called, or who it is with.
   title: string;
-  // The repository or the project it is in.
+  // The repository, the project or the channel it is in.
   place: string | null;
   // Its page at the provider, built here from the names of its place -- never an address an answer gave.
   url: string | null;
@@ -123,6 +128,8 @@ export interface TodayItemView {
   needs: TodayNeed[];
   due: TodayDue | null;
   since: TodaySince;
+  // Of a conversation, what waits in it (null: it is none).
+  talk: TodayTalk | null;
   // When the provider last said this of it (null: it is Orbit's own, read just now), and whether that was the last time
   // it was asked: one that could not be read since is neither open nor closed for certain.
   checkedAt: string | null;
@@ -241,7 +248,9 @@ export interface TodayBoard extends TodayClock {
   counts: Record<TodayGroup, number>;
   needsYou: number;
   pressing: Record<TodayTier, number>;
-  waitingForYou: (TodayPerson & { items: number })[];
+  // Who waits, the one with the most first. Nobody says that people of one name at two places are one person: they are two
+  // here, each with where they wait.
+  waitingForYou: (TodayPerson & { origin: TodayOrigin; items: number })[];
   // The times set aside that are not over, the next first (at most TODAY_PLAN_LIMITS.agenda).
   agenda: TodayAgendaEntry[];
   // All that is pinned, whatever group it is in, as the person ordered it: what a change of that order names whole.

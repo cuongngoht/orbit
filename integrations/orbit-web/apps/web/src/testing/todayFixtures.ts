@@ -16,11 +16,13 @@ import {
   type TodayBriefingView,
   type TodayConnectionsView,
   type TodayConnectionView,
+  type TodayConversationView,
   type TodayCoverage,
   type TodayGroup,
   type TodayHistoryEntry,
   type TodayItemDetail,
   type TodayItemView,
+  type TodayMessageView,
   type TodayNotices,
   type TodayPlan,
   type TodayPreferencesView,
@@ -46,6 +48,7 @@ export const CONN_TEAMS = "c0000000-0000-4000-8000-000000000003";
 export const CONN_TEAMS_TWO = "c0000000-0000-4000-8000-000000000004";
 export const SOURCE_APP = "50000000-0000-4000-8000-000000000001";
 export const SOURCE_DOCS = "50000000-0000-4000-8000-000000000002";
+export const SOURCE_CHATS = "50000000-0000-4000-8000-000000000003";
 const MADE = "2026-11-20T09:00:00.000Z";
 
 // How the person's day runs, before they ever saved it.
@@ -98,10 +101,14 @@ export const signInView = (over: Partial<TodaySignInView> = {}): TodaySignInView
 
 export const providerView = (over: Partial<TodayProviderView> = {}): TodayProviderView => ({ provider: "github", connection: null, sources: { active: 0, paused: 0, unconfirmed: 0, accessLost: 0, failing: 0 }, signIn: null, ...over });
 
-export const teamsAccount = (over: Partial<TodayConnectionView> = {}, signsIn = false): TodayTeamsAccount => ({
+// An account whose chats are watched, and Microsoft says when somebody writes there.
+export const teamsAccount = (over: Partial<TodayConnectionView> = {}, more: Partial<Omit<TodayTeamsAccount, "connection">> = {}): TodayTeamsAccount => ({
   connection: todayConnection({ id: CONN_TEAMS, provider: "microsoft_teams", login: "ann@contoso.example", tenant: "7d1c2f4e-0000-4000-8000-00000000000a", canWrite: false, ...over }),
-  sources: { active: 0, paused: 0, unconfirmed: 0, accessLost: 0, failing: 0 },
-  signsIn,
+  sources: { active: 1, paused: 0, unconfirmed: 0, accessLost: 0, failing: 0 },
+  hearing: { state: "told", lastAt: null, trouble: null },
+  channels: false,
+  signsIn: false,
+  ...more,
 });
 
 export const certificateView = (over: Partial<MicrosoftCertificateView> = {}): MicrosoftCertificateView => ({
@@ -131,14 +138,16 @@ export const microsoftAppView = (over: Partial<MicrosoftAppView> = {}): Microsof
   uses: null,
   runsOutAt: null,
   approvalUrl: null,
+  channelsApprovalUrl: null,
   version: 0,
   ...over,
 });
 
 const ENTERED = { clientId: "3f2a1c04-1111-4222-8333-444455559c1e", tenantId: "7d1c2f4e-0000-4000-8000-00000000000a", audience: "organizations", uses: { teamsAccounts: 0, mailboxes: 0, signIns: 0 } } as const;
 export const appWithCertificate = (over: Partial<MicrosoftAppView> = {}): MicrosoftAppView => microsoftAppView({ ...ENTERED, state: "certificate", certificates: [certificateView()], version: 1, ...over });
+const APPROVAL = "https://login.microsoftonline.com/organizations/v2.0/adminconsent?client_id=3f2a1c04";
 export const readyApp = (over: Partial<MicrosoftAppView> = {}): MicrosoftAppView =>
-  microsoftAppView({ ...ENTERED, state: "ready", certificates: [certificateView({ state: "in_use", checkedAt: MADE })], approvalUrl: "https://login.microsoftonline.com/organizations/v2.0/adminconsent?client_id=3f2a1c04", version: 2, ...over });
+  microsoftAppView({ ...ENTERED, state: "ready", certificates: [certificateView({ state: "in_use", checkedAt: MADE })], approvalUrl: `${APPROVAL}&scope=Chat.Read`, channelsApprovalUrl: `${APPROVAL}&scope=ChannelMessage.Read.All`, version: 2, ...over });
 
 export const connectionsOf = (github: Partial<TodayProviderView> = {}, azure: Partial<TodayProviderView> = {}, ended: TodayConnectionView[] = [], teams: TodayTeamsAccount[] = []): TodayConnectionsView => ({
   providers: [providerView(github), providerView({ ...azure, provider: "azure_devops" })],
@@ -170,6 +179,10 @@ export const todaySource = (over: Partial<TodaySourceView> = {}): TodaySourceVie
   version: 5,
   ...over,
 });
+
+// The chats of a Teams account, which are watched as soon as it is added.
+export const chatsSource = (over: Partial<TodaySourceView> = {}): TodaySourceView =>
+  todaySource({ id: SOURCE_CHATS, connectionId: CONN_TEAMS, provider: "microsoft_teams", kind: "teams_chats", scopeKey: "teams:chats:7d1c2f4e-0000-4000-8000-00000000000a:0b1e0000-0000-4000-8000-00000000000a", organization: "ann@contoso.example", name: "Chats", url: "https://teams.microsoft.com/l/chat/", syncMinutes: 1440, ...over });
 
 export const scopeView = (name: string, over: Partial<TodayScopeView> = {}): TodayScopeView => ({ kind: "github_repository", scopeKey: `github:repo:${name.length * 7}`, organization: "acme", project: null, name, archived: false, sourceId: null, ...over });
 
@@ -207,6 +220,7 @@ export const TODAY_NOW = "2026-11-20T09:30:00.000Z";
 export const TODAY_DAY = "2026-11-20";
 export const ITEM_ISSUE = "item:16000000-0000-4000-8000-000000000001";
 export const ITEM_REVIEW = "item:16000000-0000-4000-8000-000000000002";
+export const ITEM_TALK = "item:16000000-0000-4000-8000-000000000003";
 export const DECISION = "orbit:decision:de000000-0000-4000-8000-000000000001";
 export const TODAY_MISSION = "a1000000-0000-4000-8000-0000000000f1";
 
@@ -235,6 +249,7 @@ export const todayItem = (over: Partial<TodayItemView> = {}): TodayItemView => (
   needs: [],
   due: null,
   since: { at: "2026-11-18T09:30:00.000Z", basis: "provider" },
+  talk: null,
   checkedAt: MADE,
   unsure: false,
   mission: null,
@@ -248,6 +263,40 @@ export const todayItem = (over: Partial<TodayItemView> = {}): TodayItemView => (
 // A pull request that asks for the person's review.
 export const reviewItem = (over: Partial<TodayItemView> = {}): TodayItemView =>
   todayItem({ key: ITEM_REVIEW, tier: "review", kind: "pull_request", type: null, label: "#34", title: "Rework the cache", url: "https://github.com/acme/app/pull/34", reason: "review_requested", assignee: null, waiting: { name: "bob", employeeId: null }, ...over });
+
+// Two messages Lan wrote to the person in a chat of theirs, which they have not read.
+export const talkItem = (over: Partial<TodayItemView> = {}): TodayItemView =>
+  todayItem({
+    key: ITEM_TALK,
+    tier: "message",
+    origin: "microsoft_teams",
+    kind: "conversation",
+    type: null,
+    label: null,
+    title: "Lan",
+    place: null,
+    url: "https://teams.microsoft.com/l/chat/19%3Alan%40thread.v2/0?tenantId=7d1c2f4e-0000-4000-8000-00000000000a",
+    state: null,
+    reason: "messaged",
+    author: "Lan",
+    assignee: null,
+    waiting: { name: "Lan", employeeId: null },
+    since: { at: "2026-11-20T09:10:00.000Z", basis: "provider" },
+    talk: { type: "oneOnOne", account: null, messages: 2, lastAt: "2026-11-20T09:25:00.000Z", excerpt: "Can you look at the quote before ten?", mention: false },
+    ...over,
+  });
+
+export const messageView = (id: string, over: Partial<TodayMessageView> = {}): TodayMessageView => ({ id, at: "2026-11-20T09:10:00.000Z", by: "Lan", mine: false, mention: false, waits: true, text: "The quote is in the folder.", cut: false, attachments: 0, ...over });
+
+// What was written there: what the person had answered before, and the two that wait.
+export const conversationView = (over: Partial<TodayConversationView> = {}): TodayConversationView => ({
+  key: ITEM_TALK,
+  messages: [messageView("1", { at: "2026-11-19T15:00:00.000Z", by: "Ann Nguyen", mine: true, waits: false, text: "Send it when it is ready." }), messageView("2"), messageView("3", { at: "2026-11-20T09:25:00.000Z", text: "Can you look at the quote before ten?" })],
+  more: false,
+  upTo: "2026-11-20T09:25:00.000Z",
+  asOf: TODAY_NOW,
+  ...over,
+});
 
 // A question of Needs me that holds an employee's work.
 export const orbitItem = (over: Partial<TodayItemView> = {}): TodayItemView =>
@@ -291,7 +340,11 @@ export function todayBoard(items: TodayItemView[], over: Partial<TodayBoard> = {
   });
   const todo = items.filter((i) => TODAY_NEEDS_YOU.includes(i.group) && !i.notice);
   const waiting = new Map<string, TodayBoard["waitingForYou"][number]>();
-  for (const { waiting: w } of todo) if (w !== null) waiting.set(w.name, { ...w, items: (waiting.get(w.name)?.items ?? 0) + 1 });
+  for (const { origin, waiting: w } of todo) {
+    if (w === null) continue;
+    const who = w.employeeId ?? `${origin}:${w.name}`;
+    waiting.set(who, { ...w, origin, items: (waiting.get(who)?.items ?? 0) + 1 });
+  }
   return {
     day: TODAY_DAY,
     timezone: browserTimeZone(),
@@ -381,7 +434,7 @@ export const briefingSummary = (over: Partial<TodayBriefingSummary> = {}): Today
   first: false,
   since: "2026-11-19T08:00:00.000Z",
   needsYou: 2,
-  pressing: { blocking: 1, overdue: 0, due_today: 0, review: 1, new: 0, follow_up: 0 },
+  pressing: { blocking: 1, overdue: 0, due_today: 0, review: 1, message: 0, new: 0, follow_up: 0 },
   news: { new: 1, changed: 1, done: 0 },
   complete: true,
   ...over,

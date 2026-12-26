@@ -9,10 +9,15 @@ const GRAPH = "https://graph.microsoft.com/";
 export const CHAT_READ = "Chat.Read";
 export const TEAMS_ACCOUNT_SCOPES: readonly string[] = [...LASTING_SCOPES, CHAT_READ];
 
+// Reading a channel the person chose: the teams they are in, those teams' channels, and what is written there. Every
+// organization leaves the last to its administrator, so it is asked for by itself, once somebody wants it.
+export const CHANNEL_SCOPES: readonly string[] = ["Team.ReadBasic.All", "Channel.ReadBasic.All", "ChannelMessage.Read.All"];
+
 // A scope's own name: Microsoft says one back with its resource's address before it, or without, in either case.
 const nameOf = (scope: string): string => (scope.toLowerCase().startsWith(GRAPH) ? scope.slice(GRAPH.length) : scope);
 
 export const isGranted = (granted: readonly string[], scope: string): boolean => granted.some((g) => nameOf(g).toLowerCase() === scope.toLowerCase());
+export const mayReadChannels = (granted: readonly string[]): boolean => CHANNEL_SCOPES.every((s) => isGranted(granted, s));
 
 // The scopes an administrator is shown, each with the resource it is of.
 export const approvedScopes = (scopes: readonly string[]): string[] => scopes.map((s) => ((LASTING_SCOPES as readonly string[]).includes(s) ? s : `${GRAPH}${s}`));

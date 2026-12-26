@@ -31,13 +31,14 @@ const viewOf = (r: Row): TodayConnectionView => ({
   version: Number(r.version),
 });
 
-// A connection as this context works with it: its view, whose identity it is, and the id of its sign-in (which no view,
-// event, job or record is ever given).
+// A connection as this context works with it: its view, whose identity it is, the id of its sign-in (which no view, event,
+// job or record is ever given), and what that sign-in was asked to allow, where Orbit Web keeps it (Microsoft's).
 export interface TodayConnection {
   orbitId: string;
   view: TodayConnectionView;
   identityKey: string;
   profile: string | null;
+  granted: readonly string[];
 }
 
 // A sign-in to keep: its id, and what Orbit Web keeps of one no program of the provider's keeps (Microsoft's): the refresh
@@ -55,7 +56,13 @@ export interface SealedSignIn {
 
 const sealedOf = (s: NewSignIn): [string | null, string | null, string[] | null] => [s.sealed?.refresh ?? null, s.sealed?.client ?? null, s.sealed === null ? null : [...s.sealed.scopes]];
 
-const recordOf = (r: Row): TodayConnection => ({ orbitId: String(r.account_id), view: viewOf(r), identityKey: String(r.identity_key), profile: maybe(r.profile) });
+const recordOf = (r: Row): TodayConnection => ({
+  orbitId: String(r.account_id),
+  view: viewOf(r),
+  identityKey: String(r.identity_key),
+  profile: maybe(r.profile),
+  granted: r.scopes === null ? [] : (r.scopes as unknown[]).map(String),
+});
 
 const cut = (t: TodayTrouble): [string, string] => [t.code.slice(0, 60), t.message.slice(0, 500)];
 
@@ -150,7 +157,9 @@ export class TodayConnectionRepository {
   // One, with the connection it is of. Null: no connection keeps it any more.
   async signIn(orbitId: string, profile: string): Promise<{ connection: TodayConnection; sealed: SealedSignIn } | null> {
     const r = await this.db.one("SELECT * FROM today.connections WHERE account_id = $1 AND profile = $2 AND refresh_sealed IS NOT NULL", [orbitId, profile]);
-    return r === null ? null : { connection: recordOf(r), sealed: { client: String(r.client), scopes: (r.scopes as unknown[]).map(String), refresh: String(r.refresh_sealed) } };
+    if (r === null) return null;
+    const connection = recordOf(r);
+    return { connection, sealed: { client: String(r.client), scopes: connection.granted, refresh: String(r.refresh_sealed) } };
   }
 
   // Microsoft gave another refresh token in the place of the one used. False: the sign-in changed meanwhile.

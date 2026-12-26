@@ -51,7 +51,7 @@ describe("today's connections and sources, as a page asks for them", () => {
       "scopes[0].project is only for an Azure Repos repository",
       "scopes[1].project must be 1 to 200 characters",
       "scopes[2]: url is not a field of this request",
-      "scopes[2].kind must be one of github_repository, azure_project, azure_repository",
+      "scopes[2].kind must be one of github_repository, azure_project, azure_repository, teams_channel",
       "scopes[2].organization must be 1 to 120 characters",
       "scopes[2].name must be 1 to 200 characters",
       "scopes[2].scopeKey is not one",
@@ -62,8 +62,18 @@ describe("today's connections and sources, as a page asks for them", () => {
   });
 
   test("a scope's key is made of ids alone", () => {
-    for (const key of ["github:repo:1", `azure:project:${ORG}:${ID}`, `azure:repo:${ORG}:${ID}`]) assert.match(key, SCOPE_KEY);
+    const channel = (id: string): string => `teams:channel:${ORG}:${ID}:${id}`;
+    for (const key of ["github:repo:1", `azure:project:${ORG}:${ID}`, `azure:repo:${ORG}:${ID}`, channel("19:4a95f7d8db4c4e7fae857bcebe0623e6@thread.tacv2"), channel("19:x_y-z=@thread.skype")]) assert.match(key, SCOPE_KEY);
     for (const key of ["github:repo:0", "github:repo:acme/app", `azure:project:fabrikam:${ID}`, `azure:repo:${ORG}`, `x azure:repo:${ORG}:${ID}`]) assert.doesNotMatch(key, SCOPE_KEY);
+    for (const key of [channel("General"), channel("19:a/b@thread.tacv2"), channel("19:x@thread.tacv2/messages"), `teams:channel:${ORG}:19:x@thread.tacv2`, `teams:chats:${ORG}:${ID}`]) assert.doesNotMatch(key, SCOPE_KEY);
+  });
+
+  test("a channel is chosen as it was listed; the chats of an account come with it, and are not chosen", () => {
+    const channel = { kind: "teams_channel", organization: "Platform", name: "Support", scopeKey: `teams:channel:${ORG}:${ID}:19:c@thread.tacv2` };
+    assert.deepEqual(checkChooseTodaySources({ connectionId: ID, scopes: [channel] }), { ok: true, value: { connectionId: ID, scopes: [{ ...channel, project: null }] } });
+    const { scopeKey: _, ...named } = channel;
+    assert.deepEqual(errorsOf(checkChooseTodaySources({ connectionId: ID, scopes: [named] })), ["scopes[0].scopeKey must be the channel's, as it was listed"]);
+    assert.deepEqual(errorsOf(checkChooseTodaySources({ connectionId: ID, scopes: [{ kind: "teams_chats", organization: "ann@contoso.example", name: "Chats" }] })), ["scopes[0].kind is not chosen: the chats of a Teams account come with the account"]);
   });
 
   test("how often a source is read: the account's own time, or one within bounds", () => {

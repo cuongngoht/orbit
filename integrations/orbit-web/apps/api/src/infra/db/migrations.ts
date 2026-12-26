@@ -4611,6 +4611,9 @@ CREATE UNIQUE INDEX factory_release_active_target ON factory.release_records (ac
 // - today.sources: one scope a person chose to watch with a connection, at the provider's stable ids; its names are only
 //   shown. Each has its own schedule, lease, completeness and error, so one that fails costs the others nothing.
 //   today.source_streams is where each kind of reading of it stands: the pass under way and its place in it.
+//   today.source_wakes: one thing there that is to be read by itself, before the source is read again. The chats of a Teams
+//   account are a source too, made with the account; today.teams_subscriptions is what Microsoft was asked to say of a
+//   place some of them watch.
 // - today.sync_runs, today.sync_run_sources: a reading, and what became of it at each source.
 // - today.items: an object at a provider, ONE row whichever sources match it, keyed by the provider's stable scope and its
 //   own id. It says what the provider said (state, revision, due date) apart from what Orbit concludes (status).
@@ -4721,14 +4724,16 @@ CREATE TABLE today.sign_ins (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES app.accounts (id),
   session_id uuid NOT NULL,
-  -- A sign-in again to this connection (null: another account).
+  -- A sign-in again to this connection (null: another account), and whether it asks that channels may be read too.
   connection_id uuid,
+  channels boolean NOT NULL DEFAULT false,
   state_digest text NOT NULL UNIQUE CHECK (state_digest ~ '^[0-9a-f]{64}$'),
   verifier_sealed text NOT NULL CHECK (length(verifier_sealed) <= 1024),
   created_by text NOT NULL,
   created_at timestamptz NOT NULL,
   expires_at timestamptz NOT NULL CHECK (expires_at > created_at),
-  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id)
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
+  CHECK (connection_id IS NOT NULL OR NOT channels)
 );
 CREATE INDEX sign_ins_by_account ON today.sign_ins (account_id, expires_at);
 CREATE INDEX sign_ins_by_age ON today.sign_ins (expires_at);
@@ -4738,8 +4743,9 @@ CREATE TABLE today.sources (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL,
   connection_id uuid NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('github_repository', 'azure_project', 'azure_repository')),
-  -- github:repo:<id> · azure:project:<organization id>:<project id> · azure:repo:<organization id>:<repository id>.
+  kind text NOT NULL CHECK (kind IN ('github_repository', 'azure_project', 'azure_repository', 'teams_chats', 'teams_channel')),
+  -- github:repo:<id> · azure:project:<organization id>:<project id> · azure:repo:<organization id>:<repository id> ·
+  -- teams:chats:<tenant id>:<user id> · teams:channel:<tenant id>:<team id>:<channel id>.
   scope_key text NOT NULL CHECK (length(scope_key) BETWEEN 3 AND 200),
   -- Its names as last read: shown, sent in a request's path, never compared.
   organization text NOT NULL CHECK (length(organization) BETWEEN 1 AND 120),
@@ -4777,12 +4783,14 @@ CREATE TABLE today.sources (
 CREATE UNIQUE INDEX sources_one_scope ON today.sources (account_id, connection_id, scope_key) WHERE state <> 'removed';
 CREATE INDEX sources_due ON today.sources (next_sync_at) WHERE state = 'active';
 CREATE INDEX sources_by_scope ON today.sources (account_id, scope_key) WHERE state = 'active';
+-- What Microsoft says of a place is for every source that watches it, whoever's it is.
+CREATE INDEX sources_at_teams ON today.sources (scope_key) WHERE kind IN ('teams_chats', 'teams_channel');
 CREATE TRIGGER sources_account_fixed BEFORE UPDATE ON today.sources FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 
 CREATE TABLE today.source_streams (
   account_id uuid NOT NULL,
   source_id uuid NOT NULL,
-  stream text NOT NULL CHECK (stream IN ('issues', 'reviews', 'work_items')),
+  stream text NOT NULL CHECK (stream IN ('issues', 'reviews', 'work_items', 'messages')),
   -- The pass under way: its number, when it began, and the next page to read (null: none is under way).
   pass integer NOT NULL DEFAULT 0 CHECK (pass >= 0),
   pass_started_at timestamptz,
@@ -4797,11 +4805,66 @@ CREATE TABLE today.source_streams (
 );
 CREATE TRIGGER source_streams_account_fixed BEFORE UPDATE ON today.source_streams FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 
+-- One thing at a source that is to be read by itself, whether it was known or not: the provider said that something happened
+-- to it, a reminder of it is due, or its person came to look at it. "asks" counts how often that was asked, and a reading
+-- settles the ones it had seen: what is asked for while it reads is read again. Reading everything settles them all.
+CREATE TABLE today.source_wakes (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  object_key text NOT NULL CHECK (length(object_key) BETWEEN 3 AND 240),
+  asks integer NOT NULL DEFAULT 1 CHECK (asks >= 1),
+  -- When it is to be read (null: it was), and when it last was because it had been asked for.
+  due_at timestamptz,
+  read_at timestamptz,
+  PRIMARY KEY (account_id, source_id, object_key),
+  FOREIGN KEY (account_id, source_id) REFERENCES today.sources (account_id, id),
+  CHECK (due_at IS NOT NULL OR read_at IS NOT NULL)
+);
+CREATE INDEX source_wakes_due ON today.source_wakes (due_at) WHERE due_at IS NOT NULL;
+CREATE TRIGGER source_wakes_account_fixed BEFORE UPDATE ON today.source_wakes FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- What Microsoft was asked to say as it happens: that something was written at Teams, and where -- never what. It keeps one
+-- of these of an app for each person's chats and for each channel, so one counts for its PLACE: whichever source of it asked
+-- (this row's), every source that watches the same place is told by it. Microsoft calls an address of this one alone,
+-- whose last word nobody can guess, with a secret kept here as its digest. It lets one last three days at most, so each is
+-- renewed long before that, or made again.
+CREATE TABLE today.teams_subscriptions (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  -- wanted: it is to be asked for, unless another source of its place has one. asking: Microsoft is being asked, and calls
+  -- the address to see that somebody is there. active: it agreed. ended: its source is not read any more, and Microsoft is
+  -- still to be told so; there is no row once it was, or once it ran out.
+  state text NOT NULL CHECK (state IN ('wanted', 'asking', 'active', 'ended')),
+  address text UNIQUE CHECK (address ~ '^[0-9A-Za-z_-]{43}$'),
+  secret_digest text CHECK (secret_digest ~ '^[0-9a-f]{64}$'),
+  -- Microsoft's own id of it, and until when it lasts.
+  remote text CHECK (length(remote) BETWEEN 1 AND 100),
+  expires_at timestamptz,
+  -- When it is seen to next. Whoever sees to it moves this on first.
+  next_at timestamptz NOT NULL,
+  -- When Microsoft last said that something was written there.
+  told_at timestamptz,
+  failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  error_code text CHECK (length(error_code) <= 60),
+  last_error text CHECK (length(last_error) <= 500),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, source_id),
+  FOREIGN KEY (account_id, source_id) REFERENCES today.sources (account_id, id),
+  CHECK ((address IS NULL) = (secret_digest IS NULL)),
+  CHECK (state NOT IN ('asking', 'active') OR address IS NOT NULL),
+  CHECK ((remote IS NULL) = (expires_at IS NULL)),
+  CHECK (state NOT IN ('active', 'ended') OR remote IS NOT NULL),
+  CHECK ((error_code IS NULL) = (last_error IS NULL))
+);
+CREATE INDEX teams_subscriptions_due ON today.teams_subscriptions (next_at);
+CREATE TRIGGER teams_subscriptions_account_fixed BEFORE UPDATE ON today.teams_subscriptions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
 CREATE TABLE today.sync_runs (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL,
   connection_id uuid NOT NULL,
-  reason text NOT NULL CHECK (reason IN ('schedule', 'manual', 'webhook', 'retry', 'resume', 'reminder')),
+  reason text NOT NULL CHECK (reason IN ('schedule', 'manual', 'webhook', 'retry', 'resume', 'reminder', 'visit')),
   state text NOT NULL CHECK (state IN ('queued', 'running', 'completed', 'partial', 'failed', 'cancelled')),
   requested_by text NOT NULL,
   correlation_id text NOT NULL,
@@ -4848,9 +4911,10 @@ CREATE TABLE today.items (
   account_id uuid NOT NULL,
   connection_id uuid NOT NULL,
   provider text NOT NULL CHECK (provider IN ('github', 'azure_devops', 'microsoft_teams')),
-  kind text NOT NULL CHECK (kind IN ('issue', 'pull_request', 'work_item')),
+  kind text NOT NULL CHECK (kind IN ('issue', 'pull_request', 'work_item', 'conversation')),
   -- github:issue|pull:<repository id>:<number> · azure:work_item:<organization id>:<id> ·
-  -- azure:pull:<organization id>:<repository id>:<id>. Never a title, a URL or a number alone.
+  -- azure:pull:<organization id>:<repository id>:<id> · teams:chat:<tenant id>:<chat id> ·
+  -- teams:thread:<tenant id>:<team id>:<channel id>:<message id>. Never a title, a URL or a number alone.
   object_key text NOT NULL CHECK (length(object_key) BETWEEN 3 AND 240),
   -- What the provider said, as last read. Emptied when the connection that proved the right to read it ends.
   label text NOT NULL CHECK (length(label) <= 40),
@@ -4869,6 +4933,14 @@ CREATE TABLE today.items (
   head_sha text CHECK (head_sha ~ '^[0-9a-f]{40,64}$'),
   is_draft boolean,
   is_fork boolean,
+  -- Of a conversation, what waits in it: how many messages, when the last of them was written, whether one of them names
+  -- the person, and the beginning of the one that says why it waits -- kept for as long as it does, and no longer.
+  talk_messages integer CHECK (talk_messages >= 0),
+  talk_last_at timestamptz,
+  talk_mention boolean,
+  talk_excerpt text CHECK (length(talk_excerpt) <= 200),
+  -- The person said here that they are done with all that was written in it up to then.
+  handled_at timestamptz,
   provider_created_at timestamptz,
   -- The provider's own revision of it, a number two revisions are ordered by, and when the read that gave it was asked:
   -- an older observation never replaces a newer one.
@@ -4876,7 +4948,7 @@ CREATE TABLE today.items (
   revision_order bigint NOT NULL,
   asked_at timestamptz NOT NULL,
   -- What Orbit concludes, and only from a read of the object itself or a list that names it.
-  status text NOT NULL CHECK (status IN ('open', 'unassigned', 'request_withdrawn', 'reviewed', 'closed', 'moved', 'access_lost', 'unknown')),
+  status text NOT NULL CHECK (status IN ('open', 'unassigned', 'request_withdrawn', 'reviewed', 'answered', 'read', 'handled', 'closed', 'moved', 'access_lost', 'unknown')),
   status_at timestamptz NOT NULL,
   round integer NOT NULL DEFAULT 1 CHECK (round >= 1),
   first_seen_at timestamptz NOT NULL,
@@ -4886,7 +4958,11 @@ CREATE TABLE today.items (
   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   UNIQUE (account_id, id),
   UNIQUE (account_id, connection_id, object_key),
-  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id)
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
+  CHECK ((kind = 'conversation') = (talk_messages IS NOT NULL) AND (kind = 'conversation') = (talk_mention IS NOT NULL)),
+  CHECK ((coalesce(talk_messages, 0) = 0) = (talk_last_at IS NULL)),
+  CHECK (talk_excerpt IS NULL OR (talk_messages > 0 AND status IN ('open', 'unknown'))),
+  CHECK (kind = 'conversation' OR handled_at IS NULL)
 );
 CREATE INDEX items_open ON today.items (account_id, due_at) WHERE status = 'open';
 CREATE INDEX items_by_status ON today.items (account_id, status, status_at DESC);
@@ -4896,7 +4972,7 @@ CREATE TABLE today.item_matches (
   account_id uuid NOT NULL,
   item_id uuid NOT NULL,
   source_id uuid NOT NULL,
-  reason text NOT NULL CHECK (reason IN ('assigned', 'review_requested')),
+  reason text NOT NULL CHECK (reason IN ('assigned', 'review_requested', 'messaged', 'mentioned')),
   -- The last pass of the source's stream that listed it. False: a full pass did not, and it was read again by its id.
   pass integer NOT NULL CHECK (pass >= 0),
   matching boolean NOT NULL,
@@ -4913,14 +4989,14 @@ CREATE TABLE today.rounds (
   account_id uuid NOT NULL,
   item_id uuid NOT NULL,
   number integer NOT NULL CHECK (number >= 1),
-  reason text NOT NULL CHECK (reason IN ('assigned', 'review_requested')),
+  reason text NOT NULL CHECK (reason IN ('assigned', 'review_requested', 'messaged', 'mentioned')),
   -- When it became the person's, and who says so: the provider; or only that Orbit first saw it then -- between two
   -- readings (observed), or already there at the first (found: it began some time before).
   started_at timestamptz NOT NULL,
   started_basis text NOT NULL CHECK (started_basis IN ('provider', 'observed', 'found')),
   requested_by text CHECK (length(requested_by) <= 200),
   ended_at timestamptz,
-  ended_reason text CHECK (ended_reason IN ('unassigned', 'request_withdrawn', 'reviewed', 'closed', 'moved', 'connection_ended')),
+  ended_reason text CHECK (ended_reason IN ('unassigned', 'request_withdrawn', 'reviewed', 'answered', 'read', 'handled', 'closed', 'moved', 'connection_ended')),
   PRIMARY KEY (account_id, item_id, number),
   FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
   CHECK ((ended_at IS NULL) = (ended_reason IS NULL))
@@ -4936,7 +5012,7 @@ CREATE TABLE today.item_events (
   item_id uuid NOT NULL,
   source_id uuid,
   round integer NOT NULL CHECK (round >= 1),
-  type text NOT NULL CHECK (type IN ('found', 'round_started', 'round_ended', 'state', 'assignee', 'due', 'title', 'head', 'base', 'draft', 'access_lost', 'access_back')),
+  type text NOT NULL CHECK (type IN ('found', 'round_started', 'round_ended', 'state', 'assignee', 'due', 'title', 'head', 'base', 'draft', 'message', 'access_lost', 'access_back')),
   detail jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(detail) = 'object' AND octet_length(detail::text) <= 2048),
   observed_at timestamptz NOT NULL,
   FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
@@ -5004,7 +5080,7 @@ CREATE TABLE today.reminders (
   subject text NOT NULL CHECK (length(subject) BETWEEN 3 AND 200),
   item_id uuid,
   round integer NOT NULL CHECK (round >= 0),
-  kind text NOT NULL CHECK (kind IN ('snooze', 'slot', 'due_soon', 'overdue', 'review_wait', 'changed')),
+  kind text NOT NULL CHECK (kind IN ('snooze', 'slot', 'due_soon', 'overdue', 'review_wait', 'changed', 'message')),
   -- What it marks: the time a person chose, the due date it is about, the event that mattered.
   mark text NOT NULL CHECK (length(mark) BETWEEN 1 AND 120),
   due_at timestamptz NOT NULL,

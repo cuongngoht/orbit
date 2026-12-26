@@ -9,6 +9,9 @@
 //   - an item, and each time it became the person's (a ROUND: assigned again, asked for a review again);
 //   - the provider's dates and a person's own plan (pinned, ordered, a slot, snoozed, waiting);
 //   - a source that has nothing, and one that could not be read.
+//
+// What a person was written in Teams is one more kind of work here, with one difference: its text is somebody's words to
+// them. Of it Today keeps who wrote, where, when, and the beginning of one message, for as long as it waits.
 import type { Checked } from "./validate.js";
 import { isTimeZone } from "./workforce.js";
 
@@ -33,28 +36,44 @@ export type TodayConnectionState = (typeof TODAY_CONNECTION_STATES)[number];
 export const TODAY_CONNECTION_ENDINGS = ["disconnected", "identity_changed", "app_removed"] as const;
 export type TodayConnectionEnding = (typeof TODAY_CONNECTION_ENDINGS)[number];
 
-// A SOURCE is one scope a person chose to watch with a connection.
-export const TODAY_SOURCE_KINDS = ["github_repository", "azure_project", "azure_repository"] as const;
+// A SOURCE is one scope a person chose to watch with a connection -- but the chats of a Teams account, which are what the
+// account is added for: they come with it.
+export const TODAY_SOURCE_KINDS = ["github_repository", "azure_project", "azure_repository", "teams_chats", "teams_channel"] as const;
 export type TodaySourceKind = (typeof TODAY_SOURCE_KINDS)[number];
 
 // unconfirmed: it was chosen with an identity that ended, and is not read until a person confirms it with this one.
 export const TODAY_SOURCE_STATES = ["active", "paused", "unconfirmed", "access_lost", "removed"] as const;
 export type TodaySourceState = (typeof TODAY_SOURCE_STATES)[number];
 
-// What is read of a source, each with its own place: a repository's issues and its pull requests, a project's work items.
-export const TODAY_STREAMS = ["issues", "reviews", "work_items"] as const;
+// What is read of a source, each with its own place: a repository's issues and its pull requests, a project's work items,
+// what was written in a person's chats or in a channel.
+export const TODAY_STREAMS = ["issues", "reviews", "work_items", "messages"] as const;
 export type TodayStream = (typeof TODAY_STREAMS)[number];
 
 export const STREAMS_OF: Record<TodaySourceKind, readonly TodayStream[]> = {
   github_repository: ["issues", "reviews"],
   azure_project: ["work_items"],
   azure_repository: ["reviews"],
+  teams_chats: ["messages"],
+  teams_channel: ["messages"],
 };
 
-export const PROVIDER_OF_SOURCE: Record<TodaySourceKind, TodayProvider> = { github_repository: "github", azure_project: "azure_devops", azure_repository: "azure_devops" };
+export const PROVIDER_OF_SOURCE: Record<TodaySourceKind, TodayProvider> = {
+  github_repository: "github",
+  azure_project: "azure_devops",
+  azure_repository: "azure_devops",
+  teams_chats: "microsoft_teams",
+  teams_channel: "microsoft_teams",
+};
 
-// reminder: a reminder is due, and what it is about is asked for again before it is told.
-export const TODAY_SYNC_REASONS = ["schedule", "manual", "webhook", "retry", "resume", "reminder"] as const;
+// How often everything of a source at Microsoft Teams is read, in minutes: once a day. Microsoft lets an app ask what is new
+// in a person's Teams no more often than that; between two such readings it says itself that something was written
+// somewhere, and that one place is read.
+export const TODAY_TEAMS_MINUTES = 1440;
+
+// webhook: the provider said that something happened. reminder: a reminder is due, and what it is about is asked for again
+// before it is told. visit: the person opened Orbit Today, and the conversations that wait there are looked at again.
+export const TODAY_SYNC_REASONS = ["schedule", "manual", "webhook", "retry", "resume", "reminder", "visit"] as const;
 export type TodaySyncReason = (typeof TODAY_SYNC_REASONS)[number];
 
 // partial: some sources were read and some were not.
@@ -64,7 +83,8 @@ export type TodaySyncState = (typeof TODAY_SYNC_STATES)[number];
 export const TODAY_SOURCE_READINGS = ["queued", "running", "completed", "failed", "skipped"] as const;
 export type TodaySourceReading = (typeof TODAY_SOURCE_READINGS)[number];
 
-export const TODAY_ITEM_KINDS = ["issue", "pull_request", "work_item"] as const;
+// conversation: a chat, or one thread of a channel.
+export const TODAY_ITEM_KINDS = ["issue", "pull_request", "work_item", "conversation"] as const;
 export type TodayItemKind = (typeof TODAY_ITEM_KINDS)[number];
 
 // What Orbit concludes, and only from a read of the object itself or a list that names it: never from its absence.
@@ -72,14 +92,18 @@ export type TodayItemKind = (typeof TODAY_ITEM_KINDS)[number];
 //   unassigned         it is open, and somebody else's or nobody's
 //   request_withdrawn  the review is no longer asked of them
 //   reviewed           they gave their review
+//   answered           they wrote in the conversation themselves since
+//   read               they read what was written there, as the provider says
+//   handled            they said in Orbit Web that they are done with the conversation
 //   closed             closed or merged at the provider
 //   moved              it left what is watched (another project, another repository)
 //   access_lost        the provider no longer lets this identity read it
 //   unknown            it could not be read: neither open nor closed is claimed
-export const TODAY_ITEM_STATUSES = ["open", "unassigned", "request_withdrawn", "reviewed", "closed", "moved", "access_lost", "unknown"] as const;
+export const TODAY_ITEM_STATUSES = ["open", "unassigned", "request_withdrawn", "reviewed", "answered", "read", "handled", "closed", "moved", "access_lost", "unknown"] as const;
 export type TodayItemStatus = (typeof TODAY_ITEM_STATUSES)[number];
 
-export const TODAY_REASONS = ["assigned", "review_requested"] as const;
+// messaged: somebody wrote in a chat they are in. mentioned: somebody named them in a channel.
+export const TODAY_REASONS = ["assigned", "review_requested", "messaged", "mentioned"] as const;
 export type TodayReason = (typeof TODAY_REASONS)[number];
 
 // When a round began, and who says so.
@@ -89,13 +113,14 @@ export type TodayReason = (typeof TODAY_REASONS)[number];
 export const TODAY_ROUND_BASES = ["provider", "observed", "found"] as const;
 export type TodayRoundBasis = (typeof TODAY_ROUND_BASES)[number];
 
-export const TODAY_ROUND_ENDINGS = ["unassigned", "request_withdrawn", "reviewed", "closed", "moved", "connection_ended"] as const;
+export const TODAY_ROUND_ENDINGS = ["unassigned", "request_withdrawn", "reviewed", "answered", "read", "handled", "closed", "moved", "connection_ended"] as const;
 export type TodayRoundEnding = (typeof TODAY_ROUND_ENDINGS)[number];
 
-export const TODAY_EVENT_TYPES = ["found", "round_started", "round_ended", "state", "assignee", "due", "title", "head", "base", "draft", "access_lost", "access_back"] as const;
+// message: something was written that the person is told of -- who wrote, when, and whether it names them; never what.
+export const TODAY_EVENT_TYPES = ["found", "round_started", "round_ended", "state", "assignee", "due", "title", "head", "base", "draft", "message", "access_lost", "access_back"] as const;
 export type TodayEventType = (typeof TODAY_EVENT_TYPES)[number];
 
-export const TODAY_REMINDER_KINDS = ["snooze", "slot", "due_soon", "overdue", "review_wait", "changed"] as const;
+export const TODAY_REMINDER_KINDS = ["snooze", "slot", "due_soon", "overdue", "review_wait", "changed", "message"] as const;
 export type TodayReminderKind = (typeof TODAY_REMINDER_KINDS)[number];
 
 export const TODAY_REMINDER_STATES = ["scheduled", "told", "cancelled"] as const;

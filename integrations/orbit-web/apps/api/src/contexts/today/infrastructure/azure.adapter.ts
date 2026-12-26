@@ -61,7 +61,8 @@ export class AzureTodayAdapter implements TodayCliProviderPort {
   async scopes(profile: string, at: { organization: string | null; cursor: string | null }, o: AskOptions = {}): Promise<ProviderScopePage> {
     if (at.organization === null) {
       const me = await this.api.me(profile, o);
-      return { organizations: await this.api.organizations(profile, me.id, o), organization: null, scopes: [], nextCursor: null };
+      const names = await this.api.organizations(profile, me.id, o);
+      return { organizations: names.map((name) => ({ id: name, name })), organization: null, scopes: [], nextCursor: null };
     }
     const scopes = await this.of(profile, at.organization, ["azure_project", "azure_repository"], o);
     return { organizations: [], organization: at.organization, scopes, nextCursor: null };

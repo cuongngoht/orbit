@@ -91,7 +91,7 @@ export class TodaySyncService {
     const read = named?.filter((s) => s !== undefined) ?? at.filter((s) => s.state === "active");
     const still = read.find((s) => s.state !== "active");
     if (still !== undefined) throw conflictWith("source_state", `${sourceTitle(still)} is ${still.state.replace("_", " ")}: it is not read.`);
-    if (read.length === 0) throw conflictWith("nothing_to_read", "Nothing is watched here: choose a repository or a project first.");
+    if (read.length === 0) throw conflictWith("nothing_to_read", "Nothing is watched here: choose what to watch first.");
     const by = new Map<string, string[]>();
     for (const s of read) by.set(s.connectionId, [...(by.get(s.connectionId) ?? []), s.id]);
     return by;

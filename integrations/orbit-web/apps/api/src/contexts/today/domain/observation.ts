@@ -12,7 +12,12 @@
 //     says when it became theirs also shows a round that ended and began again between two readings.
 //   - WHEN A ROUND BEGAN is said with who says so: the provider; or Orbit, which saw it between two readings; or nobody --
 //     it was so already at the first reading.
+//
+// A CONVERSATION is held to the same three. What is the person's in it is what waits for them there (conversation.ts), which
+// depends on what they said here too: that they are done with it up to a time, or that they keep it on their list whatever
+// becomes of it. So the provider's answer is brought as it was given, and is concluded beside what is known.
 import type { TodayEventType, TodayItemKind, TodayItemStatus, TodayReason, TodayRoundBasis, TodayRoundEnding, TodayTrouble } from "@orbit-web/contracts";
+import { answeredIn, endedAs, whatWaits, type Said, type Talk, type Waits } from "./conversation.js";
 
 // The object as an answer had it.
 export interface Facts {
@@ -34,14 +39,23 @@ export interface Facts {
   headSha: string | null;
   isDraft: boolean | null;
   isFork: boolean | null;
+  // Of a conversation, what waits in it: how many messages, when the last was written, whether one names the person, and
+  // the beginning of the one that says why (all null: it is no conversation).
+  messages: number | null;
+  lastMessageAt: string | null;
+  mention: boolean | null;
+  excerpt: string | null;
   createdAt: string | null;
   revision: string;
   // The number two answers are ordered by (null: the provider gives none, and the time each was asked orders them).
   order: number | null;
 }
 
+// What every other thing says of being a conversation.
+export const NO_CONVERSATION = { messages: null, lastMessageAt: null, mention: null, excerpt: null } as const;
+
 // How much of each text is kept (the CHECKs of today.items).
-export const FACT_LENGTHS = { label: 40, title: 500, url: 1000, place: 400, itemType: 80, providerState: 80, author: 200, assignee: 200, dueFrom: 200, baseRef: 255, revision: 200 } as const;
+export const FACT_LENGTHS = { label: 40, title: 500, url: 1000, place: 400, itemType: 80, providerState: 80, author: 200, assignee: 200, dueFrom: 200, baseRef: 255, excerpt: 200, revision: 200 } as const;
 
 // Anybody writes a title: it is one line, holds no character a database or a page would trip over, and has an end.
 // eslint-disable-next-line no-control-regex -- finding control characters is the point
@@ -67,6 +81,8 @@ export interface Observation {
   kind: TodayItemKind;
   standing: Standing;
   facts: Facts;
+  // Of a conversation, what was said there: `standing` and what the facts say of it are worked out from this (`heard`).
+  talk?: Talk;
 }
 
 // What asking for one object by its id came to.
@@ -90,6 +106,11 @@ export interface KnownItem {
   round: { number: number; open: boolean; startedAt: string };
   // Its text was let go of (nobody watched its place): the next answer is not compared with it.
   emptied: boolean;
+  // A conversation the person said they are done with, up to then; and whether it stays on their list for what they planned
+  // with it this time: pinned, or waiting for somebody with it, until they are done with it; put off, or with a time set
+  // for it, until they answered it -- that they read it is no reason not to come back to it.
+  handledAt: string | null;
+  kept: "until_done" | "until_answered" | null;
 }
 
 export interface ItemEvent {
@@ -115,12 +136,12 @@ export interface Conclusion {
   events: ItemEvent[];
 }
 
-// When the provider says an object became the person's, by whom, and how the time before that one ended (null: it was
-// never theirs before).
+// When the provider says an object became the person's, by whom, and how the time before that one ended, with when (null
+// there: the provider gives an order of the two, and no more). Null: it was never theirs before.
 export interface Since {
   at: string;
   by: string | null;
-  after: "reviewed" | "request_withdrawn" | null;
+  after: { how: Exclude<TodayRoundEnding, "connection_ended">; at: string | null } | null;
 }
 
 export interface Asked {
@@ -133,6 +154,8 @@ export interface Asked {
   reason: TodayReason;
   // Whether something else that is read still finds it the person's (another source, another reason).
   elsewhere: boolean;
+  // Of a conversation, what waits there (`heard`; null: it is none).
+  waits: Waits | null;
 }
 
 const orderOf = (f: Facts, askedAt: string): number => f.order ?? Date.parse(askedAt);
@@ -167,24 +190,84 @@ function begun(number: number, a: Asked, known: boolean): NewRound {
   return { number, startedAt: a.askedAt, basis: known || a.readBefore ? "observed" : "found", requestedBy: null };
 }
 
-const roundTold = (r: NewRound, reason: TodayReason): ItemEvent["detail"] => ({ reason, at: r.startedAt, basis: r.basis, by: short(r.requestedBy) });
+// What a round's beginning is told with. Of a conversation: who wrote what says why it waits, when, whether it names the
+// person, and when they had last been there -- which is what tells a word in the middle of a talk from one that begins it.
+const roundTold = (r: NewRound, { reason, waits }: Asked): ItemEvent["detail"] => ({
+  reason,
+  at: r.startedAt,
+  basis: r.basis,
+  by: short(r.requestedBy),
+  ...(waits === null || waits.says === null ? {} : { ...saidTold(waits.says), thereAt: waits.caughtUp?.at ?? null }),
+});
+
+const saidTold = (s: Said): ItemEvent["detail"] => ({ by: short(s.by), wroteAt: s.at, mention: s.mention });
+
+// ---- a conversation -------------------------------------------------------------------------------------------------------
+
+// A conversation's answer as what it says of the person: what waits there, given what they said here of it. Everything else
+// is as it was brought.
+export function heard(o: Observation, known: KnownItem | undefined): { observation: Observation; waits: Waits | null; since: Since | null } {
+  if (o.talk === undefined) return { observation: o, waits: null, since: null };
+  const waits = whatWaits(o.talk, known?.handledAt ?? null);
+  const { messages, says, caughtUp } = waits;
+  const first = messages[0];
+  const startedAt = known?.round.startedAt ?? null;
+  const facts = factsOf({
+    ...o.facts,
+    author: says?.by ?? null,
+    messages: messages.length,
+    lastMessageAt: messages.at(-1)?.at ?? null,
+    mention: messages.some((m) => m.mention),
+    excerpt: says === null || says.text === "" ? null : says.text,
+  });
+  const standing: Standing = first === undefined ? overAs(o.talk, waits, known) : "mine";
+  const after = caughtUp !== null && answeredIn(waits, startedAt) ? { ...caughtUp, how: "answered" as const } : caughtUp;
+  return { observation: { ...o, facts, standing }, waits, since: first === undefined ? null : { at: first.at, by: first.by, after } };
+}
+
+// One that is over stays over as it ended, whatever its person reads there since.
+function overAs(t: Talk, waits: Waits, known: KnownItem | undefined): Exclude<Standing, "mine"> {
+  const { status, round } = known ?? { status: "open" as const, round: null };
+  if (round?.open === false && status !== "open" && status !== "access_lost" && status !== "unknown") return status;
+  return endedAs(waits, t.hidden, round?.startedAt ?? null);
+}
+
+// What is news in a round that goes on: a message after the person had caught up with one they keep, and one that names
+// them. The others only make what waits more.
+function moreSaid(known: KnownItem, w: Waits): ItemEvent[] {
+  const before = known.facts.lastMessageAt;
+  const later = w.messages.filter((m) => before === null || Date.parse(m.at) > Date.parse(before));
+  const news = later.filter((m) => m.mention).at(-1) ?? (known.facts.messages === 0 ? later.at(0) : undefined);
+  return news === undefined ? [] : [{ type: "message", detail: { ...saidTold(news), thereAt: w.caughtUp?.at ?? null } }];
+}
+
+// ---- what is concluded -----------------------------------------------------------------------------------------------------
 
 // An object seen for the first time, which is the person's.
 export function firstSight(o: Observation, a: Asked): Conclusion {
   const begins = begun(1, a, false);
-  return { facts: { ...o.facts, order: orderOf(o.facts, a.askedAt) }, status: "open", ends: null, begins, events: [{ type: "found", detail: roundTold(begins, a.reason) }] };
+  return { facts: { ...o.facts, order: orderOf(o.facts, a.askedAt) }, status: "open", ends: null, begins, events: [{ type: "found", detail: roundTold(begins, a) }] };
 }
 
 // An answer about an object that is known (and not older than what is known).
 export function read(known: KnownItem, o: Observation, a: Asked): Conclusion {
   const facts = { ...o.facts, order: orderOf(o.facts, a.askedAt) };
-  const events = known.emptied ? [] : changesOf(known.facts, facts);
+  const talk = a.waits;
+  // A conversation's name is its people's or its topic: that it changed is no news of it.
+  const events = known.emptied || talk !== null ? [] : changesOf(known.facts, facts);
   if (known.status === "access_lost") events.push({ type: "access_back", detail: {} });
-  if (o.standing === "mine" || a.elsewhere) return { facts, status: "open", ...continued(known, a, events) };
+  // What the person keeps on their list stays there: the round they planned it in goes on, whatever became of it since.
+  if (talk !== null && staysWith(known, talk)) return { facts, status: "open", ends: null, begins: null, events: [...events, ...moreSaid(known, talk)] };
+  if (o.standing === "mine" || a.elsewhere) {
+    const c = continued(known, a, events);
+    return { facts, status: "open", ...c, events: talk !== null && c.begins === null ? [...c.events, ...moreSaid(known, talk)] : c.events };
+  }
   const ends = known.round.open ? o.standing : null;
   if (ends !== null) events.push({ type: "round_ended", detail: { reason: ends } });
   return { facts, status: o.standing, ends, begins: null, events };
 }
+
+const staysWith = ({ kept, round }: KnownItem, w: Waits): boolean => round.open && (kept === "until_done" || (kept === "until_answered" && !answeredIn(w, round.startedAt)));
 
 // It is the person's: the round under way goes on, or the next begins -- the last one ended before this answer, or, by the
 // provider's word, ended and began again since the answer before.
@@ -193,10 +276,15 @@ function continued(known: KnownItem, a: Asked, events: ItemEvent[]): Pick<Conclu
   if (known.round.open && ends === null) return { ends, begins: null, events };
   const begins = begun(known.round.number + 1, a, true);
   const ended: ItemEvent[] = ends === null ? [] : [{ type: "round_ended", detail: { reason: ends } }];
-  return { ends, begins, events: [...events, ...ended, { type: "round_started", detail: roundTold(begins, a.reason) }] };
+  return { ends, begins, events: [...events, ...ended, { type: "round_started", detail: roundTold(begins, a) }] };
 }
 
-const endedUnseen = (known: KnownItem, since: Since | null): TodayRoundEnding | null => (since !== null && since.after !== null && Date.parse(since.at) > Date.parse(known.round.startedAt) ? since.after : null);
+function endedUnseen(known: KnownItem, since: Since | null): TodayRoundEnding | null {
+  const started = Date.parse(known.round.startedAt);
+  if (since === null || since.after === null || Date.parse(since.at) <= started) return null;
+  // What ended before the round began did not end it.
+  return since.after.at === null || Date.parse(since.after.at) >= started ? since.after.how : null;
+}
 
 // The provider says it is no more, or no longer shows it. No longer shown is not ended: the round stays as it is, for the
 // day it is shown again.

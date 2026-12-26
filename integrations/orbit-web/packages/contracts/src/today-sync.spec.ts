@@ -35,4 +35,6 @@ test("a look at a scope names it as a choice does", () => {
     "scopeKey is not one",
   ]);
   assert.deepEqual(errorsOf(checkPreviewScope({ kind: "azure_repository", organization: "contoso", name: "site" })), ["project must be 1 to 200 characters"]);
+  // What people write to each other is not shown before it is watched.
+  for (const kind of ["teams_chats", "teams_channel"]) assert.deepEqual(errorsOf(checkPreviewScope({ kind, organization: "Platform", name: "Support" })), ["kind must be one of github_repository, azure_project, azure_repository"]);
 });

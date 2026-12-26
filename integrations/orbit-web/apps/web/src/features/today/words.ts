@@ -4,6 +4,7 @@
 import type { BadgeProps } from "@fluentui/react-components";
 import {
   INBOX_KIND_TEXT,
+  TODAY_TALK_LIMITS,
   type InboxKind,
   type MissionState,
   type ReviewStatusCode,
@@ -25,6 +26,7 @@ import {
   type TodaySlot,
   type TodaySourceKind,
   type TodaySourceState,
+  type TodayTalk,
   type TodayTier,
 } from "@orbit-web/contracts";
 import type { I18nContextValue, MessageKey } from "../../i18n";
@@ -66,6 +68,8 @@ export const SOURCE_STATE: Readonly<Record<TodaySourceState, StateWord>> = {
 export const REASON: Readonly<Record<TodayReason, MessageKey>> = {
   assigned: "today.item.assigned",
   review_requested: "today.item.reviewRequested",
+  messaged: "today.item.messaged",
+  mentioned: "today.item.mentioned",
 };
 
 // ---- days and times ---------------------------------------------------------------------------------------------------
@@ -180,10 +184,12 @@ export const REMINDER: Readonly<Record<TodayReminderKind, StateWord>> = {
   overdue: { key: "today.notices.kind.overdue", color: "danger" },
   review_wait: { key: "today.notices.kind.reviewWait", color: "warning" },
   changed: { key: "today.notices.kind.changed", color: "informative" },
+  message: { key: "today.notices.kind.message", color: "brand" },
 };
 
 // What it says of it. Of a thing that may not be shown now, only that.
 export function reminderText(r: TodayReminderView, m: Moment, t: T): string {
+  if (r.kind === "message") return r.change === null ? t("today.notices.message") : wroteText(r.change.detail, t);
   if (r.kind === "changed") return r.change === null ? t("today.notices.changed") : eventText(r.change, t);
   if (r.kind === "due_soon" || r.kind === "overdue") return r.due === null ? t("today.notices.due") : dueText(r.due, m, t);
   const when = momentText(r.at ?? r.dueAt, m, t);
@@ -196,6 +202,7 @@ export const BRIEFING_SECTION: Readonly<Record<TodayBriefingSection, MessageKey>
   overdue: "today.briefing.section.overdue",
   due_today: "today.briefing.section.dueToday",
   review: "today.briefing.section.review",
+  messages: "today.briefing.section.messages",
   new: "today.briefing.section.new",
   changed: "today.briefing.section.changed",
   done: "today.briefing.section.done",
@@ -216,8 +223,17 @@ export function outside(i: TodayItemView): string | null {
 
 export const kindName = (kind: TodayItemView["kind"], t: T): string => t(`today.kind.${kind}`);
 
+// What waits in a conversation, in a few words.
+export function talkText(talk: TodayTalk, now: string, t: T): string {
+  if (talk.lastAt === null) return t("today.talk.none");
+  const last = ago(talk.lastAt, now, t);
+  if (talk.messages === 1) return t("today.talk.one", { ago: last });
+  return t(talk.messages < TODAY_TALK_LIMITS.counted ? "today.talk.many" : "today.talk.most", { n: talk.messages, ago: last });
+}
+
 // What it is, in the word of whoever keeps it.
 export function whatItIs(i: TodayItemView, t: T): string {
+  if (i.talk !== null) return t(`today.talk.type.${i.talk.type}`);
   if (i.kind === "pull_request") return t(i.draft ? "today.kind.draft" : "today.kind.pull_request");
   if (i.type === null) return kindName(i.kind, t);
   if (i.kind === "decision") return INBOX_KIND_TEXT[i.type as InboxKind] ?? kindName(i.kind, t);
@@ -242,8 +258,11 @@ export const TIER: Readonly<Partial<Record<TodayTier, StateWord>>> = {
   overdue: { key: "today.tier.overdue", color: "danger" },
   due_today: { key: "today.tier.due_today", color: "warning" },
   review: { key: "today.tier.review", color: "brand" },
+  message: { key: "today.tier.message", color: "brand" },
   new: { key: "today.tier.new", color: "informative" },
 };
+// Of a conversation in which the person is named: more than that somebody wrote.
+export const MENTION: StateWord = { key: "today.tier.mention", color: "brand" };
 
 export const MISSION_STATE: Readonly<Record<MissionState, MessageKey>> = {
   open: "today.missionState.open",
@@ -264,17 +283,23 @@ function dueEvent(from: unknown, to: unknown, t: T): string {
   return typeof from === "string" ? t("today.event.due", { from: calendarDay(from), to: calendarDay(to) }) : t("today.event.dueSet", { to: calendarDay(to) });
 }
 
-const reasonText = (v: unknown, t: T): string => (v === "assigned" || v === "review_requested" ? t(REASON[v]) : "");
+const isReason = (v: unknown): v is TodayReason => typeof v === "string" && Object.hasOwn(REASON, v);
+const reasonText = (v: unknown, t: T): string => (isReason(v) ? t(REASON[v]) : "");
 const SHA = 12;
+
+// Who wrote to the person, and whether they named them.
+const wroteText = ({ by, mention }: TodayChange["detail"], t: T): string => t(mention === true ? "today.event.mentioned" : "today.event.wrote", { by: word(by, t("today.talk.somebody")) });
+// Why it became theirs: a conversation, by who wrote.
+const whyText = (detail: TodayChange["detail"], t: T): string => (typeof detail.wroteAt === "string" ? wroteText(detail, t) : reasonText(detail.reason, t));
 
 export function eventText(e: TodayChange, t: T): string {
   const { from, to } = e.detail;
   const nobody = t("today.one.nobody");
   switch (e.type) {
     case "found":
-      return t("today.event.found", { why: reasonText(e.detail.reason, t) });
+      return t("today.event.found", { why: whyText(e.detail, t) });
     case "round_started":
-      return t("today.event.roundStarted", { why: reasonText(e.detail.reason, t) });
+      return t("today.event.roundStarted", { why: whyText(e.detail, t) });
     case "round_ended":
       return t("today.event.roundEnded", { how: endedText(e.detail.reason as TodayRoundEnding, null, t) });
     case "state":
@@ -291,6 +316,8 @@ export function eventText(e: TodayChange, t: T): string {
       return t("today.event.base", { from: word(from, "—"), to: word(to, "—") });
     case "draft":
       return t(to === true ? "today.event.draftOn" : "today.event.draftOff");
+    case "message":
+      return wroteText(e.detail, t);
     case "access_lost":
       return t("today.event.accessLost");
     case "access_back":
@@ -303,4 +330,6 @@ export const SOURCE_KIND: Readonly<Record<TodaySourceKind, MessageKey>> = {
   github_repository: "today.sources.kind.githubRepository",
   azure_project: "today.sources.kind.azureProject",
   azure_repository: "today.sources.kind.azureRepository",
+  teams_chats: "today.sources.kind.teamsChats",
+  teams_channel: "today.sources.kind.teamsChannel",
 };

@@ -4,7 +4,7 @@
 // A reading (a RUN) is one connection's: the sources it reads are asked in turn with that person's own sign-in. It reads
 // what is due and what a person asked for, and one that cannot be read says so beside the others, which go on.
 import type { TodayDue } from "./today-items.js";
-import { TODAY_SOURCE_KINDS, type TodayItemKind, type TodayProvider, type TodayReason, type TodaySourceKind, type TodaySourceReading, type TodaySyncReason, type TodaySyncState } from "./today.js";
+import { PROVIDER_OF_SOURCE, TODAY_SOURCE_KINDS, type TodayItemKind, type TodayProvider, type TodayReason, type TodaySourceKind, type TodaySourceReading, type TodaySyncReason, type TodaySyncState } from "./today.js";
 import { SCOPE_KEY, TODAY_SOURCE_LIMITS, type TodayScopeRef, type TodayScopeView, type TodaySourceView, type TodayTrouble } from "./today-sources.js";
 import type { Checked } from "./validate.js";
 import { isWorkforceId } from "./workforce.js";
@@ -116,6 +116,9 @@ export interface TodayScopePreview {
 
 const isKind = (v: unknown): v is TodaySourceKind => typeof v === "string" && (TODAY_SOURCE_KINDS as readonly string[]).includes(v);
 
+// Not a channel: a look at one would read what people wrote there before anybody chose to.
+const LOOKED_AT = TODAY_SOURCE_KINDS.filter((k) => PROVIDER_OF_SOURCE[k] !== "microsoft_teams");
+
 // The scope a look is asked for, as a query names it.
 export function checkPreviewScope(q: Record<string, unknown>): Checked<TodayScopeRef> {
   const errors: string[] = [];
@@ -126,7 +129,7 @@ export function checkPreviewScope(q: Record<string, unknown>): Checked<TodayScop
     errors.push(`${name} must be 1 to ${max} characters`);
     return null;
   };
-  if (!isKind(q.kind)) errors.push(`kind must be one of ${TODAY_SOURCE_KINDS.join(", ")}`);
+  if (!isKind(q.kind) || PROVIDER_OF_SOURCE[q.kind] === "microsoft_teams") errors.push(`kind must be one of ${LOOKED_AT.join(", ")}`);
   const organization = word("organization", 120, true);
   const name = word("name", 200, true);
   const project = word("project", 200, q.kind === "azure_repository");

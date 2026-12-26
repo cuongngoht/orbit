@@ -104,13 +104,15 @@ export class TodayReminderRepository {
 
   // The accounts that may have something to be reminded of, each with how often anything of its office has changed, and
   // whether one of its reminders is up: its time comes by `soon` -- and, past an hour after it, nothing was asked about it
-  // since `asked`, so one whose source stays away is not looked at every minute.
+  // since `asked`, so one whose source stays away is not looked at every minute. Whoever added a Teams account is told of
+  // what is written to them, whether or not they said how their day runs -- unless they turned reminders off.
   async accounts(o: { soon: string; overAnHour: string; asked: string }): Promise<{ orbitId: string; version: number; up: boolean }[]> {
     const rows = await this.db.query(
       `SELECT a.id, coalesce(v.version, 0) AS version,
               EXISTS (SELECT 1 FROM today.reminders r WHERE r.account_id = a.id AND r.state = 'scheduled' AND r.due_at <= $1 AND (r.due_at > $2 OR r.asked_at IS NULL OR r.asked_at <= $3)) AS up
          FROM app.accounts a LEFT JOIN workforce.office_versions v ON v.account_id = a.id
-        WHERE a.status = 'active' AND (EXISTS (SELECT 1 FROM today.preferences p WHERE p.account_id = a.id AND p.remind_from IS NOT NULL) OR EXISTS (SELECT 1 FROM today.reminders r WHERE r.account_id = a.id AND r.state = 'scheduled'))
+        WHERE a.status = 'active' AND (EXISTS (SELECT 1 FROM today.preferences p WHERE p.account_id = a.id AND p.remind_from IS NOT NULL) OR EXISTS (SELECT 1 FROM today.reminders r WHERE r.account_id = a.id AND r.state = 'scheduled')
+               OR (NOT EXISTS (SELECT 1 FROM today.preferences p WHERE p.account_id = a.id) AND EXISTS (SELECT 1 FROM today.connections c WHERE c.account_id = a.id AND c.provider = 'microsoft_teams' AND c.state <> 'ended')))
         ORDER BY a.id`,
       [o.soon, o.overAnHour, o.asked],
     );

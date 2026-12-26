@@ -15,6 +15,7 @@ import {
   TODAY_ENTRY_KINDS,
   TODAY_GROUPS,
   TODAY_ORIGINS,
+  TODAY_TALK_DONE_HOURS,
   type TodayBoard,
   type TodayFilter,
   type TodayGroup,
@@ -31,6 +32,7 @@ import { usePagedList } from "../office/pagedList";
 import { AsOf, EmptyState, useOfficeStyles } from "../office/parts";
 import { Agenda } from "./Agenda";
 import { BriefingCard } from "./Briefing";
+import { useVisit } from "./Conversation";
 import { Coverage } from "./Coverage";
 import { briefingKey } from "./day";
 import { ItemRow, OfficeLink } from "./ItemRow";
@@ -72,7 +74,7 @@ const isAny = (f: TodayFilter): boolean => f.origin === null && f.source === nul
 
 // ---- what is to be done, in a few lines ------------------------------------------------------------------------------------
 
-const PRESSES: readonly Exclude<TodayTier, "follow_up">[] = ["blocking", "overdue", "due_today", "review", "new"];
+const PRESSES: readonly Exclude<TodayTier, "follow_up">[] = ["blocking", "overdue", "due_today", "review", "message", "new"];
 
 function headline(b: TodayBoard, t: I18nContextValue["t"]): string {
   if (b.needsYou === 1) return t("today.page.needOne");
@@ -99,6 +101,13 @@ function Pressing({ board }: { board: TodayBoard }) {
   );
 }
 
+// Somebody of a name that is there more than once is said with where they wait: nobody knows that it is one person.
+function waiterText(w: TodayBoard["waitingForYou"][number], all: TodayBoard["waitingForYou"], t: I18nContextValue["t"]): string {
+  const alone = w.employeeId !== null || all.filter((x) => x.name === w.name).length === 1;
+  const name = alone ? w.name : t("today.page.waitsAt", { name: w.name, place: originName(w.origin, t) });
+  return w.items === 1 ? name : t("today.page.waitsWith", { name, n: w.items });
+}
+
 function Waiting({ board, go }: { board: TodayBoard; go: OfficeGo }) {
   const { t } = useI18n();
   const who = board.waitingForYou.slice(0, WAITERS);
@@ -108,9 +117,9 @@ function Waiting({ board, go }: { board: TodayBoard; go: OfficeGo }) {
     <Text size={300}>
       {t("today.page.waitForYou")}{" "}
       {who.map((w, i) => {
-        const name = w.items === 1 ? w.name : t("today.page.waitsWith", { name: w.name, n: w.items });
+        const name = waiterText(w, board.waitingForYou, t);
         return (
-          <Fragment key={w.employeeId ?? w.name}>
+          <Fragment key={w.employeeId ?? `${w.origin}:${w.name}`}>
             {i > 0 && ", "}
             {w.employeeId === null ? (
               name
@@ -242,6 +251,7 @@ function Group({ group, board, filter, m, go, onChanged }: GroupsProps & { group
   const first = board.groups[group];
   const list = usePagedList<Page, TodayItemView>(first, { itemsOf: (p) => p.items, cursorOf: (p) => p.nextCursor, fetchPage: (cursor, signal) => today.more(group, filter, cursor, signal), idOf: (i) => i.key });
   const all = board.counts[group];
+  const talks = board.choices.origins.includes("microsoft_teams");
   const pinnedAt = pinnedAmong(list.items, board.pins);
   const section = useRef<HTMLElement>(null);
   // From the thing that was planned, in its new place; or from its group, once it has left that.
@@ -261,7 +271,7 @@ function Group({ group, board, filter, m, go, onChanged }: GroupsProps & { group
         </Badge>
       </div>
       <Text size={200} className={o.muted}>
-        {t(GROUP[group].about, { n: TODAY_DONE_DAYS })}
+        {t(group === "done" && talks ? "today.group.doneAboutTalks" : GROUP[group].about, { n: TODAY_DONE_DAYS, hours: TODAY_TALK_DONE_HOURS })}
       </Text>
       {list.items.length === 0 ? (
         <Text size={300} className={o.muted}>
@@ -334,6 +344,8 @@ function Shown({ board, filter, onFilter, refreshError, busy, reload, go }: { bo
   const o = useOfficeStyles();
   const { isNarrowDesktop: narrow } = useViewport();
   const now = useMoment(board.asOf, reload);
+  // Whatever is chosen to be shown: a filter hides a conversation, and does not end it.
+  useVisit(board.choices.origins.includes("microsoft_teams"));
   const m: Moment = { day: board.day, timezone: board.timezone, now };
   const agenda = <Agenda key="agenda" agenda={board.agenda} m={m} go={go} />;
   const told = (

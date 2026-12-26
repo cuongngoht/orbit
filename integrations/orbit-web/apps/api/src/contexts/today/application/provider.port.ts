@@ -2,7 +2,7 @@
 // github.adapter.ts, azure.adapter.ts, teams.adapter.ts). Every question names the sign-in it is asked with, by the handle
 // its own adapter finds it by: an adapter never falls back to another. An answer is typed facts or a ProviderError; nothing
 // here writes to a provider.
-import type { TodayCliProvider, TodayProvider, TodaySourceKind, TodayStream, TodayTrouble } from "@orbit-web/contracts";
+import type { TodayCliProvider, TodayProvider, TodayScopeGroup, TodaySourceKind, TodayStream, TodayTrouble } from "@orbit-web/contracts";
 import type { LoginFields } from "../../../common/login-flow.js";
 import type { RequestMeter } from "../../../infra/providers/transport.js";
 import type { Observation, Settled, Since } from "../domain/observation.js";
@@ -11,6 +11,12 @@ import type { Observation, Settled, Since } from "../domain/observation.js";
 export interface AskOptions {
   signal?: AbortSignal;
   meter?: RequestMeter;
+}
+
+// `brief`: only a few things are read, each by its id. What was learnt of the sign-in and of the scope a short while ago
+// will do -- where the provider is one that hands it out for a time at all, as Microsoft does.
+export interface OpenOptions extends AskOptions {
+  brief?: boolean;
 }
 
 // Who a sign-in is, as the provider says it.
@@ -24,7 +30,7 @@ export interface ProviderIdentity {
   canWrite: boolean | null;
 }
 
-// A repository or a project, as the provider has it now.
+// A repository, a project or a channel, as the provider has it now.
 export interface ProviderScope {
   kind: TodaySourceKind;
   scopeKey: string;
@@ -37,7 +43,8 @@ export interface ProviderScope {
 }
 
 export interface ProviderScopePage {
-  organizations: string[];
+  // What the scopes are listed by, and the one these are of (its id; both empty: they are listed as they are).
+  organizations: TodayScopeGroup[];
   organization: string | null;
   scopes: ProviderScope[];
   nextCursor: string | null;
@@ -65,10 +72,10 @@ export interface StreamPage {
   etag: string | null;
 }
 
-// An object to ask for by its id, and since when it is the person's by what is kept.
+// An object to ask for by its id, and since when it is the person's by what is kept (null: nothing is known of that).
 export interface KnownObject {
   objectKey: string;
-  roundStartedAt: string;
+  roundStartedAt: string | null;
 }
 
 // One scope, opened with one sign-in for one reading. Everything it answers is that person's own: an object is theirs by
@@ -100,14 +107,15 @@ export interface TodayProviderPort {
   at(orbitId: string, profile: string): string;
   // No connection keeps that sign-in any more: whatever is left of it here goes.
   forget(orbitId: string, profile: string): void;
-  identify(profile: string, o?: AskOptions): Promise<ProviderIdentity>;
-  // What this identity can read: by organization at Azure DevOps (none named: the organizations), page by page at GitHub.
+  identify(profile: string, o?: OpenOptions): Promise<ProviderIdentity>;
+  // What this identity can read: page by page at GitHub; by organization at Azure DevOps, by team at Microsoft Teams (none
+  // named: the organizations, the teams).
   scopes(profile: string, at: { organization: string | null; cursor: string | null }, o?: AskOptions): Promise<ProviderScopePage>;
   // Each scope as it is now, in the order asked. One this identity cannot read is said with why; a failure that is the
   // sign-in's own (it ended, the provider asks to wait) is thrown.
   find(profile: string, refs: readonly ScopeRef[], o?: AskOptions): Promise<FoundScope[]>;
   // A scope that was found before, by its id. One this identity cannot read any more is thrown as the provider's refusal.
-  open(profile: string, scope: Omit<ProviderScope, "archived">, who: ProviderIdentity, o?: AskOptions): Promise<ScopeReader>;
+  open(profile: string, scope: Omit<ProviderScope, "archived">, who: ProviderIdentity, o?: OpenOptions): Promise<ScopeReader>;
 }
 
 // A provider whose own CLI signs its people in.

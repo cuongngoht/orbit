@@ -103,6 +103,7 @@ export class FakeMicrosoft extends FakeProvider {
   readonly http: HttpPort = async (r): Promise<HttpAnswer> => {
     const headers = new Map(Object.entries(r.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
     const a: Asked = { who: null, method: r.method, url: new URL(r.url), headers, body: r.body };
+    await this.prepared(a);
     const told = await this.exchange(a);
     if (told === null) {
       const arrived = !this.dropped(a);
@@ -111,6 +112,11 @@ export class FakeMicrosoft extends FakeProvider {
     const body = told.body === undefined ? Buffer.alloc(0) : Buffer.isBuffer(told.body) ? told.body : Buffer.from(typeof told.body === "string" ? told.body : JSON.stringify(told.body));
     return { status: told.status, headers: { "content-type": "application/json; charset=utf-8", ...told.headers }, body };
   };
+
+  // What Microsoft does itself before it answers this (fake-teams.ts).
+  protected prepared(_: Asked): Promise<void> {
+    return Promise.resolve();
+  }
 
   // ---- what people did in Microsoft Entra -------------------------------------------------------------------------------
 

@@ -1,17 +1,18 @@
 // SETTINGS › CONNECTIONS › MICROSOFT TEAMS (0.9.0, F9): the installation's app in the order it can be set up in, and nothing
 // of Teams before Microsoft said it works; whoever may not change the app is told to ask, and never whom. Then a person's
 // own accounts, as many as they have: added and signed in to again at Microsoft, finished once when they come back, each
-// checked and removed by itself, and let in to Orbit Web only with the password. Another certificate waits beside the one
-// in use; another app, or none, says what it ends and is asked once more.
+// checked and removed by itself, and let in to Orbit Web only with the password. Each says how Orbit Web hears of what is
+// written to it, and which channels are watched beside its chats. Another certificate waits beside the one in use; another
+// app, or none, says what it ends and is asked once more.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MICROSOFT_ANSWER_KEYS, type MicrosoftAppView, type TodayConnectionView, type TodayTeamsAccount } from "@orbit-web/contracts";
+import { MICROSOFT_ANSWER_KEYS, type MicrosoftAppView, type TodayConnectionView, type TodaySourceView, type TodayTeamsAccount } from "@orbit-web/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
 import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { authSession } from "../../testing/fixtures";
 import { renderLive } from "../../testing/render";
-import { appWithCertificate, certificateView, CONN_TEAMS, CONN_TEAMS_TWO, connectionsOf, microsoftAppView, readyApp, syncRuns, teamsAccount, todayConnection, todayPreferences } from "../../testing/todayFixtures";
+import { appWithCertificate, certificateView, chatsSource, CONN_TEAMS, CONN_TEAMS_TWO, connectionsOf, microsoftAppView, readyApp, scopePage, scopeView, SOURCE_DOCS, syncRun, syncRuns, teamsAccount, todayConnection, todayPreferences } from "../../testing/todayFixtures";
 import { ConnectionsSection } from "./ConnectionsSection";
 import { calendarDay } from "./words";
 
@@ -23,10 +24,10 @@ const refusal = (status: number, code: string, message: string) => withStatus(st
 
 // What the server knows, changed by what a test sends it.
 function server(app: MicrosoftAppView, teams: TodayTeamsAccount[] = []) {
-  const s = { app, teams, ended: [] as TodayConnectionView[] };
+  const s = { app, teams, ended: [] as TodayConnectionView[], sources: teams.map((a, i) => chatsSource({ id: `50000000-0000-4000-8000-0000000000c${i}`, connectionId: a.connection.id, organization: a.connection.login })) as TodaySourceView[] };
   const api = fakeApi()
     .on("GET", "/api/today/connections", () => connectionsOf({}, {}, s.ended, s.teams))
-    .on("GET", "/api/today/sources", () => [])
+    .on("GET", "/api/today/sources", () => s.sources)
     .on("GET", "/api/today/preferences", () => todayPreferences())
     .on("GET", "/api/today/sync-runs", () => syncRuns())
     .on("GET", APP, () => s.app);
@@ -35,6 +36,8 @@ function server(app: MicrosoftAppView, teams: TodayTeamsAccount[] = []) {
 
 const open = (go: (url: string) => void = vi.fn()) => renderLive(<ConnectionsSection go={go} />);
 const card = () => screen.findByRole("region", { name: "Microsoft Teams" });
+// Each account, without what is listed inside it.
+const accounts = () => [...screen.getByRole("list", { name: "Your Teams accounts" }).children] as HTMLElement[];
 const row = (login: string) => within(screen.getByRole("list", { name: "Your Teams accounts" })).getByRole("listitem", { name: login });
 const sent = (api: ReturnType<typeof fakeApi>) => api.calls.filter((c) => c.method !== "GET").map((c) => ({ method: c.method, path: c.path, body: c.body, ifMatch: c.headers["if-match"] }));
 const text = (el: HTMLElement) => el.textContent!.replace(/\s+/g, " ");
@@ -182,7 +185,7 @@ describe("a person's Teams accounts", () => {
     await user.clear(within(teams).getByRole("textbox", { name: "E-mail (optional)" }));
     await user.click(within(teams).getByRole("button", { name: "Add account at Microsoft" }));
     await waitFor(() => expect(go).toHaveBeenCalledTimes(2));
-    expect(sent(api).map((c) => c.body)).toEqual([{ loginHint: "ann@contoso.example", connectionId: null }, { loginHint: "ann@contoso.example", connectionId: null }, { loginHint: null, connectionId: null }]);
+    expect(sent(api).map((c) => c.body)).toEqual(["ann@contoso.example", "ann@contoso.example", null].map((loginHint) => ({ loginHint, connectionId: null, channels: false })));
     await user.click(within(teams).getByRole("button", { name: "Copy the approval link" }));
     expect(written).toEqual([readyApp().approvalUrl]);
   });
@@ -225,8 +228,8 @@ describe("a person's Teams accounts", () => {
     api.on("POST", "/api/today/microsoft/sign-in", () => ({ authorizationUrl: "https://login.example/again", expiresAt: "2026-11-20T09:40:00.000Z" }));
     open(go);
     await card();
-    await waitFor(() => expect(within(screen.getByRole("list", { name: "Your Teams accounts" })).getAllByRole("listitem")).toHaveLength(2));
-    const [works, stopped] = within(screen.getByRole("list", { name: "Your Teams accounts" })).getAllByRole("listitem") as [HTMLElement, HTMLElement];
+    await waitFor(() => expect(accounts()).toHaveLength(2));
+    const [works, stopped] = accounts() as [HTMLElement, HTMLElement];
     expect(text(works)).toContain("Directory 7d1c2f4e-0000-4000-8000-00000000000a");
     expect(text(stopped)).toContain("Directory 0b0b0b0b-0000-4000-8000-00000000000b");
     expect(within(works).queryByRole("button", { name: "Sign in again" })).toBeNull();
@@ -235,11 +238,11 @@ describe("a person's Teams accounts", () => {
     expect(within(stopped).queryByRole("switch")).toBeNull();
     await userEvent.click(within(stopped).getByRole("button", { name: "Sign in again" }));
     await waitFor(() => expect(go).toHaveBeenCalledWith("https://login.example/again"));
-    expect(sent(api).map((c) => c.body)).toEqual([{ loginHint: null, connectionId: CONN_TEAMS_TWO }]);
+    expect(sent(api).map((c) => c.body)).toEqual([{ loginHint: null, connectionId: CONN_TEAMS_TWO, channels: false }]);
   });
 
   test("a check says what Microsoft said; one is removed only when asked for twice, against the version read, and the keyboard comes back", async () => {
-    const { api, s } = server(readyApp(), [teamsAccount({ version: 3 }), teamsAccount({ id: CONN_TEAMS_TWO, login: "ann@fabrikam.example" }, true)]);
+    const { api, s } = server(readyApp(), [teamsAccount({ version: 3 }), teamsAccount({ id: CONN_TEAMS_TWO, login: "ann@fabrikam.example" }, { signsIn: true })]);
     api
       .on("POST", `/api/today/connections/${CONN_TEAMS}/check`, () => {
         s.teams = [teamsAccount({ version: 4, checkedAt: "2026-11-20T09:20:00.000Z", trouble: { code: "provider_unavailable", message: "Microsoft could not be reached." } }), s.teams[1]!];
@@ -271,7 +274,7 @@ describe("a person's Teams accounts", () => {
     ask = await screen.findByRole("alertdialog", { name: "Remove ann@fabrikam.example?" });
     await userEvent.click(within(ask).getByRole("button", { name: "Remove the account" }));
     expect(text(await screen.findByRole("region", { name: "Earlier connections" }))).toContain("Microsoft Teams as ann@fabrikam.example: disconnected");
-    expect(within(screen.getByRole("list", { name: "Your Teams accounts" })).getAllByRole("listitem")).toHaveLength(1);
+    expect(accounts()).toHaveLength(1);
     expect(sent(api).map((c) => [c.path.split("/").at(-1), c.ifMatch])).toEqual([["check", undefined], ["disconnect", '"3"']]);
   });
 
@@ -281,7 +284,7 @@ describe("a person's Teams accounts", () => {
     api.on("POST", at, (body) => {
       const asked = body as { on: boolean; password?: string };
       if (asked.on && asked.password !== "violet harbour lantern") return refusal(401, "invalid_credentials", "The password is not right.");
-      s.teams = [teamsAccount({}, asked.on)];
+      s.teams = [teamsAccount({}, { signsIn: asked.on })];
       return connectionsOf({}, {}, [], s.teams);
     });
     open();
@@ -304,6 +307,103 @@ describe("a person's Teams accounts", () => {
     await userEvent.click(way());
     await waitFor(() => expect(way()).not.toBeChecked());
     expect(sent(api).map((c) => c.body)).toEqual([{ on: true, password: "not it" }, { on: true, password: "violet harbour lantern" }, { on: false }]);
+  });
+});
+
+describe("what is written to an account", () => {
+  const HEARS = "Microsoft says so as soon as somebody writes to you.";
+
+  test("each account says how Orbit hears of it: as it is written, or only when it is looked for, and why", async () => {
+    const wait = { code: "not_reached", message: "Microsoft called and got no answer." };
+    const { s } = server(readyApp(), [
+      teamsAccount(),
+      teamsAccount({ id: CONN_TEAMS_TWO, login: "ann@fabrikam.example" }, { hearing: { state: "told", lastAt: "2026-11-20T09:25:00.000Z", trouble: null } }),
+      teamsAccount({ id: "c0000000-0000-4000-8000-000000000005", login: "ann@third.example" }, { hearing: { state: "failing", lastAt: null, trouble: wait } }),
+      teamsAccount({ id: "c0000000-0000-4000-8000-000000000006", login: "ann@fourth.example" }, { hearing: { state: "unreachable", lastAt: null, trouble: null } }),
+      teamsAccount({ id: "c0000000-0000-4000-8000-000000000007", login: "ann@fifth.example" }, { hearing: { state: "off", lastAt: null, trouble: null } }),
+    ]);
+    open();
+    await card();
+    await screen.findByRole("list", { name: "Your Teams accounts" });
+    expect(s.teams).toHaveLength(5);
+    expect(within(row("ann@contoso.example")).getByText(HEARS)).toBeInTheDocument();
+    expect(text(row("ann@fabrikam.example"))).toMatch(/as soon as somebody writes to you, the last time .*2026/);
+    expect(text(row("ann@third.example"))).toContain("Microsoft called and got no answer. Until it does, this account is read once a day");
+    expect(text(row("ann@fourth.example"))).toContain("let Microsoft in at /api/v1/hooks/");
+    expect(text(row("ann@fifth.example"))).toContain("Nothing is read of this account now");
+  });
+
+  test("its chats are watched with it: they are paused by themselves, have no pace to choose, and are not removed without it", async () => {
+    const { api, s } = server(readyApp(), [teamsAccount()]);
+    const [chats] = s.sources as [TodaySourceView];
+    api.on("POST", `/api/today/sources/${chats.id}/pause`, () => (s.sources = [{ ...chats, state: "paused", version: 6 }])[0]).on("POST", "/api/today/sync", () => ({ runs: [syncRun()], refused: [] }));
+    open();
+    await card();
+    const watched = within(await within(await screen.findByRole("listitem", { name: "ann@contoso.example" })).findByRole("list", { name: "Watched as ann@contoso.example" }));
+    expect(watched.getByRole("link", { name: "Chats" })).toHaveAttribute("href", "https://teams.microsoft.com/l/chat/");
+    expect(text(watched.getByRole("listitem"))).toContain("What is written to you · last read");
+    expect(watched.queryByRole("combobox")).toBeNull();
+    expect(watched.queryByRole("button", { name: /^Remove/ })).toBeNull();
+    await userEvent.click(within(row("ann@contoso.example")).getByRole("button", { name: "More for ann@contoso.example" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Read now" }));
+    await waitFor(() => expect(sent(api).map((c) => [c.path, c.body])).toEqual([["/api/today/sync", { connectionId: CONN_TEAMS }]]));
+    await userEvent.click(watched.getByRole("button", { name: "Pause Chats · ann@contoso.example" }));
+    await waitFor(() => expect(watched.getByText("Paused")).toBeInTheDocument());
+    expect(sent(api).at(-1)).toMatchObject({ path: `/api/today/sources/${chats.id}/pause`, ifMatch: '"5"' });
+  });
+
+  test("channels take more than chats: what that is is said first, with a link for whoever allows it, and asked for by the person", async () => {
+    const go = vi.fn();
+    const { api } = server(readyApp(), [teamsAccount()]);
+    api.on("POST", "/api/today/microsoft/sign-in", () => ({ authorizationUrl: "https://login.example/channels", expiresAt: "2026-11-20T09:40:00.000Z" }));
+    open(go);
+    await card();
+    const user = userEvent.setup();
+    const copied = vi.spyOn(navigator.clipboard, "writeText");
+    const channels = () => within(row("ann@contoso.example")).getByRole("button", { name: "Watch channels: ann@contoso.example" });
+    await screen.findByRole("list", { name: "Your Teams accounts" });
+    await user.click(channels());
+    const ask = within(row("ann@contoso.example")).getByRole("group", { name: "Watch channels" });
+    expect(ask).toHaveFocus();
+    expect(text(ask)).toContain("an administrator of your organization allows it once");
+    await user.click(within(ask).getByRole("button", { name: "Copy the approval link for channels" }));
+    expect(copied).toHaveBeenCalledWith(readyApp().channelsApprovalUrl);
+    // Not now: the keyboard goes back to where it came from.
+    await user.click(within(ask).getByRole("button", { name: "Not now" }));
+    await waitFor(() => expect(channels()).toHaveFocus());
+    await user.click(channels());
+    await user.click(within(row("ann@contoso.example")).getByRole("button", { name: "Sign in for channels" }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith("https://login.example/channels"));
+    expect(sent(api).map((c) => c.body)).toEqual([{ loginHint: null, connectionId: CONN_TEAMS, channels: true }]);
+  });
+
+  test("once they may be read, a channel is chosen in its team; two teams of one name are two; nothing written there is shown before", async () => {
+    const [one, two] = ["11111111-0000-4000-8000-000000000001", "11111111-0000-4000-8000-000000000002"];
+    const channel = (name: string, over = {}) => scopeView(name, { kind: "teams_channel", organization: "Platform", scopeKey: `teams:channel:t:${two}:19:${name}@thread.tacv2`, ...over });
+    const { api, s } = server(readyApp(), [teamsAccount({}, { channels: true })]);
+    api
+      .on("GET", `/api/today/connections/${CONN_TEAMS}/scopes`, (_, url) => (url.searchParams.get("organization") === two ? scopePage([channel("General"), channel("Support")], { connectionId: CONN_TEAMS, organization: two }) : scopePage([], { connectionId: CONN_TEAMS, organizations: [{ id: one, name: "Platform" }, { id: two, name: "Platform" }] })))
+      .on("POST", "/api/today/sources", () => {
+        s.sources = [...s.sources, chatsSource({ id: SOURCE_DOCS, kind: "teams_channel", organization: "Platform", name: "Support" })];
+        return { sources: [], refused: [] };
+      });
+    open();
+    await card();
+    await screen.findByRole("list", { name: "Your Teams accounts" });
+    await userEvent.click(within(row("ann@contoso.example")).getByRole("button", { name: "Watch channels: ann@contoso.example" }));
+    const picker = await within(row("ann@contoso.example")).findByRole("region", { name: "Choose what to watch" });
+    expect(text(picker)).toContain("In each one, Orbit finds what names you.");
+    await userEvent.selectOptions(await within(picker).findByRole("combobox", { name: "Team" }), two);
+    const list = await within(picker).findByRole("group", { name: "Channels" });
+    expect(within(list).getAllByRole("checkbox").map((c) => c.getAttribute("type"))).toHaveLength(2);
+    expect(within(picker).queryByRole("button", { name: /^Preview/ })).toBeNull();
+    expect(within(picker).queryByRole("textbox")).toBeNull();
+    await userEvent.click(within(list).getByRole("checkbox", { name: "Support" }));
+    await userEvent.click(within(picker).getByRole("button", { name: "Watch 1" }));
+    const watched = await within(row("ann@contoso.example")).findByRole("link", { name: "Platform/Support" });
+    expect(text(watched.closest("li")!)).toContain("What names you");
+    expect(within(watched.closest("li")!).getByRole("button", { name: "Remove Platform/Support" })).toBeInTheDocument();
+    expect(sent(api).map((c) => c.body)).toEqual([{ connectionId: CONN_TEAMS, scopes: [{ kind: "teams_channel", organization: "Platform", project: null, name: "Support", scopeKey: `teams:channel:t:${two}:19:Support@thread.tacv2` }] }]);
   });
 });
 

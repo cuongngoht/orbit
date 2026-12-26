@@ -50,11 +50,12 @@ export class TodayHappeningsReader {
     return new Map(rows.map((r) => [String(r.item_id), { began: r.began === true, changes: Number(r.changes), events: (r.events as string[]).map(Number) }]));
   }
 
-  // When anything last happened to each of these: what is kept of it, else when Orbit first saw it.
+  // When anything last happened to each of these: what is kept of it, or the last word in a conversation; else when Orbit
+  // first saw it.
   async lastMoved(orbitId: string, itemIds: readonly string[]): Promise<Map<string, string>> {
     if (itemIds.length === 0) return new Map();
     const rows = await this.db.query(
-      `SELECT i.id, coalesce((SELECT max(e.observed_at) FROM today.item_events e WHERE e.account_id = i.account_id AND e.item_id = i.id AND e.type NOT IN ${NOT_OF_THE_ITEM}), i.first_seen_at) AS at
+      `SELECT i.id, coalesce(GREATEST((SELECT max(e.observed_at) FROM today.item_events e WHERE e.account_id = i.account_id AND e.item_id = i.id AND e.type NOT IN ${NOT_OF_THE_ITEM}), i.talk_last_at), i.first_seen_at) AS at
          FROM today.items i WHERE i.account_id = $1 AND i.id = ANY($2::uuid[])`,
       [orbitId, itemIds],
     );

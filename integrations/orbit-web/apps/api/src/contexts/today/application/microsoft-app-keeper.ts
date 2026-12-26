@@ -14,6 +14,7 @@ import { TodayConnectionRepository, type TodayConnection } from "../infrastructu
 import { ConnectionAccess } from "./connection-access.js";
 import { ConnectionEndings } from "./connection-endings.js";
 import { ANOTHER_APP } from "./teams-access.js";
+import { TeamsSubscriptionsService } from "./teams-subscriptions.service.js";
 
 const TICK_MS = 60_000;
 const ACTOR = "system:today";
@@ -30,6 +31,7 @@ export class TodayMicrosoftKeeper implements MicrosoftAppUser, OnApplicationBoot
     @Inject(TodayConnectionRepository) private readonly connections: TodayConnectionRepository,
     @Inject(ConnectionEndings) private readonly endings: ConnectionEndings,
     @Inject(ConnectionAccess) private readonly access: ConnectionAccess,
+    @Inject(TeamsSubscriptionsService) private readonly subscriptions: TeamsSubscriptionsService,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
   ) {}
@@ -90,7 +92,9 @@ export class TodayMicrosoftKeeper implements MicrosoftAppUser, OnApplicationBoot
       await this.governance.recorded(actor, command, "today_connection", id, c.view.version + 1, said);
       return c.profile;
     });
-    if (profile !== null) this.access.forget("microsoft_teams", orbitId, profile);
+    if (profile === null) return;
+    if (client === null) this.subscriptions.part(orbitId, id, profile);
+    this.access.forget("microsoft_teams", orbitId, profile);
   }
 
   // Null: its sign-in was made through the app there is.

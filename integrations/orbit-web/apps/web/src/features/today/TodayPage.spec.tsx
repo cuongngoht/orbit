@@ -9,7 +9,7 @@ import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { FakeEventSource } from "../../testing/fakeEventSource";
 import { authSession } from "../../testing/fixtures";
 import { renderLive } from "../../testing/render";
-import { CONN_AZURE, DECISION, ITEM_REVIEW, orbitItem, reviewItem, SOURCE_APP, sourceBehind, syncRun, syncRuns, talkItem, TODAY_MISSION, TODAY_NOW, todayBoard, todayCoverage, todayItem } from "../../testing/todayFixtures";
+import { CONN_AZURE, DECISION, ITEM_ISSUE, ITEM_REVIEW, orbitItem, reviewItem, SOURCE_APP, sourceBehind, syncRun, syncRuns, talkItem, TODAY_MISSION, TODAY_NOW, todayBoard, todayCoverage, todayItem } from "../../testing/todayFixtures";
 import { useMoment } from "./reads";
 import { filterOf, TodayPage } from "./TodayPage";
 import { calendarDay } from "./words";
@@ -144,7 +144,7 @@ describe("Orbit Today", () => {
   });
 
   test("a thing with a mission of Orbit's keeps both states apart; what ended is said with how, and presses nothing", async () => {
-    const handed = todayItem({ group: "delegated", mission: { id: TODAY_MISSION, title: "Fix the login for good", state: "completed", purpose: "delegation" } });
+    const handed = todayItem({ group: "delegated", mission: { id: TODAY_MISSION, title: "Fix the login for good", state: "completed", purpose: "delegation", asks: false } });
     const reviewed = reviewItem({ group: "done", tier: "review", done: { at: "2026-11-20T08:30:00.000Z", how: "reviewed", said: null } });
     const answered = orbitItem({ group: "done", done: { at: "2026-11-19T08:30:00.000Z", how: "settled", said: "accepted" } });
     api().on("GET", "/api/today", () => todayBoard([handed, reviewed, answered]));
@@ -162,6 +162,23 @@ describe("Orbit Today", () => {
     // Nothing is the person's: the two groups that are theirs stay, and say so.
     expect(group("Needs your decision")).toHaveTextContent("No decision waits for you.");
     expect(group("Today")).toHaveTextContent("Nothing else is yours to do.");
+  });
+
+  test("one that changed since work was made of it is put to its person again, on its own page; a conversation only says that somebody wrote", async () => {
+    const mission = { id: TODAY_MISSION, title: "Look into it", state: "open", purpose: "delegation", asks: true } as const;
+    api().on("GET", "/api/today", () => todayBoard([todayItem({ group: "decide", mission }), talkItem({ mission })])).on("POST", "/api/today/visit", () => ({ looking: 0 }));
+    const { go } = open();
+    const row = within(await screen.findByRole("region", { name: "Needs your decision" })).getByRole("listitem");
+    expect(row).toHaveTextContent("It changed since. Does the work go on as it is?");
+    const look = within(row).getByRole("link", { name: "See what changed: Fix the login" });
+    expect(look).toHaveAttribute("href", `#/office/today/${encodeURIComponent(ITEM_ISSUE)}`);
+    await userEvent.click(look);
+    expect(go).toHaveBeenLastCalledWith("today", ITEM_ISSUE);
+    // Where it is at its provider is still one press away.
+    expect(within(row).getByRole("link", { name: "Open in GitHub: Fix the login" })).toBeInTheDocument();
+    const talk = within(group("Today")).getByRole("listitem");
+    expect(talk).toHaveTextContent("Somebody wrote since you gave it away.");
+    expect(within(talk).queryByRole("link", { name: /^See what changed/ })).toBeNull();
   });
 
   test("a choice is asked of the server and kept in the address; the counts stay those of everything; one press shows everything again", async () => {

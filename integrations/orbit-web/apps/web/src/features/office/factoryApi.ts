@@ -139,6 +139,8 @@ export interface DraftFactoryRequirementInput {
   proposalId?: string | null;
   sourceMissionIds?: string[];
   sourceRecordIds?: string[];
+  handoffHashes?: string[];
+  fileHashes?: string[];
   objective: string;
   functionalRequirements?: string[];
   nonFunctionalRequirements?: string[];
@@ -259,6 +261,7 @@ export const factoryApi = {
       return [];
     }
   },
+  requirement: (id: string, signal?: AbortSignal) => get<FactoryRequirementView>(`/api/factory/requirements/${encodeURIComponent(id)}`, signal),
   listOrdersOptional: async (signal?: AbortSignal): Promise<FactoryOrderView[]> => {
     try {
       const out = await get<FactoryOrderView[]>("/api/factory/orders", signal);
@@ -278,6 +281,9 @@ export const factoryApi = {
   selectRuntime: (orderId: string, body: { preferredRuntime?: RuntimeKind | null; automatic?: boolean; reason?: string }) =>
     send<RuntimeSelectionView>("POST", `/api/factory/orders/${encodeURIComponent(orderId)}/select-runtime`, body),
   draftRequirement: (body: DraftFactoryRequirementInput) => send<FactoryRequirementView>("POST", "/api/factory/requirements", body),
+  // (0.9.0) The same requirement in other words: a new revision, which is a draft again until it is accepted.
+  reviseRequirement: (id: string, version: number, body: DraftFactoryRequirementInput) =>
+    send<FactoryRequirementView>("POST", `/api/factory/requirements/${encodeURIComponent(id)}/revisions`, body, ifMatch(version)),
   acceptRequirement: (id: string, version: number, body: { revisionId: string; digest: string; note: string }) =>
     send<FactoryRequirementView>("POST", `/api/factory/requirements/${encodeURIComponent(id)}/accept`, body, ifMatch(version)),
   transferRequirement: (id: string, version: number, key: string, body: FactoryTransferRequest) =>

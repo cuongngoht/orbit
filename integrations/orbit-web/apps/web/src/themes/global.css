@@ -150,6 +150,16 @@ a,
   mask-image: linear-gradient(to right, transparent 0%, #000 32px, #000 calc(100% - 32px), transparent 100%);
 }
 
+/* A region that scrolls up and down, and holds what has to be read before it is agreed to: where it hides some of it, its
+   edge is shaded, until that end is reached. The shade stays with the region, and what covers it moves with the content. */
+.orbit-vscroll {
+  background:
+    linear-gradient(var(--colorNeutralBackground1), var(--colorNeutralBackground1)) top / 100% 12px no-repeat local,
+    linear-gradient(var(--colorNeutralBackground1), var(--colorNeutralBackground1)) bottom / 100% 12px no-repeat local,
+    linear-gradient(var(--colorNeutralStroke1), transparent) top / 100% 10px no-repeat scroll,
+    linear-gradient(transparent, var(--colorNeutralStroke1)) bottom / 100% 10px no-repeat scroll;
+}
+
 @media (pointer: fine) {
   ::-webkit-scrollbar {
     width: 6px;

@@ -10,6 +10,7 @@ import { accepted } from "../../../common/errors.js";
 import { cutText } from "../../../common/plain-text.js";
 import { CLOCK, type Clock } from "../../../core/clock.js";
 import type { TeamsMessage } from "../../../infra/microsoft/teams.api.js";
+import type { SaidMessage } from "../domain/delegation.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, invalid, missing, unprocessable } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
@@ -61,15 +62,30 @@ export class TodayConversationsService {
     const { orbitId } = actor.command;
     const now = this.clock.now().getTime();
     const c = await this.shown(orbitId, key, now);
-    const connection = (await this.connections.get(orbitId, c.connectionId)) as TodayConnection;
-    const { read, mine } = await this.access.use(connection, (use) => this.teams.conversation(use.profile, c.objectKey, use.ask)).catch((err: unknown) => {
-      throw asRequestError(err);
-    });
+    const { read, mine } = await this.read(orbitId, c);
     const waiting = new Set(whatWaits(talkOf(read, mine), c.handledAt).messages.map((m) => m.id));
     // What Teams itself puts between two messages says nothing here.
     const said = read.messages.filter((m) => m.deleted || m.by !== null || m.text !== "" || m.attachments > 0);
     const shown = said.slice(-TODAY_TALK_LIMITS.shown);
     return { key, messages: shown.map((m) => messageView(m, mine, waiting)), more: read.more || said.length > shown.length, upTo: read.messages.at(-1)?.at ?? null, asOf: iso(now) };
+  }
+
+  // These of its messages, whole, the first first: a person chose them to go with work. One that is not there any more cannot
+  // go with anything.
+  async chosen(orbitId: string, key: string, ids: readonly string[]): Promise<SaidMessage[]> {
+    if (ids.length === 0) return [];
+    const { read } = await this.read(orbitId, await this.shown(orbitId, key, this.clock.now().getTime()));
+    const said = read.messages.filter((m) => ids.includes(m.id) && !m.deleted && m.text !== "");
+    if (said.length < ids.length) throw unprocessable("message_gone", "Not every message you chose is still there to read: look at the conversation again and choose anew.");
+    return said.map((m) => ({ at: m.at, by: m.by?.name ?? null, text: m.text }));
+  }
+
+  // As it is at Microsoft now, read with the sign-in of the account it was written to.
+  private async read(orbitId: string, c: KeptConversation): Promise<Awaited<ReturnType<TeamsTodayAdapter["conversation"]>>> {
+    const connection = (await this.connections.get(orbitId, c.connectionId)) as TodayConnection;
+    return this.access.use(connection, (use) => this.teams.conversation(use.profile, c.objectKey, use.ask)).catch((err: unknown) => {
+      throw asRequestError(err);
+    });
   }
 
   // They are done with it, as far as they were shown it. If more was written since, it is not put away unseen.

@@ -27,6 +27,12 @@ const toChannels = async (page) => {
   await picker.getByRole("group", { name: "Channels" }).waitFor();
   await picker.evaluate((el) => el.scrollIntoView({ block: "center" }));
 };
+// What she would give away, as she is shown it before she does: nothing is given by looking.
+const toWhatIsGiven = async (page) => {
+  await page.getByRole("button", { name: "Give it to a department" }).click();
+  await page.getByRole("button", { name: "See what is given" }).click();
+  await page.getByRole("heading", { name: "This is what is given" }).waitFor();
+};
 const toItsApp = async (page) => {
   await teams(page).getByRole("button", { name: "Manage the Microsoft app" }).click();
   await toTeams(page);
@@ -61,10 +67,14 @@ const SCREENS = [
   { id: "employee-access", hash: (s) => `#/office/employee/${s.org.ids.Oanh}/access`, since: "0.8.2" },
   { id: "governance", hash: () => "#/governance/overview" },
   { id: "settings", hash: () => "?settings=account#/" },
-  // Orbit Today (0.9.0): the day, one thing at a provider, a question inside Orbit, the day's briefing; the person's own
-  // sign-ins with what is watched, and how their day runs.
+  // Orbit Today (0.9.0): the day, one thing at a provider, what would be given of it, one that was given away with the
+  // mission that came of it, a question inside Orbit, the day's briefing; the person's own sign-ins with what is watched,
+  // and how their day runs.
   { id: "today", hash: () => "#/office/today", since: "0.9.0", who: "ann" },
   { id: "today-item", hash: (_, d) => `#/office/today/${encodeURIComponent(d.item)}`, since: "0.9.0", who: "ann", when: "opened" },
+  { id: "today-give", hash: (_, d) => `#/office/today/${encodeURIComponent(d.item)}`, since: "0.9.0", who: "ann", when: "opened", act: toWhatIsGiven },
+  { id: "today-given", hash: (_, d) => `#/office/today/${encodeURIComponent(d.given.key)}`, since: "0.9.0", who: "ann", when: "opened" },
+  { id: "today-mission", hash: (_, d) => `#/office/mission/${d.given.mission}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "today-question", hash: (_, d) => `#/office/today/${encodeURIComponent(d.question)}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "today-conversation", hash: (_, d, m) => `#/office/today/${encodeURIComponent(m.conversation)}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "today-briefing", hash: (_, d) => `#/office/today/${encodeURIComponent(d.briefing)}`, since: "0.9.0", who: "ann", when: "opened" },
@@ -111,14 +121,15 @@ async function axeOf(page, source) {
 // What a person cannot use on the page, by its layout alone. Each is a defect of the page, never a finding to weigh, so
 // a capture that finds one fails.
 //
-// The page header's controls -- its buttons, links and tabs -- and its title:
+// The page header's controls -- its buttons, links and tabs -- and its title; or, with a dialog open over the page, which
+// waits behind it, the dialog's own:
 //   covered       on screen, but a hit test at the centre of what shows lands on something drawn over it;
 //   out of reach  partly or wholly outside the window, inside no strip that scrolls it into view (a page scrolling
 //                 sideways does not count: a page is never wider than its window);
 //   squeezed      a title with words, given no width.
 // 0.8.2: the Office's navigation pills covered the Back button and squeezed the title at tablet widths, and the CEO
 // Desk's page tabs ran past a phone's edge, where nothing could scroll them into view.
-function headerProblemsOf(page) {
+function controlProblemsOf(page) {
   return page.evaluate(() => {
     /* global document, window -- the layout checks run in the page (page.evaluate), where both are defined */
     const view ={ left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
@@ -154,7 +165,8 @@ function headerProblemsOf(page) {
       const hit = document.elementFromPoint((shown.left + shown.right) / 2, (shown.top + shown.bottom) / 2);
       return hit !== null && el.contains(hit) ? null : "covered";
     };
-    const controls = [...document.querySelectorAll("header button, header a[href], header [role='tab'], header h1")];
+    const dialog = [...document.querySelectorAll("[role='dialog'][aria-modal='true']")].filter((d) => d.getBoundingClientRect().height > 0).at(-1);
+    const controls = dialog === undefined ? [...document.querySelectorAll("header button, header a[href], header [role='tab'], header h1")] : [...dialog.querySelectorAll("button, a[href], [role='tab'], h1, h2")];
     return controls.flatMap((el) => {
       const problem = problemOf(el);
       return problem === null ? [] : [`${name(el)} (${problem})`];
@@ -224,17 +236,17 @@ try {
         await s.act(page);
         await page.waitForTimeout(400);
       }
-      const header = await headerProblemsOf(page);
+      const header = await controlProblemsOf(page);
       const wider = await widerOf(page);
       await page.screenshot({ path: join(out, "screens", `${name}.png`), fullPage: vp === "desktop" });
       const violations = axe === null ? null : await axeOf(page, axe);
       if (violations !== null) writeFileSync(join(out, "axe", `${name}.json`), `${JSON.stringify(violations, null, 2)}\n`);
       rows.push({ screen: s.id, viewport: vp, theme, errors: problems.slice(before), axe: violations, header, wider });
-      process.stdout.write(`${name}: ${violations === null ? "no axe" : `${violations.length} axe rule(s)`}, ${problems.length - before} console error(s), ${header.length} header problem(s), ${wider.length} region(s) wider than shown\n`);
+      process.stdout.write(`${name}: ${violations === null ? "no axe" : `${violations.length} axe rule(s)`}, ${problems.length - before} console error(s), ${header.length} control problem(s), ${wider.length} region(s) wider than shown\n`);
     }
     await context.close();
   }
-  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs) and on a person's own day (tests/ui/lib/today.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Header controls out of use | Regions wider than shown |", "|---|---|---|---|---|---|---|"];
+  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs) and on a person's own day (tests/ui/lib/today.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Controls out of use | Regions wider than shown |", "|---|---|---|---|---|---|---|"];
   const cell = (items) => (items.length === 0 ? "0" : items.map((e) => e.replaceAll("|", "\\|").slice(0, 160)).join("<br>"));
   for (const r of rows) lines.push(`| ${r.screen} | ${r.viewport} | ${r.theme} | ${r.axe === null ? "not run" : r.axe.length === 0 ? "0" : r.axe.map((v) => `${v.id} (${v.nodes})`).join(", ")} | ${cell(r.errors)} | ${cell(r.header)} | ${cell(r.wider)} |`);
   writeFileSync(join(out, "REPORT.md"), `${lines.join("\n")}\n`);

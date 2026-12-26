@@ -107,10 +107,12 @@ export interface KnownItem {
   // Its text was let go of (nobody watched its place): the next answer is not compared with it.
   emptied: boolean;
   // A conversation the person said they are done with, up to then; and whether it stays on their list for what they planned
-  // with it this time: pinned, or waiting for somebody with it, until they are done with it; put off, or with a time set
-  // for it, until they answered it -- that they read it is no reason not to come back to it.
+  // with it this time: pinned, or waiting for somebody with it, until they are done with it; put off, with a time set for
+  // it, or with work made of it, until they answered it -- that they read it is no reason not to come back to it.
   handledAt: string | null;
   kept: "until_done" | "until_answered" | null;
+  // Up to when what was written there was given away with work that goes on (null: none was).
+  givenUpTo: string | null;
 }
 
 export interface ItemEvent {
@@ -232,12 +234,13 @@ function overAs(t: Talk, waits: Waits, known: KnownItem | undefined): Exclude<St
   return endedAs(waits, t.hidden, round?.startedAt ?? null);
 }
 
-// What is news in a round that goes on: a message after the person had caught up with one they keep, and one that names
-// them. The others only make what waits more.
+// What is news in a round that goes on: a message after the person had caught up with one they keep, the first after they
+// gave away what was written until then, and one that names them. The others only make what waits more.
 function moreSaid(known: KnownItem, w: Waits): ItemEvent[] {
   const before = known.facts.lastMessageAt;
   const later = w.messages.filter((m) => before === null || Date.parse(m.at) > Date.parse(before));
-  const news = later.filter((m) => m.mention).at(-1) ?? (known.facts.messages === 0 ? later.at(0) : undefined);
+  const dealtWith = known.facts.messages === 0 || (before !== null && known.givenUpTo !== null && Date.parse(before) <= Date.parse(known.givenUpTo));
+  const news = later.filter((m) => m.mention).at(-1) ?? (dealtWith ? later.at(0) : undefined);
   return news === undefined ? [] : [{ type: "message", detail: { ...saidTold(news), thereAt: w.caughtUp?.at ?? null } }];
 }
 

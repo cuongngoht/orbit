@@ -107,10 +107,9 @@ export function OfficeLink({ to, go, className, children }: { to: OfficePlace; g
   );
 }
 
-export function DeedButton({ item, go, primary = false }: { item: TodayItemView; go: OfficeGo; primary?: boolean }) {
+export function DeedButton({ item, go, primary = false, deed = deedOf(item) }: { item: TodayItemView; go: OfficeGo; primary?: boolean; deed?: Deed | null }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
-  const deed = deedOf(item);
   if (deed === null) return null;
   const { office } = deed;
   return (
@@ -216,6 +215,8 @@ export function ItemRow({ item, m, pinnedAt, go, onChanged }: ItemRowProps) {
   const excerpt = item.talk?.excerpt ?? null;
   const fresh = freshness(item, m.now, t);
   const mission = item.origin === "orbit" ? null : item.mission;
+  // Work was made of it, and it changed since: whether that goes on as it is is said on its own page.
+  const asks = mission !== null && mission.asks;
   return (
     <li className={s.row} data-key={item.key}>
       <OriginMark item={item} />
@@ -255,6 +256,11 @@ export function ItemRow({ item, m, pinnedAt, go, onChanged }: ItemRowProps) {
             </OfficeLink>
           </Text>
         )}
+        {asks && (
+          <Text size={200} className={o.warn}>
+            {t(item.talk === null ? "today.row.asks" : "today.row.wroteSince")}
+          </Text>
+        )}
         {fresh !== null && (
           <Text size={100} className={item.unsure ? o.warn : o.muted}>
             {fresh}
@@ -262,7 +268,8 @@ export function ItemRow({ item, m, pinnedAt, go, onChanged }: ItemRowProps) {
         )}
       </div>
       <div className={s.act}>
-        <DeedButton item={item} go={go} primary={item.group === "decide"} />
+        {asks && item.talk === null && <DeedButton item={item} go={go} primary deed={inOffice("today.do.look", "today", item.key)} />}
+        <DeedButton item={item} go={go} primary={item.group === "decide" && !asks} />
         <DoneButton item={item} done={done} />
         {item.done === null && <PlanMenu item={item} m={m} plan={plan} pinnedAt={pinnedAt} onChanged={onChanged} />}
       </div>

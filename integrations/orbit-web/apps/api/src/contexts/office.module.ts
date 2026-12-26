@@ -25,6 +25,7 @@ import { PgBrokerService } from "../modules/db-intelligence/pg-broker.service.js
 import { PgWriteBrokerService } from "../modules/db-intelligence/pg-write-broker.service.js";
 import { GovernanceModule } from "../modules/governance/governance.module.js";
 import { MicrosoftModule } from "../modules/microsoft/microsoft.module.js";
+import { SourcesModule } from "../modules/sources/sources.module.js";
 import { AccessWatch } from "./execution/application/access-watch.js";
 import { AttemptInputs } from "./execution/application/attempt-inputs.js";
 import { AttemptManifest } from "./execution/infrastructure/attempt-manifest.js";
@@ -233,6 +234,11 @@ import { ConnectionAccess } from "./today/application/connection-access.js";
 import { ConnectionEndings } from "./today/application/connection-endings.js";
 import { TodayConnectionsService } from "./today/application/connections.service.js";
 import { TodayConversationsService } from "./today/application/conversations.service.js";
+import { TodayReceivers } from "./today/application/delegation-receivers.js";
+import { TodayDelegationTerms } from "./today/application/delegation-terms.js";
+import { TodayDelegationService } from "./today/application/delegation.service.js";
+import { TodayItemLook } from "./today/application/item-look.js";
+import { TodayLinksService } from "./today/application/links.service.js";
 import { OrbitWorkReader } from "./today/application/orbit-work.js";
 import { TodayDayKeeper } from "./today/application/day-keeper.js";
 import { TodayMicrosoftKeeper } from "./today/application/microsoft-app-keeper.js";
@@ -259,6 +265,8 @@ import { GitHubTodayAdapter } from "./today/infrastructure/github.adapter.js";
 import { TodayHappeningsReader } from "./today/infrastructure/happenings.reader.js";
 import { TodayItemRepository } from "./today/infrastructure/items.repository.js";
 import { TodayKeepings } from "./today/infrastructure/keepings.repository.js";
+import { TodayLinkReader } from "./today/infrastructure/links.reader.js";
+import { TodayLinkRepository } from "./today/infrastructure/links.repository.js";
 import { TodayPlanRepository } from "./today/infrastructure/plans.repository.js";
 import { TodayPreferencesRepository } from "./today/infrastructure/preferences.repository.js";
 import { TodayReminderRepository } from "./today/infrastructure/reminders.repository.js";
@@ -495,6 +503,8 @@ const PROVIDERS: Provider[] = [
   // ... and all of it as one list, made each time it is looked at.
   TodayBoardReader,
   TodayHappeningsReader,
+  TodayLinkReader,
+  TodayLinkRepository,
   TodayPlanRepository,
   TodayReminderRepository,
   TodayBriefingRepository,
@@ -506,6 +516,12 @@ const PROVIDERS: Provider[] = [
   TodayBriefingMaker,
   TodayBriefingsService,
   TodayDayKeeper,
+  // What is made of it: who could take it, on what terms, and what became of it.
+  TodayItemLook,
+  TodayReceivers,
+  TodayDelegationTerms,
+  TodayDelegationService,
+  TodayLinksService,
 ];
 
 @Module({})
@@ -561,7 +577,7 @@ export class OfficeModule {
     ];
     return {
       module: OfficeModule,
-      imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, MicrosoftModule],
+      imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, MicrosoftModule, SourcesModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
       controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],

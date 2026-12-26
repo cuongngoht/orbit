@@ -6,6 +6,7 @@ import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { FakeEventSource } from "../../testing/fakeEventSource";
 import { pushApp } from "../../testing/events";
 import { renderLive } from "../../testing/render";
+import { ITEM_ISSUE, itemDetail, talkItem } from "../../testing/todayFixtures";
 import { IntentCard, MissionProposalCard } from "./cards";
 import { CeoChatView } from "./CeoChatView";
 import { EMPTY, executiveReducer } from "./executiveReducer";
@@ -72,6 +73,33 @@ describe("CEO Chat", () => {
     const sent = api.calls.find((c) => c.method === "POST" && c.path === "/api/executive/conversations");
     expect(sent?.body).toEqual({ text: "How are we doing?" });
     expect(Object.keys(sent?.headers ?? {}).map((k) => k.toLowerCase())).toContain("idempotency-key");
+  });
+
+  test("begun about a thing of Orbit Today, the message names it and is the person's to go on with; what was written to them is not in it", async () => {
+    const api = fakeApi()
+      .on("GET", "/api/executive/conversations", () => ({ conversations: [], nextCursor: null }))
+      .on("GET", `/api/today/items/${encodeURIComponent(ITEM_ISSUE)}`, () => itemDetail())
+      .on("POST", "/api/executive/conversations", () => ({ conversationId: CONV, message: message({}), turn: turn({ state: "waiting" }) }));
+    const go = vi.fn();
+    renderLive(<CeoChatView state={resource(available)} conversationId={null} about={ITEM_ISSUE} go={go} />);
+    const box = await screen.findByPlaceholderText("Talk to your CEO, ask about your company, or assign work...");
+    expect(box).toHaveValue("About acme/app #12, “Fix the login”: ");
+    // Nothing is sent by coming here.
+    expect(api.calls.filter((c) => c.method === "POST")).toEqual([]);
+    fireEvent.change(box, { target: { value: "About acme/app #12, “Fix the login”: who should take it?" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(go).toHaveBeenCalledWith(CONV));
+    expect(api.calls.find((c) => c.method === "POST")?.body).toEqual({ text: "About acme/app #12, “Fix the login”: who should take it?" });
+  });
+
+  test("about a conversation it names who and where, never what was written; about one that cannot be read it begins with nothing", async () => {
+    const api = fakeApi().on("GET", "/api/executive/conversations", () => ({ conversations: [], nextCursor: null }));
+    api.on("GET", `/api/today/items/${encodeURIComponent(ITEM_ISSUE)}`, () => itemDetail({ item: talkItem() }));
+    const { unmount } = renderLive(<CeoChatView state={resource(available)} conversationId={null} about={ITEM_ISSUE} go={vi.fn()} />);
+    expect(await screen.findByPlaceholderText(/^Talk to your CEO/)).toHaveValue("About my conversation “Lan” in Microsoft Teams: ");
+    unmount();
+    renderLive(<CeoChatView state={resource(available)} conversationId={null} about="item:00000000-0000-4000-8000-000000000000" go={vi.fn()} />);
+    expect(await screen.findByPlaceholderText(/^Talk to your CEO/)).toHaveValue("");
   });
 
   test("a company without a CEO: said so, with the Office's own hire and appoint; Orbit's records still answer", async () => {

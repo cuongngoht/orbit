@@ -57,6 +57,12 @@ export async function boot(o = {}) {
   microsoft.reach = () => h.url;
   microsoft.atOnce = true;
   sandbox.readInput = (p) => h.app.get(AttemptInputs).read(p);
+  // The repositories the installation's own GitHub sign-in lists beside the two it always does: a company registers what it
+  // lists. (A person's own sign-in asks with --include, and is the fake GitHub's to answer.)
+  const installationLists = (...names) => {
+    const line = (full_name) => JSON.stringify({ full_name, name: full_name.split("/")[1], owner: full_name.split("/")[0], private: true, default_branch: "main", updated_at: "2026-11-01T00:00:00Z", archived: false, fork: false });
+    fake.on((file, args) => program("gh", "api")(file, args) && !args.includes("--include") && args.some((a) => a.startsWith("user/repos?")), { run: { stdout: ["octo/sum-fixture", "acme/tools", ...names].map(line).join("\n") } });
+  };
   // What Orbit Today does by the clock at this minute, done to its end. Twice: a round that was under way had looked at the
   // clock before it was moved.
   const minute = async () => {
@@ -69,5 +75,5 @@ export async function boot(o = {}) {
     await h.app.get(TodaySyncRunner).tick();
     await h.app.get(JobQueue).drained(30_000);
   };
-  return { h, sandbox, github, azure, microsoft, publicOrigin: PUBLIC_ORIGIN, clock, minute, later, eventually, scriptedEmployee, program };
+  return { h, sandbox, github, azure, microsoft, publicOrigin: PUBLIC_ORIGIN, installationLists, clock, minute, later, eventually, scriptedEmployee, program };
 }

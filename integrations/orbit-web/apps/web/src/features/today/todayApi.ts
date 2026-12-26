@@ -1,14 +1,17 @@
 // ORBIT TODAY, AS THE OWNER'S PAGES ASK FOR IT (0.9.0): what waits for the person, what they plan with it, what Orbit
-// reminds them of and briefs them on, who they are at each provider, what of theirs is watched, and how its readings go.
-// Every route is the signed-in person's own; a change names the version it was made against (`If-Match`).
-import type { AskTodaySync, ChangeTodayPlan, ChosenTodaySources, FinishMicrosoftSignIn, HandledTodayConversation, SetTodaySignsIn, StartedMicrosoftSignIn, StartTodaySignIn, TodayBoard, TodayBriefingPage, TodayBriefingSummary, TodayBriefingView, TodayCliProvider, TodayConnectionsView, TodayConnectionView, TodayConversationView, TodayFilter, TodayGroup, TodayItemDetail, TodayItemPage, TodayNotices, TodayPins, TodayPlanChanged, TodayPreferences, TodayPreferencesView, TodayScopePage, TodayScopePreview, TodayScopeRef, TodaySeen, TodaySignInView, TodaySourceRetried, TodaySourceView, TodaySyncAccepted, TodaySyncRunPage, TodayVisited } from "@orbit-web/contracts";
-import { get, ifMatch, send } from "../../services/api";
+// reminds them of and briefs them on, what work is made of it, who they are at each provider, what of theirs is watched,
+// and how its readings go. Every route is the signed-in person's own; a change names the version it was made against
+// (`If-Match`), and what may not be made twice the key of the one time it is meant (`Idempotency-Key`).
+import type { AskTodaySync, ChangeTodayPlan, ChosenTodaySources, DelegateTodayItem, FinishMicrosoftSignIn, HandledTodayConversation, SetTodaySignsIn, StartedMicrosoftSignIn, StartTodaySignIn, TodayBoard, TodayBriefingPage, TodayBriefingSummary, TodayBriefingView, TodayCliProvider, TodayConnectionsView, TodayConnectionView, TodayConversationView, TodayDelegated, TodayDelegationAsk, TodayDelegationChoices, TodayDelegationPreview, TodayFilter, TodayGroup, TodayItemDetail, TodayItemPage, TodayLinkChanged, TodayLinkView, TodayMissionSources, TodayNotices, TodayPins, TodayPlanChanged, TodayPreferences, TodayPreferencesView, TodayRequirementDrafted, TodayScopePage, TodayScopePreview, TodayScopeRef, TodaySeen, TodaySignInView, TodaySourceRetried, TodaySourceView, TodaySyncAccepted, TodaySyncRunPage, TodayVisited } from "@orbit-web/contracts";
+import { get, idempotent, ifMatch, send } from "../../services/api";
+import type { DraftFactoryRequirementInput } from "../office/factoryApi";
 
 const BASE = "/api/today";
 const connection = (id: string): string => `${BASE}/connections/${encodeURIComponent(id)}`;
 const source = (id: string): string => `${BASE}/sources/${encodeURIComponent(id)}`;
 const item = (key: string): string => `${BASE}/items/${encodeURIComponent(key)}`;
 const briefing = (period: string): string => `${BASE}/briefings/${encodeURIComponent(period)}`;
+const link = (id: string): string => `${BASE}/links/${encodeURIComponent(id)}`;
 const signInAt = (provider: TodayCliProvider): string => `${BASE}/connections/${provider}/sign-in`;
 
 const query = (fields: Record<string, string | null | undefined>): string => {
@@ -31,6 +34,18 @@ export const today = {
   handled: (key: string, upTo: string | null) => send<HandledTodayConversation>("POST", `${item(key)}/handled`, { upTo }),
   // The person came to look: what waits for them in conversations is looked at again.
   visit: () => send<TodayVisited>("POST", `${BASE}/visit`),
+  // What work a thing could be made into, and by whom; exactly what would be given; and giving that, as it was shown.
+  delegation: (key: string, signal?: AbortSignal) => get<TodayDelegationChoices>(`${item(key)}/delegation`, signal),
+  delegationPreview: (key: string, asked: TodayDelegationAsk) => send<TodayDelegationPreview>("POST", `${item(key)}/delegation-preview`, asked),
+  delegate: (key: string, asked: DelegateTodayItem, once: string) => send<TodayDelegated>("POST", `${item(key)}/delegate`, asked, idempotent(once)),
+  draftRequirement: (key: string, asked: DraftFactoryRequirementInput, once: string) => send<TodayRequirementDrafted>("POST", `${item(key)}/requirement`, asked, idempotent(once)),
+  link: (key: string, missionId: string) => send<TodayLinkChanged>("POST", `${item(key)}/link`, { missionId }),
+  // The work goes on as it is. `upTo`: the last change of the thing that was shown; of a conversation, when the last message
+  // that was shown was written.
+  goesOn: (l: TodayLinkView, upTo: number | string) => send<TodayLinkChanged>("POST", `${link(l.id)}/confirm`, { upTo }, ifMatch(l.version)),
+  unlink: (l: TodayLinkView) => send<TodayLinkChanged>("POST", `${link(l.id)}/end`, undefined, ifMatch(l.version)),
+  // The things a mission was made from, and what of them went with it.
+  missionSources: (missionId: string, signal?: AbortSignal) => get<TodayMissionSources>(`${BASE}/missions/${encodeURIComponent(missionId)}`, signal),
   // `version`: of the plan that was read (0: nothing was planned with it yet).
   plan: (key: string, change: ChangeTodayPlan, version: number) => send<TodayPlanChanged>("PATCH", `${item(key)}/plan`, change, ifMatch(version)),
   order: (keys: string[]) => send<TodayPins>("PUT", `${BASE}/pins`, { keys }),

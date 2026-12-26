@@ -58,6 +58,7 @@ describe("the page's place, in the URL hash", () => {
       "#/ceo",
       `#/ceo/${MISSION}`,
       "#/ceo?settings=compute",
+      `#/ceo?about=item%3A${EMP}`,
       "#/ceo/desk",
       `#/ceo/desk/records/${MISSION}`,
       "#/ceo/desk/departments",
@@ -143,6 +144,9 @@ describe("the page's place, in the URL hash", () => {
   test("CEO Chat: its home, and one conversation", () => {
     expect(parseRoute("#/ceo").view).toEqual({ view: "ceo", conversationId: null });
     expect(parseRoute(`#/ceo/${MISSION}`).view).toEqual({ view: "ceo", conversationId: MISSION });
+    // A new one may begin about a thing of Orbit Today; one that is open says itself what it is about.
+    expect(parseRoute(`#/ceo?about=item:${EMP}`).view).toEqual({ view: "ceo", conversationId: null, about: `item:${EMP}` });
+    expect(parseRoute(`#/ceo/${MISSION}?about=item:${EMP}`).view).toEqual({ view: "ceo", conversationId: MISSION });
   });
 
   test("the CEO Desk: its pages, one record, and an unknown page is its records", () => {

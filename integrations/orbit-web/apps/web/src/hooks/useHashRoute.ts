@@ -1,7 +1,8 @@
 // The page's place, kept in the URL hash so a reload or a bookmark comes back to it and the server needs no route but
 // `/`: `#/` is a new session, `#/chat/<id>` an open chat, `#/research/<id>` an open research session,
 // `#/governance/<page>[/<item>]` the Governance console, `#/office[/<page>[/<item>[/<tab>]]]` the virtual office,
-// `#/ceo[/<conversationId>]` CEO Chat (a company's: the page sends a person with no company back to `#/`),
+// `#/ceo[/<conversationId>]` CEO Chat (a company's: the page sends a person with no company back to `#/`; a new conversation
+// may begin about one thing of Orbit Today, `#/ceo?about=<key>`, 0.9.0),
 // `#/ceo/desk[/<page>[/<id>]]` the CEO Desk (the company's records and what it decided; a company's too), and
 // `?settings=<section>` opens Settings over any of them.
 import { useCallback, useEffect, useState } from "react";
@@ -108,7 +109,8 @@ export type View =
   | { view: "governance"; page: GovernancePage; item: string | null }
   | { view: "office"; page: OfficePage; item: string | null; tab: string | null; params?: OfficeParams | null }
   | { view: "objectives"; item: string | null }
-  | { view: "ceo"; conversationId: string | null }
+  // `about`: the thing of Orbit Today a new conversation begins with (absent: with nothing).
+  | { view: "ceo"; conversationId: string | null; about?: string | null }
   | { view: "desk"; page: DeskPage; item: string | null };
 
 const isGovernancePage = (v: string | undefined): v is GovernancePage => v !== undefined && (GOVERNANCE_PAGES as readonly string[]).includes(v);
@@ -152,6 +154,17 @@ function deskOf(parts: string[]): View {
   return { view: "desk", page, item: page === "records" && parts[3] ? decodeURIComponent(parts[3]) : null };
 }
 
+// What a conversation is about is said as it begins: an open one says it itself.
+function ceoOf(id: string | undefined, about: string | null): View {
+  if (id) return { view: "ceo", conversationId: decodeURIComponent(id) };
+  return about ? { view: "ceo", conversationId: null, about } : { view: "ceo", conversationId: null };
+}
+
+function ceoPath({ conversationId, about }: Extract<View, { view: "ceo" }>): string {
+  if (conversationId !== null) return `#/ceo/${encodeURIComponent(conversationId)}`;
+  return about ? `#/ceo?about=${encodeURIComponent(about)}` : "#/ceo";
+}
+
 function viewOf(parts: string[], query: URLSearchParams): View {
   if (parts[0] === "chat" && parts[1]) return { view: "chat", sessionId: decodeURIComponent(parts[1]) };
   if (parts[0] === "research" && parts[1]) return { view: "research", sessionId: decodeURIComponent(parts[1]) };
@@ -159,7 +172,7 @@ function viewOf(parts: string[], query: URLSearchParams): View {
   if (parts[0] === "office") return officeOf(parts, query);
   if (parts[0] === "objectives") return { view: "objectives", item: parts[1] ? decodeURIComponent(parts[1]) : null };
   if (parts[0] === "ceo" && parts[1] === "desk") return deskOf(parts);
-  if (parts[0] === "ceo") return { view: "ceo", conversationId: parts[1] ? decodeURIComponent(parts[1]) : null };
+  if (parts[0] === "ceo") return ceoOf(parts[1], query.get("about"));
   return { view: "new" };
 }
 
@@ -193,7 +206,7 @@ function pathOf(v: View): string {
   if (v.view === "governance") return `#/governance/${v.page}${v.item ? `/${encodeURIComponent(v.item)}` : ""}`;
   if (v.view === "office") return officePath(v);
   if (v.view === "objectives") return v.item === null ? "#/objectives" : `#/objectives/${encodeURIComponent(v.item)}`;
-  if (v.view === "ceo") return v.conversationId === null ? "#/ceo" : `#/ceo/${encodeURIComponent(v.conversationId)}`;
+  if (v.view === "ceo") return ceoPath(v);
   if (v.view === "desk") return v.page !== "records" ? `#/ceo/desk/${v.page}` : v.item === null ? "#/ceo/desk" : `#/ceo/desk/records/${encodeURIComponent(v.item)}`;
   return "#/";
 }

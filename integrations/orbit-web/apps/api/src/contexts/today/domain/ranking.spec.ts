@@ -112,9 +112,21 @@ test("what was delivered to be read is in the day, and nothing to do", () => {
 });
 
 test("an item with a mission at work on it is delegated; once the mission ended it is the person's again", () => {
-  const mission = (state: TodayMission["state"]): TodayMission => ({ id: id(500), title: "A mission", state, purpose: "delegation" });
+  const mission = (state: TodayMission["state"], asks = false): TodayMission => ({ id: id(500), title: "A mission", state, purpose: "delegation", asks });
   assert.equal(only(listOf([item(1, { mission: mission("open"), dueAt: "2026-12-27T00:00:00Z" })])), "delegated/overdue");
   for (const state of ["completed", "cancelled", "failed"] as const) assert.equal(only(listOf([item(1, { mission: mission(state) })])), "today/follow_up", state);
+});
+
+test("work that was given away comes back to be decided when what it is about changed, also when that is that it is over", () => {
+  const mission: TodayMission = { id: id(500), title: "A mission", state: "open", purpose: "delegation", asks: true };
+  assert.equal(only(listOf([item(1, { mission, dueAt: "2026-12-27T00:00:00Z" })])), "decide/overdue");
+  assert.equal(only(listOf([item(1, { mission }, { ended: { at: "2026-12-27T10:00:00.000Z", how: "closed" } })])), "decide/follow_up", "its provider closed it while they work on it");
+  assert.equal(only(listOf([item(1, { mission: { ...mission, asks: false } }, { ended: { at: "2026-12-27T10:00:00.000Z", how: "closed" } })])), "done/follow_up");
+  // Somebody who wrote since just waits for them again: what was given of the conversation is what it was.
+  assert.deepEqual([only(listOf([talk(2, "2026-12-28T00:50:00.000Z", { mission })])), only(listOf([talk(2, "2026-12-28T00:50:00.000Z", { mission: { ...mission, asks: false } })]))], ["today/message", "delegated/message"]);
+  // Put off, it waits like anything else.
+  const later: KeptPlan = { round: 1, position: null, slot: null, snoozedUntil: "2026-12-29T01:00:00.000Z", waitingOn: null, version: 1 };
+  assert.equal(only(planned(listOf([item(1, { mission })]), new Map([[`item:${id(1)}`, later]]), NOW)), "waiting/follow_up");
 });
 
 test("what the person put off waits; what they pinned stands first in its group, as they ordered it", () => {
@@ -142,7 +154,7 @@ test("what the person put off waits; what they pinned stands first in its group,
 test("what ended is among the handled, the last first", () => {
   const list = placed(
     listOf(
-      [item(1, {}, { ended: { at: "2026-12-26T10:00:00.000Z", how: "closed" } }), item(2, { mission: { id: id(5), title: "M", state: "open", purpose: "mission" } }, { ended: { at: "2026-12-27T10:00:00.000Z", how: "reviewed" } })],
+      [item(1, {}, { ended: { at: "2026-12-26T10:00:00.000Z", how: "closed" } }), item(2, { mission: { id: id(5), title: "M", state: "open", purpose: "mission", asks: false } }, { ended: { at: "2026-12-27T10:00:00.000Z", how: "reviewed" } })],
       [work(3, { type: "blocked", settled: { at: "2026-12-26T12:00:00.000Z", how: "accepted" } })],
     ),
     MOMENT,

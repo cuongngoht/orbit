@@ -271,7 +271,7 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
         )}
         <div className={s.view}>
           {ceo !== null ? (
-            company === null ? null : <CeoChatView state={executiveState} conversationId={ceo.conversationId} go={(conversationId) => open({ view: "ceo", conversationId })} onOpenNav={onOpenNav} />
+            company === null ? null : <CeoChatView state={executiveState} conversationId={ceo.conversationId} about={ceo.about ?? null} go={(conversationId) => open({ view: "ceo", conversationId })} onOpenNav={onOpenNav} />
           ) : desk !== null ? (
             company === null ? null : (
               <CeoDeskView

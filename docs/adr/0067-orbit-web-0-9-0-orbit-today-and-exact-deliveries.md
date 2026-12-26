@@ -202,16 +202,35 @@ There is no second mission engine, approval ledger, scheduler or audit log.
 
 ### F5. A confirmed delegation creates exactly one mission
 
-- The preview says what would be shared, with whom, why them, the goal, the outputs, the acceptance criteria, the due
-  date, the access needed and the limits, and returns a digest over the item's revision, the manager, the template, the
-  access and the shared fields. Confirming recomputes the digest under lock; a different one is refused with what
-  changed.
+- **One function says what would be, for the preview and for the confirmation.** The preview shows what would be shared,
+  with whom, why them, the goal, the outputs, the acceptance criteria, the due date, the access needed and the limits. It
+  returns a digest of each part it stands on: the source, what is shared, the receiver, the work, the access, the limits,
+  and what was made of the item already. Confirming works all of it out again, with the account's rules, its items and the
+  receiver's place held; a part that differs is named, and nothing is made. A single digest would have said only that
+  something changed.
+- **The source is asked first.** An item that was read more than half a minute ago is read again at its provider before
+  the preview, and before the confirmation, for five seconds at most. A provider that does not answer stops nobody: the
+  preview says when it last did.
 - The mission and its link are written in one transaction, and the link is unique for its item, round and purpose. Two
-  tabs with two idempotency keys make one mission. A reopened item starts a new round and may be delegated again.
-- A department that may not read the source gets no source data. A mission accepted, a record published and a ticket
-  closed stay three facts.
+  tabs with two idempotency keys make one mission. A reopened item starts a new round and may be delegated again; so may
+  one whose mission was cancelled or failed, and the new link says which it follows.
+- **What goes along is held to the receiver's own access**, not to the giver's and not to what the department may read in
+  general: the employee who will read it has to be allowed at that repository or project. It is kept as the mission's
+  input (`/input/request.json`), a closed list of named facts that never holds who wrote or was assigned it, and no word of
+  it enters the title, the goal or the brief. A conversation is nobody's to read but its person's, so nothing of one goes
+  by itself: the person ticks messages, and those are read from Teams once more for it. A mission's input is never changed
+  or deleted, so what was given stays given when the account it came from is disconnected; the page says so before.
+- **Work under way is never changed by what happens to its item.** A link keeps how far its person knew the item when the
+  work was made. When what the work is about is another afterwards (its name, its due date, its base or head, that it
+  ended; in a conversation, that somebody wrote), the item comes back to its person as a decision, with what changed. They
+  say that the work goes on as it is, up to the change they were shown, or act on the mission. Nothing else asks them.
+- A conversation that was given away stays until its person answered in it: reading it does not end it any more.
+- A person ties an existing mission to an item, and unties it; nothing of the item goes to that mission. What was made
+  FROM an item stays made from it.
+- A mission accepted, a record published and a ticket closed stay three facts, each read from whoever decides it.
 - Software work goes the Factory's way and no other: a draft, an accepted revision (no order, no mission, no run), a
-  transfer preview, the owner's transfer. `factory-guard` is unchanged.
+  transfer preview, the owner's transfer. `factory-guard` is unchanged. The order and the mission of a transfer are told
+  to the item they were drafted from by the event the transfer raises, not by a call.
 
 ### F6. The CEO may prepare a plan, and only a plan
 

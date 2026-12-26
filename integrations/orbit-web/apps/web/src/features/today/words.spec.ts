@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { t } from "../../i18n";
-import { dueText, exactly, localIn, momentIn, momentText, slotText, weekday } from "./words";
+import { dueText, exactly, fitTexts, localIn, momentIn, momentText, slotText, waitsText, weekday } from "./words";
 
 // What this browser writes between the hour and AM or PM is a space of its own.
 const plain = (s: string): string => s.replace(/\s/g, " ");
@@ -43,5 +43,18 @@ describe("times are said by the person's own clock, whatever zone the browser is
 
   test("a week begins on Monday", () => {
     expect([1, 2, 3, 4, 5, 6, 7].map(weekday)).toEqual(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]);
+  });
+});
+
+describe("work made of a thing is told in words of its person's", () => {
+  test("a department has in hand what there is of, and what there is none of is not said", () => {
+    const fit = { reads: true, words: ["login", "session"], open: 2, executing: 0, waiting: 1, reviews: 3 };
+    expect(fitTexts(fit, "acme/app", t)).toEqual(["May read acme/app.", "Answers for: login, session.", "In hand: 2 open, 1 waiting, 3 to review."]);
+    expect(fitTexts({ ...fit, reads: null, words: [], open: 0, waiting: 0, reviews: 0 }, null, t)).toEqual(["Has nothing in hand."]);
+  });
+
+  test("whom a mission waits for is said where that is known; a word nobody here knows is never shown", () => {
+    expect(["owner_review", "information", "owner", "team", "security_review"].map((w) => waitsText(w, t))).toEqual(["waits for you to accept what was handed in", "waits for your answer", "waits for your decision", "waits for its team", "waits for a security review"]);
+    for (const w of [null, "run_stop", "reconciliation"]) expect(waitsText(w, t)).toBeNull();
   });
 });

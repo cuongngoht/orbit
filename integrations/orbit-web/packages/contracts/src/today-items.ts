@@ -17,13 +17,15 @@ import {
 } from "./today.js";
 import type { TodayBriefingSummary } from "./today-briefings.js";
 import type { TodayTalk } from "./today-conversations.js";
+import type { TodayLinkView, TodayNamedMission } from "./today-delegation.js";
 import type { TodayAgendaEntry, TodayPlan } from "./today-plan.js";
 import type { TodayTrouble } from "./today-sources.js";
 import type { Checked } from "./validate.js";
 import { isWorkforceId, type MissionState } from "./workforce.js";
 
 // WHOSE MOVE IT IS.
-//   decide     a decision inside Orbit that is the person's
+//   decide     a decision inside Orbit that is the person's; and work they gave away whose item changed since: whether it
+//              goes on as it is
 //   today      theirs to do: work and reviews at a provider, conversations that wait for them, and what was delivered to
 //              them to read
 //   waiting    somebody else's move, which they wait for; and what they put off themselves, until its time comes
@@ -88,6 +90,8 @@ export interface TodayMission {
   state: MissionState;
   // How it came to a provider's item (null: the mission a decision inside Orbit is about).
   purpose: TodayLinkPurpose | null;
+  // It is at work, and what it is about changed since: the person has yet to say that it goes on as it is.
+  asks: boolean;
 }
 
 // A decision of the person's that comes first, listed by itself.
@@ -304,21 +308,13 @@ export interface TodayItemDetail extends TodayClock {
   // The last of its history there is: what a page says back once the person has seen it.
   upTo: number;
   lookedAt: string | null;
-  // Every mission and requirement it was linked to, the last first.
+  // What was made of it: every mission and requirement it is linked to, the last first; and the missions at work that name
+  // it and are not (at most TODAY_DELEGATION_LIMITS.named).
   links: TodayLinkView[];
+  named: TodayNamedMission[];
+  // Whether the account has its company: without one there is nobody to give it to.
+  company: boolean;
   asOf: string;
-}
-
-export interface TodayLinkView {
-  id: string;
-  purpose: TodayLinkPurpose;
-  round: number;
-  mission: { id: string; title: string; state: MissionState } | null;
-  requirementId: string | null;
-  orderId: string | null;
-  linkedAt: string;
-  // The item says something else now than when it was linked.
-  changedSince: boolean;
 }
 
 // ---- what is asked ----------------------------------------------------------------------------------------------------------

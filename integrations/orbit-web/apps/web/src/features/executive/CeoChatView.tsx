@@ -47,11 +47,13 @@ export function availabilityOf(t: ReturnType<typeof useI18n>["t"], s: ExecutiveS
 export interface CeoChatViewProps {
   state: Resource<ExecutiveState>;
   conversationId: string | null;
+  // (0.9.0) The thing of Orbit Today a new conversation begins with.
+  about?: string | null;
   go: (conversationId: string | null) => void;
   onOpenNav?: () => void;
 }
 
-export function CeoChatView({ state, conversationId, go, onOpenNav }: CeoChatViewProps) {
+export function CeoChatView({ state, conversationId, about = null, go, onOpenNav }: CeoChatViewProps) {
   const { t } = useI18n();
   const s = useStyles();
   const { isMobile, isCompact } = useViewport();
@@ -141,7 +143,7 @@ export function CeoChatView({ state, conversationId, go, onOpenNav }: CeoChatVie
               {data.state === "no_ceo" && conversationId === null ? (
                 <CeoOnboarding state={data} onReport={(id) => go(id)} onRefresh={() => void state.reload()} />
               ) : conversationId === null ? (
-                <CeoHome state={data} go={go} />
+                <CeoHome key={about ?? ""} state={data} about={about} go={go} />
               ) : (
                 <CeoConversation key={conversationId} conversationId={conversationId} state={data} onRecords={setRecords} />
               )}

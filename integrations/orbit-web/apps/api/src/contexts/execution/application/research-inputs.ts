@@ -113,7 +113,7 @@ export class ResearchInputs {
     });
   }
 
-  // What one attempt may read, as the files of its /input (ADR 0061 §9): the request a template's mission was made for
+  // What one attempt may read, as the files of its /input (ADR 0061 §9): the request the mission was made for
   // (`request.json`, its root's), each granted source (by its mission label), the hand-ins of the parts it supervises
   // (`unit-<key>-<file>`, as before), and what its lead shared of a part it waits for (`from-<key>-summary.md`, and
   // `from-<key>-<file>` when shared in full).

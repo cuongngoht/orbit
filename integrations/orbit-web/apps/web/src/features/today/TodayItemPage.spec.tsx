@@ -7,7 +7,7 @@ import { pushApp } from "../../testing/events";
 import { fakeApi, withStatus, type FakeApi } from "../../testing/fakeApi";
 import { authSession } from "../../testing/fixtures";
 import { renderLive } from "../../testing/render";
-import { DECISION, historyEntry, ITEM_ISSUE, ITEM_REVIEW, itemDetail, orbitItem, REMINDER_ONE, REMINDER_TWO, reminderView, reviewItem, SOURCE_DOCS, TODAY_MISSION, todayItem, todayNotices } from "../../testing/todayFixtures";
+import { DECISION, historyEntry, ITEM_ISSUE, ITEM_REVIEW, itemDetail, orbitItem, REMINDER_ONE, REMINDER_TWO, reminderView, reviewItem, SOURCE_DOCS, todayItem, todayNotices } from "../../testing/todayFixtures";
 import { TodayNoticesProvider } from "./Notices";
 import { TodayItemPage } from "./TodayItemPage";
 import { calendarDay } from "./words";
@@ -62,7 +62,7 @@ describe("one thing of Orbit Today", () => {
     expect(screen.getByRole("link", { name: "github.com/acme/app/issues/12" })).toHaveAttribute("rel", "noopener noreferrer");
     // It was theirs once and still is: nothing more to say about that, and no mission of Orbit's is on it.
     expect(screen.queryByRole("region", { name: "Each time it was yours" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "In Orbit" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Work in Orbit" })).toHaveTextContent("Nothing in Orbit is at work on it.");
   });
 
   test("a pull request says what it goes into and its newest commit; one whose date nobody gave says so; one that could not be read since, that", async () => {
@@ -134,8 +134,8 @@ describe("one thing of Orbit Today", () => {
     expect(told(a)).toEqual([]);
   });
 
-  test("one that ended and came back tells each time; a mission of Orbit's keeps its own state beside the provider's", async () => {
-    const item = todayItem({ since: { at: "2026-11-20T08:30:00.000Z", basis: "observed" }, group: "delegated", mission: { id: TODAY_MISSION, title: "Fix it for good", state: "completed", purpose: "delegation" } });
+  test("one that ended and came back tells each time", async () => {
+    const item = todayItem({ since: { at: "2026-11-20T08:30:00.000Z", basis: "observed" } });
     kept(
       itemDetail({
         item,
@@ -144,27 +144,12 @@ describe("one thing of Orbit Today", () => {
           { number: 1, reason: "assigned", since: { at: "2026-11-15T09:30:00.000Z", basis: "provider" }, requestedBy: null, endedAt: "2026-11-18T09:30:00.000Z", ended: "closed" },
         ],
         history: [historyEntry(13, { round: 2, type: "round_started" }), historyEntry(12, { type: "round_ended", detail: { reason: "closed" } }), historyEntry(11)],
-        links: [
-          { id: "l2", purpose: "delegation", round: 2, mission: { id: TODAY_MISSION, title: "Fix it for good", state: "completed" }, requirementId: null, orderId: null, linkedAt: "2026-11-20T09:00:00.000Z", changedSince: true },
-          { id: "l1", purpose: "requirement", round: 1, mission: null, requirementId: "r1", orderId: null, linkedAt: "2026-11-16T09:00:00.000Z", changedSince: false },
-        ],
       }),
     );
-    const go = open(ITEM_ISSUE);
+    open(ITEM_ISSUE);
     const times = within(await screen.findByRole("region", { name: "Each time it was yours" })).getAllByRole("listitem");
     expect(times.map((li) => li.textContent)).toEqual(["assigned to you, noticed by Orbit 1 hour ago", "assigned to you, assigned 5 days ago; closed, 2 days ago"]);
     expect(happened().slice(0, 2).map((li) => li.textContent)).toEqual([expect.stringMatching(/^Yours again: assigned to you/), expect.stringMatching(/^Ended: closed/)]);
-    const linked = within(screen.getByRole("region", { name: "In Orbit" }));
-    expect(linked.getByText("What becomes of a mission changes nothing at the provider: this stays yours until it ends there.")).toBeInTheDocument();
-    const [mission, asked] = linked.getAllByRole("listitem");
-    expect(mission).toHaveTextContent("handed over");
-    expect(mission).toHaveTextContent("It changed since it was linked.");
-    expect(asked).toHaveTextContent("A software requirement");
-    expect(asked).not.toHaveTextContent("It changed since it was linked.");
-    // Completed in Orbit, and still open at GitHub.
-    expect(known("State")).toHaveTextContent("open");
-    await userEvent.click(linked.getByRole("link", { name: "Fix it for good: completed" }));
-    expect(go).toHaveBeenLastCalledWith("mission", TODAY_MISSION);
   });
 
   test("a decision inside Orbit is decided where it always was; it has no history here, and nothing is said back", async () => {

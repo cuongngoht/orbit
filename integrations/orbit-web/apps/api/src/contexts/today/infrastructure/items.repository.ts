@@ -107,12 +107,20 @@ const knownOf = (r: Row): KnownItem => ({
   emptied: r.emptied_at !== null,
   handledAt: maybe(r.handled_at),
   kept: r.kept as KnownItem["kept"],
+  givenUpTo: maybe(r.given_up_to),
 });
 
-// What the person planned with a conversation this time it is theirs, by how long it stays on their list for that.
-const KEPT = `CASE WHEN i.kind = 'conversation' THEN (
-             SELECT CASE WHEN p.pinned OR p.waiting_on IS NOT NULL THEN 'until_done' WHEN p.slot_start IS NOT NULL OR p.snoozed_until IS NOT NULL THEN 'until_answered' END
-               FROM today.personal_states p WHERE p.account_id = i.account_id AND p.item_id = i.id AND p.round = i.round) END`;
+// What the person planned with a conversation this time it is theirs, by how long it stays on their list for that; or that
+// work was made of it, and did not come to nothing.
+const KEPT = `CASE WHEN i.kind = 'conversation' THEN coalesce(
+             (SELECT CASE WHEN p.pinned OR p.waiting_on IS NOT NULL THEN 'until_done' WHEN p.slot_start IS NOT NULL OR p.snoozed_until IS NOT NULL THEN 'until_answered' END
+                FROM today.personal_states p WHERE p.account_id = i.account_id AND p.item_id = i.id AND p.round = i.round),
+             (SELECT 'until_answered' FROM today.links l LEFT JOIN workforce.missions m ON m.account_id = l.account_id AND m.id = l.mission_id
+               WHERE l.account_id = i.account_id AND l.item_id = i.id AND l.round = i.round AND l.state = 'active' AND (m.id IS NULL OR m.state IN ('open', 'completed')) LIMIT 1)) END`;
+// Up to when what was written there was given away with work that goes on.
+const GIVEN = `CASE WHEN i.kind = 'conversation' THEN (
+             SELECT max(l.known_message_at) FROM today.links l JOIN workforce.missions m ON m.account_id = l.account_id AND m.id = l.mission_id AND m.state = 'open'
+              WHERE l.account_id = i.account_id AND l.item_id = i.id AND l.state = 'active') END`;
 
 @Injectable()
 export class TodayItemRepository {
@@ -127,7 +135,7 @@ export class TodayItemRepository {
   async known(orbitId: string, connectionId: string, keys: readonly string[]): Promise<Map<string, KnownItem>> {
     if (keys.length === 0) return new Map();
     const rows = await this.db.query(
-      `SELECT i.*, r.started_at AS round_started_at, r.ended_at IS NULL AS round_open, ${KEPT} AS kept FROM today.items i
+      `SELECT i.*, r.started_at AS round_started_at, r.ended_at IS NULL AS round_open, ${KEPT} AS kept, ${GIVEN} AS given_up_to FROM today.items i
          JOIN today.rounds r ON r.account_id = i.account_id AND r.item_id = i.id AND r.number = i.round
         WHERE i.account_id = $1 AND i.connection_id = $2 AND i.object_key = ANY($3::text[])`,
       [orbitId, connectionId, keys],

@@ -75,10 +75,11 @@ import { SourcesCheck } from "../infrastructure/sources.check.js";
 import { AttemptDataService } from "./attempt-data.service.js";
 import { TeamService } from "./team.service.js";
 
-// A mission made from a template (0.8.2): the revision it was made from, and the input it was given -- held to that
-// revision's schema already, kept beside the mission as data, never in its brief.
-export interface FromTemplate {
-  template: TemplatePin;
+// What a mission is given beside its words: an input, kept as data, never in its brief. A template's mission (0.8.2) names the
+// revision it was made from, and its input was held to that revision's schema already; one in a person's own words names
+// none (0.9.0: work they gave from what waits for them).
+export interface GivenInput {
+  template: TemplatePin | null;
   input: TemplateInput;
   // What only a FIRST request is held to (the template still active): a replay of its key answers what it was answered,
   // whatever became of the template since.
@@ -155,11 +156,11 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
   // ---- giving work ------------------------------------------------------------------------------------------------
 
   // `origin`: who or what gave it (a person, a schedule's occurrence, the CEO conversation) -- said by every caller, and a
-  // person's only when the actor is the account's owner. `from`: the template revision it is made from and its input (a
+  // person's only when the actor is the account's owner. `given`: its input, and the template revision it is made from (a
   // template's mission: its key answers the same template revision and input again). `delegation` (0.8.2): the
   // departments the owner confirmed for a plan the CEO proposed -- kept on the mission, and what its repositories are held
   // to (the CEO passes the work to those departments alone).
-  async create(actor: Actor, body: unknown, key: unknown, origin: MissionOrigin, from: FromTemplate | null = null, delegation: MissionDelegation | null = null): Promise<StoredAnswer> {
+  async create(actor: Actor, body: unknown, key: unknown, origin: MissionOrigin, given: GivenInput | null = null, delegation: MissionDelegation | null = null): Promise<StoredAnswer> {
     if (!originFits(origin, actor.principal.kind)) throw refused("origin_not_a_person", "Only a person gives a person's mission: whatever else gives one says where it came from.");
     if (isRecord(body) && body.target !== undefined && body.targetEmployeeId !== undefined) {
       const t = body.target as { kind?: unknown; employeeId?: unknown };
@@ -171,13 +172,14 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     const scope: IdempotencyScope = { orbitId, actor: actor.command.actor, operation: "missions.create", key };
     // What the key names: the request -- or, for a template's mission, the template revision and the input (what it is
     // made of then, its deadline among it, follows from them).
-    const asked: unknown = from === null ? (delegation === null ? req : { ...req, delegation: delegation.departments }) : { template: from.template, input: from.input };
+    const template = given?.template ?? null;
+    const asked: unknown = template !== null ? { template, input: given?.input } : { ...req, ...(given === null ? {} : { input: given.input }), ...(delegation === null ? {} : { delegation: delegation.departments }) };
     try {
       return await this.governance.command(actor, "mission.create", req.target.kind === "employee" ? req.target.employeeId : req.target.kind, async () => {
         // A replay answers what the first request was answered, even after the slot moved.
         const prior = await this.idempotency.begin(scope, asked);
         if (prior !== null) return prior;
-        await from?.whenFirst?.();
+        await given?.whenFirst?.();
         const transferBinding = currentFactoryTransfer();
         // Guard the requested target before slot resolution so unstaffed SOFTWARE_FACTORY is refused as
         // factory_transfer_required rather than no_manager.
@@ -221,11 +223,11 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         const held = await this.assignments.heldBy(orbitId, employeeId);
         if ((held !== null || !el.eligible) && req.whenBusy === "reject") throw await this.busy(orbitId, employeeId, held, el, actor.command.correlationId);
         const at = new Date().toISOString();
-        const mission = Mission.create({ id: randomUUID(), orbitId, title: req.title, goal: req.goal, createdBy: actor.command.actor, acceptanceMode: req.acceptanceMode, acceptanceCriteria: req.acceptanceCriteria, deliverables: req.deliverables, researchWorkspaceId: req.workspaceId, sourceRevisionIds: req.sourceRevisionIds, deadline: req.deadline, priority: req.priority, origin: originRecord(origin, from?.template ?? null), delegation, createdAt: at });
+        const mission = Mission.create({ id: randomUUID(), orbitId, title: req.title, goal: req.goal, createdBy: actor.command.actor, acceptanceMode: req.acceptanceMode, acceptanceCriteria: req.acceptanceCriteria, deliverables: req.deliverables, researchWorkspaceId: req.workspaceId, sourceRevisionIds: req.sourceRevisionIds, deadline: req.deadline, priority: req.priority, origin: originRecord(origin, template), delegation, createdAt: at });
         const target = { kind: req.target.kind, departmentId: req.target.kind === "department" ? req.target.departmentId : null, appointmentId: resolved.appointmentId, appointmentRevision: resolved.appointmentRevision };
         const a = Assignment.queued({ id: randomUUID(), orbitId, missionId: mission.id, parentId: null, unitKey: "root", employeeId, brief: { goal: req.goal, deliverables: req.deliverables, acceptanceCriteria: req.acceptanceCriteria, revisions: [], answers: [] }, execution: req.execution ?? null, priority: req.priority, eligibleAt: at, deadline: req.deadline, createdBy: actor.command.actor, createdAt: at, target });
         await this.missions.insert(mission);
-        if (from !== null) await this.inputs.keep(orbitId, mission.id, from.input, at);
+        if (given !== null) await this.inputs.keep(orbitId, mission.id, given.input, at);
         if (repositories.length > 0) await this.repositories?.keep(orbitId, mission.id, repositories, actor.command.actor);
         const claimNow = held === null && el.eligible;
         // Open the mission's room only once the root assignment is actually claimed (never pre-commit for QUEUED missions).

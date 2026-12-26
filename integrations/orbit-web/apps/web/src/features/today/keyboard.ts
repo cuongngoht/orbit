@@ -13,6 +13,18 @@ export function useOpener<E extends HTMLElement = HTMLButtonElement>(open: boole
   return opener;
 }
 
+// What is shown in steps in one place gives each step after the first its keyboard: with what was pressed gone, an open dialog
+// would be left without one, and is then hidden from a screen reader.
+export function useStepped<E extends HTMLElement = HTMLElement>(step: string): RefObject<E | null> {
+  const top = useRef<E>(null);
+  const was = useRef(step);
+  useEffect(() => {
+    if (was.current !== step) top.current?.focus();
+    was.current = step;
+  }, [step]);
+  return top;
+}
+
 // To be called once something was done: when what had the keyboard is gone with it, the keyboard goes on from what `next`
 // finds. A keyboard that is somewhere is left there.
 export function useGoesOn(next: (from: string) => HTMLElement | null | undefined): (from?: string) => void {

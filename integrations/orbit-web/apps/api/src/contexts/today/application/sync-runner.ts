@@ -51,6 +51,8 @@ const SCHEDULED_AT_ONCE = 3;
 const NO_ROOM_MS = 2_000;
 // What only looks at a few things again takes the provider's word on the sign-in from a short while ago.
 const BRIEF: readonly TodaySyncReason[] = ["webhook", "reminder", "visit"];
+// What is asked for though nothing is read by itself: what a reminder is about, and what a person asked for.
+const WHATEVER: readonly TodaySyncReason[] = ["reminder", "manual"];
 
 export interface RunAsked {
   orbitId: string;
@@ -175,16 +177,15 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
   }
 
   // These things of one source are read again, each by its id: the provider said that something happened in them, one is
-  // about to be told of, or their person came to look. That they are to be is kept first -- so whoever told of it may be
-  // answered -- and then a run is asked for. Only the keeping can fail who asks.
+  // about to be told of or given away, or their person came to look. That they are to be is kept first -- so whoever told of
+  // it may be answered -- and then a run is asked for. Only the keeping can fail who asks.
   async wake(a: WakeAsked): Promise<void> {
     const now = this.clock.now().getTime();
     const due = Date.parse(await this.wakes.ask(a.orbitId, a.sourceId, a.objectKeys, new Date(now).toISOString(), WAKE_REST_MS));
     if (due > now) return this.whenRested(due);
     try {
       const c = await this.connections.get(a.orbitId, a.connectionId);
-      // What a reminder is about is asked for though nothing is read by itself.
-      if (c === null || !this.canBeRead(c) || (a.reason !== "reminder" && !(await this.paceOf(a.orbitId)).discoveryOn)) return;
+      if (c === null || !this.canBeRead(c) || (!WHATEVER.includes(a.reason) && !(await this.paceOf(a.orbitId)).discoveryOn)) return;
       await this.begun({ ...a, sourceIds: [a.sourceId] }, false);
     } catch (err) {
       this.logger.warn(`a conversation that could be read now waits for the next round: ${err instanceof Error ? err.message : String(err)}`);

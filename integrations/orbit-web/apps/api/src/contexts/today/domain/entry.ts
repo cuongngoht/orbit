@@ -115,11 +115,16 @@ export function ofItem(i: FoundItem, timezone: string): Entry {
   };
 }
 
-// Whether a list says of it that it ended. A person reads and answers many conversations a day: only one they answered, or
-// said they are done with, since `talksSince` was something they did -- one they only read is over, and no more is said.
-export function isListed({ view: { done, talk } }: Entry, talksSince: number): boolean {
-  if (done === null || talk === null) return true;
-  return (done.how === "answered" || done.how === "handled") && Date.parse(done.at) >= talksSince;
+// Whether a mission of Orbit's works on an item now.
+export const isGivenAway = (e: Entry): boolean => e.itemId !== null && e.view.mission?.state === "open";
+
+// Whether a list that goes back to `since` still says of it that it ended -- longer, while the person has yet to say whether
+// the work they gave of it goes on. A person reads and answers many conversations a day: only one they answered, or said they
+// are done with, since `talksSince` was something they did -- one they only read is over, and no more is said.
+export function isListed({ view: { done, talk, mission } }: Entry, since: number, talksSince: number): boolean {
+  if (done === null) return true;
+  if (talk !== null) return (done.how === "answered" || done.how === "handled") && Date.parse(done.at) >= talksSince;
+  return Date.parse(done.at) >= since || mission?.asks === true;
 }
 
 // The decisions nothing goes on without: work waits for the answer, or cannot start, or nobody knows what it did.
@@ -160,7 +165,7 @@ function entryOf(w: OrbitWork, needs: TodayNeed[], timezone: string): Entry {
       talk: null,
       checkedAt: null,
       unsure: false,
-      mission: w.mission === null ? null : { ...w.mission, purpose: null },
+      mission: w.mission === null ? null : { ...w.mission, purpose: null, asks: false },
       notice: w.notice,
       plan: NO_TODAY_PLAN,
       done: settled === null ? null : { at: settled.at, how: "settled", said: settled.how },

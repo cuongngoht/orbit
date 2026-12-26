@@ -218,14 +218,14 @@ const STOP_WORDS = new Set(
 );
 
 // The owner's words a record search uses: letters and digits only (nothing a query language reads as an operator), at
-// least three long, each once, at most CONTEXT_LIMITS.words of them.
-export function searchWords(asked: readonly string[]): string[] {
+// least three long, each once, at most CONTEXT_LIMITS.words of them (or `limit`).
+export function searchWords(asked: readonly string[], limit: number = CONTEXT_LIMITS.words): string[] {
   const out: string[] = [];
   for (const m of asked.join(" ").toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)) {
     const w = m[0];
     if (w.length < 3 || w.length > 40 || STOP_WORDS.has(w) || out.includes(w)) continue;
     out.push(w);
-    if (out.length === CONTEXT_LIMITS.words) break;
+    if (out.length === limit) break;
   }
   return out;
 }

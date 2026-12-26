@@ -73,7 +73,11 @@ describe("Orbit Today: what waits for a person, in one list", () => {
   const decide = (b: Browser, kind: "information" | "report" | "delivery_channel", missionId: string, title: string) =>
     h.app.get(DecisionRepository).open({ orbitId: b.accountId as string, kind, missionId, assignmentId: null, title, reason: "A reason.", waiting: null, deadline: null, pin: { assignmentVersion: null, handoffDigest: null, deliveryId: null }, dedupKey: `test:${title}` });
   const link = (b: Browser, item: TodayItemView, missionId: string, purpose = "delegation") =>
-    h.sql("INSERT INTO today.links (id, account_id, item_id, round, purpose, mission_id, item_revision, state, created_at, created_by) SELECT gen_random_uuid(), account_id, id, round, $3, $4, revision, 'active', now(), 'a-test' FROM today.items WHERE account_id = $1 AND id = $2", [b.accountId, item.key.slice("item:".length), purpose, missionId]);
+    h.sql(
+      `INSERT INTO today.links (id, account_id, item_id, round, purpose, mission_id, item_revision, known_seq, state, created_at, created_by)
+       SELECT gen_random_uuid(), i.account_id, i.id, i.round, $3, $4, i.revision, (SELECT max(e.seq) FROM today.item_events e WHERE e.account_id = i.account_id AND e.item_id = i.id), 'active', now(), 'a-test' FROM today.items i WHERE i.account_id = $1 AND i.id = $2`,
+      [b.accountId, item.key.slice("item:".length), purpose, missionId],
+    );
 
   before(async () => {
     // A morning, whatever the hour is here: no day ends while a test runs.
@@ -122,7 +126,7 @@ describe("Orbit Today: what waits for a person, in one list", () => {
 
     const [question] = x.groups.decide.items as [TodayItemView];
     assert.deepEqual([question.origin, question.kind, question.type, question.title, question.said, question.tier, question.url, question.checkedAt], ["orbit", "decision", "information", "Which price point?", "A reason.", "blocking", null, null]);
-    assert.deepEqual(question.mission, { id: price, title: "Price the product", state: "open", purpose: null });
+    assert.deepEqual(question.mission, { id: price, title: "Price the product", state: "open", purpose: null, asks: false });
     assert.equal(find(x, "The weekly report").notice, true);
     assert.deepEqual(x.waitingForYou, [{ name: "cara-codes", employeeId: null, origin: "github", items: 1 }, { name: other.az.name, employeeId: null, origin: "azure_devops", items: 1 }]);
     assert.deepEqual([x.coverage.sources, x.coverage.updated, x.coverage.behind, x.coverage.hidden, x.coverage.complete, x.coverage.readingOn], [3, 3, [], 0, true, false]);
@@ -271,9 +275,7 @@ describe("Orbit Today: what waits for a person, in one list", () => {
     const given = await board(p.b);
     assert.deepEqual([placeOf(given, "Analyse the outage"), given.needsYou, counts(given)], ["delegated/follow_up", 0, [0, 0, 0, 1, 0]]);
     const at = find(given, "Analyse the outage");
-    assert.deepEqual([at.state, at.mission], ["open", { id: now, title: "Analyse it", state: "open", purpose: "delegation" }], "two states, each its own");
-    const detail = ok<TodayItemDetail>(await p.b.get(`/api/today/items/${item.key}`));
-    assert.deepEqual(detail.links.map((l) => [l.purpose, l.mission?.title, l.mission?.state, l.changedSince]).sort(), [["delegation", "Analyse it", "open", false], ["mission", "An older look", "cancelled", false]]);
+    assert.deepEqual([at.state, at.mission], ["open", { id: now, title: "Analyse it", state: "open", purpose: "delegation", asks: false }], "two states, each its own");
 
     // Accepted here, the item is as open at GitHub as it was -- and theirs.
     await h.sql("UPDATE workforce.missions SET state = 'completed' WHERE id = $1", [now]);

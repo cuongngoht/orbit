@@ -1,6 +1,6 @@
 // Orbit Today as the owner's pages read it (0.9.0): who the person is at each provider, a sign-in under way, what is
-// watched, what can be, how a reading goes -- and what waits for them, one thing of it, how much of it was read, what they
-// were reminded of, and the briefing of a day.
+// watched, what can be, how a reading goes -- and what waits for them, one thing of it, what was made of it and what could
+// be, how much of it was read, what they were reminded of, and the briefing of a day.
 import {
   NO_TODAY_PLAN,
   TODAY_GROUPS,
@@ -18,11 +18,18 @@ import {
   type TodayConnectionView,
   type TodayConversationView,
   type TodayCoverage,
+  type TodayDelegationChoices,
+  type TodayDelegationPreview,
+  type TodayDepartmentChoice,
   type TodayGroup,
   type TodayHistoryEntry,
   type TodayItemDetail,
   type TodayItemView,
+  type TodayLinkedMission,
+  type TodayLinkView,
   type TodayMessageView,
+  type TodayMissionSources,
+  type TodayNamedMission,
   type TodayNotices,
   type TodayPlan,
   type TodayPreferencesView,
@@ -320,7 +327,7 @@ export const orbitItem = (over: Partial<TodayItemView> = {}): TodayItemView =>
     since: { at: "2026-11-20T07:30:00.000Z", basis: "provider" },
     checkedAt: null,
     look: null,
-    mission: { id: TODAY_MISSION, title: "Market plan", state: "open", purpose: null },
+    mission: { id: TODAY_MISSION, title: "Market plan", state: "open", purpose: null, asks: false },
     ...over,
   });
 
@@ -380,6 +387,93 @@ export const itemDetail = (over: Partial<TodayItemDetail> = {}): TodayItemDetail
   upTo: 11,
   lookedAt: "2026-11-19T09:30:00.000Z",
   links: [],
+  named: [],
+  company: true,
+  asOf: TODAY_NOW,
+  ...over,
+});
+
+// ---- work made of it ------------------------------------------------------------------------------------------------------
+
+export const MAI = "e1000000-0000-4000-8000-000000000061";
+export const LINK_ONE = "11000000-0000-4000-8000-000000000001";
+export const LINK_TWO = "11000000-0000-4000-8000-000000000002";
+export const ENGINEERING = "d0000000-0000-4000-8000-000000000001";
+export const FINANCE = "d0000000-0000-4000-8000-000000000002";
+
+// The mission Mai is at work on for it.
+export const linkedMission = (over: Partial<TodayLinkedMission> = {}): TodayLinkedMission => ({
+  id: TODAY_MISSION,
+  title: "Look into acme/app #12",
+  state: "open",
+  stage: "RUNNING",
+  waitingOn: null,
+  holder: { name: "Mai", employeeId: MAI, department: "Engineering" },
+  deadline: null,
+  result: null,
+  record: null,
+  ...over,
+});
+
+export const linkOf = (over: Partial<TodayLinkView> = {}): TodayLinkView => ({ id: LINK_ONE, purpose: "delegation", round: 1, linkedAt: "2026-11-20T07:30:00.000Z", mission: linkedMission(), requirement: null, orderId: null, changes: [], asks: false, followed: false, version: 1, ...over });
+
+export const namedMission = (over: Partial<TodayNamedMission> = {}): TodayNamedMission => ({ id: "a1000000-0000-4000-8000-0000000000f2", title: "Tidy the sign-in", stage: "RUNNING", holder: { name: "Binh", employeeId: null, department: "Engineering" }, ...over });
+
+// Engineering, which may read the place and has a mission in hand.
+export const departmentChoice = (over: Partial<TodayDepartmentChoice> = {}): TodayDepartmentChoice => ({
+  id: ENGINEERING,
+  name: "Engineering",
+  responsibilities: "The app and its login",
+  manager: { employeeId: MAI, name: "Mai" },
+  closed: null,
+  fit: { reads: true, words: ["login"], open: 1, executing: 1, waiting: 0, reviews: 0 },
+  ...over,
+});
+
+export const delegationChoices = (over: Partial<TodayDelegationChoices> = {}): TodayDelegationChoices => ({
+  day: TODAY_DAY,
+  timezone: browserTimeZone(),
+  key: ITEM_ISSUE,
+  place: "acme/app",
+  registered: true,
+  departments: [departmentChoice(), departmentChoice({ id: FINANCE, name: "Finance", responsibilities: "Prices", manager: { employeeId: "e1000000-0000-4000-8000-000000000062", name: "Lan" }, fit: { reads: false, words: [], open: 0, executing: 0, waiting: 0, reviews: 0 } })],
+  templates: [],
+  factory: { ready: false, reads: false },
+  asOf: TODAY_NOW,
+  ...over,
+});
+
+const digest = (c: string): string => c.repeat(64);
+
+export const delegationPreview = (over: Partial<TodayDelegationPreview> = {}): TodayDelegationPreview => ({
+  day: TODAY_DAY,
+  timezone: browserTimeZone(),
+  key: ITEM_ISSUE,
+  round: 1,
+  receiver: { kind: "department", department: { id: ENGINEERING, name: "Engineering" }, employee: { id: MAI, name: "Mai" } },
+  fit: departmentChoice().fit,
+  starts: { now: true, behind: null, notReady: null },
+  work: { title: "Look into acme/app #12", goal: "Find out what causes this issue and what it would take to settle it.", deliverables: [{ name: "analysis.md", required: true }], acceptanceCriteria: ["It ends with one recommendation and the reason for it"], deadline: null },
+  template: null,
+  shared: [
+    { name: "label", value: "#12" },
+    { name: "title", value: "Fix the login" },
+  ],
+  withheld: null,
+  access: { place: "acme/app", registered: true, reads: true, copies: [], notCopied: null },
+  limits: { runtime: "claude", model: "sonnet", effort: "high", minutes: 60, cpuMillis: 1000, memoryMiB: 2048 },
+  follows: null,
+  checkedAt: TODAY_NOW,
+  basis: { source: digest("1"), shared: digest("2"), receiver: digest("3"), work: digest("4"), access: digest("5"), limits: digest("6"), standing: digest("7") },
+  asOf: TODAY_NOW,
+  ...over,
+});
+
+export const missionSources = (over: Partial<TodayMissionSources> = {}): TodayMissionSources => ({
+  missionId: TODAY_MISSION,
+  items: [{ key: ITEM_ISSUE, origin: "github", label: "#12", title: "Fix the login", place: "acme/app", purpose: "delegation", linkedAt: "2026-11-20T07:30:00.000Z", over: false }],
+  hidden: 0,
+  shared: [{ name: "title", value: "Fix the login" }],
   asOf: TODAY_NOW,
   ...over,
 });

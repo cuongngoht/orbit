@@ -15,7 +15,7 @@ export ORBIT_WEB_TEST_DATABASE_URL=…   # node scripts/test-db.mjs starts one i
 | Command | What it writes |
 |---|---|
 | `node tests/ui/capture.mjs --out=tests/ui/results/<label> [--release=<v>] [--screens=…] [--viewports=…] [--themes=…]` | every listed screen, as whom it names (`who`: Ann, nobody yet, or the acceptance organization's owner) and when (`when`), at 1440×900, 834×1112 and 390×844, light and dark (`screens/`), the browser's console errors, and axe-core's automated WCAG 2.x A/AA findings per screen (`axe/`, `REPORT.md`, `evidence.json`). axe is an evaluation aid: passing it is not conformance. |
-| `node tests/ui/flows.mjs [--only=teams,messages] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
+| `node tests/ui/flows.mjs [--only=teams,messages,delegation] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
 | `node tests/ui/floor-perf.mjs --out=… [--sizes=10,50,100,200] [--seconds=10]` | the Office overview's cost in a real Chromium at each office size: main-thread script/task/layout/style time per second (Chrome's own metrics), long tasks, frame times, DOM size (`FLOOR.md`, `floor.json`, a screenshot per size) |
 | `node tests/ui/upgrade-fixture.mjs --out=…` | the next release's upgrade fixture: a database as THIS release left it (run on the release's own tree) |
 
@@ -34,9 +34,10 @@ for resources, no live run, no open decision).
 Ann has a small company of her own on the same installation, and work in three GitHub repositories, two Azure DevOps
 projects and Orbit itself. She signs in at both providers through the pages' own routes (the providers are the tests'
 fakes, answering as `gh` and `az` print) and chooses what is watched. An overdue issue changed since she looked at it, a
-work item is due today, three reviews wait for her, an employee stopped at a question and another handed in a result; an
-issue was closed and one review is given. One repository is paused, one project is no longer hers to read, and one
-repository's last reading got no answer, so the page has to say that its list is not all there is.
+work item is due today, three reviews wait for her, an employee stopped at a question and another handed in a result; she
+gave one issue to Engineering, whose lead handed in what she found; an issue was closed and one review is given. One
+repository is paused, one project is no longer hers to read, and one repository's last reading got no answer, so the page
+has to say that its list is not all there is.
 
 Her day runs in Ho Chi Minh City. She turned her briefing on the day before, so there are two, the newest not read. One
 thing is pinned, two have a time set aside that run into each other, one waits for somebody, and one she put off has
@@ -64,6 +65,14 @@ all that was written to it.
 
 For the captures Ann's first account watches a channel beside its chats, and three people wrote to her: alone, in a group
 where one names her, and in the channel.
+
+## Work made of it (`flows/delegation.mjs`)
+
+Ten steps on a company of its own with two departments and a CEO: nobody is on an issue; who could take it, and what they
+may read of it; exactly what would be given; the ticket changes before the press, so nothing is given until it was looked
+at again; the mission says where it came from; a later change comes back to its person and changes nothing of the work; the
+result is accepted, and the ticket is still open; a mission made in the office is tied to a ticket and untied; the CEO is
+asked in the person's own words; a requirement is drafted, gone on with and accepted, and nobody is set to work by it.
 
 ## The floor organizations
 

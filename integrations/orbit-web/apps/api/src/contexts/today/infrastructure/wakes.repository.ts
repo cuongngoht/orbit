@@ -1,6 +1,6 @@
 // WHAT IS TO BE READ BY ITSELF (today.source_wakes): a conversation the provider said that something was written in, one a
-// reminder is about to be told of, one its person came to look at. Reading a whole source for one of them would ask far more
-// than there is to know, and Microsoft lets nobody do that all day.
+// reminder is about to be told of, one its person came to look at -- and whatever its person is about to give away. Reading
+// a whole source for one of them would ask far more than there is to know, and Microsoft lets nobody do that all day.
 //
 // Asked for, it is kept first and read next, so nothing that happens to a server in between loses it. A reading settles
 // what it had SEEN asked for: `asks` counts, so what is asked while it reads is read again. Something read a moment ago
@@ -28,6 +28,16 @@ export class TodayWakeRepository {
       [orbitId, sourceId, objectKeys, now, rest / 1000],
     );
     return String(r?.due ?? now);
+  }
+
+  // Whether one is being read now, or will be in a moment: it is asked for, and the connection it is read with has a run.
+  async underWay(orbitId: string, w: { connectionId: string; sourceId: string; objectKey: string }): Promise<boolean> {
+    const r = await this.db.one(
+      `SELECT EXISTS (SELECT 1 FROM today.source_wakes WHERE account_id = $1 AND source_id = $3 AND object_key = $4 AND due_at IS NOT NULL)
+          AND EXISTS (SELECT 1 FROM today.sync_runs WHERE account_id = $1 AND connection_id = $2 AND state IN ('queued', 'running')) AS under_way`,
+      [orbitId, w.connectionId, w.sourceId, w.objectKey],
+    );
+    return r?.under_way === true;
   }
 
   // Those to be read by then (null: whenever), the one that has waited longest first.

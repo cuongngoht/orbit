@@ -41,6 +41,7 @@ const known = (o: Partial<KnownItem> = {}): KnownItem => ({
   emptied: false,
   handledAt: null,
   kept: null,
+  givenUpTo: null,
   ...o,
 });
 const typesOf = (c: { events: { type: string }[] }): string[] => c.events.map((e) => e.type);
@@ -278,4 +279,15 @@ test("one the person keeps stays after it was read, says what is new in it, and 
   assert.deepEqual([again.ends, again.begins, again.facts?.messages], [null, null, 2]);
   // Nothing is planned with it any more, and it was read: the next look ends it.
   assert.equal(answered({ ...after(k, quiet, 3), kept: null }, chat(talk([wrote(1)], { readAt: at(1) })), 7).ends, "read");
+});
+
+test("the first message after they gave away what was written until then is news; the next ones are not, unless they name them", () => {
+  const given: KnownItem = { ...after(undefined, answered(undefined, chat(talk([wrote(1), wrote(2)])), 3), 3), kept: "until_answered", givenUpTo: at(2) };
+  const first = answered(given, chat(talk([wrote(1), wrote(2), wrote(4)])), 5);
+  assert.deepEqual([first.status, first.begins, first.events], ["open", null, [{ type: "message", detail: { by: "Lan", wroteAt: at(4), mention: false, thereAt: null } }]]);
+  const known2: KnownItem = { ...after(given, first, 5), kept: "until_answered", givenUpTo: at(2) };
+  assert.deepEqual(typesOf(answered(known2, chat(talk([wrote(1), wrote(2), wrote(4), wrote(6)])), 7)), []);
+  assert.deepEqual(typesOf(answered(known2, chat(talk([wrote(1), wrote(2), wrote(4), wrote(6, { mention: true })])), 7)), ["message"]);
+  // They read it: it stays on their list for the work made of it, and is over once they answered.
+  assert.deepEqual([answered(known2, chat(talk([wrote(1), wrote(2), wrote(4)], { readAt: at(5) })), 8).status, answered(known2, chat(talk([wrote(1), wrote(2), wrote(4), wrote(7, { mine: true })])), 8).ends], ["open", "answered"]);
 });

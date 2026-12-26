@@ -4,7 +4,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
 import { describe, expect, test } from "vitest";
-import { useGoesOn, useOpener } from "./keyboard";
+import { useGoesOn, useOpener, useStepped } from "./keyboard";
 
 describe("where the keyboard goes on", () => {
   test("what a press opened gives it back to the button it was opened from, and takes nothing as the page is first drawn", async () => {
@@ -26,6 +26,29 @@ describe("where the keyboard goes on", () => {
     await userEvent.click(screen.getByRole("button", { name: "Open" }));
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.getByRole("button", { name: "Open" })).toHaveFocus();
+  });
+
+  test("what goes in steps gives each step after the first its heading, and takes nothing as it is first drawn", async () => {
+    function Steps() {
+      const [step, setStep] = useState("one");
+      const top = useStepped<HTMLHeadingElement>(step);
+      return (
+        <>
+          <h2 ref={top} tabIndex={-1}>
+            Step {step}
+          </h2>
+          <button key={step} onClick={() => setStep(step === "one" ? "two" : "one")}>
+            On from {step}
+          </button>
+        </>
+      );
+    }
+    render(<Steps />);
+    expect(document.body).toHaveFocus();
+    await userEvent.click(screen.getByRole("button", { name: "On from one" }));
+    expect(screen.getByRole("heading", { name: "Step two" })).toHaveFocus();
+    await userEvent.click(screen.getByRole("button", { name: "On from two" }));
+    expect(screen.getByRole("heading", { name: "Step one" })).toHaveFocus();
   });
 
   test("from what is found next, when what had it left the page -- and left alone when it is somewhere", async () => {

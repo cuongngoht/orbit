@@ -104,7 +104,7 @@ test("a review the person planned something with, or a team works on, is not for
   const r = review(NOW - HOUR);
   for (const k of [plan({ snoozedUntil: iso(NOW - 1) }), plan({ slot: { start: iso(NOW - 2 * MINUTE), end: iso(NOW - MINUTE) } }), plan({ waitingOn: { who: "Cara", since: iso(NOW - MINUTE) } })]) assert.ok(!wanted(r, rules(), k).some(([kind]) => kind === "review_wait"));
   assert.equal(wanted(r, rules(), plan({ position: 1 })).length, 1, "pinned is not planned");
-  assert.deepEqual(wanted({ ...r, mission: { id: id(3), title: "M", state: "open", purpose: "delegation" } }), []);
+  assert.deepEqual(wanted({ ...r, mission: { id: id(3), title: "M", state: "open", purpose: "delegation", asks: false } }), []);
 });
 
 test("what changed and matters: a due date given or moved, theirs again, and what they wait for", () => {

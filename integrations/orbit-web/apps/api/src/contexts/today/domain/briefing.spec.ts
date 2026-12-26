@@ -110,7 +110,7 @@ test("inside Orbit, what the briefing before did not have is new, and what was s
 
 test("a due date does not wait with what was put off or given to a team; what was put off is not theirs to do now", () => {
   const plans = new Map<string, KeptPlan>([[key(1), { round: 1, position: null, slot: null, snoozedUntil: iso(NOW + DAY), waitingOn: null, version: 1 }]]);
-  const d = briefingOf(facts(entriesOf([item(1, { dueAt: "2027-01-04T00:00:00Z" }), item(2, { dueAt: "2027-01-06T00:00:00Z", mission: { id: id(5), title: "M", state: "open", purpose: "delegation" } })]), {}, plans));
+  const d = briefingOf(facts(entriesOf([item(1, { dueAt: "2027-01-04T00:00:00Z" }), item(2, { dueAt: "2027-01-06T00:00:00Z", mission: { id: id(5), title: "M", state: "open", purpose: "delegation", asks: false } })]), {}, plans));
   assert.deepEqual([part(d, "overdue"), part(d, "due_today"), d.needsYou, d.top], [[key(1)], [key(2)], 0, []]);
 });
 

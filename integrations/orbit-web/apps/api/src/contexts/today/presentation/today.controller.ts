@@ -13,6 +13,16 @@
 //   POST   /api/today/visit                                   202  the person came to look: their conversations are looked at again
 //   PATCH  /api/today/items/:key/plan             (If-Match)  what the person plans with it: pinned, a time set aside, put off,
 //                                                             waiting for somebody ("0" when nothing is yet) (today.plan.change)
+//   GET    /api/today/items/:key/delegation                   who could take it, and why them: departments, templates, the Factory
+//   POST   /api/today/items/:key/delegation-preview           exactly what would be given {work | template, share, messages, copy};
+//                                                             nothing is made
+//   POST   /api/today/items/:key/delegate  (Idempotency-Key)  gives it as that preview said {..., basis}: 201 taken up, 202 queued;
+//                                                             409 preview_changed with what changed (today.delegate)
+//   POST   /api/today/items/:key/requirement (Idempotency-Key) 201  drafts a software requirement from it: no order, no mission
+//   POST   /api/today/items/:key/link                         ties it to a mission that is there already {missionId}
+//   POST   /api/today/links/:id/confirm           (If-Match)  the work goes on as it is, whatever changed of the item {upTo}
+//   POST   /api/today/links/:id/end               (If-Match)  lets go of a link the person made
+//   GET    /api/today/missions/:missionId                     which items a mission came from, and what of them went with it
 //   PUT    /api/today/pins                                    the pinned, in the order the person wants them {keys} (today.plan.change)
 //   GET    /api/today/reminders                               what was told and not read, what could not be checked, a new briefing
 //   POST   /api/today/reminders/read                          the person has read these {ids}
@@ -45,42 +55,49 @@
 //   GET    /api/today/sync-runs                               the readings, the last asked for first (?connectionId=&cursor=&limit=)
 //   GET    /api/today/sync-runs/:id                           one of them: how far it is, what became of each source
 // Every change of a connection or a source is `today.source.manage`, a person's alone; a reading is `today.sync`.
-import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Put, Query, Req } from "@nestjs/common";
-import type {
-  ChosenTodaySources,
-  HandledTodayConversation,
-  StartedMicrosoftSignIn,
-  TodayBoard,
-  TodayBriefingPage,
-  TodayBriefingSummary,
-  TodayBriefingView,
-  TodayConnectionsView,
-  TodayConnectionView,
-  TodayConversationView,
-  TodayItemDetail,
-  TodayItemPage,
-  TodayNotices,
-  TodayPins,
-  TodayPlanChanged,
-  TodayPreferencesView,
-  TodayScopePage,
-  TodayScopePreview,
-  TodaySeen,
-  TodaySignInView,
-  TodaySourceRetried,
-  TodaySourceView,
-  TodaySyncAccepted,
-  TodaySyncRunPage,
-  TodaySyncRunView,
-  TodayVisited,
+import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Put, Query, Req, Res } from "@nestjs/common";
+import {
+  IDEMPOTENCY_HEADER,
+  type ChosenTodaySources,
+  type HandledTodayConversation,
+  type StartedMicrosoftSignIn,
+  type TodayBoard,
+  type TodayBriefingPage,
+  type TodayBriefingSummary,
+  type TodayBriefingView,
+  type TodayConnectionsView,
+  type TodayConnectionView,
+  type TodayConversationView,
+  type TodayDelegationChoices,
+  type TodayDelegationPreview,
+  type TodayItemDetail,
+  type TodayItemPage,
+  type TodayLinkChanged,
+  type TodayMissionSources,
+  type TodayNotices,
+  type TodayPins,
+  type TodayPlanChanged,
+  type TodayPreferencesView,
+  type TodayScopePage,
+  type TodayScopePreview,
+  type TodaySeen,
+  type TodaySignInView,
+  type TodaySourceRetried,
+  type TodaySourceView,
+  type TodaySyncAccepted,
+  type TodaySyncRunPage,
+  type TodaySyncRunView,
+  type TodayVisited,
 } from "@orbit-web/contracts";
-import type { Request } from "express";
+import type { Request, Response } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
-import { expectedVersion } from "../../shared/presentation/http.js";
+import { expectedVersion, sendStored } from "../../shared/presentation/http.js";
 import { TodayBoardService } from "../application/board.service.js";
 import { TodayBriefingsService } from "../application/briefings.service.js";
 import { TodayConnectionsService } from "../application/connections.service.js";
 import { TodayConversationsService } from "../application/conversations.service.js";
+import { TodayDelegationService } from "../application/delegation.service.js";
+import { TodayLinksService } from "../application/links.service.js";
 import { TodayNoticesService } from "../application/notices.service.js";
 import { TodayPlanService } from "../application/plan.service.js";
 import { TodayPreferencesService } from "../application/preferences.service.js";
@@ -95,6 +112,8 @@ export class TodayController {
     @Inject(TodayBoardService) private readonly today: TodayBoardService,
     @Inject(TodayPlanService) private readonly plans: TodayPlanService,
     @Inject(TodayConversationsService) private readonly conversations: TodayConversationsService,
+    @Inject(TodayDelegationService) private readonly delegation: TodayDelegationService,
+    @Inject(TodayLinksService) private readonly links: TodayLinksService,
     @Inject(TodayNoticesService) private readonly reminders: TodayNoticesService,
     @Inject(TodayBriefingsService) private readonly briefings: TodayBriefingsService,
     @Inject(TodayPreferencesService) private readonly preferences: TodayPreferencesService,
@@ -146,6 +165,50 @@ export class TodayController {
   @Patch("items/:key/plan")
   changePlan(@Param("key") key: string, @Body() body: unknown, @Req() req: Request): Promise<TodayPlanChanged> {
     return this.plans.change(ownerActor(), key, body, expectedVersion(req));
+  }
+
+  @Get("items/:key/delegation")
+  readReceivers(@Param("key") key: string): Promise<TodayDelegationChoices> {
+    return this.delegation.choices(ownerActor(), key);
+  }
+
+  @Post("items/:key/delegation-preview")
+  @HttpCode(HttpStatus.OK)
+  previewDelegation(@Param("key") key: string, @Body() body: unknown): Promise<TodayDelegationPreview> {
+    return this.delegation.preview(ownerActor(), key, body);
+  }
+
+  @Post("items/:key/delegate")
+  async delegate(@Param("key") key: string, @Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<unknown> {
+    return sendStored(res, await this.delegation.delegate(ownerActor(), key, body, req.header(IDEMPOTENCY_HEADER)));
+  }
+
+  @Post("items/:key/requirement")
+  async draftRequirement(@Param("key") key: string, @Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<unknown> {
+    return sendStored(res, await this.delegation.requirement(ownerActor(), key, body, req.header(IDEMPOTENCY_HEADER)));
+  }
+
+  @Post("items/:key/link")
+  @HttpCode(HttpStatus.OK)
+  linkMission(@Param("key") key: string, @Body() body: unknown): Promise<TodayLinkChanged> {
+    return this.links.link(ownerActor(), key, body);
+  }
+
+  @Post("links/:id/confirm")
+  @HttpCode(HttpStatus.OK)
+  confirmLink(@Param("id") id: string, @Body() body: unknown, @Req() req: Request): Promise<TodayLinkChanged> {
+    return this.links.confirm(ownerActor(), id, body, expectedVersion(req));
+  }
+
+  @Post("links/:id/end")
+  @HttpCode(HttpStatus.OK)
+  endLink(@Param("id") id: string, @Req() req: Request): Promise<TodayLinkChanged> {
+    return this.links.end(ownerActor(), id, expectedVersion(req));
+  }
+
+  @Get("missions/:missionId")
+  readMissionSources(@Param("missionId") missionId: string): Promise<TodayMissionSources> {
+    return this.links.ofMission(ownerActor(), missionId);
   }
 
   @Put("pins")

@@ -5,7 +5,7 @@
 // answered) with Stop and Ask again, and the missions given from it, followed live.
 import { Avatar, Button, MessageBar, MessageBarBody, Spinner, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { ArrowClockwise16Regular, ArrowDown16Regular } from "@fluentui/react-icons";
-import type { ExecutiveConversationList, ExecutiveMessage, ExecutiveReportKind, ExecutiveState, ExecutiveTurn, FactoryReadinessView } from "@orbit-web/contracts";
+import type { ExecutiveConversationList, ExecutiveMessage, ExecutiveReportKind, ExecutiveState, ExecutiveTurn, FactoryReadinessView, TodayItemDetail } from "@orbit-web/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../../components/Markdown";
 import { officeHref } from "../../hooks/useHashRoute";
@@ -23,6 +23,8 @@ import { FactoryTransferDialog } from "./FactoryTransferDialog";
 import { extractTransferDraftFromConversation } from "./transfer-draft";
 import { factoryApi } from "../office/factoryApi";
 import { RecruitFromChat } from "../office/RecruitDialog";
+import { today } from "../today/todayApi";
+import { originName } from "../today/words";
 import { openTurns } from "./executiveReducer";
 import { useConversation } from "./useConversation";
 
@@ -53,9 +55,19 @@ function composerState(t: ReturnType<typeof useI18n>["t"], state: ExecutiveState
   return { canSend: false, notice: `${t("executive.unavailable.title")}: ${state.converse.reason ?? ""} ${t("executive.unavailable.records")}`.trim() };
 }
 
-export function CeoHome({ state, go }: { state: ExecutiveState; go: (conversationId: string | null) => void }) {
+// (0.9.0) How a conversation about a thing of Orbit Today begins: in the person's own message, which names the thing. They
+// read it, go on from it, and send it -- or something else.
+function beginningAbout({ item: i }: TodayItemDetail, t: ReturnType<typeof useI18n>["t"]): string {
+  if (i.talk !== null) return t("executive.home.aboutTalk", { title: i.title, provider: originName(i.origin, t) });
+  const what = [i.place, i.label].filter((x) => x !== null).join(" ");
+  return t("executive.home.about", { what: what === "" ? t("executive.home.aboutIt") : what, title: i.title });
+}
+
+export function CeoHome({ state, about = null, go }: { state: ExecutiveState; about?: string | null; go: (conversationId: string | null) => void }) {
   const { t } = useI18n();
   const s = useStyles();
+  // One that cannot be read now begins nothing: the conversation is begun with nothing.
+  const thing = useResource<TodayItemDetail>(about === null ? null : (signal) => today.item(about, signal), [about]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [assigning, setAssigning] = useState(false);
@@ -94,8 +106,10 @@ export function CeoHome({ state, go }: { state: ExecutiveState; go: (conversatio
         )}
         {assigning ? (
           <AssignWorkCard onCancel={() => setAssigning(false)} onGive={async (body, key) => { await run(() => executive.startWithMission(body, key)); }} />
+        ) : about !== null && thing.data === null && thing.error === null ? (
+          <Spinner size="tiny" label={t("executive.page.loading")} />
         ) : (
-          <Composer placeholder={t("executive.home.placeholder")} canSend={c.canSend && !busy} running={false} busy={busy} autoFocus onSend={(text) => run(() => executive.start(text, newIdempotencyKey()))} above={problem !== null ? <MessageBar intent="error"><MessageBarBody>{problem}</MessageBarBody></MessageBar> : undefined} />
+          <Composer defaultValue={thing.data === null ? undefined : beginningAbout(thing.data, t)} placeholder={t("executive.home.placeholder")} canSend={c.canSend && !busy} running={false} busy={busy} autoFocus onSend={(text) => run(() => executive.start(text, newIdempotencyKey()))} above={problem !== null ? <MessageBar intent="error"><MessageBarBody>{problem}</MessageBarBody></MessageBar> : undefined} />
         )}
         <QuickActions onReport={(kind: ExecutiveReportKind) => void run(() => executive.startWithReport(kind, newIdempotencyKey()))} onAssign={() => setAssigning(true)} canAssign={state.assign.ok} busy={busy} onRecruit={() => setRecruiting(true)} canRecruit={state.recruit.ok} />
         {factoryEnabled && (

@@ -34,6 +34,20 @@ export class PendingReviewsQueries {
     return this.db.snapshot(() => this.read(orbitId));
   }
 
+  // How many parts were handed in and wait for their lead's decision, by the lead's department (null: a lead in none, the
+  // CEO).
+  async owedByDepartment(orbitId: string): Promise<Map<string | null, number>> {
+    const rows = await this.db.query(
+      `SELECT le.department_id, count(*)::int AS n FROM workforce.assignments p
+         JOIN workforce.assignments l ON l.account_id = p.account_id AND l.id = p.parent_id
+         JOIN workforce.employees le ON le.account_id = l.account_id AND le.id = l.employee_id
+        WHERE p.account_id = $1 AND p.state = 'AWAITING_ACCEPTANCE'
+        GROUP BY le.department_id`,
+      [orbitId],
+    );
+    return new Map(rows.map((r) => [sn(r.department_id), Number(r.n)]));
+  }
+
   private async read(orbitId: string): Promise<PendingReviews> {
     const version = await this.outbox.version(orbitId);
     const rows = await this.handIns(orbitId);

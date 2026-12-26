@@ -8,14 +8,16 @@
 //                          choosing a time is asking to be told of it.
 //   by Orbit itself        a due date that is near or past, a review that has waited as long as the person said, and
 //                          something that changed and matters: a due date given or moved, a thing that is theirs again, a
-//                          move of what they wait for. Only what comes about after Orbit first saw the thing, and since
-//                          reminders are on: what was so before is on the list, and is no news. It waits for a moment of
-//                          the person's that is not quiet.
+//                          move of what they wait for, what a mission they gave it to is about. Only what comes about
+//                          after Orbit first saw the thing, and since reminders are on: what was so before is on the list,
+//                          and is no news. It waits for a moment of the person's that is not quiet.
 //   somebody wrote         once for a conversation each time they had caught up with it, however many messages follow; and
 //                          for each message that names them. It is told as it comes -- but a word in the middle of a talk
 //                          the person was in a moment ago is let wait a little: mostly they see it there themselves.
 import type { TodayChange, TodayEventType, TodayPreferences, TodayReminderKind } from "@orbit-web/contracts";
 import { addDays, instantAt } from "./day.js";
+import { isGivenAway } from "./entry.js";
+import { isAbout } from "./links.js";
 import { speaksFrom } from "./quiet.js";
 import type { Placed } from "./ranking.js";
 
@@ -127,23 +129,25 @@ function ofItsDue({ view: { due } }: Placed, p: TodayPreferences, now: number): 
 function ofItsWait(e: Placed, p: TodayPreferences): Mark[] {
   const { since } = e.view;
   const k = e.planned;
-  const cared = e.group === "delegated" || (k !== null && (k.slot !== null || k.snoozedUntil !== null || k.waitingOn !== null));
+  const cared = isGivenAway(e) || (k !== null && (k.slot !== null || k.snoozedUntil !== null || k.waitingOn !== null));
   return !e.reviews || since.basis === "found" || cared ? [] : [{ kind: "review_wait", mark: iso(Date.parse(since.at)), at: Date.parse(since.at) + p.reviewWaitHours * HOUR }];
 }
 
 // What moves when somebody works on a thing.
 const MOVES: readonly TodayEventType[] = ["state", "assignee", "head", "base", "draft"];
 
-function matters(h: TodayChange, waitsSince: string | null): boolean {
-  if (h.type === "due") return h.detail.to !== null;
+// `asks`: a mission is at work on it, and what it is about changed since it was given.
+function matters(h: TodayChange, waitsSince: string | null, asks: boolean): boolean {
+  if (h.type === "due") return h.detail.to !== null || asks;
   if (h.type === "round_started") return h.round > 1;
-  return waitsSince !== null && MOVES.includes(h.type) && Date.parse(h.at) > Date.parse(waitsSince);
+  return (asks && isAbout(h)) || (waitsSince !== null && MOVES.includes(h.type) && Date.parse(h.at) > Date.parse(waitsSince));
 }
 
 // What one reading saw is told once, by the first of it that matters.
 function ofItsChanges(e: Placed, happened: readonly TodayChange[]): Mark[] {
   const waitsSince = e.planned?.waitingOn?.since ?? null;
+  const asks = e.view.mission?.asks === true;
   const first = new Map<string, TodayChange>();
-  for (const h of happened) if (h.round === e.round && matters(h, waitsSince) && !first.has(h.at)) first.set(h.at, h);
+  for (const h of happened) if (h.round === e.round && matters(h, waitsSince, asks) && !first.has(h.at)) first.set(h.at, h);
   return [...first.values()].map((h) => ({ kind: "changed", mark: String(h.seq), at: Date.parse(h.at) }));
 }

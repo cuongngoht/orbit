@@ -63,7 +63,8 @@ function untilOf(s: TodaySnooze, p: WorkDays, now: number): number {
   return "next" in s ? nextWorkDay(p, now) : instantAt(p.timezone, s.day, s.time);
 }
 
-function timely(at: number, now: number): number {
+// A time a person chose for something that is to come.
+export function timely(at: number, now: number): number {
   if (at <= now) throw unprocessable("time_is_over", "That time is over already: choose one that is still to come.");
   if (at > now + TODAY_PLAN_LIMITS.aheadDays * DAY) throw unprocessable("time_too_far", `That is more than ${TODAY_PLAN_LIMITS.aheadDays} days ahead: choose a nearer time.`);
   return at;

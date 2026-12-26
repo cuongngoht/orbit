@@ -95,6 +95,7 @@ import { AsOf, Callout, EmployeeAvatar, ProblemBar, RUN_STATE_KEYS, StateBadge, 
 import { useAnswered } from "./AutomationParts";
 import { DeliveryCard } from "./DeliveryCard";
 import { FactoryMissionDeliveryReview } from "./FactoryDeliveryReviewCard";
+import { MissionOrigin } from "../today/MissionOrigin";
 import { FactoryOrderTimeline } from "./FactoryOrderTimeline";
 import { presenceOf, presenceSentence } from "./presence";
 import { MissionCommunication } from "./MissionThread";
@@ -2753,6 +2754,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
             showAdvanced={showBriefAdvanced}
             onToggleAdvanced={() => setShowBriefAdvanced((v) => !v)}
           />
+          <MissionOrigin missionId={m.id} go={go} />
           <FactoryOrderTimeline missionId={m.id} />
           <ResponsibleNowCard m={m} go={go} />
           {hasOpenQuestions && <Questions m={m} onDone={reload} onLoadLatest={reload} />}

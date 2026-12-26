@@ -13,6 +13,7 @@ import {
   type TodayClock,
   type TodayConnectionState,
   type TodayDue,
+  type TodayFit,
   type TodayGroup,
   type TodayItemView,
   type TodayOrigin,
@@ -324,6 +325,37 @@ export function eventText(e: TodayChange, t: T): string {
       return t("today.event.accessBack");
   }
 }
+
+// What speaks for giving a thing to a department, each a fact of its own: whether it may read where the thing is (`place`,
+// null: it is in no place of the company's), the words both speak of, and what its people have in hand -- naming nothing
+// there is none of.
+export function fitTexts({ reads, words, open, executing, waiting, reviews }: TodayFit, place: string | null, t: T): string[] {
+  const inHand = [
+    [open, "today.give.inHand.open"],
+    [executing, "today.give.inHand.executing"],
+    [waiting, "today.give.inHand.waiting"],
+    [reviews, "today.give.inHand.reviews"],
+  ] as const;
+  const some = inHand.filter(([n]) => n > 0).map(([n, key]) => t(key, { n }));
+  return [
+    reads === null || place === null ? null : t(reads ? "today.give.reads" : "today.give.readsNot", { place }),
+    words.length === 0 ? null : t("today.give.answersFor", { words: words.join(", ") }),
+    some.length === 0 ? t("today.give.free") : t("today.give.inHand", { what: some.join(", ") }),
+  ].filter((x) => x !== null);
+}
+
+// Whom a mission waits for, where its state alone does not say it: by the word Work keeps for it.
+const WAITS: Readonly<Record<string, MessageKey>> = {
+  owner_review: "today.work.waits.acceptance",
+  information: "today.work.waits.answer",
+  owner: "today.work.waits.decision",
+  team: "today.work.waits.team",
+  security_review: "today.work.waits.security",
+};
+export const waitsText = (waitingOn: string | null, t: T): string | null => {
+  const key = waitingOn === null ? undefined : WAITS[waitingOn];
+  return key === undefined ? null : t(key);
+};
 
 // What of a source is the person's work.
 export const SOURCE_KIND: Readonly<Record<TodaySourceKind, MessageKey>> = {

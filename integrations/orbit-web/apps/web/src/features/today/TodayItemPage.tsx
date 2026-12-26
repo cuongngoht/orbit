@@ -1,10 +1,11 @@
-// ONE THING OF ORBIT TODAY (0.9.0), at an address of its own: what it is and why it is the person's, what they plan with
-// it, what happened to it since they last looked, each time it was theirs, and what of it Orbit works on. That the page was
-// looked at is said to the server once it is shown, up to what was shown; what was new when it was opened stays marked until
-// it is left. A reminder of it is read with it. A conversation shows what was written there (Conversation.tsx).
+// ONE THING OF ORBIT TODAY (0.9.0), at an address of its own: what it is and why it is the person's, what Orbit made of it
+// and could (WorkInOrbit.tsx), what they plan with it, what happened to it since they last looked, and each time it was
+// theirs. That the page was looked at is said to the server once it is shown, up to what was shown; what was new when it was
+// opened stays marked until it is left. A reminder of it is read with it. A conversation shows what was written there
+// (Conversation.tsx).
 import { Badge, Button, Link, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
-import { TODAY_DONE_DAYS, TODAY_LIST_LIMITS, type TodayHistoryEntry, type TodayItemDetail, type TodayItemView, type TodayLinkView } from "@orbit-web/contracts";
-import { useEffect, useState, type ReactNode } from "react";
+import { TODAY_DONE_DAYS, TODAY_LIST_LIMITS, type TodayHistoryEntry, type TodayItemDetail, type TodayItemView } from "@orbit-web/contracts";
+import { useEffect, useState } from "react";
 import { FriendlyErrorText } from "../../components/FriendlyError";
 import type { OfficeGo } from "../../hooks/useHashRoute";
 import { useI18n, type I18nContextValue } from "../../i18n";
@@ -14,9 +15,10 @@ import { DeedButton, OfficeLink, OriginMark, TierBadge } from "./ItemRow";
 import { useTodayNotices } from "./Notices";
 import { PlanLine, PlanMenu, usePlan } from "./Planning";
 import { useMoment, useTodayRead } from "./reads";
-import { Section } from "./Section";
+import { Fact, Section } from "./Section";
 import { Denied, NotYet } from "./states";
 import { today } from "./todayApi";
+import { WorkInOrbit } from "./WorkInOrbit";
 import { ago, approvalFor, endedText, eventText, exactly, MISSION_STATE, originName, outside, planTexts, REASON, sinceText, talkText, untilText, whatItIs, type Moment } from "./words";
 
 const SHA = 12;
@@ -59,20 +61,6 @@ function useReminded(key: string): void {
     // Not said, it is only told again on Orbit Today.
     if (ids !== "") got(ids.split(",")).catch(() => undefined);
   }, [ids, got]);
-}
-
-function Fact({ name, children }: { name: string; children: ReactNode }) {
-  const o = useOfficeStyles();
-  return (
-    <>
-      <dt className={o.dt}>
-        <Text size={200}>{name}</Text>
-      </dt>
-      <dd className={o.dd}>
-        <Text size={300}>{children}</Text>
-      </dd>
-    </>
-  );
 }
 
 // ---- what is known of it --------------------------------------------------------------------------------------------------
@@ -234,32 +222,6 @@ function Rounds({ d, now }: { d: TodayItemDetail; now: string }) {
   );
 }
 
-function Linked({ link, timezone, go }: { link: TodayLinkView; timezone: string; go: OfficeGo }) {
-  const { t } = useI18n();
-  const o = useOfficeStyles();
-  return (
-    <li className={o.stack}>
-      <span className={o.row}>
-        {link.mission === null ? (
-          <Text>{t("today.one.linkRequirement")}</Text>
-        ) : (
-          <OfficeLink to={["mission", link.mission.id]} go={go}>
-            {t("today.one.linkMission", { title: link.mission.title, state: t(MISSION_STATE[link.mission.state]) })}
-          </OfficeLink>
-        )}
-        <Text size={200} className={o.muted}>
-          {t(`today.one.purpose.${link.purpose}`)} · {exactly(link.linkedAt, timezone)}
-        </Text>
-      </span>
-      {link.changedSince && (
-        <Text size={200} className={o.warn}>
-          {t("today.one.linkChanged")}
-        </Text>
-      )}
-    </li>
-  );
-}
-
 function Detail({ d, refreshError, reload, go }: { d: TodayItemDetail; refreshError: string | null; reload: () => Promise<void>; go: OfficeGo }) {
   const { t } = useI18n();
   const s = useStyles();
@@ -271,10 +233,19 @@ function Detail({ d, refreshError, reload, go }: { d: TodayItemDetail; refreshEr
   useReminded(i.key);
   useVisit(i.talk !== null);
   const conversation = useConversation(i);
-  const done = useDone(i, conversation.data?.upTo ?? i.talk?.lastAt ?? null, async () => {
+  const readAgain = async (): Promise<void> => {
     await Promise.all([reload(), i.talk === null ? undefined : conversation.reload()]);
-  });
+  };
+  // How far they were shown what was written there.
+  const written = conversation.data?.upTo ?? i.talk?.lastAt ?? null;
+  const done = useDone(i, written, readAgain);
   const href = outside(i);
+  const about = (
+    <section key="about" className={o.card}>
+      <About d={d} m={m} go={go} />
+    </section>
+  );
+  const work = i.origin !== "orbit" && <WorkInOrbit key="work" d={d} m={m} upTo={i.talk === null ? d.upTo : written} messages={conversation.data?.messages ?? []} reload={readAgain} go={go} />;
   return (
     <div className={o.page}>
       <article className={o.heroCard} aria-label={i.title}>
@@ -304,9 +275,8 @@ function Detail({ d, refreshError, reload, go }: { d: TodayItemDetail; refreshEr
         <ProblemBar problem={done.problem} />
       </article>
       {i.talk !== null && <Conversation read={conversation} m={m} />}
-      <section className={o.card}>
-        <About d={d} m={m} go={go} />
-      </section>
+      {/* Who has it is said before what is known of it; what could be made of it, after. */}
+      {d.links.length > 0 ? [work, about] : [about, work]}
       {i.done === null && <Plan item={i} m={m} reload={reload} />}
       {i.look !== null && (
         <Section title={t("today.one.history")} about={newsText(look, now, t)}>
@@ -323,15 +293,6 @@ function Detail({ d, refreshError, reload, go }: { d: TodayItemDetail; refreshEr
         </Section>
       )}
       <Rounds d={d} now={now} />
-      {d.links.length > 0 && (
-        <Section title={t("today.one.linked")} about={t("today.one.twoStates")}>
-          <ul className={s.list}>
-            {d.links.map((l) => (
-              <Linked key={l.id} link={l} timezone={timezone} go={go} />
-            ))}
-          </ul>
-        </Section>
-      )}
     </div>
   );
 }

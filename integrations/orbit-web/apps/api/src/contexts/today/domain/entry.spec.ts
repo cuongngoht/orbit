@@ -54,12 +54,20 @@ test("a conversation nobody named is called by what it is, wherever it is told o
   assert.equal(ofItem({ ...PULL, title: "" }, "UTC").view.title, "");
 });
 
+// A list that goes back a week, and for conversations a day.
+const [WEEK, DAY] = [Date.parse("2026-12-19T02:00:00.000Z"), Date.parse("2026-12-25T02:00:00.000Z")];
+
 test("of the conversations that are over, only those the person answered or put away lately are told", () => {
-  const over = (how: "answered" | "handled" | "read" | "request_withdrawn" | "closed", at = "2026-12-26T01:00:00.000Z"): boolean => isListed(ofItem({ ...TALK, round: { ...TALK.round, ended: { at, how } } }, "UTC"), Date.parse("2026-12-25T02:00:00.000Z"));
+  const over = (how: "answered" | "handled" | "read" | "request_withdrawn" | "closed", at = "2026-12-26T01:00:00.000Z"): boolean => isListed(ofItem({ ...TALK, round: { ...TALK.round, ended: { at, how } } }, "UTC"), WEEK, DAY);
   assert.deepEqual([over("answered"), over("handled"), over("read"), over("request_withdrawn"), over("closed")], [true, true, false, false, false]);
   assert.equal(over("answered", "2026-12-25T01:59:00.000Z"), false);
-  assert.equal(isListed(ofItem(TALK, "UTC"), Date.parse("2026-12-25T02:00:00.000Z")), true, "one that goes on");
-  assert.equal(isListed(ofItem({ ...PULL, round: { ...PULL.round, ended: { at: "2026-12-20T00:00:00.000Z", how: "closed" } } }, "UTC"), Date.parse("2026-12-25T02:00:00.000Z")), true, "anything else is the list's own to bound");
+  assert.equal(isListed(ofItem(TALK, "UTC"), WEEK, DAY), true, "one that goes on");
+});
+
+test("anything else that is over is told for a week -- longer, while the person has yet to say whether the work they gave of it goes on", () => {
+  const over = (at: string, asks: boolean | null): boolean => isListed(ofItem({ ...PULL, mission: asks === null ? null : { id: ID, title: "Look at it", state: "open", purpose: "delegation", asks }, round: { ...PULL.round, ended: { at, how: "closed" } } }, "UTC"), WEEK, DAY);
+  assert.deepEqual([over("2026-12-20T00:00:00.000Z", null), over("2026-12-20T00:00:00.000Z", true)], [true, true]);
+  assert.deepEqual([over("2026-12-18T00:00:00.000Z", null), over("2026-12-18T00:00:00.000Z", false), over("2026-12-18T00:00:00.000Z", true)], [false, false, true]);
 });
 
 test("what is of Orbit's own is said by its owner's words, with no address outside", () => {
@@ -70,6 +78,6 @@ test("what is of Orbit's own is said by its owner's words, with no address outsi
   const [e] = ofOrbitWork([w], "UTC");
   assert.deepEqual([e?.view.origin, e?.view.url, e?.view.state, e?.view.said, e?.view.checkedAt], ["orbit", null, null, "Assume 10 or 12?", null]);
   assert.deepEqual(e?.view.waiting, { name: "Binh", employeeId: ID });
-  assert.deepEqual(e?.view.mission, { id: ID, title: "Price it", state: "open", purpose: null });
+  assert.deepEqual(e?.view.mission, { id: ID, title: "Price it", state: "open", purpose: null, asks: false });
   assert.deepEqual([e?.decides, e?.reviews, e?.blocks, e?.itemId, e?.round, e?.firstSeenAt], [true, false, true, null, 0, w.since]);
 });

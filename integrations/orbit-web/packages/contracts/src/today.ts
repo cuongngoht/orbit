@@ -185,6 +185,7 @@ const checked = <T>(errors: string[], value: () => T): Checked<T> => (errors.len
 
 const LOCAL_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export const isLocalTime = (v: unknown): v is string => typeof v === "string" && LOCAL_TIME.test(v);
 
@@ -210,6 +211,9 @@ function quietErrors(v: unknown): string[] {
   else if (v.from === v.until) errors.push("quietHours.from and quietHours.until must differ: quiet all day is reminders turned off");
   return errors;
 }
+
+// A moment as a browser says one back, in one spelling (null: it is none).
+export const todayInstant = (v: unknown): string | null => (typeof v === "string" && INSTANT.test(v) && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
 
 // The whole of them, replaced at once: a field left out is a mistake, never a default nobody chose.
 export function checkTodayPreferences(body: unknown): Checked<TodayPreferences> {

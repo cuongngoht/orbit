@@ -5,7 +5,7 @@
 // named for it); a write only where it may write (READ_WRITE) -- a pull request from a branch it may write (never a
 // protected one) onto a branch it may read. A connector's sign-in reaching more never widens any of this, and the
 // account's policy still decides each ask.
-import { ACCESS_CONNECTOR_LABELS, branchAllowed, type AccessConnector } from "@orbit-web/contracts";
+import { ACCESS_CONNECTOR_LABELS, branchAllowed, type AccessConnector, type RepositoryCatalogEntry } from "@orbit-web/contracts";
 import { readable, repositoryNamed, writable, type AccessMap, type RepositoryAccess } from "./effective-access.service.js";
 
 export interface ConnectorTarget {
@@ -18,6 +18,10 @@ export interface ConnectorTarget {
 const eq = (a: string | null, b: string | null): boolean => (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
 const saidOf = (t: ConnectorTarget): string => (t.project === null ? `${t.owner}/${t.name ?? ""}` : t.name === undefined ? `The project ${t.owner}/${t.project}` : `${t.owner}/${t.project}/${t.name}`);
 const branchesSaid = (r: RepositoryAccess): string => r.access.branches.map((list) => list.join(", ")).join(" and ");
+
+// The repositories the company registered that a target names: the one, or (a project as a whole) those of the project.
+export const registeredAt = (catalog: readonly RepositoryCatalogEntry[], connector: AccessConnector, t: ConnectorTarget): RepositoryCatalogEntry[] =>
+  catalog.filter((e) => e.source === connector && eq(e.owner, t.owner) && eq(e.project, t.project) && (t.name === undefined || eq(e.name, t.name)));
 
 // The company's repositories of one connector, and what the employee holds of each.
 export const ofConnector = (map: AccessMap, connector: AccessConnector): RepositoryAccess[] => map.repositories.filter((r) => r.entry.source === connector);

@@ -2454,7 +2454,7 @@ CREATE INDEX approvals_due ON governance.approvals (expires_at) WHERE state IN (
 //   a schedule made it, else as a person's (no row is rewritten).
 // - workforce.mission_templates and their revisions: what automation makes missions from, in the owner's words, with
 //   the input each takes. A revision never changes; a mission pins the one it was made from.
-// - workforce.mission_inputs: the input a template's mission was given -- data its attempts read, never its brief.
+// - workforce.mission_inputs: the input a mission was given -- data its attempts read, never its brief.
 const MISSION_ORIGINS = String.raw`
 CREATE TABLE workforce.mission_templates (
   id uuid PRIMARY KEY,
@@ -5111,8 +5111,13 @@ CREATE TABLE today.links (
   mission_id uuid,
   requirement_id uuid,
   order_id uuid,
-  -- The item as it was when a person confirmed the link: what it said later is compared with it.
+  -- The item as it was when a person linked it: its revision then, the last that had happened to it, and -- of a
+  -- conversation in which something waited -- when the last message was written. What happened later is what they have yet
+  -- to look at; that the work goes on as it is moves both on.
   item_revision text NOT NULL CHECK (length(item_revision) <= 200),
+  known_seq bigint NOT NULL DEFAULT 0 CHECK (known_seq >= 0),
+  known_message_at timestamptz,
+  -- Of a delegation, the digest of the preview the person confirmed.
   digest text CHECK (digest ~ '^[0-9a-f]{64}$'),
   state text NOT NULL CHECK (state IN ('active', 'ended')),
   created_at timestamptz NOT NULL,

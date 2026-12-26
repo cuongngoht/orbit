@@ -50,6 +50,18 @@ at start and left exactly as it is, with how to back up and start afresh.
   a change that matters are told in Orbit Web, once, by however many servers run. Each is looked at again at its provider
   first: what was closed at 13:20 is not told at 13:30, and what could not be checked is said to be so. Orbit's own keep
   to your working days and quiet hours. Nothing is mailed or posted (`/api/today/reminders`).
+- **Give it to somebody, once, and see what you give.** A thing on Today can be given to a department, tied to a mission
+  that is about it, taken to the CEO or drafted as a software requirement; its page says first who is on it already. Before
+  a mission is made you see exactly what would be: who gets it and why them, the words, each field that goes along, what
+  its receiver may read, what it runs with. What is confirmed is what was shown: when the thing, its receiver, their
+  access, the template or the limits are another by then, nothing is made and you see what changed. Two pages, two keys or a
+  lost answer make one mission. What a provider says goes beside the mission as data, to who may read the place, never
+  into its words; of a conversation, only the messages you tick. A later change comes back to you and changes nothing of
+  the work. A result accepted, a record published and a ticket closed are told as three facts (`GET
+  /api/today/items/:key/delegation`, `POST …/delegation-preview`, `…/delegate`, `…/link` and `…/requirement`, `POST
+  /api/today/links/:id/confirm` and `…/end`, `GET /api/today/missions/:id`).
+- **A software requirement can wait as a draft.** The dialog that freezes one saves it, goes on with it later and changes
+  an accepted one as a new revision. A refused acceptance no longer drafts a second requirement.
 - **Microsoft Teams accounts, through one app and a certificate (Settings → Connections).** The first account of an
   installation enters the app it registered in Microsoft Entra; Orbit Web makes the certificate, whose key never leaves the
   server, and asks Microsoft whether the two belong together. Then each person adds their own Teams accounts, up to ten in

@@ -7,7 +7,7 @@
 // (`order`) skips nothing and repeats nothing.
 import { TODAY_GROUPS, TODAY_TIERS, type TodayFilter, type TodayGroup, type TodayTier } from "@orbit-web/contracts";
 import { addDays, instantAt, isWorkDay, localOf, type WorkDays } from "./day.js";
-import type { Entry } from "./entry.js";
+import { isGivenAway, type Entry } from "./entry.js";
 import { isPutOff } from "./plan.js";
 
 // The moment a list is made for, in the person's day.
@@ -35,11 +35,15 @@ export function momentOf(p: WorkDays, now: number): Moment {
   return { now, timezone: p.timezone, day, newSince: instantAt(p.timezone, before, "00:00") };
 }
 
+// Work a person gave away goes on, and what it is about changed since -- it may even have ended where it is kept: whether the
+// work goes on as it is is theirs to say. (What somebody wrote since in a conversation just waits for them, as ever.)
+const isToSettle = ({ view: { mission, talk } }: Entry): boolean => talk === null && mission?.asks === true;
+
 function groupOf(e: Entry): TodayGroup {
-  if (e.view.done !== null) return "done";
+  if (e.view.done !== null && !isToSettle(e)) return "done";
   if (e.view.turn !== null || isPutOff(e)) return "waiting";
-  if (e.decides) return "decide";
-  return e.itemId !== null && e.view.mission?.state === "open" ? "delegated" : "today";
+  if (e.decides || isToSettle(e)) return "decide";
+  return isGivenAway(e) && e.view.mission?.asks === false ? "delegated" : "today";
 }
 
 const isOverdue = ({ due }: Entry["view"], m: Moment): boolean => due !== null && (due.at === null ? due.day < m.day : Date.parse(due.at) <= m.now);
@@ -67,7 +71,7 @@ const pinPart = (e: Entry): string => (e.planned === null || e.planned.position 
 
 function rankOf(e: Entry, tier: TodayTier, m: Moment): string {
   const { done, since, key } = e.view;
-  return (done === null ? [pinPart(e), TODAY_TIERS.indexOf(tier), duePart(e.view, m), instant(since.at), key] : [lastFirst(done.at), key]).join("|");
+  return (done === null || isToSettle(e) ? [pinPart(e), TODAY_TIERS.indexOf(tier), duePart(e.view, m), instant(since.at), key] : [lastFirst(done.at), key]).join("|");
 }
 
 const textOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);

@@ -6,6 +6,7 @@
 // The words are not Orbit Web's to keep. Beside who wrote, where and when, and what the conversation is called there, it
 // keeps the beginning of one message for as long as that waits, and nothing of what was written is in an event, a log, a
 // job or a stream. The conversation itself is read from Microsoft, with the person's own sign-in, each time they open it.
+import { todayInstant } from "./today.js";
 import type { Checked } from "./validate.js";
 
 // How the people in it are together, in the words of whoever keeps it: two people, a group, a meeting's chat, a thread of
@@ -87,13 +88,10 @@ export interface TodayVisited {
   looking: number;
 }
 
-const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$/;
-
 export function checkHandleTodayConversation(body: unknown): Checked<HandleTodayConversation> {
   const b = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
   const known = b !== null && Object.keys(b).every((k) => k === "upTo") && "upTo" in b;
-  const upTo = known ? b.upTo : undefined;
-  if (upTo === null) return { ok: true, value: { upTo: null } };
-  if (typeof upTo !== "string" || !INSTANT.test(upTo) || Number.isNaN(Date.parse(upTo))) return { ok: false, errors: ["the body must be {upTo}: when the last message that was shown was written, or null"] };
-  return { ok: true, value: { upTo: new Date(upTo).toISOString() } };
+  const upTo = known ? todayInstant(b.upTo) : null;
+  if (known && (upTo !== null || b.upTo === null)) return { ok: true, value: { upTo } };
+  return { ok: false, errors: ["the body must be {upTo}: when the last message that was shown was written, or null"] };
 }

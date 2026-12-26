@@ -1,4 +1,5 @@
-// One part of a page of Orbit Today (0.9.0): what it is called, how many things are in it, a line about it, and the things.
+// One part of a page of Orbit Today (0.9.0): what it is called, how many things are in it, a line about it, and the things;
+// and one thing that is known, by its name, in a list of them (<dl>).
 import { Badge, Text } from "@fluentui/react-components";
 import { useId, type ReactNode } from "react";
 import { useOfficeStyles } from "../office/parts";
@@ -30,5 +31,19 @@ export function Section({ title, count, about, aside, children }: { title: strin
       </div>
       {children}
     </section>
+  );
+}
+
+export function Fact({ name, children }: { name: string; children: ReactNode }) {
+  const o = useOfficeStyles();
+  return (
+    <>
+      <dt className={o.dt}>
+        <Text size={200}>{name}</Text>
+      </dt>
+      <dd className={o.dd}>
+        <Text size={300}>{children}</Text>
+      </dd>
+    </>
   );
 }

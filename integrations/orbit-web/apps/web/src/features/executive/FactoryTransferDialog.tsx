@@ -4,6 +4,10 @@
 //   Step 2: Previewing & explicitly authorizing transfer to the Software Factory Engineer with exact revision,
 //           SHA-256 digest, project binding, data export policy, server-supported delivery target cards, exclusions,
 //           required checks, resource ceilings, risks, and expected assignee slot revision.
+// (0.9.0) What was drafted is kept as soon as it was: a step that is refused after it goes on with that requirement, and
+// never drafts a second one. It can be left as a draft and gone on with later (`drafted`), and said in other words, which is
+// a new revision and a draft again. A thing of Orbit Today drafts it by its own command, which keeps which thing it came
+// from (`draftWith`).
 import {
   Badge,
   Button,
@@ -31,21 +35,27 @@ import { CheckmarkCircle16Filled, LockClosed16Regular } from "@fluentui/react-ic
 import type {
   DeliveryTarget,
   FactoryReadinessView,
+  FactoryRequirementRevisionView,
   FactoryRequirementView,
+  FactoryTransferRequest,
   FactoryTransferResult,
   ProjectBindingView,
 } from "@orbit-web/contracts";
 import { useState } from "react";
 import { officeHref } from "../../hooks/useHashRoute";
+import { useOnce } from "../../hooks/useOnce";
 import { useResource } from "../../hooks/useResource";
-import { errorText, newIdempotencyKey } from "../../services/api";
+import { useI18n } from "../../i18n";
+import { errorText } from "../../services/api";
 import {
   ALL_DELIVERY_TARGETS,
   DELIVERY_TARGET_DESCRIPTIONS,
   DELIVERY_TARGET_SHORT,
   STATUS_LABELS,
   factoryApi,
+  type DraftFactoryRequirementInput,
 } from "../office/factoryApi";
+import { useStepped } from "../today/keyboard";
 
 const useStyles = makeStyles({
   surface: { width: "min(680px, 95vw)", maxWidth: "min(680px, 95vw)" },
@@ -117,6 +127,7 @@ const useStyles = makeStyles({
   mono: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase100, overflowWrap: "anywhere" },
   muted: { color: tokens.colorNeutralForeground3 },
   touch: { whiteSpace: "nowrap", "@media (pointer: coarse)": { minHeight: "44px" } },
+  title: { ":focus-visible": { outlineStyle: "none" } },
 });
 
 const TARGET_REQUIRED_CHECKS: Record<DeliveryTarget, string> = {
@@ -135,7 +146,46 @@ export interface FactoryTransferDialogProps {
   sourceMissionIds?: string[];
   sourceRecordIds?: string[];
   sourceRecordTitles?: string[];
+  // (0.9.0) One that was drafted before, to go on with where it stands.
+  drafted?: FactoryRequirementView | null;
+  // (0.9.0) How it is drafted (absent: as a requirement of its own), under the key of the one time that is meant.
+  draftWith?: (body: DraftFactoryRequirementInput, key: string) => Promise<FactoryRequirementView>;
   onTransferred?: (result: FactoryTransferResult) => void;
+}
+
+const linesOf = (text: string): string[] =>
+  text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+
+// What a revision says, as a new one of the same requirement would say it: also what this dialog has no field for.
+const saidIn = (r: FactoryRequirementRevisionView): Required<DraftFactoryRequirementInput> => ({
+  sourceKind: r.sourceKind,
+  conversationId: r.conversationId,
+  proposalId: r.proposalId,
+  sourceMissionIds: r.sourceMissionIds,
+  sourceRecordIds: r.sourceRecordIds,
+  handoffHashes: r.handoffHashes,
+  fileHashes: r.fileHashes,
+  objective: r.objective,
+  functionalRequirements: r.functionalRequirements,
+  nonFunctionalRequirements: r.nonFunctionalRequirements,
+  acceptanceCriteria: r.acceptanceCriteria,
+  constraints: r.constraints,
+  exclusions: r.exclusions,
+  risks: r.risks,
+  deliverables: r.deliverables,
+  projectBindingId: r.projectBindingId,
+});
+
+// The criteria as lines; one that says what it said before keeps its id.
+function criteriaOf(text: string, before: readonly { id: string; description: string }[]): { id: string; description: string }[] {
+  const lines = linesOf(text);
+  if (lines.length === 0) return [{ id: "AC-1", description: "Verified" }];
+  const kept = lines.map((description) => before.find((c) => c.description === description));
+  let next = before.length;
+  return lines.map((description, i) => kept[i] ?? { id: `AC-${(next += 1)}`, description });
 }
 
 export function FactoryTransferDialog({
@@ -147,20 +197,30 @@ export function FactoryTransferDialog({
   sourceMissionIds = [],
   sourceRecordIds = [],
   sourceRecordTitles = [],
+  drafted = null,
+  draftWith,
   onTransferred,
 }: FactoryTransferDialogProps) {
+  const { t: tr } = useI18n();
   const s = useStyles();
-  const [objective, setObjective] = useState(initialObjective);
-  const [criteriaText, setCriteriaText] = useState(initialCriteria);
-  const [exclusionsText, setExclusionsText] = useState("No unapproved external writes or schema mutations");
-  const [risksText, setRisksText] = useState("Verify candidate tree and data freshness before delivery");
-  const [bindingId, setBindingId] = useState<string>("");
-  const [bindingTouched, setBindingTouched] = useState(false);
+  const once = useOnce();
+  const before = drafted?.current ?? null;
+  const [objective, setObjective] = useState(before?.objective ?? initialObjective);
+  const [criteriaText, setCriteriaText] = useState(before?.acceptanceCriteria.map((c) => c.description).join("\n") ?? initialCriteria);
+  const [exclusionsText, setExclusionsText] = useState(before?.exclusions.join("\n") ?? "No unapproved external writes or schema mutations");
+  const [risksText, setRisksText] = useState(before?.risks.join("\n") ?? "Verify candidate tree and data freshness before delivery");
+  const [bindingId, setBindingId] = useState<string>(before?.projectBindingId ?? "");
+  const [bindingTouched, setBindingTouched] = useState(before !== null);
   const [includeCitedRecords, setIncludeCitedRecords] = useState(true);
   const [deliveryTarget, setDeliveryTarget] = useState<DeliveryTarget>("LOCAL_VERIFIED");
   const [targetTouched, setTargetTouched] = useState(false);
   const [note, setNote] = useState("");
-  const [acceptedReq, setAcceptedReq] = useState<FactoryRequirementView | null>(null);
+  // The requirement as far as it got: drafted, or accepted; and whether an accepted one is being said in other words.
+  const [requirement, setRequirement] = useState<FactoryRequirementView | null>(drafted);
+  const [changing, setChanging] = useState(false);
+  const acceptedReq = requirement?.state === "accepted" && !changing ? requirement : null;
+  // Each step begins with its heading: what accepted a requirement is never what the next press transfers it with.
+  const top = useStepped<HTMLHeadingElement>(acceptedReq === null ? "accept" : "transfer");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -187,43 +247,37 @@ export function FactoryTransferDialog({
     r.slotRevision !== null &&
     supported.includes(effectiveDeliveryTarget);
 
-  const handleAcceptRequirement = async () => {
+  // The requirement with what the dialog says now: drafted, or -- once there is one -- a new revision of it, when it says
+  // something else. As soon as there is one it is the one the dialog goes on with, whatever comes after.
+  const saved = async (): Promise<FactoryRequirementView> => {
+    const words = { objective: objective.trim(), exclusions: linesOf(exclusionsText), risks: linesOf(risksText), projectBindingId: effectiveBindingId === "" ? null : effectiveBindingId };
+    if (requirement !== null) {
+      const now = saidIn(requirement.current);
+      const next = { ...now, ...words, acceptanceCriteria: criteriaOf(criteriaText, now.acceptanceCriteria) };
+      if (JSON.stringify(next) === JSON.stringify(now)) return requirement;
+      const revised = await factoryApi.reviseRequirement(requirement.id, requirement.version, next);
+      setRequirement(revised);
+      return revised;
+    }
+    const body: DraftFactoryRequirementInput = {
+      sourceKind: conversationId ? "ceo_research" : "direct",
+      conversationId,
+      sourceMissionIds,
+      sourceRecordIds: includeCitedRecords ? sourceRecordIds : [],
+      ...words,
+      acceptanceCriteria: criteriaOf(criteriaText, []),
+      deliverables: [{ name: "delivery-report.md", required: true }],
+    };
+    const kept = draftWith === undefined ? await factoryApi.draftRequirement(body) : await once(body, (key) => draftWith(body, key));
+    setRequirement(kept);
+    return kept;
+  };
+
+  const run = async (work: () => Promise<void>): Promise<void> => {
     setBusy(true);
     setError(null);
     try {
-      const criteria = criteriaText
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0)
-        .map((description, idx) => ({ id: `AC-${idx + 1}`, description }));
-      const exclusions = exclusionsText
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0);
-      const risks = risksText
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0);
-
-      const drafted = await factoryApi.draftRequirement({
-        sourceKind: conversationId ? "ceo_research" : "direct",
-        conversationId,
-        sourceMissionIds,
-        sourceRecordIds: includeCitedRecords ? sourceRecordIds : [],
-        objective: objective.trim(),
-        acceptanceCriteria: criteria.length > 0 ? criteria : [{ id: "AC-1", description: "Verified" }],
-        exclusions,
-        risks,
-        deliverables: [{ name: "delivery-report.md", required: true }],
-        projectBindingId: selectedBinding?.id ?? null,
-      });
-
-      const accepted = await factoryApi.acceptRequirement(drafted.id, drafted.version, {
-        revisionId: drafted.revisionId,
-        digest: drafted.digest,
-        note: note.trim() || "Accepted business requirement for Software Factory review",
-      });
-      setAcceptedReq(accepted);
+      await work();
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -231,12 +285,31 @@ export function FactoryTransferDialog({
     }
   };
 
+  const handleSaveDraft = () =>
+    run(async () => {
+      await saved();
+      onClose();
+    });
+
+  const handleAcceptRequirement = () =>
+    run(async () => {
+      const kept = await saved();
+      if (kept.state !== "accepted") {
+        setRequirement(
+          await factoryApi.acceptRequirement(kept.id, kept.version, {
+            revisionId: kept.revisionId,
+            digest: kept.digest,
+            note: note.trim() || "Accepted business requirement for Software Factory review",
+          }),
+        );
+      }
+      setChanging(false);
+    });
+
   const handleConfirmTransfer = async () => {
     if (!acceptedReq || !canTransfer || !r) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await factoryApi.transferRequirement(acceptedReq.id, acceptedReq.version, newIdempotencyKey(), {
+    await run(async () => {
+      const body: FactoryTransferRequest = {
         revisionId: acceptedReq.revisionId,
         requirementDigest: acceptedReq.digest,
         projectBindingId: selectedBinding?.id ?? null,
@@ -253,21 +326,18 @@ export function FactoryTransferDialog({
         workOrderCpuCeilingMillis: null,
         workOrderMemoryCeilingMiB: null,
         note: note.trim() || "Owner authorized transfer to Software Factory",
-      });
+      };
+      const result = await once(body, (key) => factoryApi.transferRequirement(acceptedReq.id, acceptedReq.version, key, body));
       onTransferred?.(result);
       onClose();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   return (
     <Dialog open={open} onOpenChange={(_, d) => !d.open && !busy && onClose()}>
       <DialogSurface className={`${s.surface} orbit-touch`}>
         <DialogBody>
-          <DialogTitle>
+          <DialogTitle ref={top} tabIndex={-1} className={s.title}>
             {acceptedReq === null ? "Freeze & Accept Requirement" : "Preview & Authorize Transfer"}
           </DialogTitle>
           <DialogContent>
@@ -335,8 +405,8 @@ export function FactoryTransferDialog({
                   <Field label="Scope exclusions (one per line)">
                     <Textarea value={exclusionsText} onChange={(_, d) => setExclusionsText(d.value)} rows={2} />
                   </Field>
-                  <Field label="Risks">
-                    <Input value={risksText} onChange={(_, d) => setRisksText(d.value)} />
+                  <Field label="Risks (one per line)">
+                    <Textarea value={risksText} onChange={(_, d) => setRisksText(d.value)} rows={2} />
                   </Field>
                   <Field label="Project binding (optional)" hint="Attaches the bound repositories to the Software Factory workspace and enforces allowed branches, environments, and data-export rules.">
                     <Select
@@ -471,15 +541,25 @@ export function FactoryTransferDialog({
             </div>
           </DialogContent>
           <DialogActions fluid>
-            <Button appearance="secondary" className={s.touch} disabled={busy} onClick={onClose}>
+            <Button appearance="secondary" className={s.touch} disabledFocusable={busy} onClick={onClose}>
               {acceptedReq === null ? "Cancel" : "Done (Keep Factory Idle)"}
             </Button>
+            {acceptedReq !== null && (
+              <Button appearance="secondary" className={s.touch} disabledFocusable={busy} onClick={() => setChanging(true)}>
+                {tr("executive.transfer.change")}
+              </Button>
+            )}
+            {acceptedReq === null && draftWith !== undefined && (
+              <Button appearance="secondary" className={s.touch} disabledFocusable={busy || objective.trim().length < 3} onClick={() => void handleSaveDraft()}>
+                {tr("executive.transfer.saveDraft")}
+              </Button>
+            )}
             {acceptedReq === null ? (
-              <Button appearance="primary" className={s.touch} disabled={busy || objective.trim().length < 3} onClick={() => void handleAcceptRequirement()}>
+              <Button key="accept" appearance="primary" className={s.touch} disabledFocusable={busy || objective.trim().length < 3} onClick={() => void handleAcceptRequirement()}>
                 Accept Requirement
               </Button>
             ) : (
-              <Button appearance="primary" className={s.touch} disabled={busy || !canTransfer} onClick={() => void handleConfirmTransfer()}>
+              <Button key="transfer" appearance="primary" className={s.touch} disabledFocusable={busy || !canTransfer} onClick={() => void handleConfirmTransfer()}>
                 Confirm Transfer to Software Factory
               </Button>
             )}

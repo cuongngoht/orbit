@@ -17,7 +17,8 @@ const arg = (name, fallback) => process.argv.find((a) => a.startsWith(`--${name}
 const flag = (name) => process.argv.includes(`--${name}`);
 const list = (name, all) => (arg(name, null) ?? all.join(",")).split(",").filter((x) => all.includes(x));
 
-// Every screen of the release's acceptance, by the hash it opens (`since`: the release that first has it).
+// Every screen of the release's acceptance, by the hash it opens (`since`: the release that first has it; `day`: it is
+// the page of a person's own day, taken as Ann, lib/today.mjs -- every other, as the acceptance organization's owner).
 const SCREENS = [
   { id: "office", hash: () => "#/office" },
   { id: "workforce", hash: () => "#/office/workforce", since: "0.8.2" },
@@ -39,8 +40,12 @@ const SCREENS = [
   { id: "employee-access", hash: (s) => `#/office/employee/${s.org.ids.Oanh}/access`, since: "0.8.2" },
   { id: "governance", hash: () => "#/governance/overview" },
   { id: "settings", hash: () => "?settings=account#/" },
-  // The person's own sign-ins and what is watched with them (0.9.0).
-  { id: "settings-connections", hash: () => "#/?settings=connections", since: "0.9.0" },
+  // Orbit Today (0.9.0): the day, one thing at a provider, a question inside Orbit; and the person's own sign-ins with
+  // what is watched.
+  { id: "today", hash: () => "#/office/today", since: "0.9.0", day: true },
+  { id: "today-item", hash: (_, d) => `#/office/today/${encodeURIComponent(d.item)}`, since: "0.9.0", day: true },
+  { id: "today-question", hash: (_, d) => `#/office/today/${encodeURIComponent(d.question)}`, since: "0.9.0", day: true },
+  { id: "settings-connections", hash: () => "#/?settings=connections", since: "0.9.0", day: true },
 ];
 
 const out = resolve(arg("out", "tests/ui/results/latest"));
@@ -157,29 +162,31 @@ const ctx = await boot();
 const rows = [];
 let browser = null;
 try {
-  const seeded = await seedAcceptance(ctx);
-  await seedToday(ctx);
+  const [days, others] = [screens.filter((s) => s.day === true), screens.filter((s) => s.day !== true)];
+  // Ann's day first: her employees run before the acceptance organization's wait fills the host they share.
+  const day = days.length === 0 ? null : await seedToday(ctx);
+  const seeded = others.length === 0 ? null : await seedAcceptance(ctx);
   browser = await chromium.launch();
   const axe = axeSource();
-  for (const theme of themes) {
-    for (const vp of viewports) {
-      const { context, page, problems } = await signedInPage(browser, ctx.h, { viewport: VIEWPORTS[vp], theme });
-      for (const s of screens) {
-        const name = `${s.id}-${vp}-${theme}`;
-        const before = problems.length;
-        await visit(page, `${ctx.h.url}/${s.hash(seeded)}`);
-        const header = await headerProblemsOf(page);
-        const wider = await widerOf(page);
-        await page.screenshot({ path: join(out, "screens", `${name}.png`), fullPage: vp === "desktop" });
-        const violations = axe === null ? null : await axeOf(page, axe);
-        if (violations !== null) writeFileSync(join(out, "axe", `${name}.json`), `${JSON.stringify(violations, null, 2)}\n`);
-        rows.push({ screen: s.id, viewport: vp, theme, errors: problems.slice(before), axe: violations, header, wider });
-        process.stdout.write(`${name}: ${violations === null ? "no axe" : `${violations.length} axe rule(s)`}, ${problems.length - before} console error(s), ${header.length} header problem(s), ${wider.length} region(s) wider than shown\n`);
-      }
-      await context.close();
+  const people = [...(seeded === null ? [] : [{ user: ctx.h.user, screens: others }]), ...(day === null ? [] : [{ user: await ctx.h.account(day.username), screens: days }])];
+  const passes = themes.flatMap((theme) => viewports.flatMap((vp) => people.map((p) => ({ theme, vp, ...p }))));
+  for (const { theme, vp, user, screens: theirs } of passes) {
+    const { context, page, problems } = await signedInPage(browser, ctx.h, { viewport: VIEWPORTS[vp], theme, user });
+    for (const s of theirs) {
+      const name = `${s.id}-${vp}-${theme}`;
+      const before = problems.length;
+      await visit(page, `${ctx.h.url}/${s.hash(seeded, day)}`);
+      const header = await headerProblemsOf(page);
+      const wider = await widerOf(page);
+      await page.screenshot({ path: join(out, "screens", `${name}.png`), fullPage: vp === "desktop" });
+      const violations = axe === null ? null : await axeOf(page, axe);
+      if (violations !== null) writeFileSync(join(out, "axe", `${name}.json`), `${JSON.stringify(violations, null, 2)}\n`);
+      rows.push({ screen: s.id, viewport: vp, theme, errors: problems.slice(before), axe: violations, header, wider });
+      process.stdout.write(`${name}: ${violations === null ? "no axe" : `${violations.length} axe rule(s)`}, ${problems.length - before} console error(s), ${header.length} header problem(s), ${wider.length} region(s) wider than shown\n`);
     }
+    await context.close();
   }
-  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Header controls out of use | Regions wider than shown |", "|---|---|---|---|---|---|---|"];
+  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs) and on a person's own day (tests/ui/lib/today.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Header controls out of use | Regions wider than shown |", "|---|---|---|---|---|---|---|"];
   const cell = (items) => (items.length === 0 ? "0" : items.map((e) => e.replaceAll("|", "\\|").slice(0, 160)).join("<br>"));
   for (const r of rows) lines.push(`| ${r.screen} | ${r.viewport} | ${r.theme} | ${r.axe === null ? "not run" : r.axe.length === 0 ? "0" : r.axe.map((v) => `${v.id} (${v.nodes})`).join(", ")} | ${cell(r.errors)} | ${cell(r.header)} | ${cell(r.wider)} |`);
   writeFileSync(join(out, "REPORT.md"), `${lines.join("\n")}\n`);

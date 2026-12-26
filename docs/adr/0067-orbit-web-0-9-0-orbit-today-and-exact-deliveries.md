@@ -161,10 +161,18 @@ There is no second mission engine, approval ledger, scheduler or audit log.
 - One pure function groups and ranks: decide, today, waiting, delegated, done; inside them blocking decisions, overdue,
   due today, reviews waiting, newly assigned, follow-up; then the nearest due date, the longest wait, the id. The list,
   the counts, the briefing and the CEO's context all use it, so they cannot disagree.
-- One decision is counted once, whichever screens show it. A lead's review is the owner's work only when the pending
-  review itself says a decision is theirs.
-- Nothing is invented: no due date, no start of a wait. A time Orbit only observed is labelled as first seen.
-- "All done" is never said while a source is incomplete; the page says "4 of 5 sources updated" instead.
+- One decision is counted once, whichever screens show it. A lead's review is the lead's, among what is waited for. The
+  decision of the owner's that it needs, if there is one, is an entry of its own, named on the review and ranked as what
+  blocks work.
+- Nothing is invented: no due date, no start of a wait. A time Orbit only observed is labelled as noticed, or as first
+  seen, and what was already there at the first reading is never called new.
+- What ended stays for seven days, with how it ended. What was only delivered to be read is listed and not counted.
+- "All done" is never said while a source is incomplete; the page says "4 of 5 sources are up to date" instead, names
+  the others with why, and counts what is kept and not shown.
+- A page of the list carries the moment it was first made at, so the next one goes on from the same day and skips
+  nothing. The counts are those of everything, whatever is filtered.
+- Reading has no effect. That a person looked at an item is said by the page in a request of its own, up to the event it
+  showed, so what comes later stays unseen.
 
 ### F4. Briefings and reminders run on the server, without AI
 

@@ -1,6 +1,12 @@
 // ORBIT TODAY'S ROUTES (0.9.0, ADR 0067). Everything here is the signed-in person's own: the account is the session's,
 // never one a request names, and an id of another account's record answers as one that does not exist.
 //
+//   GET    /api/today                                         what waits for the person: the first of each group, the counts of
+//                                                             everything, who waits, and how much of it was read
+//                                                             (?origin=&source=&kind=&state=&limit=)
+//   GET    /api/today/items                                   more of one group, or of everything in turn (?group=&cursor=, and those)
+//   GET    /api/today/items/:key                              one of them: what became of it, and the missions made from it
+//   POST   /api/today/items/:key/seen                         the person has seen its history {upTo} (reading alone never says so)
 //   GET    /api/today/preferences                             how the account's day runs; before a first save, what Orbit suggests
 //   PUT    /api/today/preferences                 (If-Match)  all of them, replaced ("0" before the first save) (today.plan.change)
 //   GET    /api/today/connections                             who the person is at each provider, and a sign-in under way
@@ -25,11 +31,15 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Put, Query, Req } from "@nestjs/common";
 import type {
   ChosenTodaySources,
+  TodayBoard,
   TodayConnectionsView,
   TodayConnectionView,
+  TodayItemDetail,
+  TodayItemPage,
   TodayPreferencesView,
   TodayScopePage,
   TodayScopePreview,
+  TodaySeen,
   TodaySignInView,
   TodaySourceRetried,
   TodaySourceView,
@@ -40,6 +50,7 @@ import type {
 import type { Request } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
+import { TodayBoardService } from "../application/board.service.js";
 import { TodayConnectionsService } from "../application/connections.service.js";
 import { TodayPreferencesService } from "../application/preferences.service.js";
 import { TodaySignInService } from "../application/sign-in.service.js";
@@ -49,12 +60,34 @@ import { TodaySyncService } from "../application/sync.service.js";
 @Controller("today")
 export class TodayController {
   constructor(
+    @Inject(TodayBoardService) private readonly today: TodayBoardService,
     @Inject(TodayPreferencesService) private readonly preferences: TodayPreferencesService,
     @Inject(TodayConnectionsService) private readonly connections: TodayConnectionsService,
     @Inject(TodaySignInService) private readonly signIns: TodaySignInService,
     @Inject(TodaySourcesService) private readonly sources: TodaySourcesService,
     @Inject(TodaySyncService) private readonly sync: TodaySyncService,
   ) {}
+
+  @Get()
+  board(@Query() query: Record<string, unknown>): Promise<TodayBoard> {
+    return this.today.board(ownerActor(), query);
+  }
+
+  @Get("items")
+  listItems(@Query() query: Record<string, unknown>): Promise<TodayItemPage> {
+    return this.today.page(ownerActor(), query);
+  }
+
+  @Get("items/:key")
+  readItem(@Param("key") key: string): Promise<TodayItemDetail> {
+    return this.today.item(ownerActor(), key);
+  }
+
+  @Post("items/:key/seen")
+  @HttpCode(HttpStatus.OK)
+  itemSeen(@Param("key") key: string, @Body() body: unknown): Promise<TodaySeen> {
+    return this.today.seen(ownerActor(), key, body);
+  }
 
   @Get("preferences")
   readPreferences(): Promise<TodayPreferencesView> {

@@ -18,6 +18,7 @@
   "shared.runState.interrupted": "Interrupted",
   "shared.runState.cancelled": "Cancelled",
   "shared.runState.unknown": "Unknown",
+  "nav.today": "Today",
   "nav.overview": "Overview",
   "nav.workforce": "Workforce",
   "nav.work": "Work",

@@ -153,7 +153,7 @@ describe("Work Discovery: what is a person's at each provider", () => {
     const before = await kit.items(ann);
     const seen = ok<TodayScopePreview>(await ann.get(`/api/today/connections/${gh.id}/preview?${q}`));
     assert.deepEqual([seen.scope.scopeKey, seen.scope.sourceId, seen.items.length, seen.more], [`github:repo:${r.id}`, null, 21, true]);
-    assert.deepEqual([seen.items[0]?.label, seen.items[0]?.reason, seen.items[0]?.dueFrom, seen.items[1]?.reason], ["#1", "assigned", "Milestone v2", "review_requested"]);
+    assert.deepEqual([seen.items[0]?.label, seen.items[0]?.reason, seen.items[0]?.due?.from, seen.items[1]?.reason], ["#1", "assigned", "Milestone v2", "review_requested"]);
     assert.deepEqual([await kit.items(ann), (await h.sql("SELECT count(*) AS n FROM today.sources WHERE scope_key = $1", [`github:repo:${r.id}`]))[0]?.n], [before, 0]);
 
     // One she cannot read is one that is not there, and says nothing more.

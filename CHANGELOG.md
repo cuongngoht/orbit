@@ -29,6 +29,14 @@ at start and left exactly as it is, with how to back up and start afresh.
   others their reading. A preview shows what is yours in a repository before you choose it. No AI is asked, no mission is
   created and nothing is written at a provider (`/api/today/sync`, `/api/today/sync-runs`,
   `/api/today/sources/:id/retry`, `/api/today/connections/:id/preview`).
+- **Today: what needs you, and why.** A new page (`#/office/today`, **Today** in the sidebar) opens with how many things
+  need you, what presses, who waits for you and how much of it could be read, then lists each once: what needs your
+  decision, what is yours to do, what waits for others, what a mission of yours works on, and what ended in the last
+  week. What blocks work comes first, then what is overdue, due today, a review that waits, what is new. Every row says
+  where it is from, why it is there, until when, how fresh that is, and leads to the one place it is dealt with: the
+  provider's own page, Needs me, Governance. Filters stay in the address, each thing has an address of its own with what
+  changed since you last looked, and an empty list is never called a finished day while something could not be read. It
+  works with no company and no AI (`GET /api/today`, `/api/today/items`, `/api/today/items/:key`, `POST …/seen`).
 - **Seven new policy actions.** Reading Today, managing its sources, changing a personal plan and handing work over are a
   person's alone. Discovering work, preparing the CEO's daily plan and preparing a review draft may also run as Orbit's
   own background work, never as an agent or an outside system.

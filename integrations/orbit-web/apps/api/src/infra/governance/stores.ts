@@ -726,6 +726,15 @@ export class ApprovalStore {
     return rows.map((r) => ({ record: approvalOf(r), cursor: `${str(r.cursor_at)}|${str(r.id)}` }));
   }
 
+  // Those that were decided, or ran out of time, since then: the last first (0.9.0).
+  async settledSince(accountId: string, now: string, since: string, limit: number): Promise<ApprovalRecord[]> {
+    const rows = await this.db.query(
+      `SELECT * FROM approvals WHERE account_id = $1 AND ${STATE_AT} <> 'pending' AND coalesce(decided_at, expires_at) >= $3 ORDER BY coalesce(decided_at, expires_at) DESC, id LIMIT $4`,
+      [accountId, now, since, limit],
+    );
+    return rows.map(approvalOf);
+  }
+
   // How many of an account's approvals stand in each state at `now`.
   async counts(accountId: string, now: string): Promise<Record<ApprovalRecord["state"], number>> {
     const out: Record<ApprovalRecord["state"], number> = { pending: 0, granted: 0, consumed: 0, rejected: 0, expired: 0 };

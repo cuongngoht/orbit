@@ -8,6 +8,8 @@
 //   - a result a LEAD reviews: the lead's to decide, and said so. What a person must do first for it is a decision of its
 //     own, and is named on it;
 //   - a mail an employee sent whose fate nobody knows: a person says whether it went.
+//
+// And, for a while, what of it was settled: the decisions and the approvals that ended, each with how.
 import { Inject, Injectable } from "@nestjs/common";
 import { isWorkforceId, NOTICE_KINDS, type ApprovalView, type InboxItem, type PendingReview } from "@orbit-web/contracts";
 import { Db } from "../../../infra/db/db.js";
@@ -15,11 +17,13 @@ import { ApprovalService } from "../../../modules/governance/approvals.service.j
 import { OutboundRepository, type OutboundRecord } from "../../email/infrastructure/outbound.repository.js";
 import { PendingReviewsQueries } from "../../work/application/pending-reviews.queries.js";
 import { DecisionRepository } from "../../work/infrastructure/decisions.js";
-import { orbitKey, type OrbitWork } from "../domain/orbit-work.js";
+import { orbitKey, type MissionNamed, type OrbitWork } from "../domain/orbit-work.js";
 import { WorkPlacesReader, type WorkPlace } from "../infrastructure/work-places.reader.js";
 
 // How many of each are read: far more than a person can have open, and never without an end.
 const LIMIT = 1_000;
+// How many of those that ended.
+const SETTLED_LIMIT = 200;
 
 export interface OrbitWorkRead {
   work: OrbitWork[];
@@ -45,22 +49,34 @@ export class OrbitWorkReader {
     });
   }
 
-  private async toDecide(orbitId: string): Promise<OrbitWorkRead> {
-    const lists = [await this.decisions.list(orbitId, true, null, LIMIT + 1), await this.decisions.list(orbitId, true, null, LIMIT + 1, "notices")];
-    const items = lists.flatMap((l) => l.slice(0, LIMIT));
-    const places = await this.places.ofAssignments(orbitId, items.flatMap((d) => d.assignmentId ?? []));
-    const titles = await this.places.missionTitles(orbitId, items.map((d) => d.missionId));
-    return { work: items.map((d) => this.decision(d, places.get(d.assignmentId ?? "") ?? null, titles.get(d.missionId) ?? "")), more: lists.some((l) => l.length > LIMIT) };
+  // What of it ended since then, the last first. What was delivered to be read is not among it: nothing was settled.
+  settled(orbitId: string, since: string): Promise<OrbitWork[]> {
+    return this.db.snapshot(async () => {
+      const decided = (await this.decisions.settledSince(orbitId, since, SETTLED_LIMIT)).filter((d) => !NOTICE_KINDS.includes(d.kind));
+      const approved = await this.approvals.settledSince(orbitId, since, SETTLED_LIMIT);
+      return [...(await this.asDecisions(orbitId, decided)), ...(await this.asApprovals(orbitId, approved))];
+    });
   }
 
-  private decision(d: InboxItem, place: WorkPlace | null, missionTitle: string): OrbitWork {
+  private async toDecide(orbitId: string): Promise<OrbitWorkRead> {
+    const lists = [await this.decisions.list(orbitId, true, null, LIMIT + 1), await this.decisions.list(orbitId, true, null, LIMIT + 1, "notices")];
+    return { work: await this.asDecisions(orbitId, lists.flatMap((l) => l.slice(0, LIMIT))), more: lists.some((l) => l.length > LIMIT) };
+  }
+
+  private async asDecisions(orbitId: string, items: readonly InboxItem[]): Promise<OrbitWork[]> {
+    const places = await this.places.ofAssignments(orbitId, items.flatMap((d) => d.assignmentId ?? []));
+    const missions = await this.places.missions(orbitId, items.map((d) => d.missionId));
+    return items.map((d) => this.decision(d, places.get(d.assignmentId ?? "") ?? null, missions.get(d.missionId) ?? null));
+  }
+
+  private decision(d: InboxItem, place: WorkPlace | null, mission: MissionNamed | null): OrbitWork {
     return {
       key: orbitKey("decision", d.id),
       kind: "decision",
       type: d.kind,
       title: d.title,
       reason: d.reason,
-      mission: { id: d.missionId, title: missionTitle },
+      mission,
       assignmentId: d.assignmentId,
       turn: null,
       waiting: place?.employee ?? null,
@@ -68,14 +84,19 @@ export class OrbitWorkReader {
       since: d.createdAt,
       dueAt: d.deadline,
       notice: NOTICE_KINDS.includes(d.kind),
+      settled: d.state === "open" ? null : { at: d.resolvedAt ?? d.createdAt, how: d.resolution ?? d.state },
     };
   }
 
   // Those that can still be given: one past its time is no longer asked, and reading it here changes nothing.
   private async toApprove(orbitId: string): Promise<OrbitWorkRead> {
     const { approvals, nextCursor } = await this.approvals.page(orbitId, { state: "pending", before: null, limit: LIMIT });
+    return { work: await this.asApprovals(orbitId, approvals), more: nextCursor !== null };
+  }
+
+  private async asApprovals(orbitId: string, approvals: readonly ApprovalView[]): Promise<OrbitWork[]> {
     const places = await this.places.ofRuns(orbitId, approvals.flatMap((a) => (isWorkforceId(a.runId) ? [a.runId] : [])));
-    return { work: approvals.map((a) => this.approval(a, places.get(a.runId ?? "") ?? null)), more: nextCursor !== null };
+    return approvals.map((a) => this.approval(a, places.get(a.runId ?? "") ?? null));
   }
 
   private approval(a: ApprovalView, place: WorkPlace | null): OrbitWork {
@@ -93,6 +114,7 @@ export class OrbitWorkReader {
       since: a.requestedAt,
       dueAt: a.expiresAt,
       notice: false,
+      settled: a.state === "pending" ? null : { at: a.decidedAt ?? a.expiresAt, how: endedAs(a) },
     };
   }
 
@@ -100,10 +122,10 @@ export class OrbitWorkReader {
   private async withLeads(orbitId: string): Promise<OrbitWorkRead> {
     const { reviews, total } = await this.reviews.pending(orbitId);
     const places = await this.places.ofAssignments(orbitId, reviews.map((r) => r.assignmentId));
-    return { work: reviews.flatMap((r) => this.review(r, places.get(r.assignmentId)?.deadline ?? null) ?? []), more: total > reviews.length };
+    return { work: reviews.flatMap((r) => this.review(r, places.get(r.assignmentId) ?? null) ?? []), more: total > reviews.length };
   }
 
-  private review(r: PendingReview, deadline: string | null): OrbitWork | null {
+  private review(r: PendingReview, place: WorkPlace | null): OrbitWork | null {
     if (r.reviewer.kind === "owner") return null;
     return {
       key: orbitKey("review", r.assignmentId),
@@ -111,14 +133,15 @@ export class OrbitWorkReader {
       type: r.status.code,
       title: r.title,
       reason: r.status.text,
-      mission: { id: r.missionId, title: r.missionTitle },
+      mission: place?.mission ?? null,
       assignmentId: r.assignmentId,
       turn: { id: r.reviewer.employeeId, name: r.reviewer.name },
       waiting: { id: r.producer.employeeId, name: r.producer.name },
       needs: r.needsPerson.map((d) => orbitKey("decision", d.itemId)),
       since: r.waitingSince,
-      dueAt: deadline,
+      dueAt: place?.deadline ?? null,
       notice: false,
+      settled: null,
     };
   }
 
@@ -126,18 +149,18 @@ export class OrbitWorkReader {
     const lists: OutboundRecord[][] = [];
     for (const state of ["unknown", "needs_reconciliation"] as const) lists.push(await this.mail.page(orbitId, { state, connectionId: null, cursor: null, limit: LIMIT }));
     const mails = lists.flatMap((l) => l.slice(0, LIMIT));
-    const titles = await this.places.missionTitles(orbitId, mails.flatMap((m) => m.missionId ?? []));
-    return { work: mails.map((m) => this.sent(m, titles)), more: lists.some((l) => l.length > LIMIT) };
+    const missions = await this.places.missions(orbitId, mails.flatMap((m) => m.missionId ?? []));
+    return { work: mails.map((m) => this.sent(m, missions.get(m.missionId ?? "") ?? null)), more: lists.some((l) => l.length > LIMIT) };
   }
 
-  private sent(m: OutboundRecord, titles: ReadonlyMap<string, string>): OrbitWork {
+  private sent(m: OutboundRecord, mission: MissionNamed | null): OrbitWork {
     return {
       key: orbitKey("email", m.id),
       kind: "email",
       type: m.state,
       title: m.subject,
       reason: m.reason,
-      mission: m.missionId === null ? null : { id: m.missionId, title: titles.get(m.missionId) ?? "" },
+      mission,
       assignmentId: m.assignmentId,
       turn: null,
       waiting: { id: m.employeeId, name: m.employeeName },
@@ -145,6 +168,13 @@ export class OrbitWorkReader {
       since: m.updatedAt,
       dueAt: null,
       notice: false,
+      settled: null,
     };
   }
+}
+
+// What became of an approval that is not asked for any more, in a word or two.
+function endedAs(a: ApprovalView): string {
+  if (a.state === "rejected" || a.state === "expired") return a.state;
+  return a.result === "failed" ? "approved, but it could not be carried out" : "approved";
 }

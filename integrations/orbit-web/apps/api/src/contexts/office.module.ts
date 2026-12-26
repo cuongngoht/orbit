@@ -220,6 +220,7 @@ import { AzureDevOpsApi } from "../infra/providers/azure-devops.api.js";
 import { GhTransport } from "../infra/providers/gh.transport.js";
 import { GitHubApi } from "../infra/providers/github.api.js";
 import { ProviderProfiles } from "../infra/providers/profiles.js";
+import { TodayBoardService } from "./today/application/board.service.js";
 import { ConnectionAccess } from "./today/application/connection-access.js";
 import { TodayConnectionsService } from "./today/application/connections.service.js";
 import { OrbitWorkReader } from "./today/application/orbit-work.js";
@@ -232,10 +233,12 @@ import { TodaySourcesService } from "./today/application/sources.service.js";
 import { TodaySyncRunner } from "./today/application/sync-runner.js";
 import { TodaySyncService } from "./today/application/sync.service.js";
 import { AzureTodayAdapter } from "./today/infrastructure/azure.adapter.js";
+import { TodayBoardReader } from "./today/infrastructure/board.reader.js";
 import { TodayConnectionRepository } from "./today/infrastructure/connections.repository.js";
 import { GitHubTodayAdapter } from "./today/infrastructure/github.adapter.js";
 import { TodayItemRepository } from "./today/infrastructure/items.repository.js";
 import { TodayKeepings } from "./today/infrastructure/keepings.repository.js";
+import { TodayPlanRepository } from "./today/infrastructure/plans.repository.js";
 import { TodayPreferencesRepository } from "./today/infrastructure/preferences.repository.js";
 import { TodayRunRepository } from "./today/infrastructure/runs.repository.js";
 import { TodaySourceRepository } from "./today/infrastructure/sources.repository.js";
@@ -445,6 +448,10 @@ const PROVIDERS: Provider[] = [
   TodayProviderEvents,
   WorkPlacesReader,
   OrbitWorkReader,
+  // ... and all of it as one list, made each time it is looked at.
+  TodayBoardReader,
+  TodayPlanRepository,
+  TodayBoardService,
 ];
 
 @Module({})

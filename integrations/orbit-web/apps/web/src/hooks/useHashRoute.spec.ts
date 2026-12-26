@@ -8,6 +8,10 @@ const DEPT = "d1000000-0000-4000-8000-000000000001";
 describe("the page's place, in the URL hash", () => {
   test("every office place survives a reload: the hash it is written as reads back as the same place", () => {
     for (const hash of [
+      "#/office/today",
+      "#/office/today?origin=github&source=50000000-0000-4000-8000-000000000001&kind=issue&state=In+Progress",
+      "#/office/today?kind=pull_request&settings=connections",
+      `#/office/today/item%3A${EMP}`,
       "#/office",
       "#/office/work",
       "#/office/inbox",
@@ -61,6 +65,13 @@ describe("the page's place, in the URL hash", () => {
       "#/",
     ])
       expect(hrefOf(parseRoute(hash))).toBe(hash);
+  });
+
+  test("Orbit Today: what is shown is in its address, one thing of it has its own, and a link carries no other page's filter", () => {
+    expect(parseRoute("#/office/today?origin=orbit&kind=approval&waitingFor=owner").view).toEqual({ view: "office", page: "today", item: null, tab: null, params: { origin: "orbit", kind: "approval" } });
+    expect(parseRoute(`#/office/today/orbit:decision:${EMP}`).view).toEqual({ view: "office", page: "today", item: `orbit:decision:${EMP}`, tab: null });
+    expect(officeHref("today", `item:${EMP}`)).toBe(`#/office/today/item%3A${EMP}`);
+    expect(officeHref("today", null, null, { origin: "github", category: "notices" })).toBe("#/office/today?origin=github");
   });
 
   test("the schedules' 0.8.1 address opens Automation's schedules; a workforce link carries only its own filters", () => {

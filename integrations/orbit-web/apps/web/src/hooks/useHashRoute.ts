@@ -18,14 +18,16 @@ export const GOVERNANCE_PAGES = ["overview", "policy", "departments", "workspace
 
 export type GovernancePage = (typeof GOVERNANCE_PAGES)[number];
 
-// The pages of the office: the overview (`#/office`), the workforce (its employees on the floor or in a list, filtered
+// The pages of the office: Orbit Today (0.9.0: what waits for the person, `#/office/today`, filtered by
+// `?origin=&source=&kind=&state=`; one thing of it is `#/office/today/<key>`; it opens with no company too), the overview
+// (`#/office`), the workforce (its employees on the floor or in a list, filtered
 // by `?department=&status=&waitingFor=&view=`), the work (`#/office/work[/<section>]`), what needs the owner
 // (`?category=`), automation
 // (`#/office/automation/<page>[/<id>]`, its execution history filtered by `?rule=&event=&state=`; `#/office/schedule` is
 // kept as the address of its schedules), Company settings (`#/office/company[/<section>]`, 0.8.2) -- and one employee, one
 // department or one mission, each its own screen (`#/office/employee/<id>`, `#/office/department/<id>`,
 // `#/office/mission/<id>`, with an optional tab).
-export const OFFICE_PAGES = ["overview", "workforce", "work", "inbox", "performance", "automation", "company", "employee", "department", "mission"] as const;
+export const OFFICE_PAGES = ["today", "overview", "workforce", "work", "inbox", "performance", "automation", "company", "employee", "department", "mission"] as const;
 
 export type OfficePage = (typeof OFFICE_PAGES)[number];
 
@@ -39,14 +41,16 @@ export type AutomationPage = (typeof AUTOMATION_PAGES)[number];
 // The pages of Automation whose records each have an address of their own (#/office/automation/<page>/<id>).
 const AUTOMATION_RECORDS: readonly AutomationPage[] = ["sources", "rules", "grants", "templates", "destinations", "history"];
 
-// The filters a link may open a page of the office with: the workforce's, which of Needs me's categories, and which
-// executions of Automation's history (one rule's, one event's, in one state).
+// The filters a link may open a page of the office with: Today's (where a thing is kept, in which repository or project,
+// of what kind, in what state), the workforce's, which of Needs me's categories, and which executions of Automation's
+// history (one rule's, one event's, in one state).
+export const TODAY_PARAMS = ["origin", "source", "kind", "state"] as const;
 export const WORKFORCE_PARAMS = ["department", "status", "waitingFor", "view"] as const;
 export const INBOX_PARAMS = ["category"] as const;
 export const HISTORY_PARAMS = ["rule", "event", "state"] as const;
-const PAGE_PARAMS: Partial<Record<OfficePage, readonly OfficeParam[]>> = { workforce: WORKFORCE_PARAMS, inbox: INBOX_PARAMS };
+const PAGE_PARAMS: Partial<Record<OfficePage, readonly OfficeParam[]>> = { today: TODAY_PARAMS, workforce: WORKFORCE_PARAMS, inbox: INBOX_PARAMS };
 
-export type OfficeParam = (typeof WORKFORCE_PARAMS)[number] | (typeof INBOX_PARAMS)[number] | (typeof HISTORY_PARAMS)[number];
+export type OfficeParam = (typeof TODAY_PARAMS)[number] | (typeof WORKFORCE_PARAMS)[number] | (typeof INBOX_PARAMS)[number] | (typeof HISTORY_PARAMS)[number];
 export type OfficeParams = Partial<Record<OfficeParam, string>>;
 
 // How a page of the office moves to another place of it (the workforce with its filters).
@@ -65,6 +69,9 @@ export const officeParamsKey = (params: OfficeParams | null | undefined): string
 
 // The pages that show one record and need its id.
 const OFFICE_DETAIL: readonly OfficePage[] = ["employee", "department", "mission"];
+
+// Whether a place of the office is one record's own screen, with a way back: a detail page, or one thing of Today.
+export const isOfficeDetail = (page: OfficePage, item: string | null | undefined): boolean => OFFICE_DETAIL.includes(page) || (page === "today" && typeof item === "string");
 
 // The sections of Company settings (0.8.2), each its own address (#/office/company/<section>): what every employee may use
 // of the company's resources, the repositories it registered, its integrations, its execution defaults, its resources and
@@ -128,6 +135,7 @@ function officeOf(parts: string[], query: URLSearchParams): View {
   }
   if (page === "company") return { view: "office", page, item: isCompanySection(parts[2]) ? parts[2] : null, tab: null };
   if (page === "work") return { view: "office", page, item: isWorkSection(parts[2]) && parts[2] !== "open" ? parts[2] : null, tab: null };
+  if (page === "today" && parts[2]) return { view: "office", page, item: decodeURIComponent(parts[2]), tab: null };
   const keys = PAGE_PARAMS[page];
   if (keys !== undefined) return { view: "office", page, item: null, tab: null, params: paramsOf(query, keys) };
   const item = parts[2] ? decodeURIComponent(parts[2]) : null;
@@ -165,6 +173,7 @@ function officePath(v: Extract<View, { view: "office" }>): string {
   }
   if (v.page === "company") return isCompanySection(v.item) ? `#/office/company/${v.item}` : "#/office/company";
   if (v.page === "work") return isWorkSection(v.item) && v.item !== "open" ? `#/office/work/${v.item}` : "#/office/work";
+  if (v.page === "today" && v.item !== null) return `#/office/today/${encodeURIComponent(v.item)}`;
   const keys = PAGE_PARAMS[v.page];
   if (keys !== undefined) {
     const q = new URLSearchParams();

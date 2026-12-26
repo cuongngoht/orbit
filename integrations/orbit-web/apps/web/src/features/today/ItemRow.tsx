@@ -1,0 +1,229 @@
+// ONE THING ON A PERSON'S LIST (0.9.0): where it is from, what it is, why it stands where it does, whose move it is, until
+// when, how fresh that is -- and the one place it is dealt with. A thing at a provider is dealt with there; a decision
+// inside Orbit where Orbit has always decided it: nothing is settled from this list, so nothing can be settled twice.
+import { Badge, Button, Link, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
+import type { TodayItemView } from "@orbit-web/contracts";
+import type { MouseEvent, ReactNode } from "react";
+import { FriendlyErrorText } from "../../components/FriendlyError";
+import { SourceMark } from "../../components/SourceMark";
+import { hrefOf, officeHref, settingsHref, type OfficeGo } from "../../hooks/useHashRoute";
+import { useI18n, type I18nContextValue, type MessageKey } from "../../i18n";
+import { useOfficeStyles, when } from "../office/parts";
+import { ago, endedText, MISSION_STATE, originName, outside, PROVIDER_MARK, REASON, sinceText, TIER, untilText, whatItIs } from "./words";
+
+type T = I18nContextValue["t"];
+
+const useStyles = makeStyles({
+  row: {
+    display: "grid",
+    gridTemplateColumns: "20px minmax(0, 1fr) auto",
+    columnGap: "10px",
+    rowGap: "8px",
+    alignItems: "start",
+    paddingTop: "12px",
+    paddingBottom: "12px",
+    minWidth: 0,
+    ":not(:first-child)": { ...shorthands.borderTop("1px", "solid", tokens.colorNeutralStroke2) },
+    // On a phone what is done with it goes under it, not beside it.
+    "@media (max-width: 639px)": { gridTemplateColumns: "20px minmax(0, 1fr)" },
+  },
+  mark: { display: "inline-flex", alignItems: "center", justifyContent: "center", width: "20px", height: "20px", marginTop: "1px" },
+  orbit: { width: "18px", height: "18px" },
+  body: { display: "flex", flexDirection: "column", gap: "3px", minWidth: 0, overflowWrap: "anywhere" },
+  head: { display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: "8px", rowGap: "4px", minWidth: 0 },
+  title: { minWidth: 0, textAlign: "left", overflowWrap: "anywhere" },
+  unopened: { fontWeight: tokens.fontWeightSemibold },
+  label: { color: tokens.colorNeutralForeground3, fontWeight: tokens.fontWeightRegular, fontVariantNumeric: "tabular-nums" },
+  dot: { width: "7px", height: "7px", borderRadius: "9999px", backgroundColor: tokens.colorBrandForeground1, flexShrink: 0 },
+  said: { display: "-webkit-box", WebkitLineClamp: "2", WebkitBoxOrient: "vertical", overflow: "hidden" },
+  act: { flexShrink: 0, "@media (max-width: 639px)": { gridColumnStart: "2", justifySelf: "start" } },
+  news: { color: tokens.colorBrandForeground1 },
+});
+
+export function OriginMark({ item }: { item: Pick<TodayItemView, "origin"> }) {
+  const s = useStyles();
+  return <span className={s.mark}>{item.origin === "orbit" ? <img src="/orbit.svg" alt="" className={s.orbit} /> : <SourceMark source={PROVIDER_MARK[item.origin]} />}</span>;
+}
+
+// ---- where it is dealt with --------------------------------------------------------------------------------------------
+
+type OfficePlace = Parameters<OfficeGo>;
+
+interface Deed {
+  key: MessageKey;
+  // A place of the office is gone to in the page, and its Back comes back here; any other is a link.
+  office?: OfficePlace;
+  href: string;
+  outside: boolean;
+}
+
+const inOffice = (key: MessageKey, ...office: OfficePlace): Deed => ({ key, office, href: officeHref(...office), outside: false });
+
+function decisionDeed(i: TodayItemView): Deed {
+  if (i.type === "acceptance" && i.mission !== null) return inOffice("today.do.review", "mission", i.mission.id, "handoffs");
+  if (i.type === "information") return inOffice("today.do.answer", "inbox", null, null, { category: "clarifications" });
+  if (i.notice) return inOffice("today.do.read", "inbox", null, null, { category: "notices" });
+  return inOffice("today.do.decide", "inbox", null, null, { category: "other" });
+}
+
+export function deedOf(i: TodayItemView): Deed | null {
+  if (i.origin !== "orbit") {
+    const href = outside(i);
+    return href === null ? null : { key: i.origin === "github" ? "today.do.openGithub" : "today.do.openAzure", href, outside: true };
+  }
+  if (i.kind === "approval") return { key: i.done === null ? "today.do.decide" : "today.do.approvals", href: hrefOf({ view: { view: "governance", page: "approvals", item: null }, settings: null }), outside: false };
+  if (i.done !== null) return i.mission === null ? null : inOffice("today.do.mission", "mission", i.mission.id);
+  if (i.kind === "review") return inOffice("today.do.reviews", "work", "reviews");
+  if (i.kind === "email") return { key: "today.do.email", href: settingsHref("connectors"), outside: false };
+  return decisionDeed(i);
+}
+
+// A press that a browser would not open somewhere else (another tab, a window, a download).
+export const isPlain = (e: MouseEvent): boolean => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+
+// A link to a place of the office: an address of its own, and gone to in the page.
+export function OfficeLink({ to, go, className, children }: { to: OfficePlace; go: OfficeGo; className?: string; children: ReactNode }) {
+  return (
+    <Link
+      className={className}
+      href={officeHref(...to)}
+      onClick={(e: MouseEvent) => {
+        if (!isPlain(e)) return;
+        e.preventDefault();
+        go(...to);
+      }}
+    >
+      {children}
+    </Link>
+  );
+}
+
+export function DeedButton({ item, go, primary = false }: { item: TodayItemView; go: OfficeGo; primary?: boolean }) {
+  const { t } = useI18n();
+  const o = useOfficeStyles();
+  const deed = deedOf(item);
+  if (deed === null) return null;
+  const { office } = deed;
+  return (
+    <Button
+      as="a"
+      size="small"
+      className={o.touch}
+      appearance={primary ? "primary" : "secondary"}
+      href={deed.href}
+      aria-label={t("today.do.aria", { do: t(deed.key), title: item.title })}
+      {...(deed.outside ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+      onClick={(e: MouseEvent) => {
+        if (office === undefined || !isPlain(e)) return;
+        e.preventDefault();
+        go(...office);
+      }}
+    >
+      {t(deed.key)}
+    </Button>
+  );
+}
+
+// ---- what is said of it --------------------------------------------------------------------------------------------------
+
+const line = (...parts: (string | null)[]): string => parts.filter((p) => p !== null && p !== "").join(" · ");
+
+// What it is and where, in one line.
+function about(i: TodayItemView, t: T): string {
+  if (i.origin === "orbit") return line(whatItIs(i, t), i.mission === null || i.mission.title === i.title ? null : t("today.row.mission", { title: i.mission.title }));
+  return line(i.place, whatItIs(i, t), i.state, i.reason === null || i.done !== null ? null : t(REASON[i.reason]), i.author === null ? null : t("today.item.by", { author: i.author }));
+}
+
+// Until when, since when and for whom.
+function times(i: TodayItemView, today: string, now: string, t: T): string {
+  const due = untilText(i, today, t);
+  if (i.done !== null) return line(t("today.ended.when", { how: endedText(i.done.how, i.done.said, t), ago: ago(i.done.at, now, t) }), due);
+  return line(due, i.waiting === null ? null : t("today.row.waits", { name: i.waiting.name }), i.turn === null ? null : t("today.row.turn", { name: i.turn.name }), sinceText(i.since, i.reason, now, t));
+}
+
+// How fresh what is said of a provider's is; one that could not be read since is said as that.
+export function freshness(i: TodayItemView, now: string, t: T): string | null {
+  if (i.checkedAt === null) return null;
+  return i.unsure ? t("today.row.unsure", { ago: ago(i.checkedAt, now, t) }) : t("today.row.checked", { provider: originName(i.origin, t), ago: ago(i.checkedAt, now, t) });
+}
+
+export function TierBadge({ item }: { item: TodayItemView }) {
+  const { t } = useI18n();
+  const tier = item.done === null ? TIER[item.tier] : undefined;
+  if (tier === undefined || item.notice) return null;
+  return (
+    <Badge appearance="tint" color={tier.color} style={{ borderRadius: "9999px", whiteSpace: "nowrap", flexShrink: 0 }}>
+      {t(tier.key)}
+    </Badge>
+  );
+}
+
+// Whether the person has opened it, and what happened to it since.
+function News({ item }: { item: TodayItemView }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const { look } = item;
+  if (look === null || item.done !== null) return null;
+  if (!look.seen) return <span className={s.dot} role="img" aria-label={t("today.row.unopened")} title={t("today.row.unopened")} />;
+  if (look.changes === 0) return null;
+  return (
+    <Text size={200} weight="semibold" className={s.news}>
+      {t(look.changes === 1 ? "today.row.oneChange" : "today.row.changes", { n: look.changes })}
+    </Text>
+  );
+}
+
+export function ItemRow({ item, today, now, go }: { item: TodayItemView; today: string; now: string; go: OfficeGo }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const o = useOfficeStyles();
+  const fresh = freshness(item, now, t);
+  const mission = item.origin === "orbit" ? null : item.mission;
+  return (
+    <li className={s.row}>
+      <OriginMark item={item} />
+      <div className={s.body}>
+        <div className={s.head}>
+          <News item={item} />
+          <OfficeLink to={["today", item.key]} go={go} className={mergeClasses(s.title, item.look?.seen === false && item.done === null && s.unopened)}>
+            {item.label !== null && <span className={s.label}>{item.label}</span>} {item.title}
+          </OfficeLink>
+          <TierBadge item={item} />
+        </div>
+        <Text size={200} className={o.muted}>
+          {about(item, t)}
+        </Text>
+        {item.said !== null && item.said !== "" && (
+          <div className={s.said}>
+            <FriendlyErrorText raw={item.said} />
+          </div>
+        )}
+        <Text size={200} title={when(item.done?.at ?? item.since.at)}>
+          {times(item, today, now, t)}
+        </Text>
+        {item.needs.map((n) => (
+          <Text key={n.key} size={200}>
+            <OfficeLink to={["today", n.key]} go={go}>
+              {t("today.row.needs", { title: n.title })}
+            </OfficeLink>
+          </Text>
+        ))}
+        {mission !== null && (
+          <Text size={200}>
+            <OfficeLink to={["mission", mission.id]} go={go}>
+              {t("today.row.missionState", { title: mission.title, state: t(MISSION_STATE[mission.state]) })}
+            </OfficeLink>
+          </Text>
+        )}
+        {fresh !== null && (
+          <Text size={100} className={item.unsure ? o.warn : o.muted}>
+            {fresh}
+          </Text>
+        )}
+      </div>
+      <div className={s.act}>
+        <DeedButton item={item} go={go} primary={item.group === "decide"} />
+      </div>
+    </li>
+  );
+}

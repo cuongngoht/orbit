@@ -1,10 +1,11 @@
-// THE VIRTUAL OFFICE of the account: its overview (what needs the owner, who executes and who waits for whom), its
+// THE VIRTUAL OFFICE of the account: Orbit Today (what waits for the person, with or without a company), its overview
+// (what needs the owner, who executes and who waits for whom), its
 // workforce (departments and AI employees, on the floor or in a list), the work, what needs the owner and its automation
 // (its schedules and the templates external systems ask from) -- and one employee or one mission, each its own screen with a way back. Every place is in the URL
 // (`#/office/...`, the workforce's filters included), so a reload or a link comes back to it. Nothing here needs an AI
 // connection to open: hiring and work say where to connect one.
 import { Button, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
-import { ArrowLeft20Regular, DataTrending16Regular, Navigation20Regular, ShieldLock16Regular } from "@fluentui/react-icons";
+import { ArrowLeft20Regular, CalendarCheckmark16Regular, DataTrending16Regular, Navigation20Regular, ShieldLock16Regular } from "@fluentui/react-icons";
 import type { AuthAccount } from "@orbit-web/contracts";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import {
@@ -18,9 +19,11 @@ import {
   toneColor,
   type IconTone,
 } from "../../components/SectionIcons";
-import { isAutomationPage, officeParamsKey, type AutomationPage as AutomationPlace, type OfficeGo, type OfficeKeep, type OfficePage, type OfficeParams } from "../../hooks/useHashRoute";
+import { isAutomationPage, isOfficeDetail, officeParamsKey, type AutomationPage as AutomationPlace, type OfficeGo, type OfficeKeep, type OfficePage, type OfficeParams } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey } from "../../i18n";
+import { TodayItemPage } from "../today/TodayItemPage";
+import { TodayPage } from "../today/TodayPage";
 import { CompanySettingsPage } from "./CompanySettingsPage";
 import { DepartmentSettingsPage } from "./DepartmentSettingsPage";
 import { EmployeePage } from "./EmployeePage";
@@ -37,6 +40,7 @@ type Go = OfficeGo;
 // The office's own places, in the order its navigation shows them. Each later release adds its entry together with the
 // page that works (Automation holds the schedules and, since the Enterprise API, the mission templates).
 const NAV: { page: OfficePage; labelKey: MessageKey; tone: IconTone; icon: (active: boolean) => ReactElement }[] = [
+  { page: "today", labelKey: "office.nav.today", tone: "warning", icon: () => <CalendarCheckmark16Regular /> },
   { page: "overview", labelKey: "office.nav.overview", tone: "brand", icon: (active) => <OverviewIcon size={16} active={active} /> },
   { page: "workforce", labelKey: "office.nav.workforce", tone: "brand", icon: (active) => <RosterIcon size={16} active={active} /> },
   { page: "work", labelKey: "office.nav.work", tone: "teal", icon: (active) => <WorkMissionIcon size={16} active={active} /> },
@@ -49,6 +53,7 @@ const NAV: { page: OfficePage; labelKey: MessageKey; tone: IconTone; icon: (acti
 const TOP_LEVEL: readonly OfficePage[] = NAV.map((n) => n.page);
 
 const TITLE_KEYS: Record<OfficePage, MessageKey> = {
+  today: "office.nav.today",
   overview: "office.nav.overview",
   workforce: "office.nav.workforce",
   work: "office.nav.work",
@@ -159,6 +164,8 @@ const useStyles = makeStyles({
 // `opened` keys a page with filters: the filters it was opened with, by a link, Back or a reload -- never those it wrote
 // back itself, so writing them never opens it again.
 function Page({ page, item, tab, params, opened, go, keep, account }: { page: OfficePage; item: string | null; tab: string | null; params: OfficeParams | null; opened: string; go: Go; keep: OfficeKeep; account: AuthAccount | null }) {
+  if (page === "today" && item !== null) return <TodayItemPage key={item} itemKey={item} go={go} />;
+  if (page === "today") return <TodayPage key={opened} params={params} go={go} keep={keep} />;
   if (page === "employee" && item !== null) return <EmployeePage key={item} id={item} tab={tab} go={go} />;
   if (page === "mission" && item !== null) return <MissionPage key={item} id={item} tab={tab} go={go} />;
   if (page === "department" && item !== null) return <DepartmentSettingsPage key={item} id={item} section={tab} go={go} />;
@@ -273,15 +280,16 @@ export function OfficeView({
   );
   // Where a detail screen was opened from (with the workforce's filters then), so Back returns there.
   const [origin, setOrigin] = useState<Origin | null>(null);
-  const detail = page === "employee" || page === "mission" || page === "department";
+  const detail = isOfficeDetail(page, item);
   const goTracked: Go = (...args) => {
-    const [nextPage] = args;
-    if (!detail && (nextPage === "employee" || nextPage === "mission" || nextPage === "department")) setOrigin({ page, item, params });
-    else if (TOP_LEVEL.includes(nextPage)) setOrigin(null);
+    const [nextPage, nextItem] = args;
+    const toDetail = isOfficeDetail(nextPage, nextItem);
+    if (!detail && toDetail) setOrigin({ page, item, params });
+    else if (!toDetail && TOP_LEVEL.includes(nextPage)) setOrigin(null);
     go(...args);
   };
   // A detail screen goes back to the originating view or the list it belongs to.
-  const back: Origin = origin ?? { page: page === "mission" ? "work" : "workforce", item: null, params: null };
+  const back: Origin = origin ?? { page: page === "mission" ? "work" : page === "today" ? "today" : "workforce", item: null, params: null };
   return (
     <div className={`${s.root} orbit-touch`}>
       <header className={s.top}>

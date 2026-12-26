@@ -1,7 +1,31 @@
-// THE WORDS ORBIT TODAY'S STATES ARE SHOWN IN (0.9.0), wherever a page shows one.
+// THE WORDS ORBIT TODAY IS SAID IN (0.9.0), wherever a page shows it. What Orbit does not know is not said: a time it was
+// given is that time, one it only noticed is "noticed", and a thing found already there was "first seen".
 import type { BadgeProps } from "@fluentui/react-components";
-import type { RepositorySource, TodayConnectionState, TodayProvider, TodayReason, TodaySourceKind, TodaySourceState } from "@orbit-web/contracts";
-import type { MessageKey } from "../../i18n";
+import {
+  INBOX_KIND_TEXT,
+  type InboxKind,
+  type MissionState,
+  type RepositorySource,
+  type ReviewStatusCode,
+  type TodayConnectionState,
+  type TodayDue,
+  type TodayGroup,
+  type TodayHistoryEntry,
+  type TodayItemView,
+  type TodayOrigin,
+  type TodayProvider,
+  type TodayReason,
+  type TodayRoundEnding,
+  type TodaySince,
+  type TodaySourceKind,
+  type TodaySourceState,
+  type TodayTier,
+} from "@orbit-web/contracts";
+import type { I18nContextValue, MessageKey } from "../../i18n";
+import { humanActionLabel } from "../governance/humanize";
+import { REVIEW_STATUS_KEYS } from "../office/PendingReviews";
+
+type T = I18nContextValue["t"];
 
 export interface StateWord {
   key: MessageKey;
@@ -36,8 +60,152 @@ export const REASON: Readonly<Record<TodayReason, MessageKey>> = {
   review_requested: "today.item.reviewRequested",
 };
 
-// A day, as a person writes it: what a due date is.
-export const day = (iso: string): string => new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
+// ---- days and times ---------------------------------------------------------------------------------------------------
+
+// A day of the calendar (YYYY-MM-DD) as a person writes it: the same day wherever the browser is.
+const noon = (day: string): Date => new Date(`${day}T12:00:00Z`);
+export const calendarDay = (day: string): string => noon(day).toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "UTC" });
+export const longDay = (day: string): string => noon(day).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+const clock = (at: string): string => new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" });
+
+const MINUTE = 60_000;
+const DAY = 86_400_000;
+
+// How long before `now` something was.
+export function ago(at: string, now: string, t: T): string {
+  const minutes = Math.floor((Date.parse(now) - Date.parse(at)) / MINUTE);
+  if (minutes < 1) return t("today.ago.now");
+  if (minutes < 60) return t(minutes === 1 ? "today.ago.minute" : "today.ago.minutes", { n: minutes });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return t(hours === 1 ? "today.ago.hour" : "today.ago.hours", { n: hours });
+  const days = Math.floor(hours / 24);
+  return t(days === 1 ? "today.ago.day" : "today.ago.days", { n: days });
+}
+
+// When something is due, against the person's day (null: not known here), with what gives it the date.
+export function dueText(due: TodayDue, today: string | null, t: T): string {
+  const said = dueAgainst(due, today === null ? null : Math.round((noon(due.day).getTime() - noon(today).getTime()) / DAY), t);
+  return due.from === null ? said : t("today.due.from", { due: said, from: due.from });
+}
+
+function dueAgainst(due: TodayDue, days: number | null, t: T): string {
+  if (days === 0) return due.at === null ? t("today.due.today") : t("today.due.todayAt", { time: clock(due.at) });
+  if (days === 1) return t("today.due.tomorrow");
+  if (days === -1) return t("today.due.yesterday");
+  return t(days !== null && days < 0 ? "today.due.past" : "today.due.day", { day: calendarDay(due.day) });
+}
+
+// Until when a thing on the list waits: an approval nobody gave by then is no longer asked.
+export function untilText(i: TodayItemView, today: string | null, t: T): string | null {
+  if (i.due === null) return null;
+  const said = dueText(i.due, i.done === null ? today : null, t);
+  return i.kind === "approval" ? t("today.due.expires", { due: said }) : said;
+}
+
+// Since when it is the person's, or waits.
+export function sinceText(since: TodaySince, reason: TodayReason | null, now: string, t: T): string {
+  const when = { ago: ago(since.at, now, t) };
+  if (since.basis === "found") return t("today.since.found", when);
+  if (since.basis === "observed") return t("today.since.observed", when);
+  if (reason === null) return t("today.since.opened", when);
+  return t(reason === "review_requested" ? "today.since.asked" : "today.since.assigned", when);
+}
+
+// ---- where things are, and what they are ---------------------------------------------------------------------------------
+
+export const originName = (o: TodayOrigin, t: T): string => (o === "orbit" ? t("today.origin.orbit") : t(PROVIDER_NAME[o]));
+
+// The provider's own page of it, if that is where the address leads.
+const HOST: Readonly<Record<TodayProvider, string>> = { github: "github.com", azure_devops: "dev.azure.com" };
+export function outside(i: TodayItemView): string | null {
+  if (i.origin === "orbit" || i.url === null || !URL.canParse(i.url)) return null;
+  const { protocol, host } = new URL(i.url);
+  return protocol === "https:" && host === HOST[i.origin] ? i.url : null;
+}
+
+export const kindName = (kind: TodayItemView["kind"], t: T): string => t(`today.kind.${kind}`);
+
+// What it is, in the word of whoever keeps it.
+export function whatItIs(i: TodayItemView, t: T): string {
+  if (i.kind === "pull_request") return t(i.draft ? "today.kind.draft" : "today.kind.pull_request");
+  if (i.type === null) return kindName(i.kind, t);
+  if (i.kind === "decision") return INBOX_KIND_TEXT[i.type as InboxKind] ?? kindName(i.kind, t);
+  if (i.kind === "review") return i.type in REVIEW_STATUS_KEYS ? t(REVIEW_STATUS_KEYS[i.type as ReviewStatusCode]) : kindName(i.kind, t);
+  return i.kind === "email" || i.kind === "approval" ? kindName(i.kind, t) : i.type;
+}
+
+// What an approval is asked for.
+export const approvalFor = (i: TodayItemView): string | null => (i.kind === "approval" && i.type !== null ? humanActionLabel(i.type) : null);
+
+export const GROUP: Readonly<Record<TodayGroup, { title: MessageKey; about: MessageKey }>> = {
+  decide: { title: "today.group.decide", about: "today.group.decideAbout" },
+  today: { title: "today.group.today", about: "today.group.todayAbout" },
+  waiting: { title: "today.group.waiting", about: "today.group.waitingAbout" },
+  delegated: { title: "today.group.delegated", about: "today.group.delegatedAbout" },
+  done: { title: "today.group.done", about: "today.group.doneAbout" },
+};
+
+// Why it stands where it does; what is only followed up needs no word.
+export const TIER: Readonly<Partial<Record<TodayTier, StateWord>>> = {
+  blocking: { key: "today.tier.blocking", color: "danger" },
+  overdue: { key: "today.tier.overdue", color: "danger" },
+  due_today: { key: "today.tier.due_today", color: "warning" },
+  review: { key: "today.tier.review", color: "brand" },
+  new: { key: "today.tier.new", color: "informative" },
+};
+
+export const MISSION_STATE: Readonly<Record<MissionState, MessageKey>> = {
+  open: "today.missionState.open",
+  completed: "today.missionState.completed",
+  cancelled: "today.missionState.cancelled",
+  failed: "today.missionState.failed",
+};
+
+// How it ended.
+export const endedText = (how: TodayRoundEnding | "settled", said: string | null, t: T): string => (how === "settled" && said !== null ? t("today.ended.settledAs", { said }) : t(`today.ended.${how}`));
+
+// ---- what happened to it --------------------------------------------------------------------------------------------------
+
+const word = (v: unknown, none: string): string => (typeof v === "string" && v !== "" ? v : none);
+
+function dueEvent(from: unknown, to: unknown, t: T): string {
+  if (typeof to !== "string") return t("today.event.dueUnset", { from: typeof from === "string" ? calendarDay(from) : "—" });
+  return typeof from === "string" ? t("today.event.due", { from: calendarDay(from), to: calendarDay(to) }) : t("today.event.dueSet", { to: calendarDay(to) });
+}
+
+const reasonText = (v: unknown, t: T): string => (v === "assigned" || v === "review_requested" ? t(REASON[v]) : "");
+const SHA = 12;
+
+export function eventText(e: TodayHistoryEntry, t: T): string {
+  const { from, to } = e.detail;
+  const nobody = t("today.one.nobody");
+  switch (e.type) {
+    case "found":
+      return t("today.event.found", { why: reasonText(e.detail.reason, t) });
+    case "round_started":
+      return t("today.event.roundStarted", { why: reasonText(e.detail.reason, t) });
+    case "round_ended":
+      return t("today.event.roundEnded", { how: endedText(e.detail.reason as TodayRoundEnding, null, t) });
+    case "state":
+      return t("today.event.state", { from: word(from, "—"), to: word(to, "—") });
+    case "assignee":
+      return t("today.event.assignee", { from: word(from, nobody), to: word(to, nobody) });
+    case "due":
+      return dueEvent(from, to, t);
+    case "title":
+      return t("today.event.title", { from: word(from, "—") });
+    case "head":
+      return t("today.event.head", { to: word(to, "—").slice(0, SHA) });
+    case "base":
+      return t("today.event.base", { from: word(from, "—"), to: word(to, "—") });
+    case "draft":
+      return t(to === true ? "today.event.draftOn" : "today.event.draftOff");
+    case "access_lost":
+      return t("today.event.accessLost");
+    case "access_back":
+      return t("today.event.accessBack");
+  }
+}
 
 // What of a source is the person's work.
 export const SOURCE_KIND: Readonly<Record<TodaySourceKind, MessageKey>> = {

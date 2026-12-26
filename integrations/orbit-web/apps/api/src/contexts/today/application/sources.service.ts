@@ -14,6 +14,7 @@ import {
   TODAY_SOURCE_LIMITS,
   type ChosenTodaySources,
   type TodayPreviewItem,
+  type TodayProvider,
   type TodayScopePage,
   type TodayScopePreview,
   type TodayScopeRef,
@@ -27,6 +28,7 @@ import { CLOCK, type Clock } from "../../shared/application/clock.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, missing, stale } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
+import { dueAtProvider } from "../domain/due.js";
 import type { Observation } from "../domain/observation.js";
 import { suggestedPreferences } from "../domain/preferences.js";
 import { isScopeOf, PROVIDER_LABELS, sourceTitle } from "../domain/scopes.js";
@@ -95,9 +97,10 @@ export class TodaySourcesService {
     assertIsAt(c, [ref]);
     const { scope, lists } = await this.asked(c, (s) => this.looked(c, s, ref));
     const watched = (await this.sources.of(orbitId, connectionId)).find((s) => s.view.scopeKey === scope.scopeKey);
+    const { timezone } = await this.preferences.inEffect(orbitId);
     return {
       scope: scopeView(scope, watched?.view.id ?? null),
-      items: lists.flatMap((l) => l.found.slice(0, TODAY_PREVIEW_ITEMS).map((o) => previewOf(o, l.stream))),
+      items: lists.flatMap((l) => l.found.slice(0, TODAY_PREVIEW_ITEMS).map((o) => previewOf(o, l.stream, c.view.provider, timezone))),
       more: lists.some((l) => l.more || l.found.length > TODAY_PREVIEW_ITEMS),
       asOf: now(),
     };
@@ -290,6 +293,15 @@ function assertIsAt(c: TodayConnection, scopes: readonly TodayScopeRef[]): void 
 // As the page is given it: the identity's own id there stays here.
 const scopeView = (s: ProviderScope, sourceId: string | null): TodayScopeView => ({ kind: s.kind, scopeKey: s.scopeKey, organization: s.organization, project: s.project, name: s.name, archived: s.archived, sourceId });
 
-const previewOf = ({ kind, facts: f }: Observation, stream: TodayStream): TodayPreviewItem => ({ kind, label: f.label, title: f.title, url: f.url, reason: REASON_OF[stream], state: f.providerState, author: f.author, dueAt: f.dueAt, dueFrom: f.dueFrom });
+const previewOf = ({ kind, facts: f }: Observation, stream: TodayStream, provider: TodayProvider, timezone: string): TodayPreviewItem => ({
+  kind,
+  label: f.label,
+  title: f.title,
+  url: f.url,
+  reason: REASON_OF[stream],
+  state: f.providerState,
+  author: f.author,
+  due: dueAtProvider(provider, f.dueAt, f.dueFrom, timezone),
+});
 
 const distinct = (scopes: ProviderScope[]): ProviderScope[] => [...new Map(scopes.map((s) => [s.scopeKey, s])).values()];

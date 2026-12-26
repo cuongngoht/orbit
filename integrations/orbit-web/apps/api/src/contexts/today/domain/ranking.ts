@@ -1,0 +1,84 @@
+// WHERE EACH THING STANDS ON A PERSON'S LIST (pure). One function decides it, for the page, its counts, the briefing and
+// what the CEO is told, so none of them can say something else than the others.
+//
+// A thing is in the group of whose move it is, at the first tier of TODAY_TIERS that holds for it. Within a tier the
+// nearest due date comes first, then what has waited longest, then the key -- so two looks at the same facts at the same
+// moment give the same order, and a page that goes on from another (`order`) skips nothing and repeats nothing.
+import { TODAY_GROUPS, TODAY_TIERS, type TodayFilter, type TodayGroup, type TodayTier } from "@orbit-web/contracts";
+import { addDays, instantAt, isWorkDay, localOf, type WorkDays } from "./day.js";
+import type { Entry } from "./entry.js";
+
+// The moment a list is made for, in the person's day.
+export interface Moment {
+  now: number;
+  timezone: string;
+  day: string;
+  // What became theirs from here on is new: their last working day began then.
+  newSince: number;
+}
+
+export interface Placed extends Entry {
+  group: TodayGroup;
+  tier: TodayTier;
+  // What the list is sorted by, as one text: a page ends at one, and the next begins after it.
+  order: string;
+}
+
+export function momentOf(p: WorkDays, now: number): Moment {
+  const { day } = localOf(p.timezone, now);
+  let before = addDays(day, -1);
+  for (let i = 0; i < 14 && !isWorkDay(p, before); i += 1) before = addDays(before, -1);
+  return { now, timezone: p.timezone, day, newSince: instantAt(p.timezone, before, "00:00") };
+}
+
+function groupOf(e: Entry): TodayGroup {
+  if (e.view.done !== null) return "done";
+  if (e.view.turn !== null) return "waiting";
+  if (e.decides) return "decide";
+  return e.itemId !== null && e.view.mission?.state === "open" ? "delegated" : "today";
+}
+
+const isOverdue = ({ due }: Entry["view"], m: Moment): boolean => due !== null && (due.at === null ? due.day < m.day : Date.parse(due.at) <= m.now);
+// Nobody knows how long ago something began that was there at the first reading: it is not called new.
+const isNew = ({ since, notice }: Entry["view"], m: Moment): boolean => !notice && since.basis !== "found" && Date.parse(since.at) >= m.newSince;
+
+function tierOf(e: Entry, needed: boolean, m: Moment): TodayTier {
+  if (e.view.done !== null) return "follow_up";
+  if (e.blocks || needed) return "blocking";
+  if (isOverdue(e.view, m)) return "overdue";
+  if (e.view.due?.day === m.day) return "due_today";
+  if (e.reviews) return "review";
+  return isNew(e.view, m) ? "new" : "follow_up";
+}
+
+// A day without a time ends when it does.
+const duePart = ({ due }: Entry["view"], m: Moment): string => (due === null ? "9999-12-31T99" : `${due.day}T${due.at === null ? "24:00" : localOf(m.timezone, Date.parse(due.at)).time}`);
+const instant = (at: string): string => new Date(at).toISOString();
+// The last that ended comes first: a later moment is a smaller text.
+const lastFirst = (at: string): string => String(9_999_999_999_999 - Date.parse(at)).padStart(13, "0");
+
+function orderOf(e: Entry, group: TodayGroup, tier: TodayTier, m: Moment): string {
+  const { done, since, key } = e.view;
+  const within = done === null ? [TODAY_TIERS.indexOf(tier), duePart(e.view, m), instant(since.at)] : [lastFirst(done.at)];
+  return [TODAY_GROUPS.indexOf(group), ...within, key].join("|");
+}
+
+export const byOrder = (a: Placed, b: Placed): number => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0);
+
+// Every one in its place, in order. A decision that somebody's review needs first holds that review up, whatever it is.
+export function placed(entries: readonly Entry[], m: Moment): Placed[] {
+  const needed = new Set(entries.flatMap((e) => (e.view.done === null ? e.view.needs.map((n) => n.key) : [])));
+  return entries
+    .map((e) => {
+      const group = groupOf(e);
+      const tier = tierOf(e, needed.has(e.view.key), m);
+      return { ...e, group, tier, order: orderOf(e, group, tier, m) };
+    })
+    .sort(byOrder);
+}
+
+// What is the person's own to do: what was only delivered to them to read is not.
+export const isTheirs = (p: Placed): boolean => (p.group === "decide" || p.group === "today") && !p.view.notice;
+
+export const passes = (e: Entry, f: TodayFilter): boolean =>
+  (f.origin === null || e.view.origin === f.origin) && (f.source === null || e.sources.includes(f.source)) && (f.kind === null || e.view.kind === f.kind) && (f.state === null || e.view.state === f.state);

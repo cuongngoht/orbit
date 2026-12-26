@@ -6,7 +6,7 @@ import { useResource } from "../../hooks/useResource";
 import { useI18n } from "../../i18n";
 import { placeOf } from "./SourceList";
 import { today } from "./todayApi";
-import { day, REASON } from "./words";
+import { dueText, REASON } from "./words";
 
 const useStyles = makeStyles({
   root: { display: "flex", flexDirection: "column", gap: "6px", minWidth: 0, paddingLeft: "32px", paddingBottom: "10px" },
@@ -19,14 +19,13 @@ const useStyles = makeStyles({
 function Found({ item }: { item: TodayPreviewItem }) {
   const { t } = useI18n();
   const s = useStyles();
-  const due = item.dueAt === null ? null : t(item.dueFrom === null ? "today.item.due" : "today.item.dueFrom", { day: day(item.dueAt), from: item.dueFrom ?? "" });
   return (
     <li className={s.item}>
       <Link href={item.url} target="_blank" rel="noopener noreferrer">
         {item.label} {item.title}
       </Link>
       <Text size={200} className={s.muted}>
-        {[t(REASON[item.reason]), item.state, item.author === null ? null : t("today.item.by", { author: item.author }), due].filter((x) => x !== null).join(" · ")}
+        {[t(REASON[item.reason]), item.state, item.author === null ? null : t("today.item.by", { author: item.author }), item.due === null ? null : dueText(item.due, null, t)].filter((x) => x !== null).join(" · ")}
       </Text>
     </li>
   );

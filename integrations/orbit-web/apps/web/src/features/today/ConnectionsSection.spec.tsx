@@ -14,7 +14,7 @@ import { renderLive } from "../../testing/render";
 import { azureConnection, CONN_AZURE, CONN_GITHUB, connectionsOf, loginFlow, previewItem, readingOf, scopePage, scopePreview, scopeView, signInView, SOURCE_APP, SOURCE_DOCS, syncRun, syncRuns, todayConnection, todayPreferences, todaySource } from "../../testing/todayFixtures";
 import { when } from "../office/parts";
 import { ConnectionsSection } from "./ConnectionsSection";
-import { day } from "./words";
+import { calendarDay } from "./words";
 
 const SIGN_IN = "/api/today/connections/github/sign-in";
 
@@ -238,13 +238,13 @@ describe("Settings › Connections", () => {
   test("a look before choosing: what is the person's there now, one at a time, and nothing is watched by it", async () => {
     const app = scopeView("app", { scopeKey: "github:repo:1" });
     const docs = scopeView("docs", { scopeKey: "github:repo:2" });
-    const due = "2026-11-27T08:00:00.000Z";
+    const due = { day: "2026-11-27", at: null, from: "Milestone v2" };
     const api = page(() => connectionsOf({ connection: todayConnection() }))
       .on("GET", `/api/today/connections/${CONN_GITHUB}/scopes`, () => scopePage([app, docs]))
       .on("GET", `/api/today/connections/${CONN_GITHUB}/preview`, (_, url) =>
         url.searchParams.get("scopeKey") === "github:repo:2"
           ? scopePreview(docs, [])
-          : scopePreview(app, [previewItem({ dueAt: due, dueFrom: "v2" }), previewItem({ kind: "pull_request", label: "#9", title: "Add the page", url: "https://github.com/acme/app/pull/9", reason: "review_requested", author: null })], true),
+          : scopePreview(app, [previewItem({ due }), previewItem({ kind: "pull_request", label: "#9", title: "Add the page", url: "https://github.com/acme/app/pull/9", reason: "review_requested", author: null })], true),
       );
     renderLive(<ConnectionsSection />);
     const github = await card();
@@ -257,7 +257,7 @@ describe("Settings › Connections", () => {
     expect(look).toHaveAttribute("aria-expanded", "true");
     const [issue, pull] = within(list).getAllByRole("listitem") as [HTMLElement, HTMLElement];
     expect(within(issue).getByRole("link", { name: "#7 Fix the login" })).toHaveAttribute("href", "https://github.com/acme/app/issues/7");
-    expect(issue.textContent).toContain(`assigned to you · open · by bob · due ${day(due)} (v2)`);
+    expect(issue.textContent).toContain(`assigned to you · open · by bob · due ${calendarDay(due.day)} (Milestone v2)`);
     expect(pull.textContent).toContain("asks for your review · open");
     expect(within(picker).getByText("There is more than is shown here.")).toBeInTheDocument();
     await userEvent.click(within(picker).getByRole("button", { name: "Preview acme/docs" }));

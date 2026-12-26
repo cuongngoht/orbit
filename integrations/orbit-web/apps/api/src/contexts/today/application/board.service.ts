@@ -1,0 +1,340 @@
+// ORBIT TODAY (F3): what waits for a person, in one list. It is made when it is asked for, in one snapshot: what the
+// sources that still prove the right to it found, and what waits inside Orbit, read from whoever decides on that. Nothing
+// is asked of a provider or a model for it, and reading it changes nothing -- that a person has SEEN something is said by
+// their page, in a request of its own.
+//
+// A page after the first goes on from the moment the first was made: what was due that day is due that day there too, so
+// nothing changes its place between two pages. What may be shown is always decided now.
+import { Inject, Injectable } from "@nestjs/common";
+import {
+  checkTodayQuery,
+  checkTodaySeen,
+  TODAY_DONE_DAYS,
+  TODAY_ENTRY_KINDS,
+  TODAY_GROUPS,
+  TODAY_LIST_LIMITS,
+  TODAY_ORIGINS,
+  TODAY_TIERS,
+  type TodayBoard,
+  type TodayCoverage,
+  type TodayFilter,
+  type TodayFilterChoices,
+  type TodayHistoryEntry,
+  type TodayItemDetail,
+  type TodayItemPage,
+  type TodayItemView,
+  type TodayPage,
+  type TodayPreferences,
+  type TodayProvider,
+  type TodaySeen,
+  type TodaySourceStanding,
+} from "@orbit-web/contracts";
+import { accepted } from "../../../common/errors.js";
+import { Db } from "../../../infra/db/db.js";
+import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
+import { instantOf, invalid, missing } from "../../shared/domain.js";
+import { Outbox } from "../../shared/infrastructure/outbox.js";
+import { dayAtProvider } from "../domain/due.js";
+import { itemIdOf, ofItem, ofOrbitWork, type Entry } from "../domain/entry.js";
+import { orbitKeyOf } from "../domain/orbit-work.js";
+import { isTheirs, momentOf, passes, placed, type Moment, type Placed } from "../domain/ranking.js";
+import { sourceTitle } from "../domain/scopes.js";
+import { proves, standingOf } from "../domain/showing.js";
+import { TodayBoardReader, type ItemRecord } from "../infrastructure/board.reader.js";
+import { TodayConnectionRepository } from "../infrastructure/connections.repository.js";
+import { TodayPlanRepository } from "../infrastructure/plans.repository.js";
+import { TodayPreferencesRepository } from "../infrastructure/preferences.repository.js";
+import { TodaySourceRepository, type TodaySource } from "../infrastructure/sources.repository.js";
+import { OrbitWorkReader } from "./orbit-work.js";
+
+const DAY = 86_400_000;
+const RESOURCE = "today:items";
+const ITEM = "The item";
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+interface WatchedSource extends TodaySource {
+  standing: TodaySourceStanding;
+  // What it found may be shown.
+  proven: boolean;
+}
+
+// The list of an account as it stands: everything on it, each in its place.
+export interface TodayList {
+  entries: Placed[];
+  moment: Moment;
+  preferences: TodayPreferences;
+  sources: WatchedSource[];
+  // Not all of Orbit's own was read: there is more of it than a list holds.
+  cut: boolean;
+}
+
+interface Cursor {
+  // The moment the list was made, and the last of it that was shown.
+  at: number;
+  after: string;
+}
+
+const cursorOf = (at: number, last: Placed): string => Buffer.from(JSON.stringify([iso(at), last.order])).toString("base64url");
+
+function readCursor(v: string, now: number): Cursor {
+  const [at, after] = parsed(v);
+  const instant = instantOf(at);
+  if (instant === null || Date.parse(instant) > now || typeof after !== "string" || !/^\d\|/.test(after)) throw invalid("invalid_request", "cursor must be one a page of this list gave");
+  return { at: Date.parse(instant), after };
+}
+
+function parsed(v: string): unknown[] {
+  try {
+    const read: unknown = JSON.parse(Buffer.from(v, "base64url").toString("utf8"));
+    return Array.isArray(read) ? read : [];
+  } catch {
+    return [];
+  }
+}
+
+@Injectable()
+export class TodayBoardService {
+  constructor(
+    @Inject(Db) private readonly db: Db,
+    @Inject(TodayPreferencesRepository) private readonly preferences: TodayPreferencesRepository,
+    @Inject(TodayConnectionRepository) private readonly connections: TodayConnectionRepository,
+    @Inject(TodaySourceRepository) private readonly sources: TodaySourceRepository,
+    @Inject(TodayBoardReader) private readonly kept: TodayBoardReader,
+    @Inject(TodayPlanRepository) private readonly plans: TodayPlanRepository,
+    @Inject(OrbitWorkReader) private readonly own: OrbitWorkReader,
+    @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
+    @Inject(Outbox) private readonly outbox: Outbox,
+    @Inject(CLOCK) private readonly clock: Clock,
+  ) {}
+
+  // ---- what is asked --------------------------------------------------------------------------------------------------
+
+  // The first of every group, and how much there is of each.
+  async board(actor: Actor, q: Record<string, unknown>): Promise<TodayBoard> {
+    const { filter, limit } = accepted(checkTodayQuery(q));
+    const orbitId = await this.reading(actor);
+    return this.db.snapshot(async () => {
+      const now = this.clock.now().getTime();
+      const list = await this.list(orbitId, now);
+      const asked = list.entries.filter((e) => passes(e, filter));
+      const pages = TODAY_GROUPS.map((g) => pageOf(asked.filter((e) => e.group === g), limit, now));
+      const looks = await this.kept.looks(orbitId, pages.flatMap((p) => p.entries.flatMap((e) => e.itemId ?? [])));
+      const theirs = list.entries.filter(isTheirs);
+      return {
+        day: list.moment.day,
+        timezone: list.moment.timezone,
+        groups: byName(TODAY_GROUPS, (_, i) => shown(pages[i] as Page, looks)),
+        counts: byName(TODAY_GROUPS, (g) => list.entries.filter((e) => e.group === g).length),
+        needsYou: theirs.length,
+        pressing: byName(TODAY_TIERS, (t) => theirs.filter((e) => e.tier === t).length),
+        waitingForYou: whoWaits(theirs),
+        choices: choicesOf(list, filter),
+        coverage: await this.coverage(orbitId, list),
+        setup: { company: await this.kept.company(orbitId), connections: (await this.connections.live(orbitId)).length },
+        asOf: iso(now),
+      };
+    });
+  }
+
+  // More of one group, or of everything in turn.
+  async page(actor: Actor, q: Record<string, unknown>): Promise<TodayItemPage> {
+    const query = accepted(checkTodayQuery(q));
+    const orbitId = await this.reading(actor);
+    return this.db.snapshot(async () => {
+      const now = this.clock.now().getTime();
+      const cursor = query.cursor === null ? null : readCursor(query.cursor, now);
+      const at = cursor?.at ?? now;
+      const { entries } = await this.list(orbitId, now, at);
+      const asked = entries.filter((e) => passes(e, query.filter) && (query.group === null || e.group === query.group));
+      const page = pageOf(cursor === null ? asked : asked.filter((e) => e.order > cursor.after), query.limit, at);
+      const looks = await this.kept.looks(orbitId, page.entries.flatMap((e) => e.itemId ?? []));
+      return { ...shown(page, looks), total: asked.length, asOf: iso(at) };
+    });
+  }
+
+  // One of them, with what became of it. What is not on the list -- another account's, one the person may not see now, one
+  // that is long over -- does not exist here.
+  async item(actor: Actor, key: string): Promise<TodayItemDetail> {
+    const orbitId = await this.reading(actor);
+    return this.db.snapshot(async () => {
+      const itemId = itemIdOf(key);
+      const now = this.clock.now().getTime();
+      return itemId === null ? this.ownDetail(orbitId, key, now) : this.itemDetail(orbitId, itemId, now);
+    });
+  }
+
+  // The person has seen what happened to an item up to there.
+  async seen(actor: Actor, key: string, body: unknown): Promise<TodaySeen> {
+    const { upTo } = accepted(checkTodaySeen(body));
+    const orbitId = await this.reading(actor);
+    const itemId = itemIdOf(key);
+    if (itemId === null) throw missing(ITEM);
+    return this.db.tx(async () => {
+      const at = this.clock.now().getTime();
+      if ((await this.found(orbitId, itemId, at)) === null) throw missing(ITEM);
+      if (await this.plans.seen(orbitId, itemId, upTo, iso(at))) await this.outbox.touched(orbitId, ["today"]);
+      const look = (await this.kept.looks(orbitId, [itemId])).get(itemId);
+      return { upTo: look?.readSeq ?? 0, lookedAt: look?.at ?? iso(at) };
+    });
+  }
+
+  private async reading(actor: Actor): Promise<string> {
+    assertPerson(actor, "reads Orbit Today");
+    await this.governance.authorizeRead(actor, "today.read", RESOURCE);
+    return actor.command.orbitId;
+  }
+
+  // ---- the list ---------------------------------------------------------------------------------------------------------
+
+  // Everything on an account's list, in order. `now` decides what may be shown; `at`, where each stands.
+  async list(orbitId: string, now: number, at: number = now): Promise<TodayList> {
+    const preferences = await this.preferences.inEffect(orbitId);
+    const sources = await this.watched(orbitId, preferences.syncMinutes, now);
+    const since = iso(at - TODAY_DONE_DAYS * DAY);
+    const items = await this.withMissions(orbitId, await this.kept.items(orbitId, provenIds(sources), since));
+    const { work, more } = await this.own.waiting(orbitId);
+    const own = [...work, ...(await this.own.settled(orbitId, since))];
+    const moment = momentOf(preferences, at);
+    const entries: Entry[] = [...items.map((i) => ofItem(i.found, preferences.timezone)), ...ofOrbitWork(own, preferences.timezone)];
+    return { entries: placed(entries, moment), moment, preferences, sources, cut: more };
+  }
+
+  private async watched(orbitId: string, usualMinutes: number, now: number): Promise<WatchedSource[]> {
+    const states = new Map((await this.connections.live(orbitId)).map((c) => [c.view.id, c.view.state]));
+    return (await this.sources.list(orbitId)).map((s) => {
+      const connection = states.get(s.view.connectionId) ?? "ended";
+      return { ...s, standing: standingOf(s.view, connection, usualMinutes, now), proven: proves(s.view, connection, now) };
+    });
+  }
+
+  private async withMissions(orbitId: string, records: ItemRecord[]): Promise<ItemRecord[]> {
+    const missions = await this.kept.missions(orbitId, records.map((r) => r.found.id));
+    return records.map((r) => ({ ...r, found: { ...r.found, mission: missions.get(r.found.id) ?? null } }));
+  }
+
+  private async coverage(orbitId: string, { sources, preferences, cut }: TodayList): Promise<TodayCoverage> {
+    const paused = sources.filter((s) => s.standing === "paused").length;
+    const behind = sources.filter((s) => !["paused", "updated"].includes(s.standing)).sort((a, b) => PRESSING.indexOf(a.standing) - PRESSING.indexOf(b.standing));
+    const wanted = sources.length - paused;
+    const hidden = await this.kept.hidden(orbitId, provenIds(sources));
+    const read = sources.flatMap((s) => s.view.lastSuccessAt ?? []).sort();
+    return {
+      sources: wanted,
+      updated: wanted - behind.length,
+      behind: behind.slice(0, TODAY_LIST_LIMITS.behind).map(({ view: v, standing }) => ({ sourceId: v.id, connectionId: v.connectionId, provider: v.provider, title: sourceTitle(v), standing, trouble: v.trouble, lastSuccessAt: v.lastSuccessAt })),
+      paused,
+      readingOn: preferences.discoveryOn,
+      hidden,
+      complete: wanted > 0 && behind.length === 0 && paused === 0 && hidden === 0 && !cut,
+      lastReadAt: read.at(-1) ?? null,
+    };
+  }
+
+  // ---- one of them ------------------------------------------------------------------------------------------------------
+
+  private async found(orbitId: string, itemId: string, now: number): Promise<{ record: ItemRecord; preferences: TodayPreferences; sources: WatchedSource[] } | null> {
+    const preferences = await this.preferences.inEffect(orbitId);
+    const sources = await this.watched(orbitId, preferences.syncMinutes, now);
+    const [record] = await this.withMissions(orbitId, await this.kept.items(orbitId, provenIds(sources), iso(now - TODAY_DONE_DAYS * DAY), itemId));
+    return record === undefined ? null : { record, preferences, sources };
+  }
+
+  private async itemDetail(orbitId: string, itemId: string, now: number): Promise<TodayItemDetail> {
+    const on = await this.found(orbitId, itemId, now);
+    if (on === null) throw missing(ITEM);
+    const { record, preferences, sources } = on;
+    const looks = await this.kept.looks(orbitId, [itemId]);
+    const look = looks.get(itemId);
+    const history = await this.kept.history(orbitId, itemId, look?.readSeq ?? 0, TODAY_LIST_LIMITS.history);
+    const [entry] = placed([ofItem(record.found, preferences.timezone)], momentOf(preferences, now));
+    return {
+      item: viewOf(entry as Placed, looks),
+      baseRef: record.baseRef,
+      headSha: record.headSha,
+      fork: record.fork,
+      createdAt: record.createdAt,
+      foundIn: sources.filter((s) => record.found.sources.includes(s.view.id)).map((s) => ({ sourceId: s.view.id, title: sourceTitle(s.view) })),
+      rounds: await this.kept.rounds(orbitId, itemId),
+      history: history.map((e) => inDays(e, record.found.provider, preferences.timezone)),
+      upTo: history[0]?.seq ?? 0,
+      lookedAt: look?.at ?? null,
+      links: await this.kept.links(orbitId, itemId),
+      asOf: iso(now),
+    };
+  }
+
+  // One of Orbit's own: its history is where it is decided, not here.
+  private async ownDetail(orbitId: string, key: string, now: number): Promise<TodayItemDetail> {
+    if (orbitKeyOf(key) === null) throw missing(ITEM);
+    const preferences = await this.preferences.inEffect(orbitId);
+    const own = [...(await this.own.waiting(orbitId)).work, ...(await this.own.settled(orbitId, iso(now - TODAY_DONE_DAYS * DAY)))];
+    const entry = placed(ofOrbitWork(own, preferences.timezone), momentOf(preferences, now)).find((e) => e.view.key === key);
+    if (entry === undefined) throw missing(ITEM);
+    return { item: viewOf(entry, new Map()), baseRef: null, headSha: null, fork: false, createdAt: null, foundIn: [], rounds: [], history: [], upTo: 0, lookedAt: null, links: [], asOf: iso(now) };
+  }
+}
+
+// What keeps a source from being up to date, what needs a person first.
+const PRESSING: readonly TodaySourceStanding[] = ["signed_out", "access_lost", "unconfirmed", "failing", "late", "reading"];
+
+// A date it was due, in its history as on the list: the day it is.
+function inDays(e: TodayHistoryEntry, provider: TodayProvider, timezone: string): TodayHistoryEntry {
+  if (e.type !== "due") return e;
+  return { ...e, detail: Object.fromEntries(Object.entries(e.detail).map(([k, v]) => [k, typeof v === "string" ? dayAtProvider(provider, v, timezone) : v])) };
+}
+
+const provenIds = (sources: readonly WatchedSource[]): string[] => sources.filter((s) => s.proven).map((s) => s.view.id);
+
+function byName<K extends string, V>(names: readonly K[], of: (name: K, i: number) => V): Record<K, V> {
+  return Object.fromEntries(names.map((n, i) => [n, of(n, i)])) as Record<K, V>;
+}
+
+// ---- pages ----------------------------------------------------------------------------------------------------------------
+
+type Looks = Awaited<ReturnType<TodayBoardReader["looks"]>>;
+
+interface Page {
+  entries: Placed[];
+  total: number;
+  nextCursor: string | null;
+}
+
+function pageOf(asked: readonly Placed[], limit: number, at: number): Page {
+  const entries = asked.slice(0, limit);
+  const last = entries.at(-1);
+  return { entries, total: asked.length, nextCursor: asked.length > limit && last !== undefined ? cursorOf(at, last) : null };
+}
+
+const shown = (p: Page, looks: Looks): TodayPage => ({ items: p.entries.map((e) => viewOf(e, looks)), total: p.total, nextCursor: p.nextCursor });
+
+function viewOf(e: Placed, looks: Looks): TodayItemView {
+  const look = e.itemId === null ? null : { seen: looks.has(e.itemId), changes: looks.get(e.itemId)?.changes ?? 0 };
+  return { ...e.view, group: e.group, tier: e.tier, look };
+}
+
+// ---- what is said of all of it -------------------------------------------------------------------------------------------
+
+// Who waits for the person, the one with the most first.
+function whoWaits(theirs: readonly Placed[]): TodayBoard["waitingForYou"] {
+  const by = new Map<string, TodayBoard["waitingForYou"][number]>();
+  for (const { view } of theirs) {
+    if (view.waiting === null) continue;
+    const id = view.waiting.employeeId ?? `${view.origin}:${view.waiting.name}`;
+    by.set(id, { ...view.waiting, items: (by.get(id)?.items ?? 0) + 1 });
+  }
+  return [...by.values()].sort((a, b) => b.items - a.items || a.name.localeCompare(b.name));
+}
+
+// What there is to choose from: only what leads to something, and what was chosen already.
+function choicesOf({ entries, sources }: TodayList, filter: TodayFilter): TodayFilterChoices {
+  const origins = new Set(entries.map((e) => e.view.origin));
+  const kinds = new Set(entries.map((e) => e.view.kind));
+  const finds = new Set(entries.flatMap((e) => e.sources));
+  return {
+    origins: TODAY_ORIGINS.filter((o) => origins.has(o)),
+    sources: sources.filter((s) => finds.has(s.view.id) || s.view.id === filter.source).map(({ view }) => ({ id: view.id, provider: view.provider, title: sourceTitle(view) })),
+    kinds: TODAY_ENTRY_KINDS.filter((k) => kinds.has(k)),
+    states: [...new Set(entries.flatMap((e) => e.view.state ?? []))].sort((a, b) => a.localeCompare(b)),
+  };
+}

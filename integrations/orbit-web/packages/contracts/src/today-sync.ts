@@ -3,6 +3,7 @@
 //
 // A reading (a RUN) is one connection's: the sources it reads are asked in turn with that person's own sign-in. It reads
 // what is due and what a person asked for, and one that cannot be read says so beside the others, which go on.
+import type { TodayDue } from "./today-items.js";
 import { TODAY_SOURCE_KINDS, type TodayItemKind, type TodayProvider, type TodayReason, type TodaySourceKind, type TodaySourceReading, type TodaySyncReason, type TodaySyncState } from "./today.js";
 import { SCOPE_KEY, TODAY_SOURCE_LIMITS, type TodayScopeRef, type TodayScopeView, type TodaySourceView, type TodayTrouble } from "./today-sources.js";
 import type { Checked } from "./validate.js";
@@ -101,8 +102,7 @@ export interface TodayPreviewItem {
   // The provider's own word for its state.
   state: string;
   author: string | null;
-  dueAt: string | null;
-  dueFrom: string | null;
+  due: TodayDue | null;
 }
 
 export interface TodayScopePreview {

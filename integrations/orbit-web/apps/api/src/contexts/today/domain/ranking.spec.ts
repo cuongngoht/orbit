@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { NO_TODAY_FILTER, TODAY_TIERS, type TodayMission } from "@orbit-web/contracts";
+import { ofItem, ofOrbitWork, type Entry, type FoundItem } from "./entry.js";
+import { orbitKey, type OrbitWork } from "./orbit-work.js";
+import { isTheirs, momentOf, passes, placed, type Placed } from "./ranking.js";
+
+const HCM = "Asia/Ho_Chi_Minh";
+// Monday 28 December 2026, 08:00 in Ho Chi Minh City.
+const NOW = Date.parse("2026-12-28T01:00:00Z");
+const WEEK = { timezone: HCM, workDays: [1, 2, 3, 4, 5], daysOff: [] as string[], briefingAt: "08:00" };
+const MOMENT = momentOf(WEEK, NOW);
+const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const FRIDAY = "2026-12-25T02:00:00.000Z";
+const LONG_AGO = "2026-11-02T02:00:00.000Z";
+
+const item = (n: number, o: Partial<FoundItem> = {}, round: Partial<FoundItem["round"]> = {}): FoundItem => ({
+  id: id(n), provider: "github", kind: "issue", label: `#${n}`, title: `Item ${n}`, url: `https://github.com/acme/app/issues/${n}`, place: "acme/app", itemType: null, providerState: "open", draft: false, author: "lan", assignee: "ann",
+  dueAt: null, dueFrom: null, unsure: false, checkedAt: new Date(NOW).toISOString(), sources: [id(900)], mission: null, ...o,
+  round: { reason: "assigned", startedAt: LONG_AGO, basis: "provider", ended: null, ...round },
+});
+const work = (n: number, o: Partial<OrbitWork> = {}): OrbitWork => ({
+  key: orbitKey("decision", id(n)), kind: "decision", type: "delivery_channel", title: `Decision ${n}`, reason: null, mission: { id: id(500), title: "A mission", state: "open" }, assignmentId: null, turn: null, waiting: null, needs: [],
+  since: LONG_AGO, dueAt: null, notice: false, settled: null, ...o,
+});
+const listOf = (items: FoundItem[], own: OrbitWork[] = []): Entry[] => [...items.map((i) => ofItem(i, HCM)), ...ofOrbitWork(own, HCM)];
+const said = (p: Placed): string => `${p.group}/${p.tier}`;
+const only = (e: Entry[]): string => said(placed(e, MOMENT)[0] as Placed);
+
+test("a day is the person's own, and what is new began with their last working day", () => {
+  assert.equal(MOMENT.day, "2026-12-28");
+  // Midnight of Friday where they are; the weekend is not a working day.
+  assert.equal(new Date(MOMENT.newSince).toISOString(), "2026-12-24T17:00:00.000Z");
+  assert.equal(new Date(momentOf({ ...WEEK, daysOff: ["2026-12-25"] }, NOW).newSince).toISOString(), "2026-12-23T17:00:00.000Z");
+  // Late on Sunday evening in New York it is Monday already in Ho Chi Minh City.
+  assert.equal(momentOf({ ...WEEK, timezone: "America/New_York" }, NOW).day, "2026-12-27");
+});
+
+test("the order of what presses: held up, overdue, due today, a review, new, and the rest", () => {
+  const list = placed(
+    listOf([
+      item(1), // theirs since long ago
+      item(2, {}, { startedAt: FRIDAY }), // since their last working day
+      item(3, { kind: "pull_request", dueAt: null }, { reason: "review_requested" }),
+      item(4, { dueAt: "2026-12-28T00:00:00Z", dueFrom: "Release 1" }),
+      item(5, { dueAt: "2026-12-27T00:00:00Z" }),
+    ]),
+    MOMENT,
+  );
+  assert.deepEqual(list.map((p) => [p.view.label, p.tier]), [["#5", "overdue"], ["#4", "due_today"], ["#3", "review"], ["#2", "new"], ["#1", "follow_up"]]);
+  assert.deepEqual([...new Set(list.map((p) => TODAY_TIERS.indexOf(p.tier)))], [1, 2, 3, 4, 5]);
+});
+
+test("a day without a time is over when it ends; a moment is over when it comes", () => {
+  assert.equal(only(listOf([], [work(1, { dueAt: "2026-12-28T00:59:00.000Z" })])), "decide/overdue");
+  assert.equal(only(listOf([], [work(1, { dueAt: "2026-12-28T01:01:00.000Z" })])), "decide/due_today");
+  assert.equal(only(listOf([item(1, { provider: "azure_devops", kind: "work_item", dueAt: "2026-12-27T17:00:00Z" })])), "today/due_today");
+  // Due tomorrow is no reason to stand first: it stands where it would have, before what is due later.
+  const later = placed(listOf([item(1, { dueAt: "2026-12-30T00:00:00Z" }), item(2, { dueAt: "2026-12-29T00:00:00Z" }), item(3)]), MOMENT);
+  assert.deepEqual(later.map((p) => [p.view.label, p.tier]), [["#2", "follow_up"], ["#1", "follow_up"], ["#3", "follow_up"]]);
+});
+
+test("within a tier: the nearest due, then what has waited longest, then the key", () => {
+  const list = placed(
+    listOf([
+      item(9, { dueAt: "2026-12-26T00:00:00Z" }),
+      item(8, { dueAt: "2026-12-24T00:00:00Z" }, { startedAt: FRIDAY }),
+      item(7, { dueAt: "2026-12-26T00:00:00Z" }, { startedAt: "2026-10-01T00:00:00.000Z" }),
+      item(6, { dueAt: "2026-12-26T00:00:00Z" }),
+    ]),
+    MOMENT,
+  );
+  assert.deepEqual(list.map((p) => p.view.label), ["#8", "#7", "#6", "#9"]);
+});
+
+test("what was there at the first reading is not called new, whenever that was", () => {
+  assert.equal(only(listOf([item(1, {}, { startedAt: FRIDAY, basis: "found" })])), "today/follow_up");
+  assert.equal(only(listOf([item(1, {}, { startedAt: FRIDAY, basis: "observed" })])), "today/new");
+});
+
+test("whose move it is: a decision is the person's, a lead's review is the lead's, and what a lead needs first holds it up", () => {
+  const lead = work(1, { key: orbitKey("review", id(1)), kind: "review", type: "lead_blocked", turn: { id: id(70), name: "Mai" }, waiting: { id: id(71), name: "Lan" }, needs: [orbitKey("decision", id(2)), orbitKey("decision", id(99))] });
+  const list = placed(listOf([], [lead, work(2, { type: "desk_publication" }), work(3, { type: "desk_publication" })]), MOMENT);
+  assert.deepEqual(list.map((p) => [p.view.title, said(p)]), [["Decision 2", "decide/blocking"], ["Decision 3", "decide/follow_up"], ["Decision 1", "waiting/review"]]);
+  assert.deepEqual(list[2]?.view.needs, [{ key: orbitKey("decision", id(2)), type: "desk_publication", title: "Decision 2" }], "it names the decision there is, and no other");
+  assert.deepEqual(list.map(isTheirs), [true, true, false]);
+});
+
+test("which decisions hold work up: those it waits for, and every approval", () => {
+  for (const type of ["information", "external_action", "reconciliation", "unschedulable", "blocked"]) assert.equal(only(listOf([], [work(1, { type })])), "decide/blocking", type);
+  for (const type of ["delivery_channel", "desk_publication", "record_publication"]) assert.equal(only(listOf([], [work(1, { type })])), "decide/follow_up", type);
+  assert.equal(only(listOf([], [work(1, { type: "acceptance" })])), "decide/review");
+  assert.equal(only(listOf([], [work(1, { key: orbitKey("approval", id(1)), kind: "approval", type: "connector.write", dueAt: "2026-12-28T00:00:00.000Z" })])), "decide/blocking");
+});
+
+test("what was delivered to be read is in the day, and nothing to do", () => {
+  const [notice] = placed(listOf([], [work(1, { type: "report", notice: true, since: FRIDAY })]), MOMENT);
+  assert.equal(said(notice as Placed), "today/follow_up");
+  assert.equal(isTheirs(notice as Placed), false);
+});
+
+test("an item with a mission at work on it is delegated; once the mission ended it is the person's again", () => {
+  const mission = (state: TodayMission["state"]): TodayMission => ({ id: id(500), title: "A mission", state, purpose: "delegation" });
+  assert.equal(only(listOf([item(1, { mission: mission("open"), dueAt: "2026-12-27T00:00:00Z" })])), "delegated/overdue");
+  for (const state of ["completed", "cancelled", "failed"] as const) assert.equal(only(listOf([item(1, { mission: mission(state) })])), "today/follow_up", state);
+});
+
+test("what ended is among the handled, the last first", () => {
+  const list = placed(
+    listOf(
+      [item(1, {}, { ended: { at: "2026-12-26T10:00:00.000Z", how: "closed" } }), item(2, { mission: { id: id(5), title: "M", state: "open", purpose: "mission" } }, { ended: { at: "2026-12-27T10:00:00.000Z", how: "reviewed" } })],
+      [work(3, { type: "blocked", settled: { at: "2026-12-26T12:00:00.000Z", how: "accepted" } })],
+    ),
+    MOMENT,
+  );
+  assert.deepEqual(list.map((p) => [p.view.title, p.group, p.view.done?.how, p.view.done?.said]), [["Item 2", "done", "reviewed", null], ["Decision 3", "done", "settled", "accepted"], ["Item 1", "done", "closed", null]]);
+});
+
+test("the order is one text per thing, no two alike, and a list cut anywhere goes on from there", () => {
+  const list = placed(listOf(Array.from({ length: 40 }, (_, n) => item(n + 1, { dueAt: n % 3 === 0 ? "2026-12-26T00:00:00Z" : null }, { startedAt: n % 2 === 0 ? FRIDAY : LONG_AGO })), [work(50), work(51, { dueAt: "2026-12-28T09:00:00.000Z" })]), MOMENT);
+  assert.equal(new Set(list.map((p) => p.order)).size, list.length);
+  const again = placed([...list].reverse(), MOMENT);
+  assert.deepEqual(again.map((p) => p.view.key), list.map((p) => p.view.key), "whatever order they were read in");
+  const cut = list[17] as Placed;
+  assert.deepEqual(again.filter((p) => p.order > cut.order).map((p) => p.view.key), list.slice(18).map((p) => p.view.key));
+});
+
+test("a filter names where it is, what it is, and the provider's word for its state", () => {
+  const list = listOf([item(1), item(2, { provider: "azure_devops", kind: "work_item", providerState: "Doing", sources: [id(901)] })], [work(3)]);
+  const labels = (f: object): string[] => list.filter((e) => passes(e, { ...NO_TODAY_FILTER, ...f })).map((e) => e.view.title);
+  assert.deepEqual(labels({}), ["Item 1", "Item 2", "Decision 3"]);
+  assert.deepEqual(labels({ origin: "orbit" }), ["Decision 3"]);
+  assert.deepEqual(labels({ source: id(901) }), ["Item 2"]);
+  assert.deepEqual(labels({ kind: "issue" }), ["Item 1"]);
+  assert.deepEqual(labels({ state: "Doing" }), ["Item 2"]);
+  assert.deepEqual(labels({ state: "Doing", origin: "github" }), []);
+});

@@ -92,6 +92,11 @@ export class DecisionRepository {
     return rows.map(decisionOf);
   }
 
+  // What ended since then, whoever ended it, the last first -- notices too (0.9.0, for Orbit Today).
+  async settledSince(orbitId: string, since: string, limit: number): Promise<InboxItem[]> {
+    return (await this.db.query("SELECT * FROM workforce.decisions WHERE account_id = $1 AND state <> 'open' AND resolved_at >= $2 ORDER BY resolved_at DESC, id LIMIT $3", [orbitId, since, limit])).map(decisionOf);
+  }
+
   // A notice read by the person it was delivered to: resolved as read. Null: no such open notice of this account.
   async acknowledge(orbitId: string, id: string, by: string): Promise<InboxItem | null> {
     const row = await this.db.one(

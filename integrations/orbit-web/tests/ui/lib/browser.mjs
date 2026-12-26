@@ -1,5 +1,5 @@
-// A real Chromium pointed at a booted Orbit Web: signed in through the login page as the harness's owner, at the
-// viewports and colour schemes the release is accepted at.
+// A real Chromium pointed at a booted Orbit Web: signed in through the login page -- as the harness's owner, or as
+// `o.user` -- at the viewports and colour schemes the release is accepted at.
 import { createRequire } from "node:module";
 
 // Playwright is installed beside this machine's Chromium, not in Orbit Web's dependencies (it is not one of them).
@@ -14,6 +14,7 @@ export const VIEWPORTS = {
 export const THEMES = ["light", "dark"];
 
 export async function signedInPage(browser, h, o = {}) {
+  const user = o.user ?? h.user;
   const context = await browser.newContext({ viewport: o.viewport ?? VIEWPORTS.desktop, colorScheme: o.theme ?? "light", deviceScaleFactor: o.scale ?? 1, reducedMotion: o.reducedMotion ?? "no-preference" });
   const page = await context.newPage();
   const problems = [];
@@ -24,8 +25,8 @@ export async function signedInPage(browser, h, o = {}) {
   // A script run before the page's own: a function, or [function, its argument].
   if (o.init) await page.addInitScript(...(Array.isArray(o.init) ? o.init : [o.init]));
   await page.goto(`${h.url}/#/`);
-  await page.getByRole("textbox", { name: "Username" }).fill(h.user.username);
-  await page.getByLabel(/^Password\W*$/).fill(h.user.password);
+  await page.getByRole("textbox", { name: "Username" }).fill(user.username);
+  await page.getByLabel(/^Password\W*$/).fill(user.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("heading", { name: "What should Orbit work on?" }).waitFor({ timeout: 15_000 });
   return { context, page, problems };

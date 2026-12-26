@@ -138,6 +138,7 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
   const selected = route.view.view === "chat" || route.view.view === "research" ? route.view.sessionId : null;
   const governance = route.view.view === "governance" ? route.view : null;
   const office = route.view.view === "office" ? route.view : null;
+  const today = office !== null && office.page === "today";
   const objectives = route.view.view === "objectives" ? route.view : null;
   const ceo = route.view.view === "ceo" ? route.view : null;
   const desk = route.view.view === "desk" ? route.view : null;
@@ -203,7 +204,9 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
     },
     onCustomize: closeDrawer(() => openSettings("skills")),
     onSettings: closeDrawer(() => openSettings("account")),
-    office: office !== null,
+    today,
+    onToday: closeDrawer(() => goOffice("today")),
+    office: office !== null && !today,
     onOffice: closeDrawer(() => goOffice("overview")),
     objectives: objectives !== null,
     onObjectives: closeDrawer(() => open({ view: "objectives", item: null })),

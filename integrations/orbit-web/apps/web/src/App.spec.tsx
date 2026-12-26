@@ -9,6 +9,7 @@ import { FakeEventSource } from "./testing/fakeEventSource";
 import { pushApp } from "./testing/events";
 import { SESSION_ID, TRIAL, authStatus, authUser, governanceOverview, sessionDetail, sessionSummary, sessionViews, settings, setupRequired, setupStatus, signedOut, sources } from "./testing/fixtures";
 import { EMP_ANA, connectionsView, employeeCard, employeeDetail, inbox, inboxItem, resourceSummary, roster } from "./testing/officeFixtures";
+import { ITEM_ISSUE, itemDetail, reviewItem, syncRuns, todayBoard, todayItem } from "./testing/todayFixtures";
 
 const refused = (status: number, code: string, message: string) => withStatus(status, { error: { code, message } });
 
@@ -331,6 +332,57 @@ describe("signed in: the workspace, as in Claude Code", () => {
     // Back from an employee is the Workforce, where every employee is.
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(window.location.hash).toBe("#/office/workforce"));
+  });
+
+  test("Orbit Today opens from the sidebar with no company, and by its address: what is chosen is in it, one thing has its own, and Back and Forward go between them", async () => {
+    window.location.hash = "";
+    const issue = encodeURIComponent(ITEM_ISSUE);
+    const api = signedIn()
+      .on("GET", "/api/today", (_, url) => (url.searchParams.get("kind") === "issue" ? { ...todayBoard([todayItem()]), choices: { origins: ["github"], sources: [], kinds: ["issue", "pull_request"], states: ["open"] } } : todayBoard([todayItem(), reviewItem()])))
+      .on("GET", "/api/today/sync-runs", () => syncRuns())
+      .on("GET", `/api/today/items/${issue}`, () => itemDetail());
+    render(<App />);
+    const sidebar = await screen.findByRole("navigation", { name: "Orbit" });
+    await userEvent.click(within(sidebar).getByRole("button", { name: "Today" }));
+    expect(await screen.findByRole("heading", { name: "Office · Today" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "2 things need you" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/office/today");
+    expect(within(sidebar).getByRole("button", { name: "Today" })).toHaveAttribute("aria-current", "page");
+    const office = within(sidebar).queryByRole("button", { name: "Office" });
+    if (office !== null) expect(office).not.toHaveAttribute("aria-current");
+
+    // What is chosen goes into the address in place: Back does not step through it.
+    const entries = window.history.length;
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Kind" }), "Issue");
+    await waitFor(() => expect(window.location.hash).toBe("#/office/today?kind=issue"));
+    await waitFor(() => expect(screen.queryByRole("link", { name: "#34 Rework the cache" })).toBeNull());
+    expect(window.history.length).toBe(entries);
+
+    await userEvent.click(screen.getByRole("link", { name: "#12 Fix the login" }));
+    expect(await screen.findByRole("heading", { name: "#12 Fix the login" })).toBeInTheDocument();
+    expect(window.location.hash).toBe(`#/office/today/${issue}`);
+    window.history.back();
+    await waitFor(() => expect(window.location.hash).toBe("#/office/today?kind=issue"));
+    expect(await screen.findByRole("combobox", { name: "Kind" })).toHaveValue("issue");
+    window.history.forward();
+    expect(await screen.findByRole("heading", { name: "#12 Fix the login" })).toBeInTheDocument();
+    // The page's own Back is the list it came from, as it was.
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/office/today?kind=issue"));
+    expect(changes(api)).toEqual([]);
+  });
+
+  test("one thing of Orbit Today opens by its address alone; its Back is the list", async () => {
+    window.location.hash = `#/office/today/${encodeURIComponent(ITEM_ISSUE)}`;
+    signedIn()
+      .on("GET", `/api/today/items/${encodeURIComponent(ITEM_ISSUE)}`, () => itemDetail())
+      .on("GET", "/api/today", () => todayBoard([todayItem()]))
+      .on("GET", "/api/today/sync-runs", () => syncRuns());
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "#12 Fix the login" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/office/today"));
+    expect(await screen.findByRole("heading", { name: "1 thing needs you" })).toBeInTheDocument();
   });
 
   test("the Workforce's filters and Needs me's category are written back to the address in place: the page keeps its controls, and Back from an employee comes back to them", async () => {

@@ -14,19 +14,28 @@ export ORBIT_WEB_TEST_DATABASE_URL=…   # node scripts/test-db.mjs starts one i
 
 | Command | What it writes |
 |---|---|
-| `node tests/ui/capture.mjs --out=tests/ui/results/<label> [--release=<v>] [--screens=…] [--viewports=…] [--themes=…]` | every listed screen at 1440×900, 834×1112 and 390×844, light and dark (`screens/`), the browser's console errors, and axe-core's automated WCAG 2.x A/AA findings per screen (`axe/`, `REPORT.md`, `evidence.json`). axe is an evaluation aid: passing it is not conformance. |
+| `node tests/ui/capture.mjs --out=tests/ui/results/<label> [--release=<v>] [--screens=…] [--viewports=…] [--themes=…]` | every listed screen, Today's as Ann and every other as the acceptance organization's owner, at 1440×900, 834×1112 and 390×844, light and dark (`screens/`), the browser's console errors, and axe-core's automated WCAG 2.x A/AA findings per screen (`axe/`, `REPORT.md`, `evidence.json`). axe is an evaluation aid: passing it is not conformance. |
 | `node tests/ui/floor-perf.mjs --out=… [--sizes=10,50,100,200] [--seconds=10]` | the Office overview's cost in a real Chromium at each office size: main-thread script/task/layout/style time per second (Chrome's own metrics), long tasks, frame times, DOM size (`FLOOR.md`, `floor.json`, a screenshot per size) |
 | `node tests/ui/upgrade-fixture.mjs --out=…` | the next release's upgrade fixture: a database as THIS release left it (run on the release's own tree) |
 
 ## The acceptance organization (`lib/scenario.mjs`)
 
 One CEO, two departments with their managers, nine employees. Research's manager Minh has handed a part to Oanh, who
-has handed it in: the part waits for Minh's review. Finance's manager Hoa has handed a part to Binh, who has not
-started it. Neither Minh's review nor Binh's part can start, because the host the company shares is held by another
-company's long run -- the one wait the engine keeps without an owner decision when nothing of the company itself runs.
+has handed it in: the part waits for Minh's review. Finance's manager Hoa has a new mission she has not started. Neither
+Minh's review nor Hoa's work can start: the host the company shares is held by another company's long run, and the
+capacity the review needs is kept for it before any new work. Both are waits the engine keeps without an owner decision.
 So nothing of Northwind executes and no owner decision is open: the Office must say who each occupied employee waits
 for, and must not call anybody "working". The seed checks that state before anything is captured (two attempts waiting
 for resources, no live run, no open decision).
+
+## A person's own day (`lib/today.mjs`)
+
+Ann has a small company of her own on the same installation, and work in three GitHub repositories, two Azure DevOps
+projects and Orbit itself. She signs in at both providers through the pages' own routes (the providers are the tests'
+fakes, answering as `gh` and `az` print) and chooses what is watched. An overdue issue changed since she looked at it, a
+work item is due today, three reviews wait for her, an employee stopped at a question and another handed in a result; an
+issue was closed and one review is given. One repository is paused, one project is no longer hers to read, and one
+repository's last reading got no answer, so the page has to say that its list is not all there is.
 
 ## The floor organizations
 

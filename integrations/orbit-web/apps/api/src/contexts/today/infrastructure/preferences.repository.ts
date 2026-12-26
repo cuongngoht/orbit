@@ -3,6 +3,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { TodayPreferences } from "@orbit-web/contracts";
 import { Db, type Row } from "../../../infra/db/db.js";
+import { suggestedPreferences } from "../domain/preferences.js";
 
 export interface KeptPreferences {
   preferences: TodayPreferences;
@@ -52,6 +53,11 @@ export class TodayPreferencesRepository {
   async get(orbitId: string, lock = false): Promise<KeptPreferences | null> {
     const r = await this.db.one(`SELECT p.*, p.days_off::text[] AS days_off FROM today.preferences p WHERE p.account_id = $1${lock ? " FOR NO KEY UPDATE" : ""}`, [orbitId]);
     return r === null ? null : kept(r);
+  }
+
+  // How the account's day runs now: as a person saved it or, until they have, as Orbit suggests in the account's own zone.
+  async inEffect(orbitId: string): Promise<TodayPreferences> {
+    return (await this.get(orbitId))?.preferences ?? suggestedPreferences(await this.accountTimezone(orbitId));
   }
 
   // The first save. False: somebody saved first.

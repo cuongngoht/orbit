@@ -4623,6 +4623,9 @@ CREATE UNIQUE INDEX factory_release_active_target ON factory.release_records (ac
 const ORBIT_TODAY = String.raw`
 CREATE SCHEMA today;
 
+-- What a person settled lately is on their list too, by when it was.
+CREATE INDEX decisions_settled ON workforce.decisions (account_id, resolved_at DESC) WHERE state <> 'open';
+
 CREATE TABLE today.preferences (
   account_id uuid PRIMARY KEY REFERENCES app.accounts (id),
   timezone text NOT NULL CHECK (length(timezone) BETWEEN 1 AND 64),

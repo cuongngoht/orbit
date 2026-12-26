@@ -130,6 +130,12 @@ export class ApprovalService {
     return viewOf(await this.expireIfDue(await this.existing(accountId, id), now), now);
   }
 
+  // (0.9.0) Those that ended since then -- decided, or out of time -- the last first. Reading them settles nothing.
+  async settledSince(accountId: string, since: string, limit: number): Promise<ApprovalView[]> {
+    const now = new Date().toISOString();
+    return (await this.store.settledSince(accountId, now, since, limit)).map((a) => viewOf(a, now));
+  }
+
   async pendingCount(accountId: string): Promise<number> {
     return this.store.pendingCount(accountId, new Date().toISOString());
   }

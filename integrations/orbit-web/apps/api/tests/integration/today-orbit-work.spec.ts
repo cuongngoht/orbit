@@ -2,11 +2,12 @@
 // employees: a decision a person owes, an approval, a lead's review and a mail whose fate nobody knows are each said once,
 // with whose turn it is, whose work waits for it and of which mission. A lead's review is the lead's; what a person must
 // decide first for it is named on it. It is read where it is decided: reading it writes nothing, and what was settled is
-// gone from the next look.
+// gone from the next look. And (P04, F3) so it is on the page: each decision once, the lead's review among what is waited
+// for, and what was settled among the handled, with how.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import { DEFAULT_PRESETS, type AssignmentView, type EmployeeDetail, type MissionAccepted, type MissionDetail, type RuntimeConnection } from "@orbit-web/contracts";
+import { DEFAULT_PRESETS, TODAY_GROUPS, type AssignmentView, type EmployeeDetail, type MissionAccepted, type MissionDetail, type RuntimeConnection, type TodayBoard, type TodayItemDetail, type TodayItemView } from "@orbit-web/contracts";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { OrbitWorkReader } from "../../src/contexts/today/application/orbit-work.js";
 import { orbitKey, type OrbitWork } from "../../src/contexts/today/domain/orbit-work.js";
@@ -51,6 +52,10 @@ describe("Orbit's own work: what waits, whose turn it is, and who waits for it",
     assert.equal(new Set(work.map((w) => w.key)).size, work.length, "each is said once");
     return new Map(work.map((w) => [w.key, w]));
   };
+  // What the page shows, by group: each thing's kind, why it stands where it does, and whose move it is.
+  const board = async (of: Browser = b): Promise<TodayBoard> => ok(await of.get("/api/today"));
+  const shown = (x: TodayBoard): Record<string, string[]> =>
+    Object.fromEntries(TODAY_GROUPS.map((g) => [g, x.groups[g].items.map((i: TodayItemView) => `${i.type} · ${i.tier} · ${i.turn?.name ?? "the person"} · for ${i.waiting?.name ?? "nobody"}`)]));
   const said = (w: OrbitWork | undefined): unknown[] => [w?.type, w?.mission?.title ?? null, w?.turn?.name ?? "the person", w?.waiting?.name ?? null, w?.notice];
   const asked = (account: Browser, summary: string, runId: string | null) =>
     h.app.get(ApprovalService).request(systemContext("a-test", account.accountId), { action: "connector.write", environment: "development", fingerprint: randomUUID(), params: {}, summary, decisionId: null, workspaceId: null, agentId: null, runId, change: null });
@@ -119,6 +124,28 @@ describe("Orbit's own work: what waits, whose turn it is, and who waits for it",
     assert.deepEqual([...(await waiting(bob)).values()], [], "another account's is not there");
   });
 
+  test("on the page: what the person decides, once each; the lead's review among what is waited for; the report to read is nothing to do", async () => {
+    const x = await board();
+    assert.deepEqual(shown(x), {
+      decide: ["connector.write · blocking · the person · for Khoa", "information · blocking · the person · for Binh", "acceptance · review · the person · for Khoa"],
+      today: ["report · follow_up · the person · for nobody"],
+      waiting: ["lead_paused · review · Mai · for Lan"],
+      delegated: [],
+      done: [],
+    });
+    assert.deepEqual([x.needsYou, x.counts.decide, x.counts.waiting], [3, 3, 1]);
+    assert.deepEqual(x.waitingForYou.map((w) => [w.name, w.items, w.employeeId !== null]), [["Khoa", 2, true], ["Binh", 1, true]]);
+    assert.equal(x.setup.company, true);
+    const review = x.groups.waiting.items[0] as TodayItemView;
+    const one = ok<TodayItemDetail>(await b.get(`/api/today/items/${review.key}`));
+    assert.deepEqual([one.item, one.history, one.rounds, one.links], [review, [], [], []], "its story is the mission's, and is read there");
+    assert.equal((await bob.get(`/api/today/items/${review.key}`)).status, 404);
+    // Whatever is open in Needs me and in Governance is here, and nothing else is a decision.
+    const needs = ok<{ open: number }>(await b.get("/api/inbox")).open;
+    const approvals = ok<{ approvals: unknown[] }>(await b.get("/api/governance/approvals?state=pending")).approvals.length;
+    assert.equal(x.counts.decide, needs + approvals);
+  });
+
   test("a lead that waits for a person: the review names that decision, and the decision is there by itself", async () => {
     const list = await waiting();
     const review = [...list.values()].find((w) => w.kind === "review") as OrbitWork;
@@ -130,6 +157,10 @@ describe("Orbit's own work: what waits, whose turn it is, and who waits for it",
     assert.deepEqual([blocked.kind, ...said(blocked)], ["decision", "blocked", "The quarter's report", "the person", "Mai", false]);
     assert.deepEqual([now.get(review.key)?.type, now.get(review.key)?.turn?.name, now.get(review.key)?.needs], ["lead_blocked", "Mai", [blocked.key]]);
     assert.equal(now.size, list.size + 1);
+    const x = await board();
+    const [first] = x.groups.decide.items.filter((i) => i.type === "blocked");
+    assert.deepEqual([first?.tier, first?.waiting?.name], ["blocking", "Mai"]);
+    assert.deepEqual(x.groups.waiting.items.map((i) => [i.type, i.needs]), [["lead_blocked", [{ key: blocked.key, type: "blocked", title: "Work is blocked" }]]], "the lead's move, once the person made theirs");
   });
 
   test("a mail whose fate nobody knows waits for a person to say whether it went", async () => {
@@ -158,6 +189,12 @@ describe("Orbit's own work: what waits, whose turn it is, and who waits for it",
     assert.deepEqual(is, was);
     const gone = [...before.values()].filter((w) => !now.has(w.key)).map((w) => w.type);
     assert.deepEqual(gone.sort(), ["acceptance", "connector.write"]);
+    // It is among what was handled, with how it was settled -- and has its address still.
+    const x = await board();
+    assert.deepEqual(x.groups.done.items.map((i) => [i.type, i.done?.how, i.done?.said]).sort(), [["acceptance", "settled", "accepted"], ["connector.write", "settled", "expired"]]);
+    const accepted = x.groups.done.items.find((i) => i.type === "acceptance") as TodayItemView;
+    assert.equal(ok<TodayItemDetail>(await b.get(`/api/today/items/${accepted.key}`)).item.done?.said, "accepted");
+    assert.equal(x.groups.decide.items.some((i) => i.key === accepted.key), false);
   });
 
   test("an account with no company still has the approvals its chats ask for", async () => {

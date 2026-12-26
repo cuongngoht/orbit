@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { SessionSummary } from "@orbit-web/contracts";
+import { MICROSOFT_ANSWER_KEYS, type SessionSummary } from "@orbit-web/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { takeAccessLink } from "./services/accessLink";
@@ -110,6 +110,27 @@ describe("Orbit Web opens on Orbit's own sign-in, and no AI provider is asked", 
     await userEvent.type(screen.getByLabelText(/^Password\W*$/), "wrong again");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByText("Too many attempts: wait 30 seconds.")).toBeInTheDocument();
+  });
+
+  test("a sign-in at Microsoft opens the workspace where the person left; one this browser needs no more is dropped, not finished at the next sign-out", async () => {
+    const kept = JSON.stringify({ state: "sign_in.abc", code: "1.AVoA", error: null });
+    window.sessionStorage.setItem(MICROSOFT_ANSWER_KEYS.sign_in, kept);
+    window.sessionStorage.setItem("orbit-web.microsoft-sign-in-from", "#/settings/account");
+    let signed = false;
+    const api = signedIn()
+      .on("GET", "/api/auth/status", () => (signed ? authStatus({ microsoft: true }) : signedOut({ microsoft: true })))
+      .on("GET", "/api/auth/identities", () => [])
+      .on("POST", "/api/auth/microsoft/finish", () => ((signed = true), authStatus({ microsoft: true })));
+    const page = render(<App />);
+    expect(await screen.findByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+    expect(changes(api)).toEqual(["POST /api/auth/microsoft/finish"]);
+    page.unmount();
+
+    window.sessionStorage.setItem(MICROSOFT_ANSWER_KEYS.sign_in, kept);
+    window.location.hash = "";
+    render(<App />);
+    await waitFor(() => expect(window.sessionStorage.getItem(MICROSOFT_ANSWER_KEYS.sign_in)).toBeNull());
+    expect(changes(api)).toEqual(["POST /api/auth/microsoft/finish"]);
   });
 
   test("a new installation shows the first administrator's setup, and the setup opens the workspace", async () => {

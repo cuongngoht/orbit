@@ -7,7 +7,7 @@ import { checkAskTodaySync, isWorkforceId, type AskTodaySync, type TodaySourceRe
 import { accepted } from "../../../common/errors.js";
 import { Db } from "../../../infra/db/db.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { idFilter, nextCursorOf, pageOf } from "../../shared/application/paging.js";
 import { conflictWith, DomainError, missing } from "../../shared/domain.js";
 import { PROVIDER_LABELS, sourceTitle } from "../domain/scopes.js";

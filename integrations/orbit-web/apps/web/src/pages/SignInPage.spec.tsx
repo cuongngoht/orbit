@@ -1,7 +1,7 @@
-import { ORBIT_WEB_VERSION } from "@orbit-web/contracts";
+import { MICROSOFT_ANSWER_KEYS, ORBIT_WEB_VERSION } from "@orbit-web/contracts";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { SignOut } from "../features/auth/useSignOut";
 import { fakeApi, withStatus } from "../testing/fakeApi";
 import { TRIAL, authStatus, authUser, setupRequired, signedOut } from "../testing/fixtures";
@@ -121,5 +121,78 @@ describe("the sign-in page: Orbit's own sign-in", () => {
     expect(api.calls[0]?.body).toEqual({ currentPassword: "123456", newPassword: "violet harbour lantern" });
     await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(signOut.signOut).toHaveBeenCalled();
+  });
+});
+
+describe("signing in with Microsoft", () => {
+  const START = "/api/auth/microsoft/start";
+  const FINISH = "/api/auth/microsoft/finish";
+  const answer = (over: object = {}) => window.sessionStorage.setItem(MICROSOFT_ANSWER_KEYS.sign_in, JSON.stringify({ state: "sign_in.abc", code: "1.AVoA", error: null, ...over }));
+  afterEach(() => {
+    window.sessionStorage.clear();
+    window.location.hash = "";
+  });
+
+  test("is offered only once somebody here let an account sign them in, beside the password and never in its place", async () => {
+    fakeApi();
+    const page = renderUi(<SignInPage status={signedOut()} onStatus={vi.fn()} onReload={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Sign in with Microsoft" })).toBeNull();
+    page.unmount();
+    renderUi(<SignInPage status={signedOut({ microsoft: true })} onStatus={vi.fn()} onReload={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Sign in with Microsoft" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Password\W*$/)).toBeInTheDocument();
+  });
+
+  test("goes to Microsoft; a start the server refuses is said, and goes nowhere", async () => {
+    const go = vi.fn();
+    let refused = true;
+    const api = fakeApi().on("POST", START, () => (refused ? withStatus(503, { error: { code: "microsoft_unavailable", message: "Signing in with Microsoft does not work here now: use your password." } }) : { authorizationUrl: "https://login.example/authorize", expiresAt: "2026-11-20T09:40:00.000Z" }));
+    renderUi(<SignInPage status={signedOut({ microsoft: true })} onStatus={vi.fn()} onReload={vi.fn()} go={go} />);
+    await userEvent.click(screen.getByRole("button", { name: "Sign in with Microsoft" }));
+    expect(await screen.findByText(/use your password/)).toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+    refused = false;
+    await userEvent.click(screen.getByRole("button", { name: "Sign in with Microsoft" }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith("https://login.example/authorize"));
+    expect(screen.queryByText(/use your password/)).toBeNull();
+    expect(api.calls.map((c) => [c.method, c.path, c.body])).toEqual([["POST", START, undefined], ["POST", START, undefined]]);
+  });
+
+  test("back from it the page finishes the sign-in once, and goes on at the address that was open before", async () => {
+    window.location.hash = "#/office/today";
+    const go = vi.fn();
+    const api = fakeApi().on("POST", START, () => ({ authorizationUrl: "https://login.example/authorize", expiresAt: "2026-11-20T09:40:00.000Z" })).on("POST", FINISH, () => authStatus({ microsoft: true }));
+    const left = renderUi(<SignInPage status={signedOut({ microsoft: true })} onStatus={vi.fn()} onReload={vi.fn()} go={go} />);
+    await userEvent.click(screen.getByRole("button", { name: "Sign in with Microsoft" }));
+    await waitFor(() => expect(go).toHaveBeenCalled());
+    left.unmount();
+
+    // Microsoft's page sends it back to the bare address.
+    window.location.hash = "";
+    answer();
+    const onStatus = vi.fn();
+    renderUi(<SignInPage status={signedOut({ microsoft: true })} onStatus={onStatus} onReload={vi.fn()} go={go} />);
+    expect(screen.getByText("Signing in…")).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Sign in" })).toBeNull();
+    await waitFor(() => expect(onStatus).toHaveBeenCalledWith(expect.objectContaining({ state: "signed_in" })));
+    expect(window.location.hash).toBe("#/office/today");
+    expect(api.calls.filter((c) => c.path === FINISH).map((c) => c.body)).toEqual([{ state: "sign_in.abc", code: "1.AVoA", error: null }]);
+    expect(window.sessionStorage).toHaveLength(0);
+  });
+
+  test("somebody Orbit Web does not know is not let in, and the password is still there; an answer nobody can read says to start again", async () => {
+    answer();
+    const api = fakeApi().on("POST", FINISH, () => withStatus(403, { error: { code: "identity_not_allowed", message: "This Microsoft account does not sign anybody in here. Sign in with your password, then let it in under Settings › Connections." } }));
+    const onStatus = vi.fn();
+    const page = renderUi(<SignInPage status={signedOut({ microsoft: true })} onStatus={onStatus} onReload={vi.fn()} />);
+    expect(await screen.findByText(/does not sign anybody in here/)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Username" })).toBeInTheDocument();
+    expect(onStatus).not.toHaveBeenCalled();
+    page.unmount();
+    answer({ code: null });
+    renderUi(<SignInPage status={signedOut({ microsoft: true })} onStatus={onStatus} onReload={vi.fn()} />);
+    expect(screen.getByText(/could not be read, so you were not signed in/)).toBeInTheDocument();
+    expect(api.calls).toHaveLength(1);
   });
 });

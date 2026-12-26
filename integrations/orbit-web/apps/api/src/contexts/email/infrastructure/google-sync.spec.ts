@@ -6,6 +6,7 @@
 // message read once as metadata, never its text.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { bySecret } from "../../../infra/oauth/oauth.js";
 import { json, scriptedHttp, type Scripted } from "../../../testing/scripted-http.js";
 import { EmailProviderError, MAIL_HEADERS, type MailboxCall } from "../application/email-provider.port.js";
 import { GMAIL, GoogleMail, HISTORY_IDS, historyCursor, historyCursorOf } from "./google.js";
@@ -29,7 +30,7 @@ function counted(): { call: MailboxCall; turns: () => number } {
 
 const scripted = (...answers: Scripted[]) => {
   const http = scriptedHttp(...answers);
-  return { http, g: new GoogleMail(CLIENT, http.port), ...counted() };
+  return { http, g: new GoogleMail(bySecret(CLIENT), http.port), ...counted() };
 };
 
 async function refused(p: Promise<unknown>, said: RegExp, problem = "refused"): Promise<EmailProviderError> {

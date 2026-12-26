@@ -110,6 +110,20 @@ services:
     environment:
       <<: *employees
       ORBIT_WEB_DATABASE_URL: postgres://orbit:${ORBIT_WEB_DB_PASSWORD:-orbit-local}@postgres:5432/orbit
+      # A public https address in front of this installation (README, "A public address"): the name people reach it by, its
+      # origin, and cookies kept to https. Microsoft's and Google's sign-ins send a person back there, and providers call
+      # /api/v1/ there. Unset: this machine alone.
+      ORBIT_WEB_ALLOWED_HOSTS: ${ORBIT_WEB_ALLOWED_HOSTS:-}
+      ORBIT_WEB_PUBLIC_ORIGIN: ${ORBIT_WEB_PUBLIC_ORIGIN:-}
+      ORBIT_WEB_COOKIE_SECURE: ${ORBIT_WEB_COOKIE_SECURE:-}
+      ORBIT_WEB_ENTERPRISE_API: ${ORBIT_WEB_ENTERPRISE_API:-}
+      # Mailboxes: Google's registration of this Orbit Web; and Microsoft's, only where mailboxes are to use another app
+      # than the one entered in Settings → Connections.
+      ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID: ${ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID:-}
+      ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET: ${ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET:-}
+      ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID: ${ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID:-}
+      ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET: ${ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET:-}
+      ORBIT_WEB_EMAIL_MICROSOFT_TENANT: ${ORBIT_WEB_EMAIL_MICROSOFT_TENANT:-}
       # A per-run spending cap for Claude Code, in US dollars (unset: no cap).
       ORBIT_WEB_MAX_BUDGET_USD: ${ORBIT_WEB_MAX_BUDGET_USD:-}
       # 0: a subscription connection is signed in only from a terminal of the server (connect.js), never from its card.

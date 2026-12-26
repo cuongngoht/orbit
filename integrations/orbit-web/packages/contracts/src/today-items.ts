@@ -183,11 +183,14 @@ export interface TodayCoverage {
 export interface TodaySetup {
   // Whether the account has its company: handing work to a team, its reviews and the CEO's plan need one.
   company: boolean;
-  // How many providers the person connected an identity of theirs at.
+  // How many identities of theirs the person connected, at whichever provider.
   connections: number;
   // Whether they said how their day runs (TodayPreferences): until then no briefing is made, and Orbit reminds of nothing
   // by itself.
   day: boolean;
+  // The certificate everything of Microsoft's here is done with runs out then, or did (within MICROSOFT_LIMITS'
+  // certificateWarnDays). Null: it does not, or it is not this account that sees to it.
+  certificateRunsOutAt: string | null;
 }
 
 // ---- the list -----------------------------------------------------------------------------------------------------------

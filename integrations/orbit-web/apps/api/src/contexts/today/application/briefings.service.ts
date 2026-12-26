@@ -3,7 +3,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { isLocalDay, TODAY_BRIEFING_LIMITS, type TodayBriefingLine, type TodayBriefingPage, type TodayBriefingSummary, type TodayBriefingView, type TodayChange, type TodayItemView } from "@orbit-web/contracts";
 import { Db } from "../../../infra/db/db.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { invalid, missing } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";

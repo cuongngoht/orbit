@@ -347,7 +347,7 @@ describe("Orbit Today: what waits for a person, in one list", () => {
   test("before anything is set up: nothing is waiting, nothing is claimed, and what is missing is said", async () => {
     const b = await h.as("newcomer", { connect: false });
     const x = await board(b);
-    assert.deepEqual([counts(x), x.needsYou, x.setup, x.coverage.complete, x.coverage.sources], [[0, 0, 0, 0, 0], 0, { company: false, connections: 0, day: false }, false, 0]);
+    assert.deepEqual([counts(x), x.needsYou, x.setup, x.coverage.complete, x.coverage.sources], [[0, 0, 0, 0, 0], 0, { company: false, connections: 0, day: false, certificateRunsOutAt: null }, false, 0]);
     assert.deepEqual(x.choices, { origins: [], sources: [], kinds: [], states: [] });
     // Reading it made nothing: no preferences, no company, no state of anything.
     for (const table of ["today.preferences", "workforce.offices", "today.personal_states"]) assert.equal(Number((await h.sql(`SELECT count(*) AS n FROM ${table} WHERE account_id = $1`, [b.accountId]))[0]?.n), 0, table);

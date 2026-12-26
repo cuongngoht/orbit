@@ -9,7 +9,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { boot } from "./lib/boot.mjs";
-import { chromium, signedInPage, THEMES, VIEWPORTS, visit } from "./lib/browser.mjs";
+import { chromium, openPage, signedInPage, THEMES, VIEWPORTS, visit } from "./lib/browser.mjs";
+import { seedMicrosoft } from "./lib/microsoft.mjs";
 import { seedAcceptance } from "./lib/scenario.mjs";
 import { seedToday } from "./lib/today.mjs";
 
@@ -17,10 +18,22 @@ const arg = (name, fallback) => process.argv.find((a) => a.startsWith(`--${name}
 const flag = (name) => process.argv.includes(`--${name}`);
 const list = (name, all) => (arg(name, null) ?? all.join(",")).split(",").filter((x) => all.includes(x));
 
-// Every screen of the release's acceptance, by the hash it opens (`since`: the release that first has it; `day`: it is
-// the page of a person's own day, taken as Ann, lib/today.mjs -- every other, as the acceptance organization's owner;
-// `opened`: opening it changes what her list says -- that was seen, this was read -- so it is taken after the list was, at
-// every size).
+// The card of Microsoft Teams, at the top of what is shown of the settings.
+const teams = (page) => page.getByRole("region", { name: "Microsoft Teams", exact: true });
+const toTeams = (page) => teams(page).evaluate((card) => card.scrollIntoView({ block: "start" }));
+const toItsApp = async (page) => {
+  await teams(page).getByRole("button", { name: "Manage the Microsoft app" }).click();
+  await toTeams(page);
+};
+
+// Every screen of the release's acceptance, by the hash it opens (`since`: the release that first has it).
+//
+// `who`: whose page it is -- the acceptance organization's owner, who set this Orbit Web up (the default); Ann, whose own
+// day lib/today.mjs is; or nobody's, before anybody signed in.
+// `when`: at which moment it is taken, at every size, before the next -- "certificate" (the Microsoft app is entered and
+// waits for its certificate), then most of them, then "opened" (opening it changes what Ann's list says: that was seen,
+// this was read).
+// `act`: what is done on the page before it is taken.
 const SCREENS = [
   { id: "office", hash: () => "#/office" },
   { id: "workforce", hash: () => "#/office/workforce", since: "0.8.2" },
@@ -44,13 +57,20 @@ const SCREENS = [
   { id: "settings", hash: () => "?settings=account#/" },
   // Orbit Today (0.9.0): the day, one thing at a provider, a question inside Orbit, the day's briefing; the person's own
   // sign-ins with what is watched, and how their day runs.
-  { id: "today", hash: () => "#/office/today", since: "0.9.0", day: true },
-  { id: "today-item", hash: (_, d) => `#/office/today/${encodeURIComponent(d.item)}`, since: "0.9.0", day: true, opened: true },
-  { id: "today-question", hash: (_, d) => `#/office/today/${encodeURIComponent(d.question)}`, since: "0.9.0", day: true, opened: true },
-  { id: "today-briefing", hash: (_, d) => `#/office/today/${encodeURIComponent(d.briefing)}`, since: "0.9.0", day: true, opened: true },
-  { id: "settings-connections", hash: () => "#/?settings=connections", since: "0.9.0", day: true },
-  { id: "settings-today", hash: () => "#/?settings=today", since: "0.9.0", day: true },
+  { id: "today", hash: () => "#/office/today", since: "0.9.0", who: "ann" },
+  { id: "today-item", hash: (_, d) => `#/office/today/${encodeURIComponent(d.item)}`, since: "0.9.0", who: "ann", when: "opened" },
+  { id: "today-question", hash: (_, d) => `#/office/today/${encodeURIComponent(d.question)}`, since: "0.9.0", who: "ann", when: "opened" },
+  { id: "today-briefing", hash: (_, d) => `#/office/today/${encodeURIComponent(d.briefing)}`, since: "0.9.0", who: "ann", when: "opened" },
+  { id: "settings-connections", hash: () => "#/?settings=connections", since: "0.9.0", who: "ann" },
+  { id: "settings-today", hash: () => "#/?settings=today", since: "0.9.0", who: "ann" },
+  // Microsoft (0.9.0): the installation's app while its certificate waits, and once it works; a person's own accounts; and
+  // the sign-in page, now that one of them signs its person in.
+  { id: "settings-microsoft-certificate", hash: () => "#/?settings=connections", since: "0.9.0", when: "certificate", act: toTeams },
+  { id: "settings-microsoft-app", hash: () => "#/?settings=connections", since: "0.9.0", act: toItsApp },
+  { id: "settings-teams", hash: () => "#/?settings=connections", since: "0.9.0", who: "ann", act: toTeams },
+  { id: "sign-in", hash: () => "#/", since: "0.9.0", who: "nobody" },
 ];
+const MOMENTS = ["certificate", undefined, "opened"];
 
 const out = resolve(arg("out", "tests/ui/results/latest"));
 const release = arg("release", "0.9.0");
@@ -166,24 +186,36 @@ const ctx = await boot();
 const rows = [];
 let browser = null;
 try {
-  const [days, others] = [screens.filter((s) => s.day === true), screens.filter((s) => s.day !== true)];
+  const of = (who) => screens.filter((s) => (s.who ?? "owner") === who);
+  const microsoft = screens.some((s) => /microsoft|teams|sign-in|connections/.test(s.id));
   // Ann's day first: her employees run before the acceptance organization's wait fills the host they share.
-  const day = days.length === 0 ? null : await seedToday(ctx);
-  const seeded = others.length === 0 ? null : await seedAcceptance(ctx);
+  const day = of("ann").length === 0 && !microsoft ? null : await seedToday(ctx);
+  const seeded = of("owner").length === 0 ? null : await seedAcceptance(ctx);
+  const its = microsoft ? await seedMicrosoft(ctx, day.username) : null;
   browser = await chromium.launch();
   const axe = axeSource();
   const ann = day === null ? null : await ctx.h.account(day.username);
-  const rounds = [
-    [...(seeded === null ? [] : [{ user: ctx.h.user, screens: others }]), { user: ann, screens: days.filter((s) => s.opened !== true) }],
-    [{ user: ann, screens: days.filter((s) => s.opened === true) }],
-  ].map((people) => people.filter((p) => p.screens.length > 0));
-  const passes = rounds.flatMap((people) => themes.flatMap((theme) => viewports.flatMap((vp) => people.map((p) => ({ theme, vp, ...p })))));
-  for (const { theme, vp, user, screens: theirs } of passes) {
-    const { context, page, problems } = await signedInPage(browser, ctx.h, { viewport: VIEWPORTS[vp], theme, user });
+  const people = [
+    { open: (o) => signedInPage(browser, ctx.h, o), screens: of("owner") },
+    { open: (o) => signedInPage(browser, ctx.h, { ...o, user: ann }), screens: of("ann") },
+    { open: (o) => openPage(browser, o), screens: of("nobody") },
+  ];
+  // Each moment at every size and theme before the next one comes.
+  const passes = MOMENTS.flatMap((when) => {
+    const now = people.map((p) => ({ ...p, when, screens: p.screens.filter((s) => s.when === when) })).filter((p) => p.screens.length > 0);
+    return themes.flatMap((theme) => viewports.flatMap((vp) => now.map((p) => ({ theme, vp, ...p }))));
+  });
+  for (const { theme, vp, when, open, screens: theirs } of passes) {
+    if (when !== "certificate") await its?.works();
+    const { context, page, problems } = await open({ viewport: VIEWPORTS[vp], theme });
     for (const s of theirs) {
       const name = `${s.id}-${vp}-${theme}`;
       const before = problems.length;
       await visit(page, `${ctx.h.url}/${s.hash(seeded, day)}`);
+      if (s.act) {
+        await s.act(page);
+        await page.waitForTimeout(400);
+      }
       const header = await headerProblemsOf(page);
       const wider = await widerOf(page);
       await page.screenshot({ path: join(out, "screens", `${name}.png`), fullPage: vp === "desktop" });

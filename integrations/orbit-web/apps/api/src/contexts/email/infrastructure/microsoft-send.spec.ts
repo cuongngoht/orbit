@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EgressError } from "../../../infra/egress/pinned-request.js";
+import { bySecret } from "../../../infra/oauth/oauth.js";
 import { json, scriptedHttp, type Scripted } from "../../../testing/scripted-http.js";
 import { EmailProviderError, type EmailProviderProblem, type MailboxCall } from "../application/email-provider.port.js";
 import { GRAPH, MicrosoftMail } from "./microsoft.js";
@@ -25,7 +26,7 @@ function scripted(...answers: Scripted[]) {
       return request();
     },
   };
-  return { http, ms: new MicrosoftMail(CLIENT, http.port), call, turns: () => turns };
+  return { http, ms: new MicrosoftMail(bySecret(CLIENT), CLIENT.tenant, http.port), call, turns: () => turns };
 }
 
 async function failure(p: Promise<unknown>): Promise<EmailProviderError> {

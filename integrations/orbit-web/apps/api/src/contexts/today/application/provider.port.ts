@@ -1,7 +1,8 @@
-// WHAT ORBIT TODAY ASKS OF A PROVIDER, the same words for GitHub and for Azure DevOps (infrastructure/github.adapter.ts,
-// azure.adapter.ts). Every question names the directory of the sign-in it is asked with: an adapter keeps none, and
-// never falls back to another. An answer is typed facts or a ProviderError; nothing here writes to a provider.
-import type { TodayProvider, TodaySourceKind, TodayStream, TodayTrouble } from "@orbit-web/contracts";
+// WHAT ORBIT TODAY ASKS OF A PROVIDER, the same words for GitHub, Azure DevOps and Microsoft Teams (infrastructure/
+// github.adapter.ts, azure.adapter.ts, teams.adapter.ts). Every question names the sign-in it is asked with, by the handle
+// its own adapter finds it by: an adapter never falls back to another. An answer is typed facts or a ProviderError; nothing
+// here writes to a provider.
+import type { TodayCliProvider, TodayProvider, TodaySourceKind, TodayStream, TodayTrouble } from "@orbit-web/contracts";
 import type { LoginFields } from "../../../common/login-flow.js";
 import type { RequestMeter } from "../../../infra/providers/transport.js";
 import type { Observation, Settled, Since } from "../domain/observation.js";
@@ -94,8 +95,11 @@ export interface SignInCommand {
 
 export interface TodayProviderPort {
   readonly provider: TodayProvider;
-  // `tenant`: the Microsoft Entra tenant to sign in at (Azure DevOps; null: the person's own).
-  signIn(profile: string, tenant: string | null): SignInCommand;
+  // A sign-in a connection keeps (`profile`: its id), as every question below names it: the directory the provider's CLI
+  // finds it in, or a handle of the adapter's own.
+  at(orbitId: string, profile: string): string;
+  // No connection keeps that sign-in any more: whatever is left of it here goes.
+  forget(orbitId: string, profile: string): void;
   identify(profile: string, o?: AskOptions): Promise<ProviderIdentity>;
   // What this identity can read: by organization at Azure DevOps (none named: the organizations), page by page at GitHub.
   scopes(profile: string, at: { organization: string | null; cursor: string | null }, o?: AskOptions): Promise<ProviderScopePage>;
@@ -104,6 +108,13 @@ export interface TodayProviderPort {
   find(profile: string, refs: readonly ScopeRef[], o?: AskOptions): Promise<FoundScope[]>;
   // A scope that was found before, by its id. One this identity cannot read any more is thrown as the provider's refusal.
   open(profile: string, scope: Omit<ProviderScope, "archived">, who: ProviderIdentity, o?: AskOptions): Promise<ScopeReader>;
+}
+
+// A provider whose own CLI signs its people in.
+export interface TodayCliProviderPort extends TodayProviderPort {
+  readonly provider: TodayCliProvider;
+  // `tenant`: the Microsoft Entra tenant to sign in at (Azure DevOps; null: the person's own).
+  signIn(profile: string, tenant: string | null): SignInCommand;
 }
 
 export type TodayProviderRegistry = ReadonlyMap<TodayProvider, TodayProviderPort>;

@@ -11,6 +11,7 @@ import { useOfficeRead } from "../office/api";
 import { ProblemBar, useAction, useOfficeStyles } from "../office/parts";
 import { briefingKey } from "./day";
 import { OfficeLink, OriginMark } from "./ItemRow";
+import { useGoesOn } from "./keyboard";
 import { TOAST_MS, TOASTER } from "./toasts";
 import { today } from "./todayApi";
 import { longDay, REMINDER, reminderText, type Moment } from "./words";
@@ -179,15 +180,14 @@ export function Reminders({ m, go }: { m: Moment; go: OfficeGo }) {
   const { view, got } = useTodayNotices();
   const section = useRef<HTMLElement>(null);
   const [all, setAll] = useState(false);
+  // To the next of them, once the one it was on is gone.
+  const goesOn = useGoesOn(() => section.current?.querySelector<HTMLElement>("[data-got]"));
   if (view === null || (view.reminders.length === 0 && view.unchecked.length === 0)) return null;
   const { reminders, unread } = view;
   const things = byThing(reminders);
-  // The keyboard goes on to the next of them, once the one it was on is gone.
   const onGot = async (ids: string[]): Promise<void> => {
     await got(ids);
-    window.requestAnimationFrame(() => {
-      if (document.activeElement === document.body) section.current?.querySelector<HTMLElement>("[data-got]")?.focus();
-    });
+    goesOn();
   };
   return (
     <section ref={section} className={o.card} aria-labelledby={id}>

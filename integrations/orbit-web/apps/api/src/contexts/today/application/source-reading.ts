@@ -15,7 +15,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { STREAMS_OF, type TodayReason, type TodayStream, type TodayTrouble } from "@orbit-web/contracts";
 import { Db } from "../../../infra/db/db.js";
 import { ProviderError } from "../../../infra/providers/transport.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { OfficeGovernance, systemActor } from "../../shared/application/commands.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { firstSight, gone, isStale, read, saysNothingNew, unread, type Asked, type Conclusion, type KnownItem, type Observation, type Settled, type Since } from "../domain/observation.js";

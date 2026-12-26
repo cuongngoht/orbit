@@ -1,5 +1,5 @@
-// A PERSON SIGNS IN AT A PROVIDER FOR THEMSELVES (Settings › Connections, F1). The provider's own CLI does it, in a new
-// directory of its own; the page follows it -- the address the CLI printed and its one-time code go to the browser
+// A PERSON SIGNS IN AT GITHUB OR AZURE DEVOPS FOR THEMSELVES (Settings › Connections, F1). The provider's own CLI does it, in
+// a new directory of its own; the page follows it -- the address the CLI printed and its one-time code go to the browser
 // session that started it, and to nothing else: no event, record, job or log is given them.
 //
 //   NOTHING IS LOST BY TRYING. A sign-in that is cancelled, fails or runs out of time leaves the connection in use as it
@@ -11,7 +11,7 @@
 //   that is what they want: then the old connection ends, and the scopes it watched wait, unread, until a person confirms
 //   each for the new identity. Nothing else of the old one is carried over.
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
-import { checkStartTodaySignIn, isTodayProvider, LOGIN_ACTIVE, type LoginSnapshot, type StartTodaySignIn, type TodayProvider, type TodaySignInView } from "@orbit-web/contracts";
+import { checkStartTodaySignIn, isTodayCliProvider, LOGIN_ACTIVE, type LoginSnapshot, type StartTodaySignIn, type TodayCliProvider, type TodaySignInView } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import { lastWords, LoginFlow, type LoginDriver } from "../../../common/login-flow.js";
@@ -31,12 +31,12 @@ import { TodayKeepings } from "../infrastructure/keepings.repository.js";
 import { TodayRunRepository } from "../infrastructure/runs.repository.js";
 import { TodaySourceRepository } from "../infrastructure/sources.repository.js";
 import { ConnectionAccess } from "./connection-access.js";
-import { TODAY_PROVIDER_PORTS, type ProviderIdentity, type TodayProviderPort, type TodayProviderRegistry } from "./provider.port.js";
+import { TODAY_PROVIDER_PORTS, type ProviderIdentity, type TodayCliProviderPort, type TodayProviderRegistry } from "./provider.port.js";
 
 interface Attempt {
   id: string;
   orbitId: string;
-  provider: TodayProvider;
+  provider: TodayCliProvider;
   asked: StartTodaySignIn;
   // Who started it, and in which browser session.
   owner: Owner;
@@ -53,7 +53,7 @@ const KEEP_ENDED_MS = 10 * 60_000;
 const ABANDONED_AFTER_MS = 60 * 60_000;
 const SWEEP_MS = 60 * 60_000;
 
-const keyOf = (orbitId: string, provider: TodayProvider): string => `${orbitId}:${provider}`;
+const keyOf = (orbitId: string, provider: TodayCliProvider): string => `${orbitId}:${provider}`;
 const who = (i: ProviderIdentity): string => (i.displayName === null || i.displayName === i.login ? i.login : `${i.displayName} (${i.login})`);
 
 @Injectable()
@@ -90,7 +90,7 @@ export class TodaySignInService implements OnApplicationBootstrap, OnModuleDestr
   }
 
   // This provider's sign-in under way, or how the last one ended, as this browser may see it.
-  view(orbitId: string, sessionId: string, provider: TodayProvider): TodaySignInView | null {
+  view(orbitId: string, sessionId: string, provider: TodayCliProvider): TodaySignInView | null {
     this.prune();
     const a = this.attempts.get(keyOf(orbitId, provider));
     return a === undefined ? null : this.viewOf(a, sessionId);
@@ -131,13 +131,17 @@ export class TodaySignInService implements OnApplicationBootstrap, OnModuleDestr
     return this.viewOf(a, (actor.owner as Owner).sessionId);
   }
 
-  providerOf(provider: string): TodayProvider {
-    if (!isTodayProvider(provider)) throw missing("The provider");
+  providerOf(provider: string): TodayCliProvider {
+    if (!isTodayCliProvider(provider)) throw missing("The provider");
     return provider;
   }
 
+  private port(a: Attempt): TodayCliProviderPort {
+    return this.providers.get(a.provider) as TodayCliProviderPort;
+  }
+
   // The sign-in this browser has under way (null: nobody has one). Another browser's is refused: one at a time.
-  private underWay(orbitId: string, provider: TodayProvider, owner: Owner): Attempt | null {
+  private underWay(orbitId: string, provider: TodayCliProvider, owner: Owner): Attempt | null {
     const a = this.attempts.get(keyOf(orbitId, provider));
     if (a === undefined || !a.flow.active()) return null;
     if (a.owner.sessionId === owner.sessionId) return a;
@@ -157,7 +161,7 @@ export class TodaySignInService implements OnApplicationBootstrap, OnModuleDestr
   }
 
   private driver(a: Attempt, dir: string): LoginDriver {
-    const command = (this.providers.get(a.provider) as TodayProviderPort).signIn(dir, a.asked.tenant);
+    const command = this.port(a).signIn(dir, a.asked.tenant);
     return {
       ...command,
       cwd: this.config.controlHome,
@@ -171,13 +175,13 @@ export class TodaySignInService implements OnApplicationBootstrap, OnModuleDestr
   private moved(a: Attempt, s: LoginSnapshot): void {
     if (LOGIN_ACTIVE.includes(s.state) || a.endedAt !== null) return;
     a.endedAt = Date.now();
-    if (!a.kept) this.access.forget(a.orbitId, a.profile);
+    if (!a.kept) this.access.forget(a.provider, a.orbitId, a.profile);
   }
 
   // The CLI says it is done: who signed in is asked of the provider, and kept.
   private async finish(a: Attempt, dir: string): Promise<{ ok: boolean; message: string }> {
     try {
-      const identity = await (this.providers.get(a.provider) as TodayProviderPort).identify(dir);
+      const identity = await this.port(a).identify(dir);
       await this.keep(a, identity);
       return { ok: true, message: `Connected to ${PROVIDER_LABELS[a.provider]} as ${who(identity)}.` };
     } catch (err) {
@@ -210,7 +214,7 @@ export class TodaySignInService implements OnApplicationBootstrap, OnModuleDestr
       a.kept = false;
       throw err;
     });
-    if (replaced !== null) this.access.forget(a.orbitId, replaced);
+    if (replaced !== null) this.access.forget(a.provider, a.orbitId, replaced);
   }
 
   // The connection the identity has now: its own again, or a new one -- in the place of another's, whose scopes wait for
@@ -218,13 +222,14 @@ export class TodaySignInService implements OnApplicationBootstrap, OnModuleDestr
   private async kept(actor: Actor, a: Attempt, live: TodayConnection | null, identity: ProviderIdentity): Promise<string> {
     const { orbitId, actor: by } = actor.command;
     const at = new Date().toISOString();
+    const signIn = { profile: a.profile, sealed: null };
     if (live !== null && live.identityKey === identity.key) {
-      await this.connections.signedInAgain(orbitId, live.view.id, identity, a.profile, by, at);
+      await this.connections.signedInAgain(orbitId, live.view.id, identity, signIn, by, at);
       return live.view.id;
     }
     const id = randomUUID();
     if (live !== null) await this.connections.end(orbitId, live.view.id, "identity_changed", by, at);
-    await this.connections.insert(orbitId, id, a.provider, identity, a.profile, by, at);
+    await this.connections.insert(orbitId, id, a.provider, identity, signIn, by, at);
     if (live !== null) {
       await this.runs.cancelQueued(orbitId, live.view.id, at);
       await this.sources.carryUnconfirmed(orbitId, live.view.id, id, by, at);

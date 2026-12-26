@@ -29,13 +29,13 @@
 // (410 Gone, or a code that says it lost it) is a lost cursor. Each message that arrived is read once, for who sent it
 // to whom, its subject, when, and its headers that tell a mail an automation sent -- never its text or a preview.
 import { EMAIL_LIMITS, isMailFolderId, type MailFolderKind } from "@orbit-web/contracts";
+import { parsed, retryAfterMs, type HttpAnswer, type HttpPort } from "../../../infra/egress/https.js";
+import { microsoftServer } from "../../../infra/microsoft/platform.js";
 import type { EmailIdentity, EmailProvider, EmailTokens, FolderStanding, MailAddress, MailArrival, MailAttachmentContent, MailAttachmentInfo, MailboxCall, MailChanges, MailFolder, MailFolders, MailHeaders, MailMessage, MailPage, MailQuery, MailSent, MailSummary, MailToSend } from "../application/email-provider.port.js";
 import { EmailProviderError } from "../application/email-provider.port.js";
 import { isSafeQuery, queryDay, queryWords } from "../application/mail-query.js";
-import type { HttpAnswer, HttpPort } from "./http.js";
-import { parsed, retryAfterMs } from "./answers.js";
 import { addressOf, byKindThenName, clipped, contentTypeOf, cut, dateOf, idOf, listOf, MAIL_BOUNDS, mailHeadersOf, messageIdOf, readProblemOf, recordOf, sizeOf } from "./mail-fields.js";
-import { exchangeCode, problemOf, refreshTokens, type OAuthClient, type OAuthServer } from "./oauth.js";
+import { exchangeCode, problemOf, refreshTokens, type OAuthApp, type OAuthServer } from "./sign-in-protocol.js";
 
 export const GRAPH = "https://graph.microsoft.com/v1.0";
 const GRAPH_ORIGIN = "https://graph.microsoft.com";
@@ -106,13 +106,6 @@ export const DELTA_IDS = 1000;
 // What an arrived message is read for: never its text or its preview.
 const ARRIVAL_FIELDS = "id,parentFolderId,from,toRecipients,ccRecipients,replyTo,subject,receivedDateTime,hasAttachments,internetMessageId,conversationId,internetMessageHeaders";
 
-export const microsoftServer = (tenant: string): OAuthServer => ({
-  issuer: `https://login.microsoftonline.com/${tenant}/v2.0`,
-  authorization: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize`,
-  token: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`,
-  revocation: null,
-});
-
 // A text Graph answered, trimmed, at least `min` and at most `max` characters long -- counted as the database counts
 // them, by code point (a character outside the basic plane is two UTF-16 units, and one character) -- or null.
 function text(v: unknown, max: number, min = 1): string | null {
@@ -150,17 +143,20 @@ export class MicrosoftMail implements EmailProvider {
   // Each mailbox's marks (STANDING_MARKS), by the mailbox, until when they are kept.
   private readonly marked = new Map<string, { until: number; marks: Promise<FolderMarks> }>();
 
+  // `app`: Orbit Web as Microsoft knows it -- the installation's own registration for mailboxes, or the one app of the
+  // installation; `tenant`: whose accounts may sign in there.
   constructor(
-    private readonly client: OAuthClient & { tenant: string },
+    private readonly app: OAuthApp,
+    tenant: string,
     private readonly http: HttpPort,
   ) {
-    this.server = microsoftServer(client.tenant);
+    this.server = microsoftServer(tenant);
   }
 
   authorizationUrl(o: { state: string; codeChallenge: string; redirectUri: string; send: boolean; loginHint: string | null }): string {
     const url = new URL(this.server.authorization);
     url.search = new URLSearchParams({
-      client_id: this.client.clientId,
+      client_id: this.app.clientId,
       response_type: "code",
       response_mode: "query",
       redirect_uri: o.redirectUri,
@@ -179,11 +175,11 @@ export class MicrosoftMail implements EmailProvider {
   }
 
   exchangeCode(o: { code: string; state: string; verifier: string; redirectUri: string }): Promise<EmailTokens> {
-    return exchangeCode(this.http, this.server, this.client, o);
+    return exchangeCode(this.http, this.server, this.app, o);
   }
 
   refresh(refreshToken: string): Promise<EmailTokens> {
-    return refreshTokens(this.http, this.server, this.client, refreshToken);
+    return refreshTokens(this.http, this.server, this.app, refreshToken);
   }
 
   async identity(accessToken: string): Promise<EmailIdentity> {

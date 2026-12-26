@@ -1,21 +1,24 @@
-// TODAY'S CONNECTIONS (Settings › Connections, F1): who this account's person is at GitHub and at Azure DevOps, checked
-// when they ask, and ended when they say. What is ended is gone at once: the sign-in is deleted, whatever was being read
-// with it stops, and what Orbit kept of what it read is emptied (infrastructure/keepings.repository.ts).
+// TODAY'S CONNECTIONS (Settings › Connections, F1 and F9): who this account's person is at GitHub, at Azure DevOps and at
+// Microsoft Teams, checked when they ask, and ended when they say. What is ended is gone at once: the sign-in is deleted,
+// whatever was being read with it stops, and what Orbit kept of what it read is emptied (connection-endings.ts).
 import { Inject, Injectable } from "@nestjs/common";
-import { isWorkforceId, TODAY_PROVIDERS, type TodayConnectionsView, type TodayConnectionView, type TodayProvider, type TodayProviderView, type TodaySourceView } from "@orbit-web/contracts";
+import { checkSetTodaySignsIn, isWorkforceId, TODAY_CLI_PROVIDERS, type TodayCliProvider, type TodayConnectionsView, type TodayConnectionView, type TodayProviderView, type TodaySourceView, type TodayTeamsAccount } from "@orbit-web/contracts";
+import { accepted } from "../../../common/errors.js";
+import { ExternalIdentityStore } from "../../../infra/accounts/stores.js";
 import { Db } from "../../../infra/db/db.js";
 import { ProviderError } from "../../../infra/providers/transport.js";
+import { ExternalIdentities, type ProvenIdentity } from "../../../modules/auth/external-identities.service.js";
 import type { Owner } from "../../../modules/auth/principal.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
-import { missing, stale } from "../../shared/domain.js";
+import { conflictWith, missing, stale } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { sourceTitle } from "../domain/scopes.js";
 import { TodayConnectionRepository, type TodayConnection } from "../infrastructure/connections.repository.js";
 import { TodayKeepings } from "../infrastructure/keepings.repository.js";
-import { TodayRunRepository } from "../infrastructure/runs.repository.js";
 import { NO_SOURCES, TodaySourceRepository, type TodaySource } from "../infrastructure/sources.repository.js";
 import { ANOTHER_IDENTITY, ConnectionAccess } from "./connection-access.js";
+import { ConnectionEndings } from "./connection-endings.js";
 import type { FoundScope, ProviderIdentity } from "./provider.port.js";
 import { asRequestError, isAccessLost, ofTheSignIn, troubleOf } from "./provider-refusals.js";
 import { TodaySignInService } from "./sign-in.service.js";
@@ -29,8 +32,10 @@ export class TodayConnectionsService {
     @Inject(Db) private readonly db: Db,
     @Inject(TodayConnectionRepository) private readonly connections: TodayConnectionRepository,
     @Inject(TodaySourceRepository) private readonly sources: TodaySourceRepository,
-    @Inject(TodayRunRepository) private readonly runs: TodayRunRepository,
     @Inject(TodayKeepings) private readonly keepings: TodayKeepings,
+    @Inject(ConnectionEndings) private readonly endings: ConnectionEndings,
+    @Inject(ExternalIdentityStore) private readonly identities: ExternalIdentityStore,
+    @Inject(ExternalIdentities) private readonly waysIn: ExternalIdentities,
     @Inject(TodaySignInService) private readonly signIns: TodaySignInService,
     @Inject(ConnectionAccess) private readonly access: ConnectionAccess,
     @Inject(TodaySyncRunner) private readonly runner: TodaySyncRunner,
@@ -44,12 +49,18 @@ export class TodayConnectionsService {
     await this.governance.authorizeRead(actor, "today.read", "today:connections");
     const orbitId = actor.command.orbitId;
     const { sessionId } = actor.owner as Owner;
-    const kept = await this.db.snapshot(async () => ({ live: await this.connections.live(orbitId), ended: await this.connections.ended(orbitId), counts: await this.sources.counts(orbitId) }));
-    const providerView = (provider: TodayProvider): TodayProviderView => {
+    const kept = await this.db.snapshot(async () => ({
+      live: await this.connections.live(orbitId),
+      ended: await this.connections.ended(orbitId),
+      counts: await this.sources.counts(orbitId),
+      waysIn: await this.identities.keysOf(orbitId),
+    }));
+    const providerView = (provider: TodayCliProvider): TodayProviderView => {
       const connection = kept.live.find((c) => c.view.provider === provider)?.view ?? null;
       return { provider, connection, sources: (connection === null ? undefined : kept.counts.get(connection.id)) ?? NO_SOURCES, signIn: this.signIns.view(orbitId, sessionId, provider) };
     };
-    return { providers: TODAY_PROVIDERS.map(providerView), ended: kept.ended, asOf: this.clock.now().toISOString() };
+    const teamsView = (c: TodayConnection): TodayTeamsAccount => ({ connection: c.view, sources: kept.counts.get(c.view.id) ?? NO_SOURCES, signsIn: kept.waysIn.has(c.identityKey) });
+    return { providers: TODAY_CLI_PROVIDERS.map(providerView), teams: kept.live.filter((c) => c.view.provider === "microsoft_teams").map(teamsView), ended: kept.ended, asOf: this.clock.now().toISOString() };
   }
 
   // Asks the provider, now, who the sign-in is and whether it still reads each thing it watches. What it answers is kept:
@@ -119,24 +130,40 @@ export class TodayConnectionsService {
   async disconnect(actor: Actor, id: string, expected: number): Promise<TodayConnectionView> {
     assertPerson(actor, "disconnects");
     const orbitId = actor.command.orbitId;
-    await this.record(orbitId, id);
+    const read = await this.record(orbitId, id);
     const profile = await this.governance.command(actor, "today.connection.end", id, async () => {
       await this.governance.holdChain(actor);
       const c = (await this.connections.get(orbitId, id, "update")) as TodayConnection;
       await this.governance.authorize(actor, "today.source.manage", `today:connection:${c.view.provider}`, { target: c.view.provider });
       if (c.view.version !== expected) throw stale("This connection changed since you read it: reload and try again.");
       if (c.view.state === "ended") return null;
-      const at = new Date().toISOString();
-      await this.connections.end(orbitId, id, "disconnected", actor.command.actor, at);
-      await this.runs.cancelQueued(orbitId, id, at);
-      const stopped = await this.sources.removeAll(orbitId, id, at);
-      await this.keepings.connectionEnded(orbitId, id, at);
+      const said = await this.endings.end(c, "disconnected", actor.command.actor, new Date().toISOString());
       await this.outbox.touched(orbitId, ["today"]);
-      await this.governance.recorded(actor, "today.connection.end", "today_connection", id, expected + 1, `${c.view.provider} as ${c.view.login}, ${stopped} source(s)`);
+      await this.governance.recorded(actor, "today.connection.end", "today_connection", id, expected + 1, said);
       return c.profile;
     });
-    if (profile !== null) this.access.forget(orbitId, profile);
+    if (profile !== null) this.access.forget(read.view.provider, orbitId, profile);
     return (await this.record(orbitId, id)).view;
+  }
+
+  // Whether a Teams account of theirs signs them in to Orbit Web too. It is known by Microsoft's ids of it, as the person
+  // proved them when they added it; and it is theirs while it is connected here.
+  async signsIn(actor: Actor, id: string, body: unknown): Promise<TodayConnectionsView> {
+    assertPerson(actor, "chooses what signs them in to Orbit Web");
+    const orbitId = actor.command.orbitId;
+    const read = await this.record(orbitId, id);
+    const asked = accepted(checkSetTodaySignsIn(body));
+    const owner = actor.owner as Owner;
+    const proven = async (): Promise<ProvenIdentity> => {
+      await this.governance.holdChain(actor);
+      const c = (await this.connections.get(orbitId, id, "update")) as TodayConnection;
+      if (c.view.provider !== "microsoft_teams" || c.view.state !== "connected") throw conflictWith("not_a_teams_account", "Only a Teams account of yours that is connected can sign you in to Orbit Web.");
+      return { provider: "microsoft", key: c.identityKey, label: c.view.login };
+    };
+    if (asked.on) await this.waysIn.allow(owner, asked.password, proven);
+    else await this.waysIn.stop(owner, read.identityKey);
+    await this.outbox.touched(orbitId, ["today"]);
+    return this.list(actor);
   }
 
   // The account's own connection (another account's is as if it did not exist).

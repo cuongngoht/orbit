@@ -6,9 +6,10 @@ import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { ghEnv } from "../../../infra/process/env.js";
 import { GitHubApi, type GitHubRepository } from "../../../infra/providers/github.api.js";
+import { ProviderProfiles } from "../../../infra/providers/profiles.js";
 import { readGhLogin } from "../../../modules/github/github-auth.service.js";
 import { ProviderError } from "../../../infra/providers/transport.js";
-import type { AskOptions, FoundScope, ProviderIdentity, ProviderScope, ProviderScopePage, ScopeReader, ScopeRef, SignInCommand, TodayProviderPort } from "../application/provider.port.js";
+import type { AskOptions, FoundScope, ProviderIdentity, ProviderScope, ProviderScopePage, ScopeReader, ScopeRef, SignInCommand, TodayCliProviderPort } from "../application/provider.port.js";
 import { inParallel, refusalOf } from "../application/provider-refusals.js";
 import { githubIdentity, githubRepositoryScope, githubUserOf } from "../domain/scopes.js";
 import { GitHubScopeReader } from "./github.reader.js";
@@ -21,13 +22,22 @@ const scopeOf = (r: GitHubRepository): ProviderScope => ({ kind: "github_reposit
 const canWrite = (scopes: string[] | null): boolean | null => (scopes === null ? null : scopes.some((s) => s === "repo" || s === "public_repo"));
 
 @Injectable()
-export class GitHubTodayAdapter implements TodayProviderPort {
+export class GitHubTodayAdapter implements TodayCliProviderPort {
   readonly provider = "github" as const;
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(GitHubApi) private readonly api: GitHubApi,
+    @Inject(ProviderProfiles) private readonly profiles: ProviderProfiles,
   ) {}
+
+  at(orbitId: string, profile: string): string {
+    return this.profiles.dirOf(orbitId, profile);
+  }
+
+  forget(orbitId: string, profile: string): void {
+    this.profiles.remove(orbitId, profile);
+  }
 
   // GitHub CLI asks for the scopes it needs itself (repo, read:org, gist): it has no narrower sign-in to offer.
   signIn(profile: string): SignInCommand {

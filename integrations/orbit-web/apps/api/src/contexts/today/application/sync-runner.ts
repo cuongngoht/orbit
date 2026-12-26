@@ -15,7 +15,7 @@ import { isWorkforceId, type TodaySyncReason, type TodaySyncState, type TodayTro
 import { randomUUID } from "node:crypto";
 import { Db } from "../../../infra/db/db.js";
 import { ProviderError, RequestMeter } from "../../../infra/providers/transport.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { OfficeGovernance, systemActor } from "../../shared/application/commands.js";
 import { DomainError } from "../../shared/domain.js";
 import { JobQueue, type JobContext, type JobOutcome, type JobRecord } from "../../shared/infrastructure/jobs.js";

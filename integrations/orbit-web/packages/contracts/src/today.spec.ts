@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { checkTodayPreferences, isLocalDay, isLocalTime, OFFICE_AREAS, PROVIDER_OF_SOURCE, STREAMS_OF, TODAY_LIMITS, TODAY_PROVIDERS, TODAY_SOURCE_KINDS, TODAY_STREAMS, type TodayPreferences } from "./index.js";
+import { checkTodayPreferences, isLocalDay, isLocalTime, isTodayCliProvider, OFFICE_AREAS, PROVIDER_OF_SOURCE, STREAMS_OF, TODAY_LIMITS, TODAY_PROVIDER_TEXT, TODAY_PROVIDERS, TODAY_SOURCE_KINDS, TODAY_STREAMS, type TodayPreferences } from "./index.js";
 
 const DAY: TodayPreferences = {
   timezone: "Asia/Ho_Chi_Minh",
@@ -29,6 +29,12 @@ describe("today contract", () => {
       assert.ok((TODAY_PROVIDERS as readonly string[]).includes(PROVIDER_OF_SOURCE[kind]), kind);
       assert.ok(STREAMS_OF[kind].length > 0 && STREAMS_OF[kind].every((s) => (TODAY_STREAMS as readonly string[]).includes(s)), kind);
     }
+  });
+
+  test("a person signs in through a provider's own program at GitHub and Azure DevOps, and at no other", () => {
+    assert.deepEqual(TODAY_PROVIDERS.filter(isTodayCliProvider), ["github", "azure_devops"]);
+    assert.deepEqual(Object.keys(TODAY_PROVIDER_TEXT), [...TODAY_PROVIDERS]);
+    for (const v of ["microsoft_teams", "gitlab", "", null, 1]) assert.equal(isTodayCliProvider(v), false, String(v));
   });
 
   test("preferences are taken whole: days in order and once each, quiet hours over midnight, or none", () => {

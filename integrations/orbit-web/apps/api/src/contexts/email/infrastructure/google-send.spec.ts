@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EgressError } from "../../../infra/egress/pinned-request.js";
+import { bySecret } from "../../../infra/oauth/oauth.js";
 import { json, scriptedHttp, type Scripted } from "../../../testing/scripted-http.js";
 import { EmailProviderError, type EmailProviderProblem, type MailboxCall } from "../application/email-provider.port.js";
 import { GMAIL, GoogleMail } from "./google.js";
@@ -27,7 +28,7 @@ function scripted(...answers: Scripted[]) {
       return request();
     },
   };
-  return { http, gm: new GoogleMail(CLIENT, http.port), call, turns: () => turns };
+  return { http, gm: new GoogleMail(bySecret(CLIENT), http.port), call, turns: () => turns };
 }
 
 async function failure(p: Promise<unknown>): Promise<EmailProviderError> {

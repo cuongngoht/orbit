@@ -6,7 +6,6 @@ import {
   INBOX_KIND_TEXT,
   type InboxKind,
   type MissionState,
-  type RepositorySource,
   type ReviewStatusCode,
   type TodayBriefingSection,
   type TodayChange,
@@ -29,6 +28,7 @@ import {
   type TodayTier,
 } from "@orbit-web/contracts";
 import type { I18nContextValue, MessageKey } from "../../i18n";
+import type { MarkedSource } from "../../components/SourceMark";
 import { humanActionLabel } from "../governance/humanize";
 import { REVIEW_STATUS_KEYS } from "../office/PendingReviews";
 
@@ -42,10 +42,11 @@ export interface StateWord {
 export const PROVIDER_NAME: Readonly<Record<TodayProvider, MessageKey>> = {
   github: "today.provider.github",
   azure_devops: "today.provider.azureDevOps",
+  microsoft_teams: "today.provider.microsoftTeams",
 };
 
 // The mark a provider is shown with (components/SourceMark.tsx).
-export const PROVIDER_MARK: Readonly<Record<TodayProvider, RepositorySource>> = { github: "github", azure_devops: "azure" };
+export const PROVIDER_MARK: Readonly<Record<TodayProvider, MarkedSource>> = { github: "github", azure_devops: "azure", microsoft_teams: "teams" };
 
 export const CONNECTION_STATE: Readonly<Record<TodayConnectionState, StateWord>> = {
   connected: { key: "today.connections.state.connected", color: "success" },
@@ -206,7 +207,7 @@ export const BRIEFING_SECTION: Readonly<Record<TodayBriefingSection, MessageKey>
 export const originName = (o: TodayOrigin, t: T): string => (o === "orbit" ? t("today.origin.orbit") : t(PROVIDER_NAME[o]));
 
 // The provider's own page of it, if that is where the address leads.
-const HOST: Readonly<Record<TodayProvider, string>> = { github: "github.com", azure_devops: "dev.azure.com" };
+const HOST: Readonly<Record<TodayProvider, string>> = { github: "github.com", azure_devops: "dev.azure.com", microsoft_teams: "teams.microsoft.com" };
 export function outside(i: TodayItemView): string | null {
   if (i.origin === "orbit" || i.url === null || !URL.canParse(i.url)) return null;
   const { protocol, host } = new URL(i.url);

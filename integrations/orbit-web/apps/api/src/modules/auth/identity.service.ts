@@ -40,6 +40,7 @@ import { AccountStore, SetupCodeStore, UserStore, type UserRecord } from "../../
 import { Db } from "../../infra/db/db.js";
 import { AccountsService, accountView, userView, type Issued } from "./accounts.service.js";
 import { AuthHooks, type IdentityEvent } from "./auth-hooks.js";
+import { MicrosoftSignIn } from "./microsoft-sign-in.service.js";
 import { DummyHash, hashPassword, needsRehash, verifyPassword } from "./passwords.js";
 import { contextOf, systemContext, type Owner } from "./principal.js";
 import { setupCodeHash } from "./setup-codes.js";
@@ -83,6 +84,7 @@ export class IdentityService {
     @Inject(SetupCodeStore) private readonly codes: SetupCodeStore,
     @Inject(LoginThrottle) private readonly throttle: LoginThrottle,
     @Inject(AuthHooks) private readonly hooks: AuthHooks,
+    @Inject(MicrosoftSignIn) private readonly microsoft: MicrosoftSignIn,
   ) {
     this.dummy = new DummyHash(config.identity.kdf);
   }
@@ -94,11 +96,11 @@ export class IdentityService {
       const user = await this.users.get(owner.userId);
       const account = await this.accountStore.get(owner.accountId);
       if (user !== null && account !== null) {
-        return { state: "signed_in", session: { orbitId: owner.accountId, userId: owner.userId, csrfToken: owner.csrfToken, expiresAt: owner.expiresAt }, user: userView(user), account: accountView(account), trial, setupCode: null };
+        return { state: "signed_in", session: { orbitId: owner.accountId, userId: owner.userId, csrfToken: owner.csrfToken, expiresAt: owner.expiresAt }, user: userView(user), account: accountView(account), trial, setupCode: null, microsoft: false };
       }
     }
     const state = (await this.users.count()) === 0 ? "setup_required" : "signed_out";
-    return { state, session: null, user: null, account: null, trial, setupCode: state === "setup_required" ? this.config.identity.setupCode : null };
+    return { state, session: null, user: null, account: null, trial, setupCode: state === "setup_required" ? this.config.identity.setupCode : null, microsoft: state === "signed_out" && (await this.microsoft.offered()) };
   }
 
   // Whether a code is the installation's standing one (compared as a printed code is: without dashes, spaces and case).
@@ -198,14 +200,7 @@ export class IdentityService {
   // A NEW PASSWORD, from the current one. The trial seed's waiver ends with it; every other session of the user ends.
   async changePassword(owner: Owner, body: unknown): Promise<AuthUser> {
     const req = accepted(checkChangePassword(body, owner.username));
-    const now = new Date().toISOString();
-    await this.throttle.attempt([{ key: usernameKey(owner.username), rule: USERNAME_RULE }], now);
-    const user = await this.users.get(owner.userId);
-    if (user === null || !(await verifyPassword(req.currentPassword, user.passwordHash))) {
-      if (user !== null) await this.failed(user, now);
-      throw new ApiError(HttpStatus.FORBIDDEN, INVALID_CREDENTIALS, "The current password is not right.");
-    }
-    await this.throttle.clear(usernameKey(owner.username));
+    const user = await this.confirm(owner, req.currentPassword);
     const hash = await hashPassword(req.newPassword, this.config.identity.kdf);
     await this.db.tx(async () => {
       await this.users.setPassword(user.id, hash, new Date().toISOString(), { mustChange: false });
@@ -213,6 +208,19 @@ export class IdentityService {
     });
     await this.accounts.endUserSessions(user.id, "password_changed", owner.sessionId);
     return userView((await this.users.get(user.id)) as UserRecord);
+  }
+
+  // The user's own password, said again before something only they may do: counted as a sign-in's attempts are.
+  async confirm(owner: Owner, password: string): Promise<UserRecord> {
+    const now = new Date().toISOString();
+    await this.throttle.attempt([{ key: usernameKey(owner.username), rule: USERNAME_RULE }], now);
+    const user = await this.users.get(owner.userId);
+    if (user === null || !(await verifyPassword(password, user.passwordHash))) {
+      if (user !== null) await this.failed(user, now);
+      throw new ApiError(HttpStatus.FORBIDDEN, INVALID_CREDENTIALS, "The current password is not right.");
+    }
+    await this.throttle.clear(usernameKey(owner.username));
+    return user;
   }
 
   // The user's own name and email (If-Match optional: the version the page read).

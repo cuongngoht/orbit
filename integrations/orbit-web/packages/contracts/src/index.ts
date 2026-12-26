@@ -46,6 +46,8 @@ export * from "./records.js";
 export * from "./repositories.js";
 export * from "./reviews.js";
 export * from "./factory.js";
+export * from "./sign-in-answer.js";
+export * from "./microsoft.js";
 export * from "./today.js";
 export * from "./today-sources.js";
 export * from "./today-sync.js";

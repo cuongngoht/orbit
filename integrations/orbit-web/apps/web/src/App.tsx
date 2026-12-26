@@ -7,7 +7,7 @@
 // one read-only chat and asks the API for nothing else.
 import { Button, FluentProvider, MessageBar, MessageBarActions, MessageBarBody, OverlayDrawer, Spinner, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { Dismiss20Regular } from "@fluentui/react-icons";
-import { PASSWORD_CHANGE_REQUIRED, SIGN_IN_REQUIRED, type AuthStatus, type ConnectorName, type SessionSummary, type Settings } from "@orbit-web/contracts";
+import { MICROSOFT_ANSWER_KEYS, PASSWORD_CHANGE_REQUIRED, SIGN_IN_REQUIRED, type AuthStatus, type ConnectorName, type SessionSummary, type Settings } from "@orbit-web/contracts";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { TrialBar } from "./features/auth/TrialBar";
 import { useSignOut, type SignOut } from "./features/auth/useSignOut";
@@ -34,6 +34,7 @@ import { SignInPage } from "./pages/SignInPage";
 import { rememberSession } from "./services/account";
 import { get } from "./services/api";
 import { AppEventsProvider, useAppEvent } from "./services/events/AppEvents";
+import { takeKeptAnswer } from "./services/signInAnswer";
 import { ModelCatalogProvider } from "./services/models/ModelCatalog";
 import { I18nProvider, useI18n } from "./i18n";
 import { isDark, themeOf, useSystemDark } from "./themes/theme";
@@ -343,6 +344,11 @@ function Gate({ auth, settings }: { auth: Resource<AuthStatus>; settings: Resour
   const { reload: reloadAuth, set: setAuth } = auth;
   const reload = useCallback(() => void reloadAuth(), [reloadAuth]);
   const signOut = useSignOut(reload);
+  // A sign-in at Microsoft this browser came back from, and needs no more: it was signed in meanwhile.
+  const signedIn = auth.data?.state === "signed_in";
+  useEffect(() => {
+    if (signedIn) takeKeptAnswer(MICROSOFT_ANSWER_KEYS.sign_in);
+  }, [signedIn]);
   if (auth.errorCode === ACCESS_TOKEN_REQUIRED) return <AccessPage onGranted={reload} />;
   if (auth.data === null) {
     if (auth.loading)

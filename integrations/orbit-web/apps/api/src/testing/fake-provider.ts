@@ -1,7 +1,8 @@
-// A PROVIDER FOR TESTS, answered through its own CLI: what GitHub (fake-github.ts) and Azure DevOps (fake-azure-devops.ts)
-// have in common. It keeps its state, so what one request changes the next one reads; it answers only for the sign-in the
-// CLI's own directory holds, so a request made with the wrong directory is answered as somebody else, or as nobody; and it
-// can be told to misbehave: refuse, be out of reach, lose the answer to something it did, or keep a request waiting.
+// A PROVIDER FOR TESTS: what GitHub (fake-github.ts) and Azure DevOps (fake-azure-devops.ts), answered through their own
+// CLIs, and Microsoft (fake-microsoft.ts), answered over HTTPS, have in common. It keeps its state, so what one request
+// changes the next one reads; it answers only for the sign-in a request carries, so one made with the wrong sign-in is
+// answered as somebody else, or as nobody; and it can be told to misbehave: refuse, be out of reach, lose the answer to
+// something it did, or keep a request waiting.
 export interface Asked {
   // Whose sign-in the request carried (null: one the provider does not honour).
   who: string | null;
@@ -50,6 +51,7 @@ export abstract class FakeProvider {
   private underWay = 0;
   private faults: Planned[] = [];
   private held: Held[] = [];
+  private readonly never = new WeakSet<Asked>();
 
   // What the provider answers when nothing is wrong, and what the request changes.
   protected abstract answer(a: Asked): Told;
@@ -88,6 +90,11 @@ export abstract class FakeProvider {
     return false;
   }
 
+  // Whether a request nobody heard an answer to never arrived (it may have had its effect, otherwise).
+  protected dropped(a: Asked): boolean {
+    return this.never.has(a);
+  }
+
   protected async exchange(a: Asked): Promise<Told | null> {
     this.underWay += 1;
     this.peak = Math.max(this.peak, this.underWay);
@@ -113,7 +120,10 @@ export abstract class FakeProvider {
     const planned = this.faults.find((f) => f.times > 0 && hits(f.on, a));
     if (planned === undefined) return this.answer(a);
     planned.times -= 1;
-    if (planned.what === "drop") return null;
+    if (planned.what === "drop") {
+      this.never.add(a);
+      return null;
+    }
     if (planned.what !== "lose") return planned.what;
     this.answer(a);
     return null;

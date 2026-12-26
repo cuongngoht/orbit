@@ -8,7 +8,7 @@
 import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
 import type { TodayCoverage } from "@orbit-web/contracts";
 import { Db } from "../../../infra/db/db.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { OfficeGovernance, systemActor } from "../../shared/application/commands.js";
 import { JobQueue } from "../../shared/infrastructure/jobs.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";

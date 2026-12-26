@@ -352,10 +352,24 @@ describe("how much of it was read", () => {
     await waitFor(() => expect(said()).toContain("4:30 AM"));
   });
 
+  test("the certificate everything of Microsoft's is read with: said while there is time, and once it ran out", async () => {
+    let certificateRunsOutAt: string | null = "2026-12-05T09:00:00.000Z";
+    api().on("GET", "/api/today", () => todayBoard([todayItem()], { setup: { company: true, connections: 1, day: true, certificateRunsOutAt } }));
+    open();
+    const said = async (what: RegExp) => (await screen.findByText(what)).closest(".fui-MessageBar") as HTMLElement;
+    expect(within(await said(/runs out on .*Dec 5/)).getByRole("link", { name: "Open Connections" })).toHaveAttribute("href", "#/?settings=connections");
+    certificateRunsOutAt = "2026-11-19T09:00:00.000Z";
+    changed(["today"]);
+    await said(/ran out on .*Nov 19.*: nothing of Microsoft's is read/);
+    certificateRunsOutAt = null;
+    changed(["today"]);
+    await waitFor(() => expect(screen.queryByText(/The certificate Orbit Web uses/)).toBeNull());
+  });
+
   test("before anything is set up it says what to do first, and what a company would add -- and makes none", async () => {
     const nothing = todayCoverage({ sources: 0, updated: 0, complete: false, lastReadAt: null });
     let connections = 0;
-    const a = api().on("GET", "/api/today", () => todayBoard([], { coverage: nothing, setup: { company: false, connections, day: false } }));
+    const a = api().on("GET", "/api/today", () => todayBoard([], { coverage: nothing, setup: { company: false, connections, day: false, certificateRunsOutAt: null } }));
     const { go } = open();
     expect(await screen.findByText("Connect where your work is")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Connections" })).toHaveAttribute("href", "#/?settings=connections");

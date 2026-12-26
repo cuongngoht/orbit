@@ -15,7 +15,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { TodayPreferences } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { Db } from "../../../infra/db/db.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import type { Placed } from "../domain/ranking.js";
 import { STILL_TOLD, wantedReminders, type WantedReminder } from "../domain/reminders.js";

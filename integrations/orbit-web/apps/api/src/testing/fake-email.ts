@@ -31,6 +31,7 @@ import {
   type EmailIdentity,
   type EmailProvider,
   type EmailProviderRegistry,
+  type RegisteredProvider,
   type EmailTokens,
   type FolderStanding,
   type MailAddress,
@@ -614,13 +615,14 @@ function matches(m: FakeMessage, q: MailQuery): boolean {
 // The registry a test binds for EMAIL_PROVIDERS: both providers registered, sending a person back to FAKE_REDIRECT_URI,
 // until the test says otherwise.
 export class FakeEmail implements EmailProviderRegistry {
+  readonly throughTheApp = false;
   readonly microsoft = new FakeMailProvider("microsoft", { revokes: false });
   readonly google = new FakeMailProvider("google", { revokes: true });
   redirectUri: string | null = FAKE_REDIRECT_URI;
   readonly unregistered = new Set<EmailProviderKind>();
 
-  get(kind: EmailProviderKind): EmailProvider | null {
-    return this.unregistered.has(kind) ? null : this[kind];
+  get(kind: EmailProviderKind): Promise<RegisteredProvider | null> {
+    return Promise.resolve(this.unregistered.has(kind) ? null : { provider: this[kind], redirectUri: this.redirectUri ?? "", errand: "", approvalUrl: null });
   }
 
   // Every code, token and verifier either provider handed out or was handed.

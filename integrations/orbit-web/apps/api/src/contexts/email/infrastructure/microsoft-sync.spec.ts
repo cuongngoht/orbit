@@ -5,6 +5,7 @@
 // longer has said as a lost cursor, and nothing else said so; and an arrived message read once, never its text.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { bySecret } from "../../../infra/oauth/oauth.js";
 import { json, scriptedHttp, type Scripted } from "../../../testing/scripted-http.js";
 import { EmailProviderError, type MailboxCall } from "../application/email-provider.port.js";
 import { DELTA_IDS, DELTA_MARGIN_MS, deltaFolderOf, GRAPH, MicrosoftMail } from "./microsoft.js";
@@ -29,7 +30,7 @@ function counted(): { call: MailboxCall; turns: () => number } {
 
 const scripted = (...answers: Scripted[]) => {
   const http = scriptedHttp(...answers);
-  return { http, ms: new MicrosoftMail(CLIENT, http.port), ...counted() };
+  return { http, ms: new MicrosoftMail(bySecret(CLIENT), CLIENT.tenant, http.port), ...counted() };
 };
 
 async function refused(p: Promise<unknown>, said: RegExp, problem = "refused"): Promise<EmailProviderError> {

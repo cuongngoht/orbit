@@ -60,7 +60,7 @@ describe("the briefing, on Orbit Today", () => {
     let day = false;
     const saved: unknown[] = [];
     const a = board({})
-      .on("GET", "/api/today", () => todayBoard([todayItem()], { setup: { company: false, connections: 1, day } }))
+      .on("GET", "/api/today", () => todayBoard([todayItem()], { setup: { company: false, connections: 1, day, certificateRunsOutAt: null } }))
       .on("GET", "/api/today/preferences", () => todayPreferences({ timezone: "UTC" }))
       .on("PUT", "/api/today/preferences", (body) => {
         saved.push(body);
@@ -79,7 +79,7 @@ describe("the briefing, on Orbit Today", () => {
   });
 
   test("with nothing connected and no company there is nothing to brief on, and nothing is offered", async () => {
-    const a = board({ setup: { company: false, connections: 0, day: false } });
+    const a = board({ setup: { company: false, connections: 0, day: false, certificateRunsOutAt: null } });
     openList();
     expect(await screen.findByRole("heading", { name: "1 thing needs you" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: /Start each working day/ })).toBeNull();

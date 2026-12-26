@@ -3,7 +3,7 @@
 Real-browser evidence for the Office and the screens around it, taken on organizations made through the REAL engine
 (routes, admission, the execution worker, the integration tests' scripted CLIs) on a real PostgreSQL with pgvector --
 never by writing rows. Nothing here talks to a model or a provider. It is not part of `scripts/ci.mjs`: it needs a
-browser, and what it produces is evidence for a person to read, not a pass/fail gate.
+browser. A capture is evidence for a person to read; a flow is a pass or a failure.
 
 It needs what the deterministic tier builds, a test database server and this machine's Chromium with Playwright:
 
@@ -14,7 +14,8 @@ export ORBIT_WEB_TEST_DATABASE_URL=…   # node scripts/test-db.mjs starts one i
 
 | Command | What it writes |
 |---|---|
-| `node tests/ui/capture.mjs --out=tests/ui/results/<label> [--release=<v>] [--screens=…] [--viewports=…] [--themes=…]` | every listed screen, Today's as Ann and every other as the acceptance organization's owner, at 1440×900, 834×1112 and 390×844, light and dark (`screens/`), the browser's console errors, and axe-core's automated WCAG 2.x A/AA findings per screen (`axe/`, `REPORT.md`, `evidence.json`). axe is an evaluation aid: passing it is not conformance. |
+| `node tests/ui/capture.mjs --out=tests/ui/results/<label> [--release=<v>] [--screens=…] [--viewports=…] [--themes=…]` | every listed screen, as whom it names (`who`: Ann, nobody yet, or the acceptance organization's owner) and when (`when`), at 1440×900, 834×1112 and 390×844, light and dark (`screens/`), the browser's console errors, and axe-core's automated WCAG 2.x A/AA findings per screen (`axe/`, `REPORT.md`, `evidence.json`). axe is an evaluation aid: passing it is not conformance. |
+| `node tests/ui/flows.mjs [--only=teams] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
 | `node tests/ui/floor-perf.mjs --out=… [--sizes=10,50,100,200] [--seconds=10]` | the Office overview's cost in a real Chromium at each office size: main-thread script/task/layout/style time per second (Chrome's own metrics), long tasks, frame times, DOM size (`FLOOR.md`, `floor.json`, a screenshot per size) |
 | `node tests/ui/upgrade-fixture.mjs --out=…` | the next release's upgrade fixture: a database as THIS release left it (run on the release's own tree) |
 
@@ -41,6 +42,18 @@ Her day runs in Ho Chi Minh City. She turned her briefing on the day before, so 
 thing is pinned, two have a time set aside that run into each other, one waits for somebody, and one she put off has
 come back with its reminder. The server's clock is moved through that day (`boot().clock`, `minute()`); nothing is
 written past the routes. The seed checks how many things stand in each group before anything is captured.
+
+## Microsoft (`lib/microsoft.mjs`)
+
+Microsoft is the tests' stand-in (`apps/api/src/testing/fake-microsoft.ts`) behind the one port every request to it goes
+through. It checks each assertion with the very `.cer` file that was downloaded from the page, and keeps what each person
+allowed the app. In the browser its sign-in page is a redirect that answers for the person a flow names: nobody reaches
+`login.microsoftonline.com`.
+
+`flows/teams.mjs` is ten steps: the owner of a new installation enters an app, takes the certificate to it, adds two
+accounts of two organizations (an administrator allows the app in the second one by the link), lets one open Orbit Web and
+comes back through it; somebody nobody let in is refused; another Orbit Web account sees none of it; the certificate is
+renewed with nobody signing in again; the app is removed.
 
 ## The floor organizations
 

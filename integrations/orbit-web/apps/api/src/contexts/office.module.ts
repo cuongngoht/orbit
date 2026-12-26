@@ -8,9 +8,11 @@
 // container provider in a deployment, a fake in tests); without a provider employees are hired and their work waits.
 import { type DynamicModule, Module, type Provider } from "@nestjs/common";
 import type { AppConfig } from "../config/config.js";
-import { APP_CONFIG } from "../core/tokens.js";
+import { APP_CONFIG, PUBLIC_HTTPS } from "../core/tokens.js";
 import { CredentialStore } from "../infra/connections/credentials.js";
+import type { HttpPort } from "../infra/egress/https.js";
 import { allowedPrivate } from "../infra/egress/proxy.js";
+import { MicrosoftApps } from "../infra/microsoft/app-in-use.js";
 import { AGENT_PROCESS_PORT, type ProcessPort } from "../infra/process/process.port.js";
 import { ConnectionsModule } from "../modules/connections/connections.module.js";
 import { MissionRepositoryGrants } from "../modules/employee-access/mission-repositories.js";
@@ -20,6 +22,7 @@ import { DbIntelligenceController } from "../modules/db-intelligence/db-intellig
 import { PgBrokerService } from "../modules/db-intelligence/pg-broker.service.js";
 import { PgWriteBrokerService } from "../modules/db-intelligence/pg-write-broker.service.js";
 import { GovernanceModule } from "../modules/governance/governance.module.js";
+import { MicrosoftModule } from "../modules/microsoft/microsoft.module.js";
 import { AccessWatch } from "./execution/application/access-watch.js";
 import { AttemptInputs } from "./execution/application/attempt-inputs.js";
 import { AttemptManifest } from "./execution/infrastructure/attempt-manifest.js";
@@ -158,6 +161,7 @@ import { EmailAccess } from "./email/application/email-access.js";
 import { EmailBroker } from "./email/application/email-broker.js";
 import { DeliveryMailer } from "./email/application/delivery-mail.js";
 import { EmailConnectionsService } from "./email/application/email-connections.service.js";
+import { MailboxMicrosoftApp } from "./email/application/microsoft-app-use.js";
 import { EmailSendTools } from "./email/application/email-send-tools.js";
 import { EMAIL_PROVIDERS } from "./email/application/email-provider.port.js";
 import { MailboxGrantsService } from "./email/application/mailbox-grants.service.js";
@@ -173,7 +177,7 @@ import { MailDocuments } from "./email/infrastructure/mail-documents.js";
 import { MailboxGrantRepository } from "./email/infrastructure/mailbox-grants.repository.js";
 import { ReadableMailboxes } from "./email/application/readable-mailboxes.js";
 import { OutboundRepository } from "./email/infrastructure/outbound.repository.js";
-import { emailProvidersOf } from "./email/infrastructure/providers.js";
+import { MailboxProviders } from "./email/infrastructure/providers.js";
 import { EmailSignInRepository } from "./email/infrastructure/sign-ins.repository.js";
 import { WatchedFolderRepository } from "./email/infrastructure/watched-folders.repository.js";
 import { EMAIL_SOURCES } from "./automation/application/email-sources.port.js";
@@ -214,7 +218,6 @@ import { ReleasePipelineService } from "./factory/application/release-pipeline.s
 import { RuntimeSelectorService } from "./factory/application/runtime-selector.service.js";
 import { FactoryRepository } from "./factory/infrastructure/factory.repository.js";
 import { FactoryController } from "./factory/presentation/factory.controller.js";
-import { CLOCK, systemClock } from "./shared/application/clock.js";
 import { AzTransport } from "../infra/providers/az.transport.js";
 import { AzureDevOpsApi } from "../infra/providers/azure-devops.api.js";
 import { GhTransport } from "../infra/providers/gh.transport.js";
@@ -224,9 +227,11 @@ import { TodayBoardService } from "./today/application/board.service.js";
 import { TodayBriefingMaker } from "./today/application/briefing-maker.js";
 import { TodayBriefingsService } from "./today/application/briefings.service.js";
 import { ConnectionAccess } from "./today/application/connection-access.js";
+import { ConnectionEndings } from "./today/application/connection-endings.js";
 import { TodayConnectionsService } from "./today/application/connections.service.js";
 import { OrbitWorkReader } from "./today/application/orbit-work.js";
 import { TodayDayKeeper } from "./today/application/day-keeper.js";
+import { TodayMicrosoftKeeper } from "./today/application/microsoft-app-keeper.js";
 import { TodayNoticesService } from "./today/application/notices.service.js";
 import { TodayPlanService } from "./today/application/plan.service.js";
 import { TodayPreferencesService } from "./today/application/preferences.service.js";
@@ -238,6 +243,8 @@ import { SourceReading } from "./today/application/source-reading.js";
 import { TodaySourcesService } from "./today/application/sources.service.js";
 import { TodaySyncRunner } from "./today/application/sync-runner.js";
 import { TodaySyncService } from "./today/application/sync.service.js";
+import { TeamsAccess } from "./today/application/teams-access.js";
+import { TeamsSignInService } from "./today/application/teams-sign-in.service.js";
 import { AzureTodayAdapter } from "./today/infrastructure/azure.adapter.js";
 import { TodayBoardReader } from "./today/infrastructure/board.reader.js";
 import { TodayBriefingRepository } from "./today/infrastructure/briefings.repository.js";
@@ -251,6 +258,8 @@ import { TodayPreferencesRepository } from "./today/infrastructure/preferences.r
 import { TodayReminderRepository } from "./today/infrastructure/reminders.repository.js";
 import { TodayRunRepository } from "./today/infrastructure/runs.repository.js";
 import { TodaySourceRepository } from "./today/infrastructure/sources.repository.js";
+import { TeamsSignInRepository } from "./today/infrastructure/teams-sign-ins.repository.js";
+import { TeamsTodayAdapter } from "./today/infrastructure/teams.adapter.js";
 import { WorkPlacesReader } from "./today/infrastructure/work-places.reader.js";
 import { TodayController } from "./today/presentation/today.controller.js";
 
@@ -266,7 +275,6 @@ const PROVIDERS: Provider[] = [
   JobQueue,
   Maintenance,
   OfficeGovernance,
-  { provide: CLOCK, useValue: systemClock },
   // workforce
   OfficeRepository,
   DepartmentRepository,
@@ -332,6 +340,7 @@ const PROVIDERS: Provider[] = [
   EmailSignInRepository,
   EmailAccess,
   EmailConnectionsService,
+  MailboxMicrosoftApp,
   MailboxGrantRepository,
   ReadableMailboxes,
   { provide: MailboxTurns, useFactory: () => new MailboxTurns() },
@@ -442,6 +451,8 @@ const PROVIDERS: Provider[] = [
   TodayPreferencesService,
   GitHubTodayAdapter,
   AzureTodayAdapter,
+  TeamsAccess,
+  TeamsTodayAdapter,
   TodayConnectionRepository,
   TodaySourceRepository,
   TodayRunRepository,
@@ -451,6 +462,10 @@ const PROVIDERS: Provider[] = [
   SourceReading,
   TodaySyncRunner,
   TodaySignInService,
+  TeamsSignInRepository,
+  TeamsSignInService,
+  ConnectionEndings,
+  TodayMicrosoftKeeper,
   TodayConnectionsService,
   TodaySourcesService,
   TodaySyncService,
@@ -501,11 +516,12 @@ export class OfficeModule {
       ...(bound.has(EXTERNAL_EFFECT_DRIVER) ? [] : [{ provide: EXTERNAL_EFFECT_DRIVER, useFactory: () => new DefaultExternalEffectDriver() }]),
       ...(bound.has(EXTERNAL_EFFECT_FAULT) ? [] : [{ provide: EXTERNAL_EFFECT_FAULT, useValue: null }]),
       // Where Orbit Today finds a person's work, by provider.
-      ...(bound.has(TODAY_PROVIDER_PORTS) ? [] : [{ provide: TODAY_PROVIDER_PORTS, useFactory: (...ports: TodayProviderPort[]) => new Map(ports.map((p) => [p.provider, p])), inject: [GitHubTodayAdapter, AzureTodayAdapter] }]),
+      ...(bound.has(TODAY_PROVIDER_PORTS) ? [] : [{ provide: TODAY_PROVIDER_PORTS, useFactory: (...ports: TodayProviderPort[]) => new Map(ports.map((p) => [p.provider, p])), inject: [GitHubTodayAdapter, AzureTodayAdapter, TeamsTodayAdapter] }]),
       // Who hears that something happened at GitHub or Azure DevOps, when a webhook the account set up says so.
       ...(bound.has(PROVIDER_SIGNALS) ? [] : [{ provide: PROVIDER_SIGNALS, useFactory: (...listeners: ProviderSignalListener[]) => listeners, inject: [TodayProviderEvents] }]),
-      // The mailbox providers this installation registered Orbit Web with (a test binds fakes).
-      ...(bound.has(EMAIL_PROVIDERS) ? [] : [{ provide: EMAIL_PROVIDERS, useFactory: (config: AppConfig) => emailProvidersOf(config), inject: [APP_CONFIG] }]),
+      // The mailbox providers Orbit Web is registered with here: by its operator, or Microsoft through the installation's one
+      // app (a test binds fakes).
+      ...(bound.has(EMAIL_PROVIDERS) ? [] : [{ provide: EMAIL_PROVIDERS, useFactory: (config: AppConfig, http: HttpPort, apps: MicrosoftApps) => new MailboxProviders(config, http, apps), inject: [APP_CONFIG, PUBLIC_HTTPS, MicrosoftApps] }]),
       // The folder an email source watches, kept and read by the email context.
       ...(bound.has(EMAIL_SOURCES) ? [] : [{ provide: EMAIL_SOURCES, useExisting: SourceFolders }]),
       ...(bound.has(MAIL_EVENTS) ? [] : [{ provide: MAIL_EVENTS, useExisting: MailEventKeeper }]),
@@ -524,7 +540,7 @@ export class OfficeModule {
     ];
     return {
       module: OfficeModule,
-      imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
+      imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, MicrosoftModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
       controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],

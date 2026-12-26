@@ -137,6 +137,19 @@ docker run -d --name orbit-web --hostname orbit-web \
 | delete every record, chat, workspace and every connection's login | `docker compose down -v` (Orbit Web's, the database's and the allocator's volumes) |
 | delete the employees' storage (the allocator made it) | `docker compose run --rm --entrypoint node orbit-allocator /opt/orbit-web/apps/api/dist/allocator/main.js destroy-storage --confirm=orbit-web-workforce` |
 
+**A public address.** Out of the box Orbit Web answers this machine alone. Some of what it does needs an https address
+other people's servers can use: Microsoft and Google send a person back to it after a sign-in, and webhooks come in there.
+Put an https reverse proxy in front of `127.0.0.1:3000` that passes the `Host` header on, and write in `.env`:
+
+```bash
+ORBIT_WEB_ALLOWED_HOSTS=orbit.example.com
+ORBIT_WEB_PUBLIC_ORIGIN=https://orbit.example.com
+ORBIT_WEB_COOKIE_SECURE=1
+```
+
+then `docker compose up -d`. Orbit Web refuses to start on an origin that is not https, or whose host it does not answer
+to, and says which. Orbit Web's own sign-in is then the gate ([Security model](#security-model)).
+
 **A fresh start (0.8.x was experimental: nothing of it is migrated).** 0.9.0 starts from an empty PostgreSQL database. A
 database made by 0.8.2 or before, by a release candidate or by an **earlier build of 0.9.0** is refused at start and left
 exactly as it is, with the command that empties it. Nothing is ever emptied by itself. To start afresh, take each step
@@ -188,6 +201,12 @@ moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base ima
 | `ORBIT_WEB_ACCESS_TOKEN` | unset | optional token mode (a perimeter before the sign-in, ADR 0061): every API call needs it (min. 16 characters); the page asks for it first (with *Show* and *Paste* beside the field), or takes it from an access link `https://<host>/#access=<token>`, then keeps it 30 days in an HttpOnly cookie (a browser restart or a redeploy asks again for nothing). Once in, **Settings → Account** offers the access link to copy or open in another browser -- never the sign-in page: the link is the token |
 | `ORBIT_WEB_SIGN_IN_ON_PAGE` | `1` | `0`: a subscription connection is signed in only in a terminal of the server (`connect.js`); its card shows the command alone and the sign-in routes refuse (ADR 0061) |
 | `ORBIT_WEB_COOKIE_SECURE` | unset | `1` marks the access cookie and the session's cookies Secure (behind an HTTPS proxy) |
+| `ORBIT_WEB_PUBLIC_ORIGIN` | unset | the https origin people reach Orbit Web at, such as `https://orbit.example.com` ([A public address](#run-it)); its host must be in `ORBIT_WEB_ALLOWED_HOSTS`. Microsoft Teams, Outlook, Gmail and signing in with Microsoft need it |
+| `ORBIT_WEB_ENTERPRISE_API` | `1` | `0` closes `/api/v1/`: the Enterprise API, and every address providers' webhooks call |
+| `ORBIT_WEB_SECRETS_KEY` / `_FILE` | generated | the key what Orbit Web keeps sealed is sealed with (32 random bytes in base64): mailboxes', webhooks' and Teams accounts' secrets, and the key of the [Microsoft app's certificate](#microsoft-teams-one-app-its-certificate-and-your-accounts). Unset, it is made once, at `/data/control/secret-box.key`. Without it none of those opens again |
+| `ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE` | unset | a file of the keys that one replaced, one a line: what they sealed still opens, and is sealed again with the new one when it is next written |
+| `ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID` / `_CLIENT_SECRET` | unset | Orbit Web's registration at Google, for Gmail mailboxes; the secret also as `…_CLIENT_SECRET_FILE` |
+| `ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID` / `_CLIENT_SECRET` / `_TENANT` | unset | a Microsoft registration for mailboxes alone, in place of the app entered in Settings; still needed for a personal Microsoft mailbox (tenant `common`) |
 | `CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | unset | **ignored**: no credential of the server's own is given to any program; each account connects its CLIs ([AI connections](#ai-connections)) |
 | `ORBIT_WEB_SETUP_CODE` | unset | a test installation's standing setup code (8-64 characters): the setup page fills it in until the first administrator exists; never stored ([Run it](#run-it)) |
 | `ORBIT_WEB_TRIAL` | unset | `1`: the localhost-only trial with `admin` / `123456` (`docker/compose.trial.yaml` sets it); refused at start unless only this machine can reach Orbit Web |
@@ -277,7 +296,7 @@ uid 10001) and private to it (mode 0700):
 | `/data/sessions/<session>/runs/` | a masked, bounded copy of each run's stream, for troubleshooting | Orbit Web |
 | `/data/home` | the user's home (caches the agent's tools make) | — |
 | `/data/repos/<session>.git` | Orbit Web's own bare copy of a chat's repository: what a push is made from (and, governed, what the workspace is cloned and fetched from) | git |
-| `/data/control` | the control plane's own room: its HOME for the CLIs it runs with a credential (governed), a push's bundles in passing, and `credentials/` -- an API-key connection's key, one 0600 file each, never mounted where an agent runs -- and `provider-profiles/<OrbitId>/<profile>/`: each person's own GitHub or Azure DevOps sign-in ([Connections](#connections-who-you-are-at-github-and-azure-devops)), a 0700 directory for each, written by GitHub CLI or the Azure CLI alone | Orbit Web |
+| `/data/control` | the control plane's own room: its HOME for the CLIs it runs with a credential (governed), a push's bundles in passing, and `credentials/` -- an API-key connection's key, one 0600 file each, never mounted where an agent runs -- and `provider-profiles/<OrbitId>/<profile>/`: each person's own GitHub or Azure DevOps sign-in ([Connections](#connections-who-you-are-at-github-azure-devops-and-microsoft-teams)), a 0700 directory for each, written by GitHub CLI or the Azure CLI alone -- and `secret-box.key`, what the database's sealed values open with | Orbit Web |
 
 In the governed deployment the agent's container mounts only `connections`, `workspaces`, `sessions`, `orbit` and `home`
 (and `repos` read-only); a run's log is kept in `/data/app/run-logs/` instead of `/data/sessions/<session>/runs/`. `research`
@@ -311,8 +330,8 @@ To restore, stop Orbit Web, restore the dump into an empty database where pgvect
 (`pg_restore -U orbit -d orbit --clean --if-exists < …dump`), empty the volume and unpack the archive into it with the
 owner kept (`tar -C /data --same-owner -xzf …`, as root in the helper container), then start it. A backup holds the CLIs'
 sign-ins (`/data/connections`, `/data/github`, `/data/azure`), each person's own provider sign-ins
-(`/data/control/provider-profiles`), the API keys (`/data/control/credentials`) and every research document: keep it as you
-would those. The employees' storage is the allocator's volume: back it up the same way, beside
+(`/data/control/provider-profiles`), the API keys (`/data/control/credentials`), the key that opens every sealed value of the database
+(`/data/control/secret-box.key`) and every research document: keep it as you would those. The employees' storage is the allocator's volume: back it up the same way, beside
 the database, while no attempt runs. The
 database and `/data/research` go together -- the database names research's files by hash, and the files are nothing
 without it.
@@ -344,8 +363,13 @@ independent of every AI CLI. Signing in starts no provider's login, and a CLI's 
   `ORBIT_WEB_SESSION_IDLE_HOURS` (24 hours) unused; every change the page makes carries its CSRF token. Changing the
   password ends the user's other sessions. **Settings → Account** lists the open sessions (end any of them) and *Sign
   out everywhere*; from a terminal, `owner revoke-sessions [--username=<name>]`.
+- **With Microsoft too (0.9.0), once somebody let an account in.** A person switches that on for one of their own Teams
+  accounts ([below](#microsoft-teams-one-app-its-certificate-and-your-accounts)), with their Orbit Web password; the
+  sign-in page then has a second button. Whoever signed in at Microsoft is found by their directory and object id, never
+  by an address. An account nobody let in is refused, and none is made for it. The password goes on working. **Settings →
+  Account → Ways to sign in** lists what opens the account, and takes one away.
 - **Always required, and enforced by the API, not only by the page.** Until a browser has a session, every route but
-  `GET /api/health`, `GET /api/auth/status`, the sign-in and the setup, `POST /api/access` (token mode) and a shared
+  `GET /api/health`, `GET /api/auth/status`, the two sign-ins and the setup, `POST /api/access` (token mode) and a shared
   chat's link answers 401 and runs nothing.
 - **No AI connection is needed to sign in or to look around.** The Office and its departments, Research's sources and
   Governance work without one; a chat, a research question and an employee's work need one, and say so with a link to
@@ -1224,7 +1248,7 @@ loss counters, and how many running attempts each protection state holds -- coun
 ## Orbit Today: what needs you, and why
 
 **Today** in the sidebar (0.9.0, `#/office/today`) puts what waits for you in one list: the issues, work items and pull
-requests Orbit found at your providers ([Connections](#connections-who-you-are-at-github-and-azure-devops)), and what
+requests Orbit found at your providers ([Connections](#connections-who-you-are-at-github-azure-devops-and-microsoft-teams)), and what
 waits for you inside Orbit. It opens with no company and asks no AI. Without a company it says what one would add, and
 makes none.
 
@@ -1298,12 +1322,15 @@ read. Nothing is mailed, posted or sent to your browser's own notifications.
   why, and tells it once it is known to hold.
 - Each is told once, by however many servers run. *Got it*, opening the thing or planning with it clears it.
 
-## Connections: who you are at GitHub and Azure DevOps
+## Connections: who you are at GitHub, Azure DevOps and Microsoft Teams
 
-**Settings → Connections** (0.9.0) is where the person of an account signs in at GitHub and at Azure DevOps *as
-themselves*, and chooses the repositories and projects Orbit watches to find their work. It is not
+**Settings → Connections** (0.9.0) is where the person of an account signs in at GitHub, at Azure DevOps and at Microsoft
+Teams *as themselves*, and chooses what Orbit watches to find their work. It is not
 [Connectors](#connectors-github-and-azure-devops): that sign-in is the installation's, shared, and is what chats,
 employees and the Software Factory use. Neither ever stands in for the other.
+
+GitHub and Azure DevOps first; [Microsoft Teams](#microsoft-teams-one-app-its-certificate-and-your-accounts) has a part of
+its own, because it needs an app registered once for the whole installation.
 
 - **Signing in** runs the provider's own CLI in a new directory of its own under `/data/control/provider-profiles`; the
   page shows the address and the one-time code to the browser session that asked, and to nothing else. Who signed in is
@@ -1348,6 +1375,53 @@ employees and the Software Factory use. Neither ever stands in for the other.
 
 One person of GitHub and one of Azure DevOps per account. What an account connects here is its own: another account's
 page does not show it and its ids answer *not found*.
+
+### Microsoft Teams: one app, its certificate, and your accounts
+
+One app, registered once in Microsoft Entra, serves everything Orbit Web does with Microsoft: Teams accounts, Outlook
+mailboxes, and signing in to Orbit Web. It acts **on a person's behalf only** (delegated permissions), and there is no
+client secret to copy or to lose. It needs [a public address](#run-it).
+
+Three steps, in **Settings → Connections → Microsoft Teams**. Nothing of Teams is offered anywhere before the second is
+done.
+
+1. **Your app.** In the Entra admin center, *App registrations → New registration*. Account types: *Multiple Entra ID
+   tenants*, or this organization alone if nobody from another one signs in. Redirect URI: platform *Web*, and the address
+   the page shows (`https://<your address>/oauth/microsoft/callback.html`). Then copy the *Application (client) ID* and the
+   *Directory (tenant) ID* from the app's Overview page into Orbit Web.
+2. **Certificate.** Orbit Web makes one (RSA 2048, SHA-256, valid for a year) and offers its `.cer` file. Upload that in
+   Entra under *Certificates & secrets → Certificates*, then press *I uploaded it: check*. Orbit Web asks Microsoft for a
+   token of the app's own and throws it away: that proves the two ids and the certificate belong together. If they do not,
+   the page says which one is wrong. The private key is sealed on the server, and nothing hands it out.
+3. **Teams accounts.** Each person adds their own: *Add account at Microsoft* opens Microsoft's sign-in page, and back
+   here the account is listed. One person may have up to ten, in as many organizations.
+
+**Who may do what.** Only the first account set up here enters, changes or removes the app; everybody else uses it.
+
+**What Microsoft asks you to allow**, and when:
+
+| for | permission | asked for |
+|---|---|---|
+| signing in to Orbit Web | `openid`, `profile` | at the button on the sign-in page |
+| a Teams account | the same, with `Chat.Read` and `offline_access` | when you add it |
+| an Outlook mailbox | `User.Read`, `Mail.Read`, `offline_access`, and `Mail.Send` if it may send | when you connect it |
+
+None of them has to be entered on the app by hand. Many organizations let only an administrator allow an app to read
+chats: *Copy the approval link* and send it to them. They sign in there, allow it once for everybody in their
+organization, and need no account here; then add the account again.
+
+- **Signing in again** goes on where the account was, and is only for the same person: somebody else's sign-in is another
+  account to add. Microsoft ending one account's session stops that account alone.
+- **Signing in to Orbit Web** with an account is a switch on its row, off until you turn it on with your Orbit Web password.
+- **Outlook mailboxes** (Settings → Connectors) go through the same app. Where the server sets `ORBIT_WEB_EMAIL_MICROSOFT_*`,
+  mailboxes use that registration instead. A mailbox sends only if you asked for it there.
+- **The certificate's end** is said thirty days before, here and on Orbit Today. *Manage → Make another certificate*, upload
+  it and check it: the one in use goes on working until then, and nobody signs in again.
+- **Another app** (*Manage → Change the IDs*) is another consent: everybody signs in again, through it. **Removing the app**
+  removes the Teams accounts and what was found through them, and nobody signs in with Microsoft any more; mailboxes wait
+  for an app that works. Orbit Web says first how many of each there are. Nothing changes in Entra.
+- **Not here**: personal Microsoft accounts have no Teams chats an app could read, and a guest's chats in somebody else's
+  organization belong to that organization's directory. There is no Teams tab, bot or app package.
 
 ## Connectors: GitHub and Azure DevOps
 
@@ -1516,7 +1590,8 @@ browser ── React + Fluent UI v9 ── HTTP + two SSE streams ──▶ Nest
   `GET /api/sessions/:id/verification`, `GET /api/sessions/:id/project`; `GET /api/customizations`; `GET /api/events`
   (SSE); `GET /api/setup/status`; `GET|PATCH /api/settings`; `POST /api/access` (token mode). Errors are
   `{ "error": { "code", "message" } }`. Until this browser has a session, every route but `GET /api/health`,
-  `POST /api/access`, `GET /api/auth/status`, `POST /api/auth/login|setup` and a shared chat's link answers 401
+  `POST /api/access`, `GET /api/auth/status`, `POST /api/auth/login|setup|microsoft/start|microsoft/finish` and a shared
+  chat's link answers 401
   `sign_in_required` (one global gate: a route is the owner's unless it is marked public). The Office's routes
   (`/api/office/…`, `/api/employees/…`, `/api/missions/…`, `/api/assignments/…`, `/api/inbox`, `/api/schedules/…`,
   `/api/deliveries/…`, `/api/artifacts/…`) and AI Connections' (`/api/connections/…`) are listed at the head of their
@@ -1545,6 +1620,11 @@ For one person, on their own machine, by default:
   rotated at every sign-in, with a lifetime, an idle limit and a CSRF token every change carries. It adds to the
   loopback rule and the access token -- a perimeter, never an identity -- and replaces neither. Trial mode's public
   password is refused anywhere but on this machine.
+- **A sign-in at Microsoft is held at both ends** (0.9.0): the state, the PKCE verifier and the nonce of each are made here
+  and used once within ten minutes, by the session (or, on the sign-in page, the browser) that began it. The page Microsoft
+  sends people back to is a static file that keeps the answer for its own tab and takes it out of the address bar. The
+  app proves itself with a signature made by a key that never leaves the server. Refresh tokens are sealed in the database,
+  each bound to its own row; access tokens live in memory. No page, log, audit record or event ever carries one.
 - **Changes need proof of origin**: every POST/PUT/PATCH/DELETE needs the `X-Orbit-Web` header (a cross-site page
   cannot send it without a CORS preflight, which is never answered), the session's CSRF token (`X-Orbit-Csrf`), a
   matching Origin when the browser sends one, and a JSON body; bodies are limited to 256 KB. An API answer is never
@@ -1699,6 +1779,12 @@ For one person, on their own machine, by default:
 | GitHub sign-in expired | Connect GitHub again; chats and workspaces stay |
 | *Connections* says *Sign in again* | the provider no longer accepts your own sign-in (it expired, was revoked, or the password changed): sign in again as the same person; what was watched goes on |
 | A sign-in in *Connections* ends with *You signed in as …, and this account is connected as …* | somebody else signed in than the person connected: sign in as the one connected, or start again with *Use another account…* |
+| *Microsoft needs a public https address of this installation…* | set `ORBIT_WEB_PUBLIC_ORIGIN` and `ORBIT_WEB_ALLOWED_HOSTS` in `.env` and start again ([A public address](#run-it)) |
+| Microsoft answers *AADSTS50011* (the redirect URI does not match) | the app's redirect URI must be the address step 1 shows, letter for letter, under the platform *Web* |
+| The certificate's check fails | the page names what is wrong: the Application ID, the Directory ID, or a certificate that is not on the app. A file uploaded a moment ago can take Microsoft some minutes: check again |
+| Microsoft says *Need admin approval* | the organization lets only an administrator allow this: send them the approval link of Settings → Connections → Microsoft Teams, then add the account again |
+| Microsoft's servers cannot be reached | Orbit Web asks them directly (`login.microsoftonline.com`, `graph.microsoft.com`, port 443), never through `HTTPS_PROXY`: let the server out to them |
+| *Sign in with Microsoft* is not on the sign-in page | no account was let in yet: Settings → Connections, *Also signs me in to Orbit Web*. The password always works |
 | no briefing is made, and nothing reminds you | nothing is set until **Settings → Today** is saved once; a day off, and the days you do not work, have none. It says when the next one is |
 | *Reminders Orbit could not check* | their time has come and the source they are in gives no answer: it is named there, with why. Orbit asks again every quarter of an hour, and reminds you once it knows |
 | *Today* says *n things found earlier are not shown* | the repository or project they are in was not read for 72 hours, or your access to it ended: see it in Settings → Connections, then *Read now* |

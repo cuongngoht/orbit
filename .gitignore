@@ -27,3 +27,5 @@ integrations/orbit-web/**/.spec-dist/
 integrations/orbit-web/**/coverage/
 integrations/orbit-web/**/.env
 integrations/orbit-web/**/.env.*
+# What a UI flow that failed left to look at (tests/ui/flows.mjs).
+integrations/orbit-web/tests/ui/results/flows/

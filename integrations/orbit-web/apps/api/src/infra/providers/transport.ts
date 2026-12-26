@@ -1,5 +1,6 @@
-// ONE REQUEST TO A PROVIDER (GitHub, Azure DevOps) AND WHAT CAME BACK, whatever carried it. The provider's own CLI makes
-// the request (gh.transport.ts, az.transport.ts): it holds the sign-in, and Orbit Web is never given the token.
+// ONE REQUEST TO A PROVIDER (GitHub, Azure DevOps, Microsoft Teams) AND WHAT CAME BACK, whatever carried it. Where the
+// provider has a CLI of its own, that makes the request (gh.transport.ts, az.transport.ts): it holds the sign-in, and Orbit
+// Web is never given the token.
 //
 // Two questions decide what a caller may do with a failure, so every failure answers both:
 //   - WHAT IS WRONG (`problem`): sign in again, no access, gone, wait, try later, or a request that is wrong as it is;
@@ -7,9 +8,9 @@
 //     have failed. Only a read of the provider settles it: it is never sent again on a guess.
 import { redactSecrets } from "../security/redact.js";
 
-export type ProviderName = "github" | "azure_devops";
+export type ProviderName = "github" | "azure_devops" | "microsoft_teams";
 
-const NAMES: Record<ProviderName, string> = { github: "GitHub", azure_devops: "Azure DevOps" };
+const NAMES: Record<ProviderName, string> = { github: "GitHub", azure_devops: "Azure DevOps", microsoft_teams: "Microsoft Teams" };
 
 export const PROVIDER_PROBLEMS = ["unauthorized", "forbidden", "not_found", "rate_limited", "unavailable", "invalid_answer", "refused", "stopped"] as const;
 export type ProviderProblem = (typeof PROVIDER_PROBLEMS)[number];

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { checkChangeTodaySource, checkChooseTodaySources, checkStartTodaySignIn, SCOPE_KEY, TODAY_LIMITS, TODAY_SOURCE_LIMITS, type Checked } from "./index.js";
+import { checkChangeTodaySource, checkChooseTodaySources, checkSetTodaySignsIn, checkStartTodaySignIn, IDENTITY_LIMITS, SCOPE_KEY, TODAY_LIMITS, TODAY_SOURCE_LIMITS, type Checked } from "./index.js";
 
 const ID = "6f1a7a52-3f5b-4a2e-9d0c-2b8a4f0c1d11";
 const ORG = "0a6f6f8e-5a0f-4c3b-8f43-1c1a7c1f7a10";
@@ -16,6 +16,15 @@ describe("today's connections and sources, as a page asks for them", () => {
     assert.deepEqual(errorsOf(checkStartTodaySignIn({ tenant: "fabrikam.example" }, "github")), ["tenant is only for Azure DevOps"]);
     assert.deepEqual(errorsOf(checkStartTodaySignIn({ tenant: "a b", replace: "yes", token: "x" }, "azure_devops")), ["token is not a field of this request", "tenant must be a tenant id (GUID) or a domain name", "replace must be true or false"]);
     assert.equal(checkStartTodaySignIn([], "github").ok, false);
+  });
+
+  test("an account signs its person in to Orbit Web only with their password, and stops without it", () => {
+    assert.deepEqual(checkSetTodaySignsIn({ on: true, password: " as typed " }), { ok: true, value: { on: true, password: " as typed " } });
+    assert.deepEqual(checkSetTodaySignsIn({ on: false }), { ok: true, value: { on: false } });
+    for (const password of [undefined, "", null, "x".repeat(IDENTITY_LIMITS.passwordMax + 1)]) assert.deepEqual(errorsOf(checkSetTodaySignsIn({ on: true, password })), ["password must be your Orbit Web password"]);
+    assert.deepEqual(errorsOf(checkSetTodaySignsIn({ on: false, password: "x" })), ["password is not a field of this request"]);
+    assert.deepEqual(errorsOf(checkSetTodaySignsIn({ on: "yes" })), ["on must be true or false"]);
+    assert.equal(checkSetTodaySignsIn(null).ok, false);
   });
 
   test("scopes are chosen by where they are, and by the id they were listed with when it is known", () => {

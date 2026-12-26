@@ -1,11 +1,13 @@
-// ORBIT TODAY'S CONNECTIONS AND SOURCES (Orbit Web 0.9.0, ADR 0067): who the person is at GitHub and at Azure DevOps,
-// proved by signing in there themselves, and what of theirs Today watches. A connection is one identity; a source is one
-// repository or project chosen with it. Neither gives anybody else anything: watching a repository registers nothing and
-// lets no employee, department or Factory order read it.
+// ORBIT TODAY'S CONNECTIONS AND SOURCES (Orbit Web 0.9.0, ADR 0067): who the person is at GitHub, at Azure DevOps and at
+// Microsoft Teams, proved by signing in there themselves, and what of theirs Today watches. A connection is one identity:
+// one at GitHub and one at Azure DevOps, and at Teams one for each account the person has. A source is one repository or
+// project chosen with it. Neither gives anybody else anything: watching a repository registers nothing and lets no
+// employee, department or Factory order read it.
 //
 // Nothing here ever carries a token, a sign-in's directory or, to any browser but the one that is signing in, its code.
 import type { LoginSnapshot } from "./dto.js";
-import { TODAY_LIMITS, TODAY_SOURCE_KINDS, type TodayConnectionEnding, type TodayConnectionState, type TodayProvider, type TodaySourceKind, type TodaySourceState } from "./today.js";
+import { IDENTITY_LIMITS } from "./identity.js";
+import { TODAY_LIMITS, TODAY_SOURCE_KINDS, type TodayCliProvider, type TodayConnectionEnding, type TodayConnectionState, type TodayProvider, type TodaySourceKind, type TodaySourceState } from "./today.js";
 import { isTenant, type Checked } from "./validate.js";
 import { isWorkforceId } from "./workforce.js";
 
@@ -39,7 +41,7 @@ export interface TodayConnectionView {
   // What the provider calls them (never what two sign-ins are compared by).
   login: string;
   displayName: string | null;
-  // Azure DevOps: the Microsoft Entra tenant they signed in at.
+  // Azure DevOps and Microsoft Teams: the Microsoft Entra tenant they signed in at.
   tenant: string | null;
   state: TodayConnectionState;
   // Whether the sign-in itself could change things there (null: the provider does not say). Today only ever reads.
@@ -57,7 +59,7 @@ export interface TodayConnectionView {
 
 // A sign-in under way (or how the last one ended): its address and code only in the browser session that started it.
 export interface TodaySignInView {
-  provider: TodayProvider;
+  provider: TodayCliProvider;
   mine: boolean;
   startedBy: string | null;
   // Whether it is to put another identity in the place of the connected one.
@@ -75,15 +77,25 @@ export interface TodaySourceCounts {
 }
 
 export interface TodayProviderView {
-  provider: TodayProvider;
+  provider: TodayCliProvider;
   // The identity in use, or null: nobody of this account is connected there.
   connection: TodayConnectionView | null;
   sources: TodaySourceCounts;
   signIn: TodaySignInView | null;
 }
 
+// One of the person's accounts at Microsoft Teams. All of them are theirs: what is sent to any of them comes to their Today.
+export interface TodayTeamsAccount {
+  connection: TodayConnectionView;
+  sources: TodaySourceCounts;
+  // Whether it signs them in to Orbit Web too ("Sign in with Microsoft").
+  signsIn: boolean;
+}
+
 export interface TodayConnectionsView {
   providers: TodayProviderView[];
+  // In the order they were added.
+  teams: TodayTeamsAccount[];
   ended: TodayConnectionView[];
   asOf: string;
 }
@@ -95,7 +107,7 @@ export interface StartTodaySignIn {
   replace: boolean;
 }
 
-export function checkStartTodaySignIn(body: unknown, provider: TodayProvider): Checked<StartTodaySignIn> {
+export function checkStartTodaySignIn(body: unknown, provider: TodayCliProvider): Checked<StartTodaySignIn> {
   const b = body ?? {};
   if (!isRecord(b)) return NOT_OBJECT;
   const errors = unknownFields(b, ["tenant", "replace"]);
@@ -104,6 +116,18 @@ export function checkStartTodaySignIn(body: unknown, provider: TodayProvider): C
   if (tenant !== null && tenant !== "" && !isTenant(tenant)) errors.push("tenant must be a tenant id (GUID) or a domain name");
   if (b.replace !== undefined && typeof b.replace !== "boolean") errors.push("replace must be true or false");
   return checked(errors, () => ({ tenant: tenant === "" ? null : (tenant as string | null), replace: b.replace === true }));
+}
+
+// Whether a Teams account signs its person in to Orbit Web too. Letting it takes their Orbit password: whoever holds this
+// browser for a moment cannot make another way in.
+export type SetTodaySignsIn = { on: true; password: string } | { on: false };
+
+export function checkSetTodaySignsIn(body: unknown): Checked<SetTodaySignsIn> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, body.on === true ? ["on", "password"] : ["on"]);
+  if (typeof body.on !== "boolean") errors.push("on must be true or false");
+  if (body.on === true && (typeof body.password !== "string" || body.password.length === 0 || body.password.length > IDENTITY_LIMITS.passwordMax)) errors.push("password must be your Orbit Web password");
+  return checked(errors, () => (body.on === true ? { on: true, password: body.password as string } : { on: false }));
 }
 
 // One scope a connection's identity can read, as the provider lists it now.

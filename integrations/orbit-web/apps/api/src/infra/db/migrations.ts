@@ -4603,9 +4603,11 @@ CREATE UNIQUE INDEX factory_release_active_target ON factory.release_records (ac
 //   quiet hours, what counts as waiting long -- and which of Today's features are on. One row, made when a person sets
 //   Today up: an account that never did has no briefing and no reminder.
 // - today.connections: an identity a person of the account proved at a provider by signing in, known by the provider's own
-//   stable id. One live connection per provider. Another identity never takes a connection over: it ends (its items are
-//   emptied of what they said), and the next one starts at the next generation. `profile` names the room of the control
-//   plane where the provider's own CLI keeps that sign-in; no column holds a token.
+//   stable id. One live connection at GitHub and one at Azure DevOps; at Microsoft Teams one for each account the person
+//   has. Another identity never takes a connection over: it ends (its items are emptied of what they said), and the next
+//   one starts at the next generation. `profile` names the room of the control plane where the provider's own CLI keeps
+//   that sign-in; Microsoft's, which has no such CLI, is kept sealed. No column holds a token as it is. today.sign_ins: a
+//   sign-in at Microsoft under way in a person's browser.
 // - today.sources: one scope a person chose to watch with a connection, at the provider's stable ids; its names are only
 //   shown. Each has its own schedule, lease, completeness and error, so one that fails costs the others nothing.
 //   today.source_streams is where each kind of reading of it stands: the pass under way and its place in it.
@@ -4663,19 +4665,25 @@ CREATE TRIGGER preferences_account_fixed BEFORE UPDATE ON today.preferences FOR 
 CREATE TABLE today.connections (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES app.accounts (id),
-  provider text NOT NULL CHECK (provider IN ('github', 'azure_devops')),
+  provider text NOT NULL CHECK (provider IN ('github', 'azure_devops', 'microsoft_teams')),
   -- 1 for the account's first identity at the provider, one more for each that came after it.
   generation integer NOT NULL CHECK (generation >= 1),
-  -- The provider's stable id of who signed in, with the scope it is unique in: github.com:<user id>, or
-  -- azure_devops:<tenant>:<profile id>. What two sign-ins are compared by.
+  -- The provider's stable id of who signed in, with the scope it is unique in: github.com:<user id>,
+  -- azure_devops:<tenant>:<profile id>, or microsoft:<tenant>:<object id>. What two sign-ins are compared by.
   identity_key text NOT NULL CHECK (length(identity_key) BETWEEN 3 AND 200),
   -- What the provider shows of them. Never compared.
   login text NOT NULL CHECK (length(login) BETWEEN 1 AND 320),
   display_name text CHECK (length(display_name) <= 200),
   tenant text CHECK (length(tenant) <= 64),
   state text NOT NULL CHECK (state IN ('connected', 'reauth_required', 'ended')),
-  -- The room of the control plane that holds this sign-in, while there is one.
+  -- This sign-in, while there is one: a new id with every sign-in. At GitHub and Azure DevOps it names the room of the
+  -- control plane that holds it.
   profile uuid,
+  -- At Microsoft the sign-in is kept here: its refresh token, sealed (the secret box, bound to the account and the
+  -- connection), the app it was made through and what it was granted.
+  refresh_sealed text CHECK (length(refresh_sealed) <= 16384),
+  client uuid,
+  scopes text[] CHECK (cardinality(scopes) <= 30),
   -- Whether the sign-in itself could write there (null: the provider did not say). Today only ever reads.
   can_write boolean,
   checked_at timestamptz,
@@ -4687,18 +4695,44 @@ CREATE TABLE today.connections (
   connected_by text NOT NULL,
   ended_at timestamptz,
   ended_by text,
-  ended_reason text CHECK (ended_reason IN ('disconnected', 'identity_changed')),
+  ended_reason text CHECK (ended_reason IN ('disconnected', 'identity_changed', 'app_removed')),
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   UNIQUE (account_id, id),
   UNIQUE (account_id, provider, generation),
   CHECK ((state = 'connected') = (profile IS NOT NULL)),
+  CHECK ((provider = 'microsoft_teams' AND state = 'connected') = (refresh_sealed IS NOT NULL)),
+  CHECK ((refresh_sealed IS NULL) = (client IS NULL) AND (refresh_sealed IS NULL) = (scopes IS NULL)),
   CHECK ((state = 'ended') = (ended_at IS NOT NULL AND ended_by IS NOT NULL AND ended_reason IS NOT NULL))
 );
-CREATE UNIQUE INDEX connections_one_live ON today.connections (account_id, provider) WHERE state <> 'ended';
+-- One identity of the account at a time at GitHub and at Azure DevOps; at Teams as many as the person has, each once.
+CREATE UNIQUE INDEX connections_one_live ON today.connections (account_id, provider) WHERE state <> 'ended' AND provider <> 'microsoft_teams';
+CREATE UNIQUE INDEX connections_one_live_identity ON today.connections (account_id, provider, identity_key) WHERE state <> 'ended';
 CREATE UNIQUE INDEX connections_one_profile ON today.connections (profile) WHERE profile IS NOT NULL;
+-- What is asked after the installation's Microsoft app changed: the sign-ins, of every account, made through another one.
+CREATE INDEX connections_by_client ON today.connections (client) WHERE state <> 'ended' AND provider = 'microsoft_teams';
 CREATE TRIGGER connections_account_fixed BEFORE UPDATE ON today.connections FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- A sign-in at Microsoft a person started in their browser and has not finished: a digest of its state (the state itself
+-- went to that browser alone), its PKCE verifier sealed, and the browser session that may finish it, until it runs out.
+-- Taken -- deleted -- by the finish, once.
+CREATE TABLE today.sign_ins (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  session_id uuid NOT NULL,
+  -- A sign-in again to this connection (null: another account).
+  connection_id uuid,
+  state_digest text NOT NULL UNIQUE CHECK (state_digest ~ '^[0-9a-f]{64}$'),
+  verifier_sealed text NOT NULL CHECK (length(verifier_sealed) <= 1024),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL CHECK (expires_at > created_at),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id)
+);
+CREATE INDEX sign_ins_by_account ON today.sign_ins (account_id, expires_at);
+CREATE INDEX sign_ins_by_age ON today.sign_ins (expires_at);
+CREATE TRIGGER sign_ins_account_fixed BEFORE UPDATE ON today.sign_ins FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 
 CREATE TABLE today.sources (
   id uuid PRIMARY KEY,
@@ -4813,7 +4847,7 @@ CREATE TABLE today.items (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL,
   connection_id uuid NOT NULL,
-  provider text NOT NULL CHECK (provider IN ('github', 'azure_devops')),
+  provider text NOT NULL CHECK (provider IN ('github', 'azure_devops', 'microsoft_teams')),
   kind text NOT NULL CHECK (kind IN ('issue', 'pull_request', 'work_item')),
   -- github:issue|pull:<repository id>:<number> · azure:work_item:<organization id>:<id> ·
   -- azure:pull:<organization id>:<repository id>:<id>. Never a title, a URL or a number alone.
@@ -5025,6 +5059,74 @@ CREATE INDEX links_by_mission ON today.links (account_id, mission_id) WHERE miss
 CREATE TRIGGER links_account_fixed BEFORE UPDATE ON today.links FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+// MICROSOFT (Orbit Web 0.9.0, ADR 0067 F9): the one app a person registered in Microsoft Entra for this installation, and
+// the accounts there that sign somebody in to Orbit Web.
+//
+// - app.microsoft_app: the app's ids and who may sign in through it. The installation's own: one row, the system
+//   account's. An app that was removed leaves its row empty, so its version never starts again.
+// - app.microsoft_certificates: what Orbit Web proves itself to Microsoft with. The certificate is public; its private key
+//   is kept only sealed, and only while the certificate is waiting or in use: a retired one keeps none.
+// - app.external_identities: an account at Microsoft its person said signs them in here, by Microsoft's own ids. It signs
+//   in to one user of the installation, and never makes one.
+const MICROSOFT_APP = String.raw`
+CREATE TABLE app.microsoft_app (
+  account_id uuid PRIMARY KEY REFERENCES app.accounts (id) CHECK (account_id = '00000000-0000-4000-8000-000000000001'),
+  -- Application (client) ID and Directory (tenant) ID, as the app's Overview page shows them.
+  client uuid,
+  tenant uuid,
+  -- Who may sign in through it: people of several organizations, or only that directory's.
+  audience text CHECK (audience IN ('organizations', 'tenant')),
+  updated_at timestamptz NOT NULL,
+  updated_by text NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  CHECK ((client IS NULL) = (tenant IS NULL) AND (client IS NULL) = (audience IS NULL))
+);
+CREATE TRIGGER microsoft_app_account_fixed BEFORE UPDATE ON app.microsoft_app FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE app.microsoft_certificates (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.microsoft_app (account_id),
+  state text NOT NULL CHECK (state IN ('waiting', 'in_use', 'retired')),
+  -- X.509, DER: what a person uploads to the app. How Entra names it (SHA-1), and how an assertion does (SHA-256).
+  certificate bytea NOT NULL CHECK (octet_length(certificate) BETWEEN 1 AND 8192),
+  thumbprint text NOT NULL CHECK (thumbprint ~ '^[0-9A-F]{40}$'),
+  digest text NOT NULL CHECK (digest ~ '^[A-Za-z0-9_-]{43}$'),
+  key_sealed text CHECK (length(key_sealed) <= 8192),
+  not_before timestamptz NOT NULL,
+  not_after timestamptz NOT NULL CHECK (not_after > not_before),
+  -- When Microsoft was last asked whether the app has it, and what stood in the way.
+  checked_at timestamptz,
+  error_code text CHECK (length(error_code) <= 60),
+  last_error text CHECK (length(last_error) <= 500),
+  created_at timestamptz NOT NULL,
+  created_by text NOT NULL,
+  retired_at timestamptz,
+  CHECK ((error_code IS NULL) = (last_error IS NULL)),
+  CHECK ((state = 'retired') = (key_sealed IS NULL)),
+  CHECK ((state = 'retired') = (retired_at IS NOT NULL))
+);
+CREATE UNIQUE INDEX microsoft_certificates_one_waiting ON app.microsoft_certificates (account_id) WHERE state = 'waiting';
+CREATE UNIQUE INDEX microsoft_certificates_one_in_use ON app.microsoft_certificates (account_id) WHERE state = 'in_use';
+CREATE TRIGGER microsoft_certificates_account_fixed BEFORE UPDATE ON app.microsoft_certificates FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE app.external_identities (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  user_id uuid NOT NULL,
+  provider text NOT NULL CHECK (provider IN ('microsoft')),
+  -- microsoft:<directory id>:<object id>.
+  identity_key text NOT NULL UNIQUE CHECK (length(identity_key) BETWEEN 3 AND 200),
+  -- What the provider shows of it. Never compared.
+  label text NOT NULL CHECK (length(label) BETWEEN 1 AND 320),
+  created_at timestamptz NOT NULL,
+  last_used_at timestamptz,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, user_id) REFERENCES app.users (account_id, id)
+);
+CREATE INDEX external_identities_by_user ON app.external_identities (account_id, user_id);
+CREATE TRIGGER external_identities_account_fixed BEFORE UPDATE ON app.external_identities FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -5170,5 +5272,10 @@ ALTER TABLE workforce.assignments
     version: 23,
     name: "orbit_today",
     sql: ORBIT_TODAY,
+  },
+  {
+    version: 24,
+    name: "microsoft_app",
+    sql: MICROSOFT_APP,
   },
 ];

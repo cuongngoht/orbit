@@ -1,7 +1,7 @@
 // ORBIT TODAY, AS THE OWNER'S PAGES ASK FOR IT (0.9.0): what waits for the person, what they plan with it, what Orbit
 // reminds them of and briefs them on, who they are at each provider, what of theirs is watched, and how its readings go.
 // Every route is the signed-in person's own; a change names the version it was made against (`If-Match`).
-import type { AskTodaySync, ChangeTodayPlan, ChosenTodaySources, StartTodaySignIn, TodayBoard, TodayBriefingPage, TodayBriefingSummary, TodayBriefingView, TodayConnectionsView, TodayConnectionView, TodayFilter, TodayGroup, TodayItemDetail, TodayItemPage, TodayNotices, TodayPins, TodayPlanChanged, TodayPreferences, TodayPreferencesView, TodayProvider, TodayScopePage, TodayScopePreview, TodayScopeRef, TodaySeen, TodaySignInView, TodaySourceRetried, TodaySourceView, TodaySyncAccepted, TodaySyncRunPage } from "@orbit-web/contracts";
+import type { AskTodaySync, ChangeTodayPlan, ChosenTodaySources, FinishMicrosoftSignIn, SetTodaySignsIn, StartedMicrosoftSignIn, StartTodaySignIn, TodayBoard, TodayBriefingPage, TodayBriefingSummary, TodayBriefingView, TodayCliProvider, TodayConnectionsView, TodayConnectionView, TodayFilter, TodayGroup, TodayItemDetail, TodayItemPage, TodayNotices, TodayPins, TodayPlanChanged, TodayPreferences, TodayPreferencesView, TodayScopePage, TodayScopePreview, TodayScopeRef, TodaySeen, TodaySignInView, TodaySourceRetried, TodaySourceView, TodaySyncAccepted, TodaySyncRunPage } from "@orbit-web/contracts";
 import { get, ifMatch, send } from "../../services/api";
 
 const BASE = "/api/today";
@@ -9,7 +9,7 @@ const connection = (id: string): string => `${BASE}/connections/${encodeURICompo
 const source = (id: string): string => `${BASE}/sources/${encodeURIComponent(id)}`;
 const item = (key: string): string => `${BASE}/items/${encodeURIComponent(key)}`;
 const briefing = (period: string): string => `${BASE}/briefings/${encodeURIComponent(period)}`;
-const signInAt = (provider: TodayProvider): string => `${BASE}/connections/${provider}/sign-in`;
+const signInAt = (provider: TodayCliProvider): string => `${BASE}/connections/${provider}/sign-in`;
 
 const query = (fields: Record<string, string | null | undefined>): string => {
   const p = new URLSearchParams();
@@ -37,9 +37,14 @@ export const today = {
   // `version`: of the preferences that were read (0: they were never saved).
   savePreferences: (p: TodayPreferences, version: number) => send<TodayPreferencesView>("PUT", `${BASE}/preferences`, p, ifMatch(version)),
   connections: (signal?: AbortSignal) => get<TodayConnectionsView>(`${BASE}/connections`, signal),
-  signIn: (provider: TodayProvider, signal?: AbortSignal) => get<TodaySignInView>(signInAt(provider), signal),
-  startSignIn: (provider: TodayProvider, asked: StartTodaySignIn) => send<TodaySignInView>("POST", signInAt(provider), asked),
-  cancelSignIn: (provider: TodayProvider) => send<TodaySignInView>("POST", `${signInAt(provider)}/cancel`),
+  signIn: (provider: TodayCliProvider, signal?: AbortSignal) => get<TodaySignInView>(signInAt(provider), signal),
+  startSignIn: (provider: TodayCliProvider, asked: StartTodaySignIn) => send<TodaySignInView>("POST", signInAt(provider), asked),
+  cancelSignIn: (provider: TodayCliProvider) => send<TodaySignInView>("POST", `${signInAt(provider)}/cancel`),
+  // Where the person's browser goes to add a Teams account (`connectionId` null) or to sign in to one again.
+  startTeams: (loginHint: string | null, connectionId: string | null) => send<StartedMicrosoftSignIn>("POST", `${BASE}/microsoft/sign-in`, { loginHint, connectionId }),
+  finishTeams: (answer: FinishMicrosoftSignIn) => send<TodayConnectionView>("POST", `${BASE}/microsoft/sign-in/finish`, answer),
+  // Whether a Teams account signs its person in to Orbit Web too.
+  signsIn: (c: TodayConnectionView, asked: SetTodaySignsIn) => send<TodayConnectionsView>("POST", `${connection(c.id)}/orbit-sign-in`, asked),
   check: (c: TodayConnectionView) => send<TodayConnectionView>("POST", `${connection(c.id)}/check`),
   disconnect: (c: TodayConnectionView) => send<TodayConnectionView>("POST", `${connection(c.id)}/disconnect`, undefined, ifMatch(c.version)),
   scopes: (connectionId: string, at: { organization?: string | null; cursor?: string | null }, signal?: AbortSignal) => get<TodayScopePage>(`${connection(connectionId)}/scopes${query(at)}`, signal),

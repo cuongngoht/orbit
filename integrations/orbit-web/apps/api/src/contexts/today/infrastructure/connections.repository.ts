@@ -1,11 +1,12 @@
-// TODAY'S CONNECTIONS AS THEY ARE KEPT (today.connections): one live identity per account and provider, the ended ones as
-// records. Every method takes the account first. What using a sign-in learns is written only while that sign-in -- its
-// directory's name -- is still the one kept: a person's disconnect or new sign-in meanwhile wins, and `false` says so.
+// TODAY'S CONNECTIONS AS THEY ARE KEPT (today.connections): one live identity per account at GitHub and at Azure DevOps, one
+// for each account a person has at Microsoft Teams, and the ended ones as records. Every method takes the account first.
+// What using a sign-in learns is written only while that sign-in -- the id it was given when it began -- is still the one
+// kept: a person's disconnect or new sign-in meanwhile wins, and `false` says so.
 //
 // A connection's version counts what a PERSON changed and a sign-in that ended: a check or a passing trouble moves none,
 // so a person's disconnect is not refused for them.
 import { Inject, Injectable } from "@nestjs/common";
-import { TODAY_SOURCE_LIMITS, type TodayConnectionEnding, type TodayConnectionState, type TodayConnectionView, type TodayProvider, type TodayTrouble } from "@orbit-web/contracts";
+import { TODAY_SOURCE_LIMITS, type TodayCliProvider, type TodayConnectionEnding, type TodayConnectionState, type TodayConnectionView, type TodayProvider, type TodayTrouble } from "@orbit-web/contracts";
 import { Db, type Row } from "../../../infra/db/db.js";
 import type { ProviderIdentity } from "../application/provider.port.js";
 
@@ -30,14 +31,29 @@ const viewOf = (r: Row): TodayConnectionView => ({
   version: Number(r.version),
 });
 
-// A connection as this context works with it: its view, whose identity it is, and the name of its sign-in's directory
-// (which no view, event, job or record is ever given).
+// A connection as this context works with it: its view, whose identity it is, and the id of its sign-in (which no view,
+// event, job or record is ever given).
 export interface TodayConnection {
   orbitId: string;
   view: TodayConnectionView;
   identityKey: string;
   profile: string | null;
 }
+
+// A sign-in to keep: its id, and what Orbit Web keeps of one no program of the provider's keeps (Microsoft's): the refresh
+// token sealed, the app it was made through and what it was granted.
+export interface NewSignIn {
+  profile: string;
+  sealed: SealedSignIn | null;
+}
+
+export interface SealedSignIn {
+  client: string;
+  scopes: readonly string[];
+  refresh: string;
+}
+
+const sealedOf = (s: NewSignIn): [string | null, string | null, string[] | null] => [s.sealed?.refresh ?? null, s.sealed?.client ?? null, s.sealed === null ? null : [...s.sealed.scopes]];
 
 const recordOf = (r: Row): TodayConnection => ({ orbitId: String(r.account_id), view: viewOf(r), identityKey: String(r.identity_key), profile: maybe(r.profile) });
 
@@ -48,7 +64,7 @@ export class TodayConnectionRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
 
   async live(orbitId: string): Promise<TodayConnection[]> {
-    return (await this.db.query("SELECT * FROM today.connections WHERE account_id = $1 AND state <> 'ended' ORDER BY provider", [orbitId])).map(recordOf);
+    return (await this.db.query("SELECT * FROM today.connections WHERE account_id = $1 AND state <> 'ended' ORDER BY provider, created_at, id", [orbitId])).map(recordOf);
   }
 
   async ended(orbitId: string): Promise<TodayConnectionView[]> {
@@ -61,33 +77,33 @@ export class TodayConnectionRepository {
     return r === null ? null : recordOf(r);
   }
 
-  async liveOf(orbitId: string, provider: TodayProvider, lock = false): Promise<TodayConnection | null> {
+  async liveOf(orbitId: string, provider: TodayCliProvider, lock = false): Promise<TodayConnection | null> {
     const r = await this.db.one(`SELECT * FROM today.connections WHERE account_id = $1 AND provider = $2 AND state <> 'ended'${lock ? " FOR NO KEY UPDATE" : ""}`, [orbitId, provider]);
     return r === null ? null : recordOf(r);
   }
 
   // A new identity's connection, one generation after the account's last there.
-  async insert(orbitId: string, id: string, provider: TodayProvider, who: ProviderIdentity, profile: string, by: string, at: string): Promise<void> {
+  async insert(orbitId: string, id: string, provider: TodayProvider, who: ProviderIdentity, signIn: NewSignIn, by: string, at: string): Promise<void> {
     await this.db.run(
-      `INSERT INTO today.connections (id, account_id, provider, generation, identity_key, login, display_name, tenant, state, profile, can_write, checked_at, connected_at, connected_by, created_at, updated_at)
-       SELECT $2, $1, $3, coalesce(max(c.generation), 0) + 1, $4, $5, $6, $7, 'connected', $8, $9, $10, $10, $11, $10, $10 FROM today.connections c WHERE c.account_id = $1 AND c.provider = $3`,
-      [orbitId, id, provider, who.key, who.login.slice(0, 320), who.displayName?.slice(0, 200) ?? null, who.tenant, profile, who.canWrite, at, by],
+      `INSERT INTO today.connections (id, account_id, provider, generation, identity_key, login, display_name, tenant, state, profile, can_write, checked_at, connected_at, connected_by, created_at, updated_at, refresh_sealed, client, scopes)
+       SELECT $2, $1, $3, coalesce(max(c.generation), 0) + 1, $4, $5, $6, $7, 'connected', $8, $9, $10, $10, $11, $10, $10, $12, $13, $14 FROM today.connections c WHERE c.account_id = $1 AND c.provider = $3`,
+      [orbitId, id, provider, who.key, who.login.slice(0, 320), who.displayName?.slice(0, 200) ?? null, who.tenant, signIn.profile, who.canWrite, at, by, ...sealedOf(signIn)],
     );
   }
 
   // The same identity signed in again: its new sign-in takes the old one's place.
-  async signedInAgain(orbitId: string, id: string, who: ProviderIdentity, profile: string, by: string, at: string): Promise<void> {
+  async signedInAgain(orbitId: string, id: string, who: ProviderIdentity, signIn: NewSignIn, by: string, at: string): Promise<void> {
     await this.db.run(
       `UPDATE today.connections SET state = 'connected', profile = $3, login = $4, display_name = $5, can_write = $6, checked_at = $7, error_code = NULL, last_error = NULL, wait_until = NULL,
-              connected_at = $7, connected_by = $8, updated_at = $7, version = version + 1
+              connected_at = $7, connected_by = $8, updated_at = $7, version = version + 1, refresh_sealed = $9, client = $10, scopes = $11
         WHERE account_id = $1 AND id = $2`,
-      [orbitId, id, profile, who.login.slice(0, 320), who.displayName?.slice(0, 200) ?? null, who.canWrite, at, by],
+      [orbitId, id, signIn.profile, who.login.slice(0, 320), who.displayName?.slice(0, 200) ?? null, who.canWrite, at, by, ...sealedOf(signIn)],
     );
   }
 
   async end(orbitId: string, id: string, reason: TodayConnectionEnding, by: string, at: string): Promise<void> {
     await this.db.run(
-      `UPDATE today.connections SET state = 'ended', profile = NULL, error_code = NULL, last_error = NULL, wait_until = NULL, ended_at = $3, ended_by = $4, ended_reason = $5, updated_at = $3, version = version + 1
+      `UPDATE today.connections SET state = 'ended', profile = NULL, refresh_sealed = NULL, client = NULL, scopes = NULL, error_code = NULL, last_error = NULL, wait_until = NULL, ended_at = $3, ended_by = $4, ended_reason = $5, updated_at = $3, version = version + 1
         WHERE account_id = $1 AND id = $2`,
       [orbitId, id, at, by, reason],
     );
@@ -105,10 +121,10 @@ export class TodayConnectionRepository {
     return n > 0;
   }
 
-  // The provider no longer honours the sign-in: its directory is forgotten, and a person signs in again.
+  // The provider no longer honours the sign-in: it is forgotten, and a person signs in again.
   async lost(orbitId: string, id: string, used: string, why: TodayTrouble, at: string): Promise<boolean> {
     const n = await this.db.run(
-      `UPDATE today.connections SET state = 'reauth_required', profile = NULL, checked_at = $4, error_code = $5, last_error = $6, wait_until = NULL, updated_at = $4, version = version + 1
+      `UPDATE today.connections SET state = 'reauth_required', profile = NULL, refresh_sealed = NULL, client = NULL, scopes = NULL, checked_at = $4, error_code = $5, last_error = $6, wait_until = NULL, updated_at = $4, version = version + 1
         WHERE account_id = $1 AND id = $2 AND profile = $3`,
       [orbitId, id, used, at, ...cut(why)],
     );
@@ -124,8 +140,33 @@ export class TodayConnectionRepository {
     return n > 0;
   }
 
-  // Every directory a live connection of the installation names (what a sweep of the others keeps).
+  // Every sign-in a live connection of the installation keeps (what a sweep of the CLIs' directories leaves alone).
   async profiles(): Promise<Set<string>> {
     return new Set((await this.db.query("SELECT profile FROM today.connections WHERE profile IS NOT NULL")).map((r) => String(r.profile)));
+  }
+
+  // ---- the sign-ins kept here (Microsoft's) -------------------------------------------------------------------------------
+
+  // One, with the connection it is of. Null: no connection keeps it any more.
+  async signIn(orbitId: string, profile: string): Promise<{ connection: TodayConnection; sealed: SealedSignIn } | null> {
+    const r = await this.db.one("SELECT * FROM today.connections WHERE account_id = $1 AND profile = $2 AND refresh_sealed IS NOT NULL", [orbitId, profile]);
+    return r === null ? null : { connection: recordOf(r), sealed: { client: String(r.client), scopes: (r.scopes as unknown[]).map(String), refresh: String(r.refresh_sealed) } };
+  }
+
+  // Microsoft gave another refresh token in the place of the one used. False: the sign-in changed meanwhile.
+  async resealed(orbitId: string, profile: string, used: string, refresh: string, at: string): Promise<boolean> {
+    return (await this.db.run("UPDATE today.connections SET refresh_sealed = $4, updated_at = $5 WHERE account_id = $1 AND profile = $2 AND refresh_sealed = $3", [orbitId, profile, used, refresh, at])) > 0;
+  }
+
+  // Over the whole installation, whoever's they are.
+  async teamsAccounts(): Promise<number> {
+    return Number((await this.db.one("SELECT count(*) AS n FROM today.connections WHERE provider = 'microsoft_teams' AND state <> 'ended'"))?.n ?? 0);
+  }
+
+  // The live connections, of every account, that were not made through this app (null: there is none, so all of them). One
+  // that waits for its person to sign in again names no app.
+  async notThrough(client: string | null): Promise<{ orbitId: string; id: string }[]> {
+    const rows = await this.db.query("SELECT account_id, id FROM today.connections WHERE provider = 'microsoft_teams' AND state <> 'ended' AND ($1::uuid IS NULL OR client <> $1) ORDER BY account_id, created_at, id", [client]);
+    return rows.map((r) => ({ orbitId: String(r.account_id), id: String(r.id) }));
   }
 }

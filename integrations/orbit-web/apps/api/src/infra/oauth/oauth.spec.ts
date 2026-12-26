@@ -2,34 +2,35 @@
 // PKCE verifier and the client's secret in the body; a sign-in renewed with its refresh token; ended at the revocation
 // endpoint; an answer's lifetime and scopes read within bounds; and every failure said as a sentence of our own with the
 // provider's own error word at most -- never what the provider sent back, nor a code, a verifier, a token or the client's
-// secret.
+// secret. (What a mailbox makes of a failure: contexts/email/infrastructure/. A certificate in the secret's place:
+// infra/microsoft/platform.spec.ts.)
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { EgressError } from "../../../infra/egress/pinned-request.js";
-import { json, scriptedHttp, text, type Scripted } from "../../../testing/scripted-http.js";
-import { EmailProviderError, type EmailProviderProblem } from "../application/email-provider.port.js";
-import { exchangeCode, pkce, refreshTokens, revokeToken, type OAuthServer } from "./oauth.js";
+import { json, scriptedHttp, text, type Scripted } from "../../testing/scripted-http.js";
+import { EgressError } from "../egress/pinned-request.js";
+import { bySecret, exchangeCode, OAuthError, pkce, refreshTokens, revokeToken, type OAuthProblem, type OAuthServer } from "./oauth.js";
 
 const SERVER: OAuthServer = { issuer: "https://login.example/tenant/v2.0", authorization: "https://login.example/authorize", token: "https://login.example/token", revocation: "https://login.example/revoke" };
 const CLIENT = { clientId: "orbit-client-id", clientSecret: "Client-Secret-Value" };
+const APP = bySecret(CLIENT);
 const REDIRECT = "https://orbit.example/oauth/email/callback.html";
 const VERIFIER = "V".repeat(43);
 const CODE = "code-0123456789";
 const SECRETS = [CLIENT.clientSecret, VERIFIER, CODE, "rt-leaked", "at-leaked", "AADSTS70008"];
 const form = (body: string | undefined): Record<string, string> => Object.fromEntries(new URLSearchParams(body ?? ""));
 
-const exchange = (answer: Scripted) => exchangeCode(scriptedHttp(answer).port, SERVER, CLIENT, { code: CODE, state: "st", verifier: VERIFIER, redirectUri: REDIRECT });
+const exchange = (answer: Scripted) => exchangeCode(scriptedHttp(answer).port, SERVER, APP, { code: CODE, state: "st", verifier: VERIFIER, redirectUri: REDIRECT });
 
 // What a refused request was said as: its problem and sentence, holding nothing it was sent or answered.
-async function refusal(p: Promise<unknown>): Promise<{ problem: EmailProviderProblem; message: string }> {
+async function refusal(p: Promise<unknown>): Promise<OAuthError> {
   const err = await p.then(
     () => assert.fail("it was accepted"),
     (e: unknown) => e,
   );
-  assert.ok(err instanceof EmailProviderError, String(err));
+  assert.ok(err instanceof OAuthError, String(err));
   for (const secret of SECRETS) assert.ok(!err.message.includes(secret), `the sentence says ${secret}: ${err.message}`);
-  return { problem: err.problem, message: err.message };
+  return err;
 }
 
 test("PKCE: a verifier of 256 random bits and its S256 challenge", async () => {
@@ -43,7 +44,7 @@ test("PKCE: a verifier of 256 random bits and its S256 challenge", async () => {
 test("a code is exchanged at the token endpoint with the PKCE verifier and the client's secret in the body, and its answer read", async () => {
   const http = scriptedHttp(json(200, { access_token: "at-1", token_type: "Bearer", expires_in: 3599, refresh_token: "rt-1", scope: "Mail.Read offline_access" }));
   const before = Date.now();
-  const t = await exchangeCode(http.port, SERVER, CLIENT, { code: CODE, state: "st", verifier: VERIFIER, redirectUri: REDIRECT });
+  const t = await exchangeCode(http.port, SERVER, APP, { code: CODE, state: "st", verifier: VERIFIER, redirectUri: REDIRECT });
   assert.deepEqual([t.accessToken, t.refreshToken, t.scopes], ["at-1", "rt-1", ["Mail.Read", "offline_access"]]);
   assert.ok(t.expiresAt >= before + 3_599_000 && t.expiresAt <= Date.now() + 3_599_000);
   const [r] = http.asked;
@@ -72,7 +73,7 @@ test("an answer's lifetime and scopes are read within bounds; one with no refres
 });
 
 test("a refused exchange is said with the provider's own error word, as the problem it is -- never what it sent back", async () => {
-  const cases: Array<[Scripted, EmailProviderProblem, RegExp]> = [
+  const cases: Array<[Scripted, OAuthProblem, RegExp]> = [
     [json(400, { error: "invalid_grant", error_description: "AADSTS70008: the code rt-leaked expired" }), "auth", /no longer honours this sign-in \(invalid_grant\)/],
     [json(401, { error: "invalid_client", error_description: "Client-Secret-Value is wrong" }), "registration", /registration \(invalid_client\)/],
     [json(400, { error: "unauthorized_client" }), "registration", /unauthorized_client/],
@@ -103,25 +104,37 @@ test("a refused exchange is said with the provider's own error word, as the prob
   }
 });
 
+test("beside its sentence, a refusal keeps the server's own word and numbers -- as a word and as numbers, and nothing else", async () => {
+  const told = async (body: unknown): Promise<[string | null, readonly number[]]> => {
+    const e = await refusal(exchange(json(400, body)));
+    return [e.word, e.codes];
+  };
+  assert.deepEqual(await told({ error: "invalid_client", error_codes: [700027, 7000215], error_description: "AADSTS70008: at-leaked" }), ["invalid_client", [700027, 7000215]]);
+  assert.deepEqual(await told({ error: "invalid_grant" }), ["invalid_grant", []]);
+  assert.deepEqual(await told({ error: "Rt-Leaked <word>", error_codes: ["rt-leaked", -1, 1.5, null, 50076] }), [null, [50076]]);
+  assert.deepEqual(await told({ error: "invalid_request", error_codes: "rt-leaked" }), ["invalid_request", []]);
+  assert.equal((await told({ error: "invalid_request", error_codes: Array.from({ length: 50 }, (_, i) => i + 1) }))[1].length, 5);
+});
+
 test("a sign-in is renewed with its refresh token, and one renewed without a new refresh token keeps the one held", async () => {
   const http = scriptedHttp(json(200, { access_token: "at-2", token_type: "bearer", expires_in: 60 }));
-  const t = await refreshTokens(http.port, SERVER, CLIENT, "rt-1");
+  const t = await refreshTokens(http.port, SERVER, APP, "rt-1");
   assert.deepEqual([t.accessToken, t.refreshToken, t.scopes], ["at-2", null, null]);
   const [r] = http.asked;
   assert.deepEqual([r?.method, r?.url], ["POST", SERVER.token]);
   assert.deepEqual(form(r?.body), { grant_type: "refresh_token", refresh_token: "rt-1", client_id: CLIENT.clientId, client_secret: CLIENT.clientSecret });
-  const rotated = await refreshTokens(scriptedHttp(json(200, { access_token: "at-3", token_type: "bearer", refresh_token: "rt-2", scope: "a b" })).port, SERVER, CLIENT, "rt-1");
+  const rotated = await refreshTokens(scriptedHttp(json(200, { access_token: "at-3", token_type: "bearer", refresh_token: "rt-2", scope: "a b" })).port, SERVER, APP, "rt-1");
   assert.deepEqual([rotated.refreshToken, rotated.scopes], ["rt-2", ["a", "b"]]);
-  const lost = await refusal(refreshTokens(scriptedHttp(json(400, { error: "invalid_grant", error_description: "rt-leaked was revoked" })).port, SERVER, CLIENT, "rt-leaked"));
-  assert.deepEqual([lost.problem, lost.message], ["auth", "Renewing the mailbox's sign-in: the provider no longer honours this sign-in (invalid_grant)"]);
+  const lost = await refusal(refreshTokens(scriptedHttp(json(400, { error: "invalid_grant", error_description: "rt-leaked was revoked" })).port, SERVER, APP, "rt-leaked"));
+  assert.deepEqual([lost.problem, lost.message], ["auth", "Renewing the sign-in: the provider no longer honours this sign-in (invalid_grant)"]);
 });
 
 test("a sign-in is ended at the revocation endpoint, and a refusal there says only the provider's word", async () => {
   const http = scriptedHttp({ status: 200, headers: {}, body: Buffer.alloc(0) });
-  await revokeToken(http.port, SERVER, CLIENT, "rt-1");
+  await revokeToken(http.port, SERVER, APP, "rt-1");
   const [r] = http.asked;
   assert.deepEqual([r?.method, r?.url], ["POST", SERVER.revocation]);
   assert.deepEqual(form(r?.body), { token: "rt-1", client_id: CLIENT.clientId, client_secret: CLIENT.clientSecret });
-  const refused = await refusal(revokeToken(scriptedHttp(json(400, { error: "invalid_token", error_description: "rt-leaked" })).port, SERVER, CLIENT, "rt-leaked"));
+  const refused = await refusal(revokeToken(scriptedHttp(json(400, { error: "invalid_token", error_description: "rt-leaked" })).port, SERVER, APP, "rt-leaked"));
   assert.deepEqual([refused.problem, refused.message], ["refused", "Ending the sign-in at the provider: the provider refused it (invalid_token)"]);
 });

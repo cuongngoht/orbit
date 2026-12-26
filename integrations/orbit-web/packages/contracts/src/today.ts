@@ -12,20 +12,25 @@
 import type { Checked } from "./validate.js";
 import { isTimeZone } from "./workforce.js";
 
-export const TODAY_PROVIDERS = ["github", "azure_devops"] as const;
+export const TODAY_PROVIDERS = ["github", "azure_devops", "microsoft_teams"] as const;
 export type TodayProvider = (typeof TODAY_PROVIDERS)[number];
 
-export const TODAY_PROVIDER_TEXT: Record<TodayProvider, string> = { github: "GitHub", azure_devops: "Azure DevOps" };
+// Where a person signs in through the provider's own program on the server, with one identity of the account at a time. At
+// Microsoft Teams they sign in in their own browser, with as many accounts as they have (microsoft.ts).
+export const TODAY_CLI_PROVIDERS = ["github", "azure_devops"] as const satisfies readonly TodayProvider[];
+export type TodayCliProvider = (typeof TODAY_CLI_PROVIDERS)[number];
 
-export const isTodayProvider = (v: unknown): v is TodayProvider => typeof v === "string" && (TODAY_PROVIDERS as readonly string[]).includes(v);
+export const TODAY_PROVIDER_TEXT: Record<TodayProvider, string> = { github: "GitHub", azure_devops: "Azure DevOps", microsoft_teams: "Microsoft Teams" };
+
+export const isTodayCliProvider = (v: unknown): v is TodayCliProvider => typeof v === "string" && (TODAY_CLI_PROVIDERS as readonly string[]).includes(v);
 
 // A CONNECTION is an identity a person of the account proved at a provider by signing in. `reauth_required`: the provider
 // no longer takes that sign-in, and nothing it read is shown until the same person signs in again. `ended`: disconnected,
-// or another identity took its place -- it never comes back.
+// or another identity took its place, or the app it signed in through was removed -- it never comes back.
 export const TODAY_CONNECTION_STATES = ["connected", "reauth_required", "ended"] as const;
 export type TodayConnectionState = (typeof TODAY_CONNECTION_STATES)[number];
 
-export const TODAY_CONNECTION_ENDINGS = ["disconnected", "identity_changed"] as const;
+export const TODAY_CONNECTION_ENDINGS = ["disconnected", "identity_changed", "app_removed"] as const;
 export type TodayConnectionEnding = (typeof TODAY_CONNECTION_ENDINGS)[number];
 
 // A SOURCE is one scope a person chose to watch with a connection.

@@ -36,6 +36,13 @@
 #                                            the database is never published, so the defaults are local-only)
 #   ORBIT_WEB_WORKFORCE_POOL_SIZE=20g        the disk the AI employees' storage may take
 #
+# With an https address of its own, which Microsoft Teams, Outlook and Gmail need (a reverse proxy on this machine passes
+# that name on to the port above, Host header and all):
+#
+#   ORBIT_WEB_ALLOWED_HOSTS=orbit.example.com
+#   ORBIT_WEB_PUBLIC_ORIGIN=https://orbit.example.com
+#   ORBIT_WEB_COOKIE_SECURE=1
+#
 # Four services: postgres (PostgreSQL 17 + pgvector, never published), orbit-web (the app), orbit-allocator (the only
 # holder of the Docker socket: it makes the AI employees' containers) and secret-init (runs once: makes the secret the
 # app and the allocator share, kept in a volume). Everything is in named volumes:
@@ -130,7 +137,20 @@ services:
     environment:
       <<: *employees
       ORBIT_WEB_DATABASE_URL: postgres://orbit:${ORBIT_WEB_DB_PASSWORD:-orbit-local}@postgres:5432/orbit
+      # A public https address in front of this installation (README, "A public address"): the name people reach it by, its
+      # origin, and cookies kept to https. Microsoft's and Google's sign-ins send a person back there, and providers call
+      # /api/v1/ there. Unset: this machine alone.
       ORBIT_WEB_ALLOWED_HOSTS: ${ORBIT_WEB_ALLOWED_HOSTS:-}
+      ORBIT_WEB_PUBLIC_ORIGIN: ${ORBIT_WEB_PUBLIC_ORIGIN:-}
+      ORBIT_WEB_COOKIE_SECURE: ${ORBIT_WEB_COOKIE_SECURE:-}
+      ORBIT_WEB_ENTERPRISE_API: ${ORBIT_WEB_ENTERPRISE_API:-}
+      # Mailboxes: Google's registration of this Orbit Web; and Microsoft's, only where mailboxes are to use another app
+      # than the one entered in Settings → Connections.
+      ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID: ${ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID:-}
+      ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET: ${ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET:-}
+      ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID: ${ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID:-}
+      ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET: ${ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET:-}
+      ORBIT_WEB_EMAIL_MICROSOFT_TENANT: ${ORBIT_WEB_EMAIL_MICROSOFT_TENANT:-}
       ORBIT_WEB_MAX_BUDGET_USD: ${ORBIT_WEB_MAX_BUDGET_USD:-}
       ORBIT_WEB_SIGN_IN_ON_PAGE: ${ORBIT_WEB_SIGN_IN_ON_PAGE:-1}
       ORBIT_WEB_SETUP_CODE: ${ORBIT_WEB_SETUP_CODE:-}

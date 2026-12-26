@@ -5,7 +5,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { checkReadTodayReminders, TODAY_NOTICES_SHOWN, type TodayChange, type TodayNotices, type TodayOrigin, type TodayReminderView, type TodaySourceStanding } from "@orbit-web/contracts";
 import { accepted } from "../../../common/errors.js";
 import { Db } from "../../../infra/db/db.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { inDays } from "../domain/due.js";

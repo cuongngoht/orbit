@@ -4,6 +4,7 @@
 //
 // Nothing secret is stored in the clear: a password is a slow hash (modules/auth/passwords.ts), a setup code and a
 // session token are found by their SHA-256, and a session's CSRF token is derived from its token where it is needed.
+import type { ExternalIdentityProvider } from "@orbit-web/contracts";
 import { createHash } from "node:crypto";
 import { Db, jsonParam, type Row } from "../db/db.js";
 
@@ -94,6 +95,12 @@ export class AccountStore {
 
   async anyCustomer(): Promise<boolean> {
     return (await this.db.one("SELECT 1 AS x FROM accounts WHERE kind = 'customer' LIMIT 1")) !== null;
+  }
+
+  // The first account anybody set up here, whatever became of it since: whoever set Orbit Web up.
+  async firstCustomer(): Promise<string | null> {
+    const row = await this.db.one("SELECT id FROM accounts WHERE kind = 'customer' ORDER BY created_at, id LIMIT 1");
+    return row === null ? null : str(row.id);
   }
 }
 
@@ -417,6 +424,75 @@ export class BrowserSessionStore {
 
   async revokeAll(at: string, reason: string): Promise<EndedSession[]> {
     return (await this.db.query("UPDATE account_sessions SET revoked_at = $1, revoked_reason = $2 WHERE revoked_at IS NULL RETURNING id, account_id, user_id", [at, reason])).map(endedOf);
+  }
+}
+
+// ---- accounts elsewhere that sign a user in -----------------------------------------------------------------------------
+
+export interface ExternalIdentityRecord {
+  id: string;
+  accountId: string;
+  userId: string;
+  provider: ExternalIdentityProvider;
+  // The provider's own ids of who it is (microsoft:<directory>:<object>): what a sign-in there is matched by.
+  key: string;
+  label: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+const identityOf = (r: Row): ExternalIdentityRecord => ({
+  id: str(r.id),
+  accountId: str(r.account_id),
+  userId: str(r.user_id),
+  provider: str(r.provider) as ExternalIdentityProvider,
+  key: str(r.identity_key),
+  label: str(r.label),
+  createdAt: str(r.created_at),
+  lastUsedAt: strOrNull(r.last_used_at),
+});
+
+// An account at a provider its person said signs them in here: to one user of this installation, whoever's it is.
+export class ExternalIdentityStore {
+  constructor(private readonly db: Db) {}
+
+  async byKey(key: string): Promise<ExternalIdentityRecord | null> {
+    const row = await this.db.one("SELECT * FROM external_identities WHERE identity_key = $1", [key]);
+    return row === null ? null : identityOf(row);
+  }
+
+  async ofUser(accountId: string, userId: string): Promise<ExternalIdentityRecord[]> {
+    return (await this.db.query("SELECT * FROM external_identities WHERE account_id = $1 AND user_id = $2 ORDER BY created_at, id", [accountId, userId])).map(identityOf);
+  }
+
+  // Those of an account's people, by key.
+  async keysOf(accountId: string): Promise<ReadonlySet<string>> {
+    return new Set((await this.db.query("SELECT identity_key FROM external_identities WHERE account_id = $1", [accountId])).map((r) => str(r.identity_key)));
+  }
+
+  async count(): Promise<number> {
+    return Number((await this.db.one("SELECT count(*) AS n FROM external_identities"))?.n ?? 0);
+  }
+
+  // False: it signs somebody in already.
+  async insert(i: Omit<ExternalIdentityRecord, "lastUsedAt">): Promise<boolean> {
+    const sql = "INSERT INTO external_identities (id, account_id, user_id, provider, identity_key, label, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (identity_key) DO NOTHING";
+    return (await this.db.run(sql, [i.id, i.accountId, i.userId, i.provider, i.key, i.label, i.createdAt])) > 0;
+  }
+
+  async removeKey(accountId: string, key: string): Promise<boolean> {
+    return (await this.db.run("DELETE FROM external_identities WHERE account_id = $1 AND identity_key = $2", [accountId, key])) > 0;
+  }
+
+  // One of a user's own, by its id: the one it was, or null.
+  async remove(accountId: string, userId: string, id: string): Promise<ExternalIdentityRecord | null> {
+    const row = await this.db.one("DELETE FROM external_identities WHERE account_id = $1 AND user_id = $2 AND id = $3 RETURNING *", [accountId, userId, id]);
+    return row === null ? null : identityOf(row);
+  }
+
+  // Signed in with it now, as the provider names it now.
+  async used(id: string, label: string, at: string): Promise<void> {
+    await this.db.run("UPDATE external_identities SET last_used_at = $2, label = $3 WHERE id = $1", [id, at, label]);
   }
 }
 

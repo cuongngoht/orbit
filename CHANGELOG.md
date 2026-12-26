@@ -50,6 +50,21 @@ at start and left exactly as it is, with how to back up and start afresh.
   a change that matters are told in Orbit Web, once, by however many servers run. Each is looked at again at its provider
   first: what was closed at 13:20 is not told at 13:30, and what could not be checked is said to be so. Orbit's own keep
   to your working days and quiet hours. Nothing is mailed or posted (`/api/today/reminders`).
+- **Microsoft Teams accounts, through one app and a certificate (Settings → Connections).** The first account of an
+  installation enters the app it registered in Microsoft Entra; Orbit Web makes the certificate, whose key never leaves the
+  server, and asks Microsoft whether the two belong together. Then each person adds their own Teams accounts, up to ten in
+  as many organizations, each by its own sign-in at Microsoft. Delegated permissions only, no client secret. An
+  administrator who has to allow the app gets a link, and needs no account here. A certificate about to run out is said
+  thirty days before, and replacing it signs nobody out. **Nothing of Teams is read yet**: that is the next phase
+  (`/api/microsoft/app`, `/api/today/microsoft/sign-in`, `/api/today/connections/:id/orbit-sign-in`).
+- **Sign in with Microsoft.** A person may let one of their Teams accounts open their Orbit Web, after giving their
+  password. It is found by directory and object id, never by an address, makes no account for a stranger, and the password
+  goes on working (`POST /api/auth/microsoft/start` and `/finish`, `GET` and `DELETE /api/auth/identities`).
+- **Outlook mailboxes need no registration of their own.** They go through the same app; `ORBIT_WEB_EMAIL_MICROSOFT_*` is
+  still used where it is set. A mailbox sends only if its person asked for that on the mailbox, whatever they allowed the
+  app elsewhere.
+- **A public address, from `.env`.** The three compose files pass `ORBIT_WEB_PUBLIC_ORIGIN`, `ORBIT_WEB_ALLOWED_HOSTS`,
+  `ORBIT_WEB_COOKIE_SECURE` and the mailbox registrations on to Orbit Web. Before, a value written there did nothing.
 - **Seven new policy actions.** Reading Today, managing its sources, changing a personal plan and handing work over are a
   person's alone. Discovering work, preparing the CEO's daily plan and preparing a review draft may also run as Orbit's
   own background work, never as an agent or an outside system.

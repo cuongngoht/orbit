@@ -4,6 +4,7 @@
 // endpoint -- never said with the token it ended.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { bySecret } from "../../../infra/oauth/oauth.js";
 import { json, scriptedHttp, text, type Scripted } from "../../../testing/scripted-http.js";
 import { EmailProviderError, type EmailProviderProblem } from "../application/email-provider.port.js";
 import { GMAIL, GMAIL_READ, GMAIL_SEND, GOOGLE_SERVER, GoogleMail } from "./google.js";
@@ -14,7 +15,7 @@ const TOKEN = "ya29.access-token";
 
 const gmail = (...answers: Scripted[]) => {
   const http = scriptedHttp(...answers);
-  return { http, g: new GoogleMail(CLIENT, http.port) };
+  return { http, g: new GoogleMail(bySecret(CLIENT), http.port) };
 };
 
 async function refused(p: Promise<unknown>): Promise<EmailProviderError> {

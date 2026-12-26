@@ -3,9 +3,10 @@
 ## Status
 
 Accepted (Orbit Web 0.9.0), 2026-12-26, on branch `0.9.0` from `main` at `b4e41e2129277f415ddf0066c49dd7754e7597ed`
-(PR #26). **The scope changed once**: the release was to have no Microsoft Teams; after P02 its owner asked for Teams in
-this same release, as a connector on a par with GitHub and Azure DevOps. It is F9 below, and everything else of the
-release's specification stands as it was. Extends [ADR 0064](0064-orbit-web-0-8-2-operational-hardening.md) and amends
+(PR #26). **The scope changed twice, both times by its owner.** The release was to have no Microsoft Teams; after P02 they
+asked for Teams in this same release, as a connector on a par with GitHub and Azure DevOps. After P04 they designed how it
+is set up: one app, entered in Settings, with a certificate Orbit Web makes, and as many accounts as a person has. It is F9
+below, and everything else of the release's specification stands as it was. Extends [ADR 0064](0064-orbit-web-0-8-2-operational-hardening.md) and amends
 [ADR 0065](0065-orbit-web-0-8-2-governed-software-factory.md) for how a Factory pull request is opened and what
 `PR_VERIFIED` means. [ADR 0060](0060-orbit-web-a-browser-host-around-the-official-clis.md) stands: Orbit Web asks no CLI
 for a token. The Orbit plugin keeps its own version; nothing under `src/`, `cli/`, `skills/`, `hooks/` or `agents/`
@@ -13,7 +14,7 @@ changes. What ran, and where, is in [the acceptance report](../../integrations/o
 
 ## Context
 
-Orbit Web 0.8.2 gives work to AI employees, reviews it and keeps the record. Read at the baseline, the code shows three
+Orbit Web 0.8.2 gives work to AI employees, reviews it and keeps the record. Read at the baseline, the code shows six
 gaps.
 
 1. **Orbit does not know who the person is at a provider.** `ghEnv` and `azureEnv` (`infra/process/env.ts`) name one
@@ -51,8 +52,9 @@ Five facts decide the design.
 One release, nine features (F1 to F9), fresh installs only. Three new pieces, everything else reuses its owner:
 
 - `contexts/today`: the connections, the observed work, the person's own plan, briefings, reminders and links;
-- `infra/providers`: typed reading and writing at GitHub and Azure DevOps, through the official CLIs, and reading at
-  Microsoft Graph, which has no such CLI, through Orbit Web's own OAuth client;
+- `infra/providers`: typed reading and writing at GitHub and Azure DevOps, through the official CLIs; and
+  `infra/microsoft`, for what has no such CLI: the installation's Microsoft app, its certificate, and reading at Microsoft
+  Graph with a person's own sign-in;
 - the schema `today`, and additions to `automation`, `executive`, `workforce` and `factory`.
 
 There is no second mission engine, approval ledger, scheduler or audit log.
@@ -277,35 +279,77 @@ There is no second mission engine, approval ledger, scheduler or audit log.
   that is a diagnosis says so and never claims the target. A later commit rewrites no past acceptance.
 - The timeline, Today, Needs me and the delivery review read one state.
 
-### F9. Microsoft Teams is a connector like the others
+### F9. Microsoft Teams, through one app of the installation's own
 
-- **A person signs in at Microsoft in their browser** and consents to what Orbit may read for them (delegated permission,
-  authorization code with PKCE). There is no Teams app, tab or bot, so no token is exchanged on anybody's behalf inside
-  Teams. The rules of F1 hold: the identity is the tenant and the object id, one per account, and another person's sign-in
-  inherits nothing.
-- The refresh token is sealed like a mailbox's; an access token lives in memory only. The registration is the operator's
-  own. Without it, nothing about Teams is offered and the rest works as it did.
-- **A conversation is one item.** A round begins with the first message that waits for the person and ends when they
-  answered or read it in Teams. Ten messages are one notice; a mention gives one of its own. Being told needs no AI, goes
-  no further than Orbit Web, and respects the quiet hours: the notice waits, the item does not.
-- **Microsoft calls Orbit Web; Orbit Web does not keep asking.** A subscription without message content wakes a read of
-  the message by its id, with the person's own sign-in. It is renewed before it ends and made again when it was lost, and
-  one whole reading a day finds what no call told. Where Microsoft cannot reach the installation, Settings says so.
+**One app for everything Microsoft.** The person who set Orbit Web up registers one app in Microsoft Entra and enters its
+two ids in **Settings › Connections**. Teams, Outlook mailboxes and signing in to Orbit Web all go through it. Orbit Web
+asks for delegated permissions only, each when it is needed. It holds no permission of its own at Microsoft, and no client
+secret.
+
+| What for | What the person allows | When it is asked for |
+|---|---|---|
+| Signing in to Orbit Web | `openid`, `profile` | at the button on the sign-in page |
+| Messages sent to them | `Chat.Read`, `offline_access` | as the account is added |
+| A channel | `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Read.All` | when a channel is chosen |
+| Sending a message a person approved | `ChatMessage.Send` | when the person lets that account send |
+| An Outlook mailbox | `Mail.Read`, and `Mail.Send` if it may send | as the mailbox is connected |
+
+- **A certificate, made here, in place of a secret.** Orbit Web makes the key pair and signs the certificate itself (RSA
+  2048, SHA-256, one year). The private key is sealed and never handed out; what the person carries to Entra is public.
+  Each request to Microsoft's sign-in carries an assertion signed with it (PS256, `x5t#S256`).
+- **Nothing of Teams is offered before Microsoft said the app works.** The check asks for a token of the app's own and
+  drops it: that proves the app's id, its directory and the certificate belong together. A refusal is told by its cause.
+- **Only the first account set up here may enter, change or remove the app.** Whoever could change it could change whom
+  every person gives their consent to. The others use it; they are told to ask, and not whom.
+- **Another certificate waits beside the one in use** until Microsoft says the app has it. A person's sign-in belongs to
+  them and to the app, not to a certificate, so nobody signs in again. It is asked for thirty days before the old one runs
+  out, in Settings and on Orbit Today.
+- **Another app starts over.** Its people consent again, and until they do each account and mailbox says what it waits
+  for. Removing the app ends the Teams accounts with what was found through them. Both say first how many they touch.
+- An organization that lets nobody allow an app by themselves has an administrator who can: Orbit Web gives a link to send
+  them. They need no account here, and nothing here waits for them.
+
+**An account is one verified identity, and a person may have several.** The rules of F1 hold, with the directory's id and
+the object id as the identity. Up to ten accounts belong to one Orbit account, each with its own sign-in, state and end;
+all of them are the same person's, and what reaches any of them reaches one day.
+
+- The browser goes to Microsoft and comes back to a page of Orbit Web's own, which keeps the answer for that tab alone.
+  The sign-in is finished once, by the Orbit Web session that began it, within ten minutes (authorization code, PKCE, a
+  state kept as a digest, and a nonce). Who signed in is read from Microsoft's own token, never from an address.
+- Signing in again as somebody else is refused: that is another account to add.
+- There is no program that keeps this sign-in, so Orbit Web does. The refresh token is sealed on the connection's own row
+  and sealed again each time Microsoft replaces it; an access token lives in memory only.
+- A guest's chats in another organization are not read: that is another directory, and another sign-in.
+
+**Signing in to Orbit Web with Microsoft** is a switch on an account, off until its person turns it on with their Orbit
+password. The account is found by directory and object id. It makes no account for a stranger, one Microsoft account opens
+one user only, and the password keeps working. Removing the account, or its app, ends it.
+
+**An Outlook mailbox** goes through the same app, unless the operator set a registration of its own for mailboxes. Microsoft
+names on a token everything its person ever allowed the app, whichever sign-in asked for it. So a mailbox sends only if its
+person asked for that on the mailbox: a permission they gave elsewhere opens nothing.
+
+**A conversation is one item.** A round begins with the first message that waits for the person and ends when they answered
+or read it in Teams. Ten messages are one notice; a mention gives one of its own. Being told needs no AI, goes no further
+than Orbit Web, and respects the quiet hours: the notice waits, the item does not.
+
+- **Microsoft calls Orbit Web; Orbit Web does not keep asking.** A subscription without message content wakes a read of the
+  message by its id, with the person's own sign-in. It is renewed before it ends and made again when it was lost, and one
+  whole reading a day finds what no call told. Where Microsoft cannot reach the installation, Settings says so.
 - **What is kept is who, where and when, and a short excerpt.** The conversation is read live when it is opened. Its text
   is never in an event, a log, a job or the page's stream.
-- **Signing in to Orbit Web with Microsoft** works only for a Microsoft account its person linked while signed in, with
-  their Orbit password. It is found by tenant and object id, never by an address, and makes no account for a stranger.
-  The password keeps working.
 - A rule may start work on a message, inside the owner's grant and off by default; its event carries facts, never the
   text. An employee reads only a conversation it was granted, and may only propose a message. `teams.send` waits for a
   person's approval of exactly that text to exactly that conversation; what a rule started waits for one even where the
   policy would allow it; and a message whose fate is unknown is never sent again.
 
+There is no Teams app package, tab or bot, and a personal Microsoft account has no chats Orbit Web could read.
+
 ## Who may do what
 
 | Actor | Reads Today | Connections, scopes, limits, rules | Synchronizes | Plans the day | Creates a mission | Pushes, opens a pull request |
 |---|---|---|---|---|---|---|
-| The account's owner, in a browser session | yes | yes | asks for it | yes | confirms one | approves one exact action |
+| The account's owner, in a browser session | yes | yes; of the first account set up here, the installation's Microsoft app too | asks for it | yes | confirms one | approves one exact action |
 | A background job of Orbit Web (a service principal, named) | no | no | yes, while the source, its connection and `today.sync` allow it | fires reminders that are due | no | runs a stored intent, under a lease |
 | A trigger rule, under the owner's grant | no | no | no | no | one review draft per claim, inside the grant | no |
 | The CEO's model | only the labels it was handed | no | no | proposes | no | no |
@@ -364,7 +408,8 @@ Paths are under `integrations/orbit-web/apps/api/src/` unless they start with `p
 | `requiredWorkflows` | the caller of `propose` says | on the versioned binding, the owner's |
 | Accepting `PR_VERIFIED` | verification receipts only | the tree, the pull request and required CI, green on the current head, asked again right before |
 | A pull request by a connector outside the Factory | `connector.write` | unchanged |
-| Signing in to Orbit Web | user name and password | the same; and with Microsoft, for an account its person linked, where the operator registered it |
+| Signing in to Orbit Web | user name and password | the same; and with Microsoft, for an account its person let in with that password |
+| Connecting an Outlook mailbox | needs a registration in the server's environment (`ORBIT_WEB_EMAIL_MICROSOFT_*`) | goes through the installation's Microsoft app; a registration in the environment is still used where there is one |
 
 ## Fresh installs only
 
@@ -382,10 +427,10 @@ Every tier is reported by itself; a fake's PASS is never called live.
 | PostgreSQL | uniqueness, leases, two workers, restarts, retention, account isolation, refused databases | `apps/api/tests/integration`, on PostgreSQL 17 with pgvector |
 | Providers | paging, throttling, faults, a lost answer after a write | stateful fakes of GitHub and Azure DevOps behind the same `gh` and `az` commands |
 | Git | create-only push, foreign branches, a moved base | real temporary repositories |
-| Browser | the 08:00 journey, keyboard, deep links, sizes, accessibility | `tests/ui`, Playwright and axe |
+| Browser | the 08:00 journey, keyboard, deep links, sizes, accessibility; whole flows through the pages (`flows.mjs`) | `tests/ui`, Playwright and axe |
 | Sandbox | limits, inputs without credentials | `apps/api/tests/sandbox`, real containers |
 | Real CLIs | how the pinned `gh` and `az` answer | `gh api` and `az rest`, run for real |
-| Microsoft | consent, renewal, a lost or forged notification, a lost answer after a send | a stateful fake behind the same HTTP port, which calls the installation's own hook |
+| Microsoft | consent, the certificate, renewal, a lost or forged notification, a lost answer after a send | a stateful fake behind the same HTTP port: it checks each assertion with the very file that was downloaded, and calls the installation's own hook |
 | Live providers | a real account, repository and project | `npm run test:live`, opt-in, never part of CI |
 
 What each phase must show is in [the acceptance report's matrix](../../integrations/orbit-web/docs/0.9.0-acceptance.md).
@@ -400,4 +445,9 @@ What each phase must show is in [the acceptance report's matrix](../../integrati
   they cost is measured in the acceptance report.
 - A GitHub sign-in made with `gh` carries the scopes GitHub CLI asks for, which include writing. Today shows that, and
   only reads.
-- One identity per provider and account for now. Two GitHub users in one account need two accounts.
+- One identity per account at GitHub and at Azure DevOps for now: two GitHub users need two accounts. Teams has as many as
+  a person adds, up to ten.
+- An installation without a public https address can have no Teams, no Outlook and no Microsoft sign-in: Microsoft has
+  nowhere to send a person back to. Everything else works without one.
+- A company's administrator may have to allow the app once, whoever registered it: many organizations no longer let their
+  people allow an app to read chats.

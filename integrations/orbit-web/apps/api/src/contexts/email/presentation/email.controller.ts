@@ -39,7 +39,7 @@ export class EmailController {
   ) {}
 
   @Get("setup")
-  setup(): EmailSetupView {
+  setup(): Promise<EmailSetupView> {
     ownerActor();
     return this.email.setup();
   }

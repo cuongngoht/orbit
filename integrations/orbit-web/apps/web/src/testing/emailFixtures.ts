@@ -21,8 +21,8 @@ const MADE = "2026-11-20T09:00:00.000Z";
 
 export const emailSetup = (over: Partial<EmailSetupView> = {}): EmailSetupView => ({
   providers: [
-    { provider: "microsoft", available: true },
-    { provider: "google", available: true },
+    { provider: "microsoft", available: true, approval: null },
+    { provider: "google", available: true, approval: null },
   ],
   redirectUri: "https://orbit.example.com/oauth/email/callback.html",
   ...over,

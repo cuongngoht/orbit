@@ -29,10 +29,11 @@ import {
 } from "@fluentui/react-components";
 import { ArrowDown16Regular, ArrowUndo16Regular, ArrowUp16Regular, CalendarClock16Regular, CalendarEdit16Regular, Clock16Regular, Pin16Regular, PinOff16Regular } from "@fluentui/react-icons";
 import { TODAY_PLAN_LIMITS, type ChangeTodayPlan, type TodayItemView, type TodayPlanChanged } from "@orbit-web/contracts";
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { browserTimeZone } from "../../components/TimeZoneSelect";
 import { useI18n } from "../../i18n";
 import { ProblemBar, useAction, useOfficeStyles, type Problem } from "../office/parts";
+import { useOpener } from "./keyboard";
 import { useSaid } from "./toasts";
 import { today } from "./todayApi";
 import { daysLater, localIn, momentText, planTexts, type Moment } from "./words";
@@ -275,14 +276,11 @@ export function PlanMenu({ item, m, plan, pinnedAt = null, onChanged }: { item: 
   const { t } = useI18n();
   const o = useOfficeStyles();
   const said = useSaid();
-  const trigger = useRef<HTMLButtonElement>(null);
   const [asked, setAsked] = useState<"slot" | "until" | "who" | null>(null);
-  const { pinned, slot, snoozedUntil, waitingOn } = item.plan;
   // The entry of the menu that opened a dialog is gone when it closes: the keyboard goes back to the menu's button.
-  const close = (): void => {
-    setAsked(null);
-    window.requestAnimationFrame(() => trigger.current?.focus());
-  };
+  const trigger = useOpener(asked !== null);
+  const { pinned, slot, snoozedUntil, waitingOn } = item.plan;
+  const close = (): void => setAsked(null);
   // Where it went is said: it is not where it was any more.
   const putOff = (done: TodayPlanChanged | null): void => {
     const until = done?.plan.snoozedUntil ?? null;

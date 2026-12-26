@@ -30,8 +30,10 @@ import {
   type TodaySourceStanding,
 } from "@orbit-web/contracts";
 import { accepted } from "../../../common/errors.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
+import { AccountStore } from "../../../infra/accounts/stores.js";
 import { Db } from "../../../infra/db/db.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { MicrosoftApps } from "../../../infra/microsoft/app-in-use.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { instantOf, invalid, missing } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
@@ -108,6 +110,8 @@ export class TodayBoardService {
     @Inject(TodayPlanRepository) private readonly plans: TodayPlanRepository,
     @Inject(TodayReminderRepository) private readonly reminders: TodayReminderRepository,
     @Inject(TodayBriefingRepository) private readonly briefings: TodayBriefingRepository,
+    @Inject(MicrosoftApps) private readonly microsoft: MicrosoftApps,
+    @Inject(AccountStore) private readonly accounts: AccountStore,
     @Inject(OrbitWorkReader) private readonly own: OrbitWorkReader,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
@@ -141,7 +145,12 @@ export class TodayBoardService {
         briefing: briefing === null ? null : summaryOf(briefing),
         choices: choicesOf(list, filter),
         coverage: await this.coverage(orbitId, list),
-        setup: { company: await this.kept.company(orbitId), connections: (await this.connections.live(orbitId)).length, day: (await this.preferences.get(orbitId)) !== null },
+        setup: {
+          company: await this.kept.company(orbitId),
+          connections: (await this.connections.live(orbitId)).length,
+          day: (await this.preferences.get(orbitId)) !== null,
+          certificateRunsOutAt: (await this.accounts.firstCustomer()) === orbitId ? await this.microsoft.runsOutAt() : null,
+        },
         asOf: iso(now),
       };
     });

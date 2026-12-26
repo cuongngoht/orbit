@@ -1,19 +1,22 @@
-// SETTINGS › CONNECTIONS (0.9.0): who the person is at GitHub and at Azure DevOps -- by signing in there themselves, never
-// the sign-in this installation has under Connectors -- and which of their repositories and projects Orbit watches to find
-// their work. Each connection says as whom, whether it works and when it was last checked, and offers a check, a sign-in
+// SETTINGS › CONNECTIONS (0.9.0): who the person is at GitHub, at Azure DevOps and at Microsoft Teams (TeamsCard.tsx) -- by
+// signing in there themselves, never the sign-in this installation has under Connectors -- and which of their repositories
+// and projects Orbit watches to find their work. Each connection says as whom, whether it works and when it was last checked, and offers a check, a sign-in
 // again, another account and a disconnect; the last two say what they end, and are asked once more first. What is watched
 // is read by itself at its own pace, and when the person asks; how the last reading went is said beside it.
-import { Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, MessageBar, MessageBarBody, Spinner, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
-import type { TodayConnectionsView, TodayConnectionView, TodayPreferencesView, TodayProviderView, TodaySourceView } from "@orbit-web/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Badge, Button, Field, Input, MessageBar, MessageBarBody, Spinner, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
+import type { TodayConnectionEnding, TodayConnectionsView, TodayConnectionView, TodayPreferencesView, TodayProviderView, TodaySourceView } from "@orbit-web/contracts";
+import { useCallback, useState } from "react";
 import { SourceMark } from "../../components/SourceMark";
-import { useI18n } from "../../i18n";
+import { useI18n, type MessageKey } from "../../i18n";
 import { useOfficeRead } from "../office/api";
 import { ProblemBar, useAction, when } from "../office/parts";
+import { AskAgain } from "./AskAgain";
+import { useOpener } from "./keyboard";
 import { ReadingLine, useLastReading } from "./Readings";
 import { SignInPanel, useSignIn, type FollowedSignIn } from "./SignInPanel";
 import { SourceList } from "./SourceList";
 import { SourcePicker } from "./SourcePicker";
+import { TeamsCard } from "./TeamsCard";
 import { today } from "./todayApi";
 import { CONNECTION_STATE, PROVIDER_MARK, PROVIDER_NAME } from "./words";
 
@@ -24,7 +27,6 @@ const useStyles = makeStyles({
   title: { flexGrow: 1, minWidth: 0, marginTop: 0, marginRight: 0, marginBottom: 0, marginLeft: 0 },
   grow: { flexGrow: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "2px", overflowWrap: "anywhere" },
   buttons: { display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" },
-  dialog: { display: "flex", flexDirection: "column", gap: "12px" },
   field: { maxWidth: "360px" },
   list: { listStyleType: "none", paddingLeft: 0, marginTop: 0, marginBottom: 0, display: "flex", flexDirection: "column", gap: "4px" },
   muted: { color: tokens.colorNeutralForeground3 },
@@ -40,34 +42,6 @@ function TenantField({ value, onChange }: { value: string; onChange: (v: string)
     <Field className={s.field} label={t("today.connections.tenant")} hint={t("today.connections.tenantHint")}>
       <Input value={value} placeholder="contoso.onmicrosoft.com" autoComplete="off" spellCheck={false} onChange={(_, d) => onChange(d.value)} />
     </Field>
-  );
-}
-
-// What a person asked that ends something: said in full, and done only once they say so again.
-function AskAgain({ title, what, go, busy, problem, tenant, onGo, onKeep }: { title: string; what: string; go: string; busy: boolean; problem: ReturnType<typeof useAction>["problem"]; tenant?: { value: string; onChange: (v: string) => void }; onGo: () => void; onKeep: () => void }) {
-  const { t } = useI18n();
-  const s = useStyles();
-  return (
-    <Dialog open modalType="alert" onOpenChange={(_, d) => !d.open && onKeep()}>
-      <DialogSurface>
-        <DialogBody>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogContent className={s.dialog}>
-            <Text>{what}</Text>
-            {tenant !== undefined && <TenantField value={tenant.value} onChange={tenant.onChange} />}
-            <ProblemBar problem={problem} />
-          </DialogContent>
-          <DialogActions>
-            <Button appearance="primary" disabledFocusable={busy} onClick={onGo}>
-              {go}
-            </Button>
-            <Button disabledFocusable={busy} onClick={onKeep}>
-              {t("today.connections.keep")}
-            </Button>
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
-    </Dialog>
   );
 }
 
@@ -118,12 +92,8 @@ function Connected({ c, sources, usual, signIn, onStart, onChanged }: { c: Today
   const { t } = useI18n();
   const s = useStyles();
   const [asked, setAsked] = useState<"another" | "disconnect" | null>(null);
-  // "chosen": the picker was closed, and the button that opened it has the keyboard again.
-  const [choosing, setChoosing] = useState<"no" | "yes" | "chosen">("no");
-  const opener = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (choosing === "chosen") opener.current?.focus();
-  }, [choosing]);
+  const [choosing, setChoosing] = useState(false);
+  const opener = useOpener(choosing);
   const [tenant, setTenant] = useState("");
   const { busy, problem, setProblem, run } = useAction();
   const reads = useAction();
@@ -194,11 +164,11 @@ function Connected({ c, sources, usual, signIn, onStart, onChanged }: { c: Today
       <ProblemBar problem={reads.problem} />
       <SourceList connection={c} sources={sources} usual={usual} reading={reading.at} onChanged={moved} />
       {c.state === "connected" &&
-        (choosing === "yes" ? (
-          <SourcePicker connection={c} onChanged={moved} onClose={() => setChoosing("chosen")} />
+        (choosing ? (
+          <SourcePicker connection={c} onChanged={moved} onClose={() => setChoosing(false)} />
         ) : (
           <div>
-            <Button ref={opener} size="small" className={s.touch} appearance={sources.length === 0 ? "primary" : "secondary"} onClick={() => setChoosing("yes")}>
+            <Button ref={opener} size="small" className={s.touch} appearance={sources.length === 0 ? "primary" : "secondary"} onClick={() => setChoosing(true)}>
               {t(azure ? "today.picker.openAzure" : "today.picker.openGithub")}
             </Button>
           </div>
@@ -211,10 +181,11 @@ function Connected({ c, sources, usual, signIn, onStart, onChanged }: { c: Today
           go={t("today.connections.anotherGo")}
           busy={busy}
           problem={problem}
-          {...(azure ? { tenant: { value: tenant, onChange: setTenant } } : {})}
           onGo={another}
           onKeep={() => ask(null)}
-        />
+        >
+          {azure && <TenantField value={tenant} onChange={setTenant} />}
+        </AskAgain>
       )}
     </>
   );
@@ -273,6 +244,12 @@ function ProviderCard({ p, sources, usual, onChanged }: { p: TodayProviderView; 
   );
 }
 
+const ENDED: Readonly<Record<TodayConnectionEnding, MessageKey>> = {
+  disconnected: "today.connections.endedDisconnected",
+  identity_changed: "today.connections.endedChanged",
+  app_removed: "today.connections.endedAppRemoved",
+};
+
 function Ended({ ended }: { ended: readonly TodayConnectionView[] }) {
   const { t } = useI18n();
   const s = useStyles();
@@ -286,7 +263,7 @@ function Ended({ ended }: { ended: readonly TodayConnectionView[] }) {
         {ended.map((c) => (
           <li key={c.id}>
             <Text size={200} className={s.muted}>
-              {t(c.endedReason === "identity_changed" ? "today.connections.endedChanged" : "today.connections.endedDisconnected", { provider: t(PROVIDER_NAME[c.provider]), login: c.login, when: when(c.endedAt) })}
+              {t(ENDED[c.endedReason ?? "disconnected"], { provider: t(PROVIDER_NAME[c.provider]), login: c.login, when: when(c.endedAt) })}
             </Text>
           </li>
         ))}
@@ -295,7 +272,8 @@ function Ended({ ended }: { ended: readonly TodayConnectionView[] }) {
   );
 }
 
-export function ConnectionsSection() {
+// `go`: where a sign-in at Microsoft takes this browser.
+export function ConnectionsSection({ go }: { go?: (url: string) => void }) {
   const { t } = useI18n();
   const s = useStyles();
   const view = useOfficeRead<TodayConnectionsView>((signal) => today.connections(signal), [], ["today"]);
@@ -320,6 +298,7 @@ export function ConnectionsSection() {
       {view.data === null || sources.data === null
         ? failed === null && <Spinner size="tiny" label={t("today.connections.loading")} />
         : view.data.providers.map((p) => <ProviderCard key={p.provider} p={p} sources={(sources.data ?? []).filter((x) => x.connectionId === p.connection?.id)} usual={day.data?.syncMinutes ?? null} onChanged={reload} />)}
+      {view.data !== null && <TeamsCard teams={view.data.teams} onChanged={reload} {...(go === undefined ? {} : { go })} />}
       {view.data !== null && <Ended ended={view.data.ended} />}
     </div>
   );

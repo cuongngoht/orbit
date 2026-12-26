@@ -6,10 +6,9 @@
 // Every request under way is known by the sign-in it uses, so a disconnect stops them at once: the program making the
 // request is ended, and what it would have brought is not written.
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import type { TodayTrouble } from "@orbit-web/contracts";
-import { ProviderProfiles } from "../../../infra/providers/profiles.js";
+import type { TodayProvider, TodayTrouble } from "@orbit-web/contracts";
 import { ProviderError, RequestMeter } from "../../../infra/providers/transport.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { conflictWith, limited } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { PROVIDER_LABELS } from "../domain/scopes.js";
@@ -24,7 +23,7 @@ export const ANOTHER_IDENTITY: TodayTrouble = { code: "another_identity", messag
 
 export interface SignInInUse {
   provider: TodayProviderPort;
-  // The directory the provider's CLI finds the sign-in in: handed to an adapter, and to nothing else.
+  // What its adapter finds the sign-in by: handed to that adapter, and to nothing else.
   profile: string;
   // What every question asked with it carries: it is stopped with the sign-in, and counted.
   ask: Required<AskOptions>;
@@ -37,14 +36,13 @@ export class ConnectionAccess {
 
   constructor(
     @Inject(TodayConnectionRepository) private readonly connections: TodayConnectionRepository,
-    @Inject(ProviderProfiles) private readonly profiles: ProviderProfiles,
     @Inject(TODAY_PROVIDER_PORTS) private readonly providers: TodayProviderRegistry,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
-  provider(c: TodayConnection): TodayProviderPort {
-    return this.providers.get(c.view.provider) as TodayProviderPort;
+  private port(provider: TodayProvider): TodayProviderPort {
+    return this.providers.get(provider) as TodayProviderPort;
   }
 
   // The connection as a request may use it now: signed in, and not asked to wait. Refused otherwise, as a person is told.
@@ -70,7 +68,8 @@ export class ConnectionAccess {
     const held = this.using.get(profile) ?? new Set();
     this.using.set(profile, held.add(stop));
     try {
-      const done = await work({ provider: this.provider(c), profile: this.profiles.dirOf(c.orbitId, profile), ask: { signal: stop.signal, meter } });
+      const provider = this.port(c.view.provider);
+      const done = await work({ provider, profile: provider.at(c.orbitId, profile), ask: { signal: stop.signal, meter } });
       if (meter.pauseMs !== null) await this.learnt(c, profile, meter.pause());
       return done;
     } catch (err) {
@@ -94,10 +93,10 @@ export class ConnectionAccess {
   }
 
   // Ends every request under way with a sign-in that is no longer kept, and deletes the sign-in.
-  forget(orbitId: string, profile: string): void {
+  forget(provider: TodayProvider, orbitId: string, profile: string): void {
     for (const stop of this.using.get(profile) ?? []) stop.abort();
     try {
-      this.profiles.remove(orbitId, profile);
+      this.port(provider).forget(orbitId, profile);
     } catch (err) {
       // Left for the sweep: no connection names it any more.
       this.logger.warn(`a sign-in that is no longer used could not be deleted yet (${(err as NodeJS.ErrnoException).code ?? "unknown error"})`);
@@ -115,7 +114,7 @@ export class ConnectionAccess {
   async lose(c: TodayConnection, profile: string, why: TodayTrouble): Promise<void> {
     const orbitId = c.orbitId;
     if (!(await this.connections.lost(orbitId, c.view.id, profile, why, new Date().toISOString()))) return;
-    this.forget(orbitId, profile);
+    this.forget(c.view.provider, orbitId, profile);
     await this.outbox.touched(orbitId, ["today"]);
   }
 }

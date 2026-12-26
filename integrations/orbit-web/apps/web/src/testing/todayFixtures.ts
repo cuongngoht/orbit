@@ -7,6 +7,8 @@ import {
   TODAY_NEEDS_YOU,
   TODAY_TIERS,
   type LoginSnapshot,
+  type MicrosoftAppView,
+  type MicrosoftCertificateView,
   type TodayAgendaEntry,
   type TodayBoard,
   type TodayBriefingLine,
@@ -34,11 +36,14 @@ import {
   type TodaySyncRunPage,
   type TodaySyncRunView,
   type TodaySyncSourceView,
+  type TodayTeamsAccount,
 } from "@orbit-web/contracts";
 import { browserTimeZone } from "../components/TimeZoneSelect";
 
 export const CONN_GITHUB = "c0000000-0000-4000-8000-000000000001";
 export const CONN_AZURE = "c0000000-0000-4000-8000-000000000002";
+export const CONN_TEAMS = "c0000000-0000-4000-8000-000000000003";
+export const CONN_TEAMS_TWO = "c0000000-0000-4000-8000-000000000004";
 export const SOURCE_APP = "50000000-0000-4000-8000-000000000001";
 export const SOURCE_DOCS = "50000000-0000-4000-8000-000000000002";
 const MADE = "2026-11-20T09:00:00.000Z";
@@ -93,8 +98,51 @@ export const signInView = (over: Partial<TodaySignInView> = {}): TodaySignInView
 
 export const providerView = (over: Partial<TodayProviderView> = {}): TodayProviderView => ({ provider: "github", connection: null, sources: { active: 0, paused: 0, unconfirmed: 0, accessLost: 0, failing: 0 }, signIn: null, ...over });
 
-export const connectionsOf = (github: Partial<TodayProviderView> = {}, azure: Partial<TodayProviderView> = {}, ended: TodayConnectionView[] = []): TodayConnectionsView => ({
+export const teamsAccount = (over: Partial<TodayConnectionView> = {}, signsIn = false): TodayTeamsAccount => ({
+  connection: todayConnection({ id: CONN_TEAMS, provider: "microsoft_teams", login: "ann@contoso.example", tenant: "7d1c2f4e-0000-4000-8000-00000000000a", canWrite: false, ...over }),
+  sources: { active: 0, paused: 0, unconfirmed: 0, accessLost: 0, failing: 0 },
+  signsIn,
+});
+
+export const certificateView = (over: Partial<MicrosoftCertificateView> = {}): MicrosoftCertificateView => ({
+  id: "ce000000-0000-4000-8000-000000000001",
+  state: "waiting",
+  fileName: "orbit-3f2a1c04.cer",
+  thumbprint: "9AF3A1B2C3D4E5F60718293A4B5C6D7E8F900121",
+  notBefore: "2026-11-19T09:00:00.000Z",
+  notAfter: "2027-11-20T09:00:00.000Z",
+  checkedAt: null,
+  trouble: null,
+  createdAt: MADE,
+  createdBy: "owner:1",
+  ...over,
+});
+
+// The installation's Microsoft app before anything of it is entered, as whoever set Orbit Web up sees it.
+export const microsoftAppView = (over: Partial<MicrosoftAppView> = {}): MicrosoftAppView => ({
+  state: "none",
+  unavailable: null,
+  redirectUri: "https://orbit.example.com/oauth/microsoft/callback.html",
+  mayEdit: true,
+  clientId: null,
+  tenantId: null,
+  audience: null,
+  certificates: [],
+  uses: null,
+  runsOutAt: null,
+  approvalUrl: null,
+  version: 0,
+  ...over,
+});
+
+const ENTERED = { clientId: "3f2a1c04-1111-4222-8333-444455559c1e", tenantId: "7d1c2f4e-0000-4000-8000-00000000000a", audience: "organizations", uses: { teamsAccounts: 0, mailboxes: 0, signIns: 0 } } as const;
+export const appWithCertificate = (over: Partial<MicrosoftAppView> = {}): MicrosoftAppView => microsoftAppView({ ...ENTERED, state: "certificate", certificates: [certificateView()], version: 1, ...over });
+export const readyApp = (over: Partial<MicrosoftAppView> = {}): MicrosoftAppView =>
+  microsoftAppView({ ...ENTERED, state: "ready", certificates: [certificateView({ state: "in_use", checkedAt: MADE })], approvalUrl: "https://login.microsoftonline.com/organizations/v2.0/adminconsent?client_id=3f2a1c04", version: 2, ...over });
+
+export const connectionsOf = (github: Partial<TodayProviderView> = {}, azure: Partial<TodayProviderView> = {}, ended: TodayConnectionView[] = [], teams: TodayTeamsAccount[] = []): TodayConnectionsView => ({
   providers: [providerView(github), providerView({ ...azure, provider: "azure_devops" })],
+  teams,
   ended,
   asOf: MADE,
 });
@@ -257,7 +305,7 @@ export function todayBoard(items: TodayItemView[], over: Partial<TodayBoard> = {
     pins: items.filter((i) => i.plan.pinned).map((i) => i.key),
     briefing: null,
     coverage: todayCoverage(),
-    setup: { company: true, connections: 1, day: true },
+    setup: { company: true, connections: 1, day: true, certificateRunsOutAt: null },
     asOf: TODAY_NOW,
     ...over,
   };

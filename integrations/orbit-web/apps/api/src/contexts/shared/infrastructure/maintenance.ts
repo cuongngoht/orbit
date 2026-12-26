@@ -177,8 +177,9 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
           LIMIT ${BATCH})`,
       [new Date(now.getTime() - EVENTS_KEPT_DAYS * DAY_MS).toISOString()],
     );
-    // A mailbox sign-in nobody finished, once it ran out: nothing finishes it any more (0.8.2).
-    const signIns = await this.batched(`DELETE FROM email.sign_ins WHERE id IN (SELECT id FROM email.sign_ins WHERE expires_at <= $1 LIMIT ${BATCH})`, [now.toISOString()]);
+    // A sign-in to a mailbox (0.8.2) or a Teams account (0.9.0) nobody finished, once it ran out: nothing finishes it any more.
+    let signIns = 0;
+    for (const table of ["email.sign_ins", "today.sign_ins"]) signIns += await this.batched(`DELETE FROM ${table} WHERE id IN (SELECT id FROM ${table} WHERE expires_at <= $1 LIMIT ${BATCH})`, [now.toISOString()]);
     // A mail an employee drafted that nobody proposed in time, and the text of a mail long settled (0.8.2). The state is
     // read again on the row each update locks, so a draft proposed meanwhile is not ended.
     const outboundBefore = new Date(now.getTime() - EMAIL_LIMITS.outboundTextDays * DAY_MS).toISOString();
@@ -232,7 +233,7 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
     const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns, outboundDrafts, outboundTexts, grantUses, todayRuns, todayEvents, todayItems, todayBriefings, todayReminders, todayPlans };
     if (Object.values(result).some((n) => n > 0)) {
       this.logger.log(
-        `retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished mailbox sign-in(s), the text of ${outboundTexts} settled mail(s), ended ${outboundDrafts} draft(s) nobody proposed, and removed ${grantUses} old grant-use record(s), ${todayRuns} reading(s) of Today's sources, ${todayEvents} change(s) of what Today found, the text of ${todayItems} thing(s) handled long ago, ${todayBriefings} briefing(s), ${todayReminders} settled reminder(s) and ${todayPlans} plan(s) nothing holds of`,
+        `retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished sign-in(s) to a mailbox or a Teams account, the text of ${outboundTexts} settled mail(s), ended ${outboundDrafts} draft(s) nobody proposed, and removed ${grantUses} old grant-use record(s), ${todayRuns} reading(s) of Today's sources, ${todayEvents} change(s) of what Today found, the text of ${todayItems} thing(s) handled long ago, ${todayBriefings} briefing(s), ${todayReminders} settled reminder(s) and ${todayPlans} plan(s) nothing holds of`,
       );
       await this.audit.record(systemContext("orbit-web", null), { type: "maintenance.retention", outcome: "removed", accountId: null, data: { ...result, inboxBefore, jobsBefore } });
     }

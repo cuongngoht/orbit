@@ -1,5 +1,5 @@
-// ORBIT TODAY FOR TESTS: an Orbit Web whose GitHub and Azure DevOps are the fakes beside it, on a clock a test moves, with
-// the connections and the sources of each person made as a page makes them. What Today kept is read from its tables where
+// ORBIT TODAY FOR TESTS: an Orbit Web whose GitHub, Azure DevOps and Microsoft are the fakes beside it, on a clock a test
+// moves, with the connections and the sources of each person made as a page makes them. What Today kept is read from its tables where
 // no route shows it.
 //
 // Nothing is read by itself unless a test turns discovery on: what was read, and when, is what the test asked for.
@@ -7,15 +7,17 @@ import assert from "node:assert/strict";
 import {
   LOGIN_ACTIVE,
   type ChosenTodaySources,
+  type MicrosoftAppView,
   type PolicyOverview,
   type RevisionView,
+  type StartedMicrosoftSignIn,
+  type TodayCliProvider,
   type TodayConnectionsView,
   type TodayConnectionView,
   type TodayItemDetail,
   type TodayPlanChanged,
   type TodayPreferences,
   type TodayPreferencesView,
-  type TodayProvider,
   type TodayScopeRef,
   type TodaySignInView,
   type TodaySourceView,
@@ -23,17 +25,21 @@ import {
   type TodaySyncRunView,
 } from "@orbit-web/contracts";
 import type { ActionKind, Constitution } from "@orbit-web/governance-core";
-import { CLOCK } from "../contexts/shared/application/clock.js";
+import { CLOCK } from "../core/clock.js";
+import { PUBLIC_HTTPS } from "../core/tokens.js";
 import { JobQueue } from "../contexts/shared/infrastructure/jobs.js";
 import { TodayDayKeeper } from "../contexts/today/application/day-keeper.js";
 import type { Row } from "../infra/db/db.js";
 import { NodeProcessPort } from "../infra/process/node-process.js";
 import { FakeAzureDevOps, type AzureOrganization, type AzurePerson, type AzureRepo, type AzureTeamProject } from "./fake-azure-devops.js";
 import { FakeGitHub, type GitHubPerson, type GitHubRepo } from "./fake-github.js";
+import { FakeMicrosoft, type EntraApp, type MicrosoftDirectory, type MicrosoftPerson } from "./fake-microsoft.js";
 import { FakeProcessPort } from "./fake-process.js";
 import { eventually, signedIn, startHarness, type Browser, type Harness, type HarnessOptions, type Reply } from "./harness.js";
 
 export const ifMatch = (v: number): Record<string, string> => ({ "if-match": `"${v}"` });
+// The address Microsoft sends a browser back to: this installation's own.
+export const PUBLIC_ORIGIN = "http://localhost:8799";
 export const codeOf = (r: Reply): string => (r.body as { error: { code: string } }).error.code;
 
 // The answer's body, of a request that must have been taken.
@@ -45,6 +51,7 @@ export function ok<T>(r: Reply, status = 200): T {
 export class TodayKit {
   readonly github = new FakeGitHub();
   readonly azure = new FakeAzureDevOps();
+  readonly microsoft = new FakeMicrosoft();
   readonly fake: FakeProcessPort;
   // How far ahead of this machine's the clock is that Orbit Web and both providers go by.
   private ahead = 0;
@@ -55,6 +62,7 @@ export class TodayKit {
     this.fake = signedIn(new FakeProcessPort(new NodeProcessPort()));
     this.github.install(this.fake).now = this.now;
     this.azure.install(this.fake).now = this.now;
+    this.microsoft.now = this.now;
   }
 
   later(minutes: number): void {
@@ -82,7 +90,7 @@ export class TodayKit {
 
   // Another server of the same installation, beside this one.
   another(o: HarnessOptions = {}): Promise<Harness> {
-    return startHarness({ fake: this.fake, account: { connect: false }, ...o, overrides: [[CLOCK, { now: this.now }], ...(o.overrides ?? [])] });
+    return startHarness({ fake: this.fake, account: { connect: false }, ...o, env: { ORBIT_WEB_PUBLIC_ORIGIN: PUBLIC_ORIGIN, ...o.env }, overrides: [[CLOCK, { now: this.now }], [PUBLIC_HTTPS, this.microsoft.http], ...(o.overrides ?? [])] });
   }
 
   async restart(o: HarnessOptions = {}): Promise<Harness> {
@@ -98,13 +106,13 @@ export class TodayKit {
     return ok(await b.send("PUT", "/api/today/preferences", { ...now, ...change }, ifMatch(version)));
   }
 
-  async connection(b: Browser, provider: TodayProvider): Promise<TodayConnectionView | null> {
+  async connection(b: Browser, provider: TodayCliProvider): Promise<TodayConnectionView | null> {
     return ok<TodayConnectionsView>(await b.get("/api/today/connections")).providers.find((p) => p.provider === provider)?.connection ?? null;
   }
 
   // Signs `person` in at the provider for the browser's account.
   async connect(b: Browser, person: GitHubPerson | AzurePerson, body: unknown = {}): Promise<TodayConnectionView> {
-    const provider: TodayProvider = "upn" in person ? "azure_devops" : "github";
+    const provider: TodayCliProvider = "upn" in person ? "azure_devops" : "github";
     const path = `/api/today/connections/${provider}/sign-in`;
     const flow = async (): Promise<TodaySignInView> => ok(await b.get(path));
     ok(await b.send("POST", path, body), 201);
@@ -115,6 +123,47 @@ export class TodayKit {
     assert.equal(done.flow.state, "connected", done.flow.message ?? "");
     return (await this.connection(b, provider)) as TodayConnectionView;
   }
+
+  // ---- Microsoft -------------------------------------------------------------------------------------------------------
+
+  app = async (b: Browser): Promise<MicrosoftAppView> => ok(await b.get("/api/microsoft/app"));
+
+  // The app a person registered in `directory`, set up here: its ids saved, its certificate put on it, and checked.
+  async setUp(b: Browser, directory: MicrosoftDirectory, o: { severalOrganizations?: boolean } = {}): Promise<EntraApp> {
+    const app = this.microsoft.register(directory, `${PUBLIC_ORIGIN}/oauth/microsoft/callback.html`, o);
+    const audience = app.severalOrganizations ? "organizations" : "tenant";
+    ok(await b.send("PUT", "/api/microsoft/app", { clientId: app.clientId, tenantId: directory.id, audience }, ifMatch((await this.app(b)).version)));
+    await this.certify(b, app);
+    return app;
+  }
+
+  // Puts the certificate that waits on the app, and has it checked.
+  async certify(b: Browser, app: EntraApp): Promise<MicrosoftAppView> {
+    const waiting = (await this.app(b)).certificates.find((c) => c.state === "waiting");
+    assert.ok(waiting !== undefined, "no certificate waits");
+    this.microsoft.upload(app, await this.file(b, waiting.id));
+    const view = ok<MicrosoftAppView>(await b.send("POST", "/api/microsoft/app/check"));
+    assert.equal(view.state, "ready", JSON.stringify(view.certificates));
+    return view;
+  }
+
+  // A certificate as a browser downloads it.
+  async file(b: Browser, id: string): Promise<Buffer> {
+    const r = await fetch(`${this.h.url}/api/microsoft/app/certificates/${id}/file`, { headers: { cookie: b.cookie } });
+    assert.equal(r.status, 200);
+    return Buffer.from(await r.arrayBuffer());
+  }
+
+  startTeams = async (b: Browser, body: unknown = {}): Promise<StartedMicrosoftSignIn> => ok(await b.send("POST", "/api/today/microsoft/sign-in", body), 201);
+  finishTeams = (b: Browser, returned: unknown): Promise<Reply> => b.send("POST", "/api/today/microsoft/sign-in/finish", returned);
+
+  // Adds one of the person's Teams accounts (or signs in to that one again).
+  async teams(b: Browser, person: MicrosoftPerson, connectionId: string | null = null): Promise<TodayConnectionView> {
+    const { authorizationUrl } = await this.startTeams(b, { connectionId });
+    return ok(await this.finishTeams(b, this.microsoft.signIn(authorizationUrl, person)));
+  }
+
+  // ---- what is watched ---------------------------------------------------------------------------------------------------
 
   // Watches these with a connection. Returns them as they are kept.
   async watch(b: Browser, c: TodayConnectionView, ...scopes: TodayScopeRef[]): Promise<TodaySourceView[]> {

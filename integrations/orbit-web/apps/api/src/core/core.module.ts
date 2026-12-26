@@ -8,10 +8,13 @@
 import { type DynamicModule, Global, Inject, Injectable, Logger, Module, type OnApplicationShutdown, type Provider } from "@nestjs/common";
 import { join } from "node:path";
 import type { AppConfig } from "../config/config.js";
-import { AccountSettingsStore, AccountStore, BrowserSessionStore, LoginThrottleStore, SetupCodeStore, UserStore } from "../infra/accounts/stores.js";
+import { AccountSettingsStore, AccountStore, BrowserSessionStore, ExternalIdentityStore, LoginThrottleStore, SetupCodeStore, UserStore } from "../infra/accounts/stores.js";
 import { ConnectionStore, InstallationStore, PluginGrantStore } from "../infra/connections/stores.js";
 import { Db } from "../infra/db/db.js";
 import { migrate } from "../infra/db/migrate.js";
+import { publicInternet } from "../infra/egress/https.js";
+import { MicrosoftApps } from "../infra/microsoft/app-in-use.js";
+import { MicrosoftAppStore } from "../infra/microsoft/stores.js";
 import { NodeProcessPort } from "../infra/process/node-process.js";
 import { AGENT_PROCESS_PORT, type ProcessPort } from "../infra/process/process.port.js";
 import { RunnerProcessPort } from "../infra/process/runner-port.js";
@@ -21,10 +24,11 @@ import { ApprovalStore, AuditStore, DepartmentRevisionStore, FindingStore, Isola
 import { ApiKeyStore, ApiRateStore } from "../infra/enterprise/api-keys.js";
 import { ImageFiles } from "../infra/storage/image-files.js";
 import { EventStore, ImageStore, MessageStore, ProjectStore, RunStore, SessionAccessStore, SessionStore, SettingsStore, ShareStore } from "../infra/storage/stores.js";
+import { CLOCK, systemClock } from "./clock.js";
 import { EventBus } from "./events/event-bus.js";
 import { LiveText } from "./events/live-text.js";
 import { StreamGateway } from "./events/stream-gateway.js";
-import { APP_CONFIG, PROCESS_PORT } from "./tokens.js";
+import { APP_CONFIG, PROCESS_PORT, PUBLIC_HTTPS } from "./tokens.js";
 
 // The schemas unqualified names resolve in, in order (`public` last: pgvector's types live there).
 // `workforce` after the older schemas: its `events` and `runs` are always written schema-qualified.
@@ -66,6 +70,7 @@ const STORES: (new (db: Db) => unknown)[] = [
   SetupCodeStore,
   LoginThrottleStore,
   BrowserSessionStore,
+  ExternalIdentityStore,
   AccountSettingsStore,
   ConnectionStore,
   InstallationStore,
@@ -82,6 +87,7 @@ const STORES: (new (db: Db) => unknown)[] = [
   IsolationStore,
   ApiKeyStore,
   ApiRateStore,
+  MicrosoftAppStore,
 ];
 
 const store = (Store: new (db: Db) => unknown): Provider => ({ provide: Store, useFactory: (db: Db) => new Store(db), inject: [Db] });
@@ -94,7 +100,10 @@ export class CoreModule {
       module: CoreModule,
       providers: [
         { provide: APP_CONFIG, useValue: config },
+        { provide: CLOCK, useValue: systemClock },
         { provide: PROCESS_PORT, useValue: new NodeProcessPort() },
+        // A public service with no program of its own to ask it through (Microsoft's): over HTTPS, at a public address only.
+        { provide: PUBLIC_HTTPS, useFactory: () => publicInternet() },
         // Where the agent's programs run: this container (single), or the agent container's runner (governed).
         {
           provide: AGENT_PROCESS_PORT,
@@ -110,12 +119,14 @@ export class CoreModule {
         // What Orbit Web keeps of a credential is sealed (infra/security/secret-box.ts) with the key the operator set -- or
         // with the one generated in the control room, which the log says at every start.
         { provide: SecretBox, useFactory: () => openSecretBox({ ...config.secrets, generatedPath: join(config.data.control, "secret-box.key") }, (message) => new Logger("Secrets").warn(message)) },
+        // The installation's one Microsoft app, for whatever here uses Microsoft (a Teams account, a mailbox, a sign-in).
+        MicrosoftApps,
         EventBus,
         LiveText,
         StreamGateway,
         DatabaseCloser,
       ],
-      exports: [APP_CONFIG, PROCESS_PORT, AGENT_PROCESS_PORT, AgentFs, Db, ...STORES, ImageFiles, SecretBox, EventBus, LiveText, StreamGateway],
+      exports: [APP_CONFIG, CLOCK, PROCESS_PORT, PUBLIC_HTTPS, AGENT_PROCESS_PORT, AgentFs, Db, ...STORES, ImageFiles, SecretBox, MicrosoftApps, EventBus, LiveText, StreamGateway],
     };
   }
 }

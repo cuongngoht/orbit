@@ -5,6 +5,7 @@
 // reads -- its size held to the bound first; and Gmail's rate limits said as a wait.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { bySecret } from "../../../infra/oauth/oauth.js";
 import { json, routedHttp, scriptedHttp, type Scripted } from "../../../testing/scripted-http.js";
 import { EmailProviderError, type MailboxCall } from "../application/email-provider.port.js";
 import { GMAIL, gmailQueryOf, GoogleMail } from "./google.js";
@@ -27,7 +28,7 @@ function counted(): { call: MailboxCall; turns: () => number } {
 
 const scripted = (...answers: Scripted[]) => {
   const http = scriptedHttp(...answers);
-  return { http, g: new GoogleMail(CLIENT, http.port), ...counted() };
+  return { http, g: new GoogleMail(bySecret(CLIENT), http.port), ...counted() };
 };
 
 const b64 = (s: string | Buffer) => Buffer.from(s).toString("base64url");
@@ -117,7 +118,7 @@ test("a label's messages are listed and each read as metadata only, in turn; one
     [/\/messages\/m3\?/, metadata("m3", { labels: ["INBOX", "SPAM"], headers: [["Date", "Wed, 03 Dec 2026 10:00:00 +0000"]], internalDate: "not a number" })],
   ]);
   const { call, turns } = counted();
-  const page = await new GoogleMail(CLIENT, port).list(call, "INBOX", null, 10);
+  const page = await new GoogleMail(bySecret(CLIENT), port).list(call, "INBOX", null, 10);
   assert.deepEqual(page, {
     messages: [
       {
@@ -282,7 +283,7 @@ test("Gmail's rate limits are a wait, its other refusals are refusals, said with
     assert.ok(!err.message.includes("leaked"));
   }
   // Whose mailbox a sign-in reaches is held to the same words.
-  const g = new GoogleMail(CLIENT, scriptedHttp(json(403, { error: { errors: [{ reason: "userRateLimitExceeded" }] } })).port);
+  const g = new GoogleMail(bySecret(CLIENT), scriptedHttp(json(403, { error: { errors: [{ reason: "userRateLimitExceeded" }] } })).port);
   assert.equal((await refused(g.identity(TOKEN), /wait/)).problem, "throttled");
 });
 

@@ -33,7 +33,7 @@ import {
   type TodayPreferencesView,
 } from "@orbit-web/contracts";
 import type { Constitution } from "@orbit-web/governance-core";
-import { CLOCK } from "../../src/contexts/shared/application/clock.js";
+import { CLOCK } from "../../src/core/clock.js";
 import { startHarness, type Browser, type Harness, type Reply } from "../../src/testing/harness.js";
 
 const ifMatch = (v: number) => ({ "if-match": `"${v}"` });

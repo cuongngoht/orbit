@@ -4,7 +4,7 @@
 // so Orbit Web needs no address the providers can reach.
 import { Inject, Injectable } from "@nestjs/common";
 import type { ProviderSignal, ProviderSignalListener } from "../../automation/application/provider-signals.port.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { githubRepositoryScope } from "../domain/scopes.js";
 import { TodaySourceRepository } from "../infrastructure/sources.repository.js";
 import { TODAY_ACTOR } from "./source-reading.js";

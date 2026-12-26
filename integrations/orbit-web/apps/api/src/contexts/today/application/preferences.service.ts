@@ -8,7 +8,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { checkTodayPreferences, type TodayPreferences, type TodayPreferencesView } from "@orbit-web/contracts";
 import { accepted } from "../../../common/errors.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { stale } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";

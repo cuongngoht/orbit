@@ -1,0 +1,331 @@
+// SETTINGS › CONNECTIONS › MICROSOFT TEAMS (0.9.0, ADR 0067 F9): the installation's app first (MicrosoftApp.tsx), and only
+// once that works the person's own accounts, as many as they have: each signed in to once, at Microsoft, by them. An account
+// says whether it works, is checked, signed in to again or removed by itself, and signs its person in to Orbit Web too if
+// they allow that with their password. An organization that lets nobody allow an app by themselves has an administrator who
+// can: the link for them is there to pass on.
+import { Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, MessageBar, MessageBarBody, Spinner, Switch, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
+import { MoreHorizontal20Regular } from "@fluentui/react-icons";
+import { MICROSOFT_ANSWER_KEYS, type MicrosoftAppView, type TodayConnectionView, type TodayTeamsAccount } from "@orbit-web/contracts";
+import { useEffect, useRef, useState } from "react";
+import { CopyButton } from "../../components/CopyButton";
+import { SourceMark } from "../../components/SourceMark";
+import { useKeptSignIn, type KeptSignIn } from "../../hooks/useKeptSignIn";
+import { useI18n } from "../../i18n";
+import { useOfficeRead } from "../office/api";
+import { ProblemBar, useAction, when } from "../office/parts";
+import { AskAgain } from "./AskAgain";
+import { useOpener } from "./keyboard";
+import { MicrosoftApp } from "./MicrosoftApp";
+import { microsoftApp } from "./microsoftApi";
+import { today } from "./todayApi";
+import { CONNECTION_STATE, PROVIDER_MARK } from "./words";
+
+const useStyles = makeStyles({
+  card: { display: "flex", flexDirection: "column", gap: "14px", paddingTop: "14px", paddingRight: "16px", paddingBottom: "16px", paddingLeft: "16px", borderRadius: "12px", ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2), minWidth: 0 },
+  head: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", minWidth: 0 },
+  // How an account stands, and what there is to do with it: together, wherever there is room for them.
+  ends: { display: "flex", alignItems: "center", gap: "6px", marginLeft: "auto", flexShrink: 0 },
+  title: { flexGrow: 1, minWidth: 0, marginTop: 0, marginRight: 0, marginBottom: 0, marginLeft: 0, outlineStyle: "none" },
+  stack: { display: "flex", flexDirection: "column", gap: "12px", minWidth: 0 },
+  list: { listStyleType: "none", paddingLeft: 0, marginTop: 0, marginBottom: 0, display: "flex", flexDirection: "column", gap: "8px" },
+  item: { display: "flex", flexDirection: "column", gap: "8px", paddingTop: "10px", paddingRight: "12px", paddingBottom: "10px", paddingLeft: "12px", borderRadius: "10px", ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2), minWidth: 0 },
+  grow: { flexGrow: 1, flexBasis: "150px", minWidth: 0, display: "flex", flexDirection: "column", gap: "2px", overflowWrap: "anywhere" },
+  add: { display: "flex", alignItems: "flex-end", gap: "10px", flexWrap: "wrap" },
+  field: { flexGrow: 1, flexBasis: "220px", maxWidth: "360px" },
+  row: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: 0 },
+  dialog: { display: "flex", flexDirection: "column", gap: "12px" },
+  switch: { alignSelf: "flex-start", marginLeft: "-8px" },
+  muted: { color: tokens.colorNeutralForeground3 },
+  touch: { "@media (pointer: coarse)": { minHeight: "44px" } },
+});
+
+const goTo = (url: string): void => window.location.assign(url);
+const nameOf = (c: TodayConnectionView): string => (c.displayName === null || c.displayName === c.login ? c.login : `${c.displayName} (${c.login})`);
+
+// ---- coming back from Microsoft ----------------------------------------------------------------------------------------------
+
+function Finished({ signIn }: { signIn: KeptSignIn<TodayConnectionView> | null }) {
+  const { t } = useI18n();
+  if (signIn === null) return null;
+  if (signIn.kind === "finishing") return <Spinner size="tiny" labelPosition="after" label={t("today.teams.finishing")} style={{ justifyContent: "flex-start" }} />;
+  const intent = signIn.kind === "done" ? "success" : signIn.kind === "failed" ? "error" : "warning";
+  return (
+    <MessageBar intent={intent} layout="multiline" role="status">
+      <MessageBarBody>{signIn.kind === "done" ? t("today.teams.finished", { account: nameOf(signIn.value) }) : signIn.kind === "failed" ? signIn.text : t("today.teams.unusable")}</MessageBarBody>
+    </MessageBar>
+  );
+}
+
+// ---- an account --------------------------------------------------------------------------------------------------------------
+
+// Whoever holds this browser for a moment cannot make themselves a way in: letting an account sign its person in to Orbit
+// Web takes the password.
+function LetItSignIn({ c, onDone, onKeep }: { c: TodayConnectionView; onDone: () => void; onKeep: () => void }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const [password, setPassword] = useState("");
+  const { busy, problem, run } = useAction();
+  const go = async (): Promise<void> => {
+    if (password !== "" && !busy && (await run(() => today.signsIn(c, { on: true, password })))) onDone();
+  };
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && !busy && onKeep()}>
+      <DialogSurface>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void go();
+          }}
+        >
+          <DialogBody>
+            <DialogTitle>{t("today.teams.signsInTitle", { login: c.login })}</DialogTitle>
+            <DialogContent className={s.dialog}>
+              <Text>{t("today.teams.signsInWhat")}</Text>
+              <Field label={t("today.teams.password")}>
+                <Input type="password" value={password} autoComplete="current-password" autoFocus onChange={(_, d) => setPassword(d.value)} />
+              </Field>
+              <ProblemBar problem={problem} />
+            </DialogContent>
+            <DialogActions>
+              <Button type="submit" appearance="primary" disabledFocusable={busy || password === ""}>
+                {t("today.teams.signsInGo")}
+              </Button>
+              <Button disabledFocusable={busy} onClick={onKeep}>
+                {t("today.teams.signsInNot")}
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </form>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+type Asked = "sign_in" | "remove" | null;
+
+function Account({ a, twice, ready, go, onChanged }: { a: TodayTeamsAccount; twice: boolean; ready: boolean; go: (url: string) => void; onChanged: () => void }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const c = a.connection;
+  const [asked, setAsked] = useState<Asked>(null);
+  const menu = useOpener(asked === "remove");
+  const way = useOpener<HTMLInputElement>(asked === "sign_in");
+  const { busy, problem, setProblem, run } = useAction();
+  const state = CONNECTION_STATE[c.state];
+  const close = (): void => {
+    setProblem(null);
+    setAsked(null);
+  };
+  // A check that failed is written on the account too: it is read again either way.
+  const check = async (): Promise<void> => {
+    await run(() => today.check(c));
+    onChanged();
+  };
+  const signIn = () => void run(async () => go((await today.startTeams(null, c.id)).authorizationUrl));
+  const remove = async (): Promise<void> => {
+    if (await run(() => today.disconnect(c))) setAsked(null);
+    onChanged();
+  };
+  const signsIn = (on: boolean): void => {
+    if (busy) return;
+    if (on) setAsked("sign_in");
+    else void run(() => today.signsIn(c, { on: false })).then(onChanged);
+  };
+  return (
+    <li className={s.item} aria-label={c.login}>
+      <div className={s.head}>
+        <div className={s.grow}>
+          <Text>{nameOf(c)}</Text>
+          <Text size={200} className={s.muted}>
+            {[twice && c.tenant !== null ? t("today.teams.inDirectory", { tenant: c.tenant }) : null, c.checkedAt === null ? t("today.connections.connectedAt", { when: when(c.connectedAt) }) : t("today.connections.checkedAt", { when: when(c.checkedAt) })].filter((x) => x !== null).join(" · ")}
+          </Text>
+        </div>
+        <div className={s.ends}>
+          {busy && asked === null && <Spinner size="extra-tiny" aria-label={t("today.teams.asking")} />}
+          <Badge appearance="tint" color={state.color}>
+            {t(state.key)}
+          </Badge>
+          <Menu>
+            <MenuTrigger disableButtonEnhancement>
+              <Button ref={menu} size="small" appearance="subtle" className={s.touch} icon={<MoreHorizontal20Regular />} aria-label={t("today.teams.moreAria", { login: c.login })} />
+            </MenuTrigger>
+            <MenuPopover>
+              <MenuList>
+                {c.state === "connected" && <MenuItem onClick={() => void check()}>{t("today.connections.check")}</MenuItem>}
+                {ready && <MenuItem onClick={signIn}>{t("today.connections.signInAgain")}</MenuItem>}
+                <MenuItem onClick={() => setAsked("remove")}>{t("today.teams.remove")}</MenuItem>
+              </MenuList>
+            </MenuPopover>
+          </Menu>
+        </div>
+      </div>
+      {c.trouble !== null && (
+        <MessageBar intent="warning" layout="multiline">
+          <MessageBarBody>
+            {c.trouble.message}
+            {c.waitUntil !== null && ` ${t("today.connections.waits", { when: when(c.waitUntil) })}`}
+          </MessageBarBody>
+        </MessageBar>
+      )}
+      {asked === null && <ProblemBar problem={problem} onLoadLatest={onChanged} />}
+      {c.state === "reauth_required" && ready && (
+        <div>
+          <Button size="small" appearance="primary" className={s.touch} disabledFocusable={busy} onClick={signIn}>
+            {t("today.connections.signInAgain")}
+          </Button>
+        </div>
+      )}
+      {(c.state === "connected" || a.signsIn) && <Switch input={{ ref: way }} className={s.switch} checked={a.signsIn} label={t("today.teams.signsIn")} aria-label={t("today.teams.signsInAria", { login: c.login })} onChange={(_, d) => signsIn(d.checked)} />}
+      {asked === "sign_in" && (
+        <LetItSignIn
+          c={c}
+          onDone={() => {
+            setAsked(null);
+            onChanged();
+          }}
+          onKeep={close}
+        />
+      )}
+      {asked === "remove" && <AskAgain title={t("today.teams.removeTitle", { login: c.login })} what={t(a.signsIn ? "today.teams.removeWhatWayIn" : "today.teams.removeWhat")} go={t("today.teams.removeGo")} busy={busy} problem={problem} onGo={() => void remove()} onKeep={close} />}
+    </li>
+  );
+}
+
+// ---- the accounts --------------------------------------------------------------------------------------------------------------
+
+function AddAccount({ approvalUrl, go }: { approvalUrl: string | null; go: (url: string) => void }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const [address, setAddress] = useState("");
+  const { busy, problem, run } = useAction();
+  const add = () => void run(async () => go((await today.startTeams(address.trim() === "" ? null : address.trim(), null)).authorizationUrl));
+  return (
+    <>
+      <form
+        className={s.add}
+        aria-label={t("today.teams.addAria")}
+        onSubmit={(e) => {
+          e.preventDefault();
+          add();
+        }}
+      >
+        <Field className={s.field} label={t("today.teams.address")}>
+          <Input type="email" value={address} autoComplete="email" spellCheck={false} onChange={(_, d) => setAddress(d.value)} />
+        </Field>
+        <Button type="submit" appearance="primary" className={s.touch} disabledFocusable={busy}>
+          {t("today.teams.add")}
+        </Button>
+      </form>
+      <ProblemBar problem={problem} />
+      {approvalUrl !== null && (
+        <div className={s.row}>
+          <Text size={200} className={s.muted}>
+            {t("today.teams.approval")}
+          </Text>
+          <CopyButton text={approvalUrl} say={t("today.teams.approvalCopy")} className={s.touch} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function Accounts({ app, teams, focus, go, onChanged }: { app: MicrosoftAppView; teams: readonly TodayTeamsAccount[]; focus: boolean; go: (url: string) => void; onChanged: () => void }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const ready = app.state === "ready";
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Microsoft just said the app works: adding an account is what comes next.
+  useEffect(() => {
+    if (focus) heading.current?.focus();
+  }, [focus]);
+  if (!ready && teams.length === 0) return null;
+  const logins = teams.map((a) => a.connection.login);
+  return (
+    <section className={s.stack} aria-label={t("today.teams.accounts")}>
+      <div className={s.stack} style={{ gap: "2px" }}>
+        <Text as="h4" ref={heading} tabIndex={-1} weight="semibold" className={s.title}>
+          {t("today.teams.accounts")}
+        </Text>
+        <Text size={200} className={s.muted}>
+          {t("today.teams.accountsAbout")}
+        </Text>
+      </div>
+      {teams.length > 0 && (
+        <ul className={s.list} aria-label={t("today.teams.accounts")}>
+          {teams.map((a) => (
+            <Account key={a.connection.id} a={a} twice={logins.filter((x) => x === a.connection.login).length > 1} ready={ready} go={go} onChanged={onChanged} />
+          ))}
+        </ul>
+      )}
+      {ready && <AddAccount approvalUrl={app.approvalUrl} go={go} />}
+    </section>
+  );
+}
+
+// ---- the card -------------------------------------------------------------------------------------------------------------------
+
+function StandBadge({ app }: { app: MicrosoftAppView }) {
+  const { t } = useI18n();
+  if (app.state === "ready")
+    return (
+      <Badge appearance="tint" color="success">
+        {t("today.teams.ready")}
+      </Badge>
+    );
+  const step = app.state === "none" ? 1 : 2;
+  return (
+    <Badge appearance="tint" color={app.mayEdit && app.unavailable === null ? "informative" : "subtle"}>
+      {app.mayEdit && app.unavailable === null ? t("today.teams.atStep", { n: step }) : t("today.teams.notSetUp")}
+    </Badge>
+  );
+}
+
+function SetUp({ app, moved, onApp }: { app: MicrosoftAppView; moved: boolean; onApp: (a: MicrosoftAppView) => void }) {
+  const { t } = useI18n();
+  if (app.unavailable !== null) return <Text size={200}>{t(app.unavailable === "trial" ? "today.teams.noTrial" : "today.teams.noAddress")}</Text>;
+  if (app.mayEdit) return <MicrosoftApp app={app} moved={moved} onApp={onApp} />;
+  return app.state === "ready" ? null : <Text size={200}>{t("today.teams.askWhoSetUp")}</Text>;
+}
+
+export function TeamsCard({ teams, onChanged, go = goTo }: { teams: readonly TodayTeamsAccount[]; onChanged: () => void; go?: (url: string) => void }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const { data: app, error, set, reload } = useOfficeRead<MicrosoftAppView>((signal) => microsoftApp.read(signal), [], ["today"], null, { keepPrevious: true });
+  const [moved, setMoved] = useState(false);
+  const changed = (): void => {
+    onChanged();
+    void reload();
+  };
+  const signIn = useKeptSignIn(MICROSOFT_ANSWER_KEYS.teams, today.finishTeams, changed);
+  const took = (next: MicrosoftAppView): void => {
+    if (app !== null && next.state !== app.state) setMoved(true);
+    set(next);
+    onChanged();
+  };
+  return (
+    <section className={s.card} aria-label={t("today.provider.microsoftTeams")}>
+      <div className={s.head}>
+        <SourceMark source={PROVIDER_MARK.microsoft_teams} size={20} />
+        <Text as="h3" weight="semibold" size={400} className={s.title}>
+          {t("today.provider.microsoftTeams")}
+        </Text>
+        {app !== null && <StandBadge app={app} />}
+      </div>
+      <Finished signIn={signIn} />
+      {app === null ? (
+        error === null ? (
+          <Spinner size="tiny" label={t("today.teams.loading")} />
+        ) : (
+          <MessageBar intent="error">
+            <MessageBarBody>{error}</MessageBarBody>
+          </MessageBar>
+        )
+      ) : (
+        <>
+          <SetUp app={app} moved={moved} onApp={took} />
+          <Accounts app={app} teams={teams} focus={moved && app.state === "ready"} go={go} onChanged={changed} />
+        </>
+      )}
+    </section>
+  );
+}

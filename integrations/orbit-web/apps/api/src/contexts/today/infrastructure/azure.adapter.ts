@@ -10,9 +10,10 @@ import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { azureEnv } from "../../../infra/process/env.js";
 import { AzureDevOpsApi, type AzureMembership, type AzureProject, type AzureRepository } from "../../../infra/providers/azure-devops.api.js";
+import { ProviderProfiles } from "../../../infra/providers/profiles.js";
 import { ProviderError } from "../../../infra/providers/transport.js";
 import { readAzLogin } from "../../../modules/azure-auth/azure-auth.service.js";
-import type { AskOptions, FoundScope, ProviderIdentity, ProviderScope, ProviderScopePage, ScopeReader, ScopeRef, SignInCommand, TodayProviderPort } from "../application/provider.port.js";
+import type { AskOptions, FoundScope, ProviderIdentity, ProviderScope, ProviderScopePage, ScopeReader, ScopeRef, SignInCommand, TodayCliProviderPort } from "../application/provider.port.js";
 import { inParallel, refusalOf } from "../application/provider-refusals.js";
 import { azureIdentity, azureProjectScope, azureRepositoryScope, organizationIdOf, scopeIdOf } from "../domain/scopes.js";
 import { AzureProjectReader, AzureRepositoryReader } from "./azure.reader.js";
@@ -30,13 +31,22 @@ const matches = (ref: ScopeRef, s: ProviderScope): boolean =>
 const GONE: TodayTrouble = { code: "not_found", message: "Azure DevOps has nothing there that this sign-in can see." };
 
 @Injectable()
-export class AzureTodayAdapter implements TodayProviderPort {
+export class AzureTodayAdapter implements TodayCliProviderPort {
   readonly provider = "azure_devops" as const;
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(AzureDevOpsApi) private readonly api: AzureDevOpsApi,
+    @Inject(ProviderProfiles) private readonly profiles: ProviderProfiles,
   ) {}
+
+  at(orbitId: string, profile: string): string {
+    return this.profiles.dirOf(orbitId, profile);
+  }
+
+  forget(orbitId: string, profile: string): void {
+    this.profiles.remove(orbitId, profile);
+  }
 
   signIn(profile: string, tenant: string | null): SignInCommand {
     return { file: this.config.binaries.az, args: ["login", "--use-device-code", "--allow-no-subscriptions", "--output", "none", ...(tenant === null ? [] : ["--tenant", tenant])], env: azureEnv(this.config, profile), read: readAzLogin };

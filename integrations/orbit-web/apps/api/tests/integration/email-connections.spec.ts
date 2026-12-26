@@ -138,10 +138,10 @@ describe("mailbox connections", () => {
   after(async () => h?.close());
 
   test("a mailbox is connected only at a provider the installation registered Orbit Web with, which sends the person back to Orbit Web's own page", async () => {
-    assert.deepEqual(ok<EmailSetupView>(await send(b, "GET", "/api/email/setup")), { providers: [{ provider: "microsoft", available: true }, { provider: "google", available: true }], redirectUri: FAKE_REDIRECT_URI });
+    assert.deepEqual(ok<EmailSetupView>(await send(b, "GET", "/api/email/setup")), { providers: [{ provider: "microsoft", available: true, approval: null }, { provider: "google", available: true, approval: null }], redirectUri: FAKE_REDIRECT_URI });
     fake.unregistered.add("google");
     try {
-      assert.deepEqual(ok<EmailSetupView>(await send(b, "GET", "/api/email/setup")).providers, [{ provider: "microsoft", available: true }, { provider: "google", available: false }]);
+      assert.deepEqual(ok<EmailSetupView>(await send(b, "GET", "/api/email/setup")).providers.map((p) => [p.provider, p.available]), [["microsoft", true], ["google", false]]);
       const r = await send(b, "POST", SIGN_INS, { provider: "google" });
       assert.deepEqual([r.status, code(r)], [503, "email_provider_unavailable"]);
       assert.match(JSON.stringify(r.body), /ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID/);
@@ -150,7 +150,7 @@ describe("mailbox connections", () => {
     }
     fake.redirectUri = null;
     try {
-      assert.deepEqual(ok<EmailSetupView>(await send(b, "GET", "/api/email/setup")), { providers: [{ provider: "microsoft", available: false }, { provider: "google", available: false }], redirectUri: null });
+      assert.deepEqual(ok<EmailSetupView>(await send(b, "GET", "/api/email/setup")), { providers: [{ provider: "microsoft", available: false, approval: null }, { provider: "google", available: false, approval: null }], redirectUri: null });
       const r = await send(b, "POST", SIGN_INS, { provider: "microsoft" });
       assert.deepEqual([r.status, code(r)], [503, "email_unavailable"]);
       assert.match(JSON.stringify(r.body), /ORBIT_WEB_PUBLIC_ORIGIN/);

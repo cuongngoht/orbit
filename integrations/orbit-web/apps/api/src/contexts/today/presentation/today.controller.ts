@@ -21,6 +21,10 @@
 //   POST   /api/today/connections/:provider/sign-in           starts the provider's own sign-in {tenant, replace}
 //   GET    /api/today/connections/:provider/sign-in           how it stands (its address and code: only for the browser that started it)
 //   POST   /api/today/connections/:provider/sign-in/cancel
+//   POST   /api/today/microsoft/sign-in                       a Teams account of the person's: where to sign in at Microsoft {loginHint,
+//                                                             connectionId}, to add one or to sign in to that one again
+//   POST   /api/today/microsoft/sign-in/finish                what Microsoft sent the browser back with {state, code | error}
+//   POST   /api/today/connections/:id/orbit-sign-in           whether that Teams account signs them in to Orbit Web too {on, password}
 //   POST   /api/today/connections/:id/check                   asks the provider now who it is and what it still reads
 //   POST   /api/today/connections/:id/disconnect  (If-Match)  ends it: its sign-in is deleted, its reads stop
 //   GET    /api/today/connections/:id/scopes                  what can be watched with it (?organization=&cursor=)
@@ -39,6 +43,7 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Put, Query, Req } from "@nestjs/common";
 import type {
   ChosenTodaySources,
+  StartedMicrosoftSignIn,
   TodayBoard,
   TodayBriefingPage,
   TodayBriefingSummary,
@@ -73,6 +78,7 @@ import { TodayPreferencesService } from "../application/preferences.service.js";
 import { TodaySignInService } from "../application/sign-in.service.js";
 import { TodaySourcesService } from "../application/sources.service.js";
 import { TodaySyncService } from "../application/sync.service.js";
+import { TeamsSignInService } from "../application/teams-sign-in.service.js";
 
 @Controller("today")
 export class TodayController {
@@ -84,6 +90,7 @@ export class TodayController {
     @Inject(TodayPreferencesService) private readonly preferences: TodayPreferencesService,
     @Inject(TodayConnectionsService) private readonly connections: TodayConnectionsService,
     @Inject(TodaySignInService) private readonly signIns: TodaySignInService,
+    @Inject(TeamsSignInService) private readonly teams: TeamsSignInService,
     @Inject(TodaySourcesService) private readonly sources: TodaySourcesService,
     @Inject(TodaySyncService) private readonly sync: TodaySyncService,
   ) {}
@@ -175,6 +182,23 @@ export class TodayController {
   @HttpCode(HttpStatus.OK)
   cancelSignIn(@Param("provider") provider: string): TodaySignInView {
     return this.signIns.cancel(ownerActor(), provider);
+  }
+
+  @Post("microsoft/sign-in")
+  startTeams(@Body() body: unknown): Promise<StartedMicrosoftSignIn> {
+    return this.teams.start(ownerActor(), body);
+  }
+
+  @Post("microsoft/sign-in/finish")
+  @HttpCode(HttpStatus.OK)
+  finishTeams(@Body() body: unknown): Promise<TodayConnectionView> {
+    return this.teams.finish(ownerActor(), body);
+  }
+
+  @Post("connections/:id/orbit-sign-in")
+  @HttpCode(HttpStatus.OK)
+  signsIn(@Param("id") id: string, @Body() body: unknown): Promise<TodayConnectionsView> {
+    return this.connections.signsIn(ownerActor(), id, body);
   }
 
   @Post("connections/:id/check")

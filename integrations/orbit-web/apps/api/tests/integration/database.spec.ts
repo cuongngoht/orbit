@@ -92,6 +92,7 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
       "intelligence.experience_history.decision_id",
       "objectives.evaluations.decision_id",
       "objectives.proposals.decision_id",
+      "today.sign_ins.session_id",
       "today.sync_runs.correlation_id",
     ]);
     const columns = await db.query(

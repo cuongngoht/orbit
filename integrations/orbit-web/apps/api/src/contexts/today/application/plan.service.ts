@@ -7,7 +7,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { checkChangeTodayPlan, checkTodayPins, TODAY_PLAN_LIMITS, type ChangeTodayPlan, type TodayPins, type TodayPlan, type TodayPlanChanged } from "@orbit-web/contracts";
 import { accepted } from "../../../common/errors.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, missing, stale, unprocessable } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";

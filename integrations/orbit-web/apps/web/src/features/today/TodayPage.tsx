@@ -6,7 +6,7 @@
 // with where it is kept.
 //
 // What is shown is chosen in the address, so a reload, a link and Back come back to it.
-import { Badge, Button, Field, MessageBar, MessageBarBody, Select, Text, makeStyles, mergeClasses } from "@fluentui/react-components";
+import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Select, Text, makeStyles, mergeClasses } from "@fluentui/react-components";
 import { CalendarCheckmark20Regular, PlugConnected20Regular } from "@fluentui/react-icons";
 import {
   isWorkforceId,
@@ -34,6 +34,7 @@ import { BriefingCard } from "./Briefing";
 import { Coverage } from "./Coverage";
 import { briefingKey } from "./day";
 import { ItemRow, OfficeLink } from "./ItemRow";
+import { useGoesOn } from "./keyboard";
 import { Reminders } from "./Notices";
 import type { PinnedAt } from "./Planning";
 import { useMoment, useTodayRead } from "./reads";
@@ -243,13 +244,11 @@ function Group({ group, board, filter, m, go, onChanged }: GroupsProps & { group
   const all = board.counts[group];
   const pinnedAt = pinnedAmong(list.items, board.pins);
   const section = useRef<HTMLElement>(null);
-  // The keyboard goes on from the thing that was planned, in its new place; or from its group, once it has left that.
+  // From the thing that was planned, in its new place; or from its group, once it has left that.
+  const goesOn = useGoesOn((key) => section.current?.querySelector<HTMLElement>(`[data-key="${key}"] [data-plan]`) ?? section.current);
   const changed = async (key: string): Promise<void> => {
     await onChanged();
-    window.requestAnimationFrame(() => {
-      if (document.activeElement !== document.body) return;
-      (section.current?.querySelector<HTMLElement>(`[data-key="${key}"] [data-plan]`) ?? section.current)?.focus();
-    });
+    goesOn(key);
   };
   return (
     <section ref={section} tabIndex={-1} className={mergeClasses(o.card, s.section)} aria-labelledby={id}>
@@ -316,6 +315,19 @@ function Groups(p: GroupsProps) {
   return groups.map((g) => <Group key={g} group={g} {...p} />);
 }
 
+// What everything of Microsoft's here is done with runs out: said to whoever sees to it, while there is time.
+function CertificateRunsOut({ at, m }: { at: string | null; m: Moment }) {
+  const { t } = useI18n();
+  if (at === null) return null;
+  return (
+    <MessageBar intent="warning" layout="multiline">
+      <MessageBarBody>
+        {t(at > m.now ? "today.page.certificateRunsOut" : "today.page.certificateRanOut", { when: exactly(at, m.timezone) })} <Link href={settingsHref("connections")}>{t("today.page.openConnections")}</Link>
+      </MessageBarBody>
+    </MessageBar>
+  );
+}
+
 function Shown({ board, filter, onFilter, refreshError, busy, reload, go }: { board: TodayBoard; filter: TodayFilter; onFilter: (f: TodayFilter) => void; refreshError: string | null; busy: boolean; reload: () => Promise<void>; go: OfficeGo }) {
   const { t } = useI18n();
   const s = useStyles();
@@ -348,6 +360,7 @@ function Shown({ board, filter, onFilter, refreshError, busy, reload, go }: { bo
   // In the order they are seen, whichever that is: the keyboard and a reader go the same way.
   return (
     <div className={o.page} aria-busy={busy}>
+      <CertificateRunsOut at={board.setup.certificateRunsOutAt} m={m} />
       <Head board={board} now={now} refreshError={refreshError} onRead={() => void reload()} go={go} />
       <div className={narrow ? s.stack : s.sides}>{narrow ? [told, things, agenda] : [things, told]}</div>
     </div>

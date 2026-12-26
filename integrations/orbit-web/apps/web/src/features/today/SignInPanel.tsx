@@ -2,9 +2,10 @@
 // in the browser that started it; the panel asks how it stands until it ends, and then has the page read again. A sign-in
 // the server no longer knows (it restarted) is gone, and the page offers to begin another.
 import { Button, Link, Spinner, Text, makeStyles, tokens } from "@fluentui/react-components";
-import { Checkmark16Regular, Copy16Regular, Open16Regular } from "@fluentui/react-icons";
-import type { TodayProvider, TodaySignInView } from "@orbit-web/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Open16Regular } from "@fluentui/react-icons";
+import type { TodayCliProvider, TodaySignInView } from "@orbit-web/contracts";
+import { useEffect, useRef, useState } from "react";
+import { CopyButton } from "../../components/CopyButton";
 import { flowActive } from "../../hooks/useLoginFlow";
 import { useI18n } from "../../i18n";
 import { ApiError } from "../../services/api";
@@ -33,7 +34,7 @@ export interface FollowedSignIn {
 }
 
 // The sign-in as the list of connections said it, or as it was heard since; asked again while it runs.
-export function useSignIn(provider: TodayProvider, listed: TodaySignInView | null, onEnded: () => void): FollowedSignIn {
+export function useSignIn(provider: TodayCliProvider, listed: TodaySignInView | null, onEnded: () => void): FollowedSignIn {
   const [heard, setHeard] = useState<TodaySignInView | null>(null);
   const view = latest(listed, heard);
   const active = view !== null && flowActive(view.flow);
@@ -59,28 +60,6 @@ export function useSignIn(provider: TodayProvider, listed: TodaySignInView | nul
     return () => clearInterval(timer);
   }, [active, provider]);
   return { view, active, said: setHeard };
-}
-
-function CopyCode({ code }: { code: string }) {
-  const { t } = useI18n();
-  const s = useStyles();
-  const [copied, setCopied] = useState(false);
-  const copy = useCallback(() => {
-    void navigator.clipboard?.writeText(code).then(
-      () => setCopied(true),
-      () => setCopied(false),
-    );
-  }, [code]);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1_500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return (
-    <Button size="small" className={s.touch} icon={copied ? <Checkmark16Regular /> : <Copy16Regular />} onClick={copy}>
-      {t(copied ? "today.signIn.copied" : "today.signIn.copy")}
-    </Button>
-  );
 }
 
 // `focus`: the button that started it is gone from the page, so the panel that took its place holds the keyboard.
@@ -124,7 +103,7 @@ export function SignInPanel({ view, busy, focus, onCancel }: { view: TodaySignIn
             <code className={s.code} aria-label={t("today.signIn.codeAria")}>
               {flow.code}
             </code>
-            <CopyCode code={flow.code} />
+            <CopyButton text={flow.code} className={s.touch} />
           </div>
           <Text size={200} className={s.muted}>
             {t(view.provider === "github" ? "today.signIn.asWhomGithub" : "today.signIn.asWhomAzure")}

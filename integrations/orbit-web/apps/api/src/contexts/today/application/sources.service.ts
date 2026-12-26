@@ -24,7 +24,7 @@ import {
   type TodaySyncReason,
 } from "@orbit-web/contracts";
 import { accepted, badRequest } from "../../../common/errors.js";
-import { CLOCK, type Clock } from "../../shared/application/clock.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, missing, stale } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
@@ -280,7 +280,7 @@ export class TodaySourcesService {
   }
 }
 
-const KINDS = { github: ["github_repository"], azure_devops: ["azure_project", "azure_repository"] } as const;
+const KINDS = { github: ["github_repository"], azure_devops: ["azure_project", "azure_repository"], microsoft_teams: [] } as const;
 
 // Whether a scope is of the connection's provider, and its key of the kind it is said to be.
 const isKindOf = (c: TodayConnection, s: TodayScopeRef): boolean => (KINDS[c.view.provider] as readonly string[]).includes(s.kind) && (s.scopeKey === null || isScopeOf(s.kind, s.scopeKey));

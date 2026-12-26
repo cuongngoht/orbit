@@ -20,7 +20,7 @@ import { Logger } from "@nestjs/common";
 import { LOGIN_ACTIVE } from "@orbit-web/contracts";
 import type { ChosenTodaySources, PolicyOverview, RevisionView, TodayConnectionsView, TodayConnectionView, TodayPreferencesView, TodayProvider, TodayProviderView, TodayScopePage, TodayScopeRef, TodaySignInView, TodaySourceView } from "@orbit-web/contracts";
 import type { Constitution } from "@orbit-web/governance-core";
-import { CLOCK } from "../../src/contexts/shared/application/clock.js";
+import { CLOCK } from "../../src/core/clock.js";
 import { NodeProcessPort } from "../../src/infra/process/node-process.js";
 import { FakeAzureDevOps, type AzureOrganization, type AzureTeamProject } from "../../src/testing/fake-azure-devops.js";
 import { FakeGitHub, type GitHubPerson, type GitHubRepo } from "../../src/testing/fake-github.js";

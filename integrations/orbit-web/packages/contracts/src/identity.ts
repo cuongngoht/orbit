@@ -110,6 +110,24 @@ export interface AuthStatus {
   // A test installation's standing setup code (ORBIT_WEB_SETUP_CODE), for the setup page to fill in: only while nobody
   // is set up (`setup_required`), null otherwise and wherever the operator set none.
   setupCode: string | null;
+  // Signed out: whether "Sign in with Microsoft" is offered -- the installation's Microsoft app works, and somebody here
+  // said that their Microsoft account signs them in.
+  microsoft: boolean;
+}
+
+// ANOTHER WAY A USER SIGNS IN TO ORBIT WEB (0.9.0): an account of theirs somewhere else, which they proved and allowed
+// themselves (Settings › Connections). It is known by the provider's own ids, never by an address, and makes no account:
+// one nobody allowed is told to sign in with the password.
+export const EXTERNAL_IDENTITY_PROVIDERS = ["microsoft"] as const;
+export type ExternalIdentityProvider = (typeof EXTERNAL_IDENTITY_PROVIDERS)[number];
+
+export interface ExternalIdentityView {
+  id: string;
+  provider: ExternalIdentityProvider;
+  // How the provider names it.
+  label: string;
+  createdAt: string;
+  lastUsedAt: string | null;
 }
 
 export interface LoginRequest {

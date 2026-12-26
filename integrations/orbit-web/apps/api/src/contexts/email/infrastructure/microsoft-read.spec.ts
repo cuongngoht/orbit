@@ -5,10 +5,11 @@
 // as Graph gives it as text; and a FILE attachment's bytes, its size held to the bound before a byte is fetched.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { HttpRequest } from "../../../infra/egress/https.js";
 import { EgressError } from "../../../infra/egress/pinned-request.js";
+import { bySecret } from "../../../infra/oauth/oauth.js";
 import { json, routedHttp, scriptedHttp, text, type Scripted } from "../../../testing/scripted-http.js";
 import { EmailProviderError, MAIL_HEADER_CHARS, type FolderStanding, type MailboxCall } from "../application/email-provider.port.js";
-import type { HttpRequest } from "./http.js";
 import { FOLDER_DEPTH, GRAPH, kqlOf, MARKED_MAILBOXES, MicrosoftMail } from "./microsoft.js";
 
 const CLIENT = { clientId: "11111111-2222-3333-4444-555555555555", clientSecret: "Client-Secret-Value", tenant: "organizations" };
@@ -30,7 +31,7 @@ function counted(mailbox: string | null = "microsoft:ada"): { call: MailboxCall;
 
 const scripted = (...answers: Scripted[]) => {
   const http = scriptedHttp(...answers);
-  return { http, ms: new MicrosoftMail(CLIENT, http.port), ...counted() };
+  return { http, ms: new MicrosoftMail(bySecret(CLIENT), CLIENT.tenant, http.port), ...counted() };
 };
 
 const at = (url: string | undefined) => {
@@ -82,7 +83,7 @@ test("a mailbox's folders, by path: which is which by Graph's well-known names, 
     [/\/me\/mailFolders\/F-JUNK\/childFolders\?/, json(200, { value: [folder("F-JQ", "Quarantine", "F-JUNK")] })],
   ]);
   const { call, turns } = counted();
-  const listed = await new MicrosoftMail(CLIENT, port).folders(call);
+  const listed = await new MicrosoftMail(bySecret(CLIENT), CLIENT.tenant, port).folders(call);
   assert.deepEqual(listed, {
     folders: [
       { id: "F-INBOX", name: "Inbox", kind: "inbox" },
@@ -116,7 +117,7 @@ test("a mailbox with more folders than Orbit Web lists says so: two hundred at m
       },
     ],
   ]);
-  const many = await new MicrosoftMail(CLIENT, wide.port).folders(counted().call);
+  const many = await new MicrosoftMail(bySecret(CLIENT), CLIENT.tenant, wide.port).folders(counted().call);
   assert.deepEqual([many.folders.length, many.truncated], [200, true]);
 
   // A folder inside a folder inside a folder... forty deep: thirty requests, then it says it listed less than there is.
@@ -131,7 +132,7 @@ test("a mailbox with more folders than Orbit Web lists says so: two hundred at m
       },
     ],
   ]);
-  const nested = await new MicrosoftMail(CLIENT, deep.port).folders(counted().call);
+  const nested = await new MicrosoftMail(bySecret(CLIENT), CLIENT.tenant, deep.port).folders(counted().call);
   assert.equal(nested.truncated, true);
   assert.equal(deep.asked.filter((r) => !r.url.includes("?$select=id")).length, 30);
   assert.ok(nested.folders.every((f) => f.name.length <= 200));
@@ -169,7 +170,7 @@ test("where a granted folder stands now, read up its parents: below the top, the
     ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`F-D${i}`, i === 39 ? "F-msgfolderroot" : `F-D${i + 1}`])),
   };
   const { port, asked } = routedHttp([...markRoutes(), walkRoute(parents)]);
-  const ms = new MicrosoftMail(CLIENT, port);
+  const ms = new MicrosoftMail(bySecret(CLIENT), CLIENT.tenant, port);
   const { call, turns } = counted();
   const walked = (): number => asked.filter((r) => WALK.test(r.url)).length;
   const cases: Array<[string, FolderStanding, number]> = [
@@ -209,7 +210,7 @@ test("where a granted folder stands now, read up its parents: below the top, the
 test("where a folder stands is not known in a mailbox whose junk or trash cannot be found; marks asked at once are asked once, marks that could not be asked are asked again, and a process remembers so many mailboxes' marks", async () => {
   // A mailbox whose deleted items Graph does not find: no folder of it is said to stand anywhere.
   const noTrash = routedHttp([...markRoutes(["deleteditems"]), [`${GRAPH}/me/mailFolders/deleteditems?$select=id`, json(404, { error: { code: "ErrorItemNotFound" } })], walkRoute({ "F-CUST": "F-inbox" })]);
-  assert.equal(await new MicrosoftMail(CLIENT, noTrash.port).standing(counted().call, "F-CUST"), "unknown");
+  assert.equal(await new MicrosoftMail(bySecret(CLIENT), CLIENT.tenant, noTrash.port).standing(counted().call, "F-CUST"), "unknown");
   // Graph asks Orbit Web to wait while the marks are asked: the read is refused with the wait, and the marks are asked again.
   let waits = 1;
   const flaky = routedHttp([
@@ -217,7 +218,7 @@ test("where a folder stands is not known in a mailbox whose junk or trash cannot
     ...markRoutes(["msgfolderroot"]),
     walkRoute({ "F-CUST": "F-inbox" }),
   ]);
-  const ms = new MicrosoftMail(CLIENT, flaky.port);
+  const ms = new MicrosoftMail(bySecret(CLIENT), CLIENT.tenant, flaky.port);
   const { call } = counted();
   const err = await refused(ms.standing(call, "F-CUST"), /^Finding where the folder is: Microsoft Graph asks Orbit Web to wait \(429\)/);
   assert.deepEqual([err.problem, err.retryAfterMs], ["throttled", 2_000]);
@@ -225,7 +226,7 @@ test("where a folder stands is not known in a mailbox whose junk or trash cannot
   assert.equal(markRequests(flaky.asked), 2 * MARKS.length, "asked again once, for both reads asking at once");
   // MARKED_MAILBOXES mailboxes are remembered; one more, and the one remembered longest ago is asked again.
   const many = routedHttp([...markRoutes(), walkRoute({})]);
-  const wide = new MicrosoftMail(CLIENT, many.port);
+  const wide = new MicrosoftMail(bySecret(CLIENT), CLIENT.tenant, many.port);
   for (let i = 0; i <= MARKED_MAILBOXES; i += 1) await wide.standing(counted(`microsoft:m${i}`).call, "F-inbox");
   assert.equal(markRequests(many.asked), (MARKED_MAILBOXES + 1) * MARKS.length);
   await wide.standing(counted(`microsoft:m${MARKED_MAILBOXES}`).call, "F-inbox");
@@ -421,7 +422,7 @@ test("a read's failures are the problems they are; a mailbox too busy to ask is 
     assert.deepEqual([err.problem, err.retryAfterMs], [problem, retry]);
   }
   const busy = new EmailProviderError("throttled", "The mailbox is busy with Orbit Web's other requests of it: ask again shortly", 15_000);
-  const ms = new MicrosoftMail(CLIENT, scriptedHttp().port);
+  const ms = new MicrosoftMail(bySecret(CLIENT), CLIENT.tenant, scriptedHttp().port);
   const err = await refused(ms.folders({ mailbox: "microsoft:ada", accessToken: TOKEN, turn: () => Promise.reject(busy) }), /busy/);
   assert.equal(err, busy);
 });

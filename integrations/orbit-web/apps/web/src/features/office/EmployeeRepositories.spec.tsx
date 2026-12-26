@@ -141,12 +141,14 @@ describe("Employee → Repositories", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(api.calls.some((c) => c.method === "DELETE")).toBe(false);
 
-    await userEvent.click(within(app).getByRole("button", { name: "Remove copy" }));
+    // Behind a dialog the page is out of reach (aria-hidden) until the dialog has gone: what is asked of the page waits for
+    // that, or a region that is merely hidden would read as one that was removed.
+    await userEvent.click(await within(app).findByRole("button", { name: "Remove copy" }));
     dialog = await screen.findByRole("dialog", { name: "Remove Ana's copy of octo/app?" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove copy" }));
-    await waitFor(() => expect(screen.queryByRole("region", { name: "octo/app" })).toBeNull());
+    expect(await screen.findByRole("region", { name: "octo/docs" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "octo/app" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("region", { name: "octo/docs" })).toBeInTheDocument();
     expect(api.calls.filter((c) => c.method === "DELETE" && c.path === ONE)).toHaveLength(1);
   });
 
@@ -161,7 +163,9 @@ describe("Employee → Repositories", () => {
     const dialog = await screen.findByRole("dialog", { name: "Remove Ana's copy of octo/app?" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove copy" }));
     expect(await within(dialog).findByText("Work of an assignment holds a clone of this repository: it can be removed once that work has ended.")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "octo/app" })).toBeInTheDocument();
+    // Still there, behind the dialog that is open over it.
+    expect(screen.getByRole("region", { name: "octo/app", hidden: true })).toBeInTheDocument();
+    expect(dialog).toBeInTheDocument();
   });
 
   test("no copy yet: says when one is made; Read again reads the API again", async () => {

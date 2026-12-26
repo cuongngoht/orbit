@@ -310,6 +310,13 @@ const NO_APPROVAL_FLOW: readonly ActionKind[] = [
   "access.manage",
   "factory.manage",
   "factory.transfer",
+  "today.source.manage",
+  "today.read",
+  "today.sync",
+  "today.plan.change",
+  "today.delegate",
+  "executive.plan.prepare",
+  "review.prepare",
 ];
 
 // Whether a require_approval verdict on this action can be carried to a person and back.
@@ -337,7 +344,7 @@ export function lintRules(rules: readonly Rule[], overlay = false): PolicyWarnin
   });
 }
 
-// THE ACTIONS A RELEASE ADDED (0.8.2): a policy published before them names none, so each is decided by its default
+// THE ACTIONS A RELEASE ADDED (0.8.2, 0.9.0): a policy written before them names none, so each is decided by its default
 // decision (deny, or require_approval) -- never allowed behind the owner's back. The upgrade draft offers the rules the
 // default policy now gives them.
 export const UPGRADE_ACTIONS: readonly ActionKind[] = [
@@ -361,6 +368,13 @@ export const UPGRADE_ACTIONS: readonly ActionKind[] = [
   "access.manage",
   "factory.manage",
   "factory.transfer",
+  "today.source.manage",
+  "today.read",
+  "today.sync",
+  "today.plan.change",
+  "today.delegate",
+  "executive.plan.prepare",
+  "review.prepare",
 ];
 
 // What an account's policy in effect does not say about the actions a release added: those no rule of it names.
@@ -476,6 +490,15 @@ export function defaultAccountPolicy(accountId: string, deployment: PolicyDeploy
       { id: "factory-staging-deploy", action: "deployment.staging", effect: "allow" },
       { id: "factory-rollback", action: "deployment.rollback", effect: "allow" },
       { id: "factory-db-external-write", action: "database.external.write", effect: "allow" },
+      // 0.9.0, Orbit Today: a person's own day. What runs by itself -- the CEO's plan, a review's draft -- is allowed here
+      // and starts turned off all the same: each needs its owner to turn it on, with its limits.
+      { id: "today-sources", action: "today.source.manage", effect: "allow" },
+      { id: "today-read", action: "today.read", effect: "allow" },
+      { id: "today-sync", action: "today.sync", effect: "allow" },
+      { id: "today-plan", action: "today.plan.change", effect: "allow" },
+      { id: "today-delegate", action: "today.delegate", effect: "allow" },
+      { id: "executive-plan", action: "executive.plan.prepare", effect: "allow" },
+      { id: "review-prepare", action: "review.prepare", effect: "allow" },
     ],
   };
 }

@@ -1,10 +1,11 @@
 // THE SCHEMA, as numbered migrations. Each is applied once, in order, and remembered with the SHA-256 of its text
 // (orbit.schema_migrations, migrate.ts): a migration already applied is never applied again, and one whose
 // text changed after it was applied is refused at start -- a database is never quietly moved onto a schema nobody
-// wrote down. A change of schema is a NEW migration at the end, never an edit of one that shipped -- save once: Orbit
-// Web 0.8.2 starts from an empty database (its owner's decision; nothing of an earlier release is migrated), and its
-// initial migration no longer makes the deliveries table, which 0.8.2 makes beside its destinations (v15). A database an
-// earlier release made is refused at start, saying how to start afresh (migrate.ts).
+// wrote down. A change of schema is a NEW migration at the end, never an edit of one that shipped -- save once in a
+// release that starts from an empty database (its owner's decision; nothing of an earlier release is migrated): 0.8.2,
+// whose initial migration no longer makes the deliveries table, which it makes beside its destinations (v15); and 0.9.0,
+// whose initial migration says so in its first line, so that no database of 0.8.x is taken for one of its own. A
+// database an earlier release made is refused at start, unchanged, saying how to start afresh (migrate.ts).
 //
 // Three schemas, one per domain, each reached by its unqualified names (the connection's search path):
 //
@@ -26,8 +27,8 @@
 //   workforce   the virtual office: departments, employees and their Personal Sandboxes, missions, assignments and
 //               reservations, runs, resources, handoffs and artifacts, decisions, the outbox, schedules
 //
-// Later releases add a schema per domain (executive, security, enterprise, automation, email, delivery, records), each in
-// the migration that introduces it.
+// Later releases add a schema per domain (executive, security, enterprise, automation, email, delivery, records, today),
+// each in the migration that introduces it.
 
 export interface Migration {
   version: number;
@@ -36,6 +37,7 @@ export interface Migration {
 }
 
 const INITIAL = String.raw`
+-- Orbit Web 0.9.0 starts from an empty database: one that 0.8.x made is refused by this very line, never upgraded.
 CREATE SCHEMA app;
 CREATE SCHEMA research;
 CREATE SCHEMA governance;
@@ -4595,9 +4597,415 @@ CREATE INDEX factory_release_records_by_order ON factory.release_records (accoun
 CREATE UNIQUE INDEX factory_release_active_target ON factory.release_records (account_id, target_key) WHERE state IN ('in_progress', 'verifying');
 `;
 
+// ORBIT TODAY (Orbit Web 0.9.0, ADR 0067): what a person of an account has to do, and what Orbit saw of it outside.
+//
+// - today.preferences: how the account's day runs -- its time zone, when its briefing is made, its working days, its
+//   quiet hours, what counts as waiting long -- and which of Today's features are on. One row, made when a person sets
+//   Today up: an account that never did has no briefing and no reminder.
+// - today.connections: an identity a person of the account proved at a provider by signing in, known by the provider's own
+//   stable id. One live connection per provider. Another identity never takes a connection over: it ends (its items are
+//   emptied of what they said), and the next one starts at the next generation. `profile` names the room of the control
+//   plane where the provider's own CLI keeps that sign-in; no column holds a token.
+// - today.sources: one scope a person chose to watch with a connection, at the provider's stable ids; its names are only
+//   shown. Each has its own schedule, lease, completeness and error, so one that fails costs the others nothing.
+//   today.source_streams is where each kind of reading of it stands: the pass under way and its place in it.
+// - today.sync_runs, today.sync_run_sources: a reading, and what became of it at each source.
+// - today.items: an object at a provider, ONE row whichever sources match it, keyed by the provider's stable scope and its
+//   own id. It says what the provider said (state, revision, due date) apart from what Orbit concludes (status).
+//   today.item_matches: why it is the person's, per source. today.rounds: each time it became theirs. today.item_events:
+//   what changed, in an order that is the order of commits.
+// - today.personal_states: a person's own plan of a subject (an item, or a decision inside Orbit) -- pinned, ordered,
+//   snoozed, waiting, read. Never the provider's state, and never written there.
+// - today.briefings: one per account and period. today.reminders: one per subject, round, kind and mark. Both hold
+//   references; what they name is read again, with the permission of then, when they are shown.
+// - today.links: what a person made of an item: a mission, a requirement, an order. One live link per item, round and
+//   purpose, so two confirmations never make two missions.
+const ORBIT_TODAY = String.raw`
+CREATE SCHEMA today;
+
+CREATE TABLE today.preferences (
+  account_id uuid PRIMARY KEY REFERENCES app.accounts (id),
+  timezone text NOT NULL CHECK (length(timezone) BETWEEN 1 AND 64),
+  discovery_on boolean NOT NULL,
+  sync_minutes integer NOT NULL CHECK (sync_minutes BETWEEN 5 AND 1440),
+  briefing_on boolean NOT NULL,
+  -- A local time of day, on the local days that are working days (1 Monday .. 7 Sunday) and not days off.
+  briefing_at text NOT NULL CHECK (briefing_at ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  work_days smallint[] NOT NULL CHECK (cardinality(work_days) BETWEEN 1 AND 7 AND work_days <@ ARRAY[1, 2, 3, 4, 5, 6, 7]::smallint[]),
+  days_off date[] NOT NULL DEFAULT '{}' CHECK (cardinality(days_off) <= 60),
+  reminders_on boolean NOT NULL,
+  -- Local times between which nothing reminds (a reminder due then waits for the end); from after until: over midnight.
+  quiet_from text CHECK (quiet_from ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  quiet_until text CHECK (quiet_until ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  review_wait_hours integer NOT NULL CHECK (review_wait_hours BETWEEN 1 AND 336),
+  stale_days integer NOT NULL CHECK (stale_days BETWEEN 1 AND 90),
+  due_soon_hours integer NOT NULL CHECK (due_soon_hours BETWEEN 1 AND 168),
+  -- When the next briefing is due (null: none is), and the moment the schedule counts from: nothing due before it is made.
+  next_briefing_at timestamptz,
+  schedule_from timestamptz NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  updated_by text NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  CHECK ((quiet_from IS NULL) = (quiet_until IS NULL)),
+  CHECK (quiet_from IS DISTINCT FROM quiet_until OR quiet_from IS NULL),
+  CHECK (briefing_on OR next_briefing_at IS NULL)
+);
+CREATE INDEX preferences_due ON today.preferences (next_briefing_at) WHERE next_briefing_at IS NOT NULL;
+CREATE TRIGGER preferences_account_fixed BEFORE UPDATE ON today.preferences FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.connections (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  provider text NOT NULL CHECK (provider IN ('github', 'azure_devops')),
+  -- 1 for the account's first identity at the provider, one more for each that came after it.
+  generation integer NOT NULL CHECK (generation >= 1),
+  -- The provider's stable id of who signed in, with the scope it is unique in: github.com:<user id>, or
+  -- azure_devops:<tenant>:<profile id>. What two sign-ins are compared by.
+  identity_key text NOT NULL CHECK (length(identity_key) BETWEEN 3 AND 200),
+  -- What the provider shows of them. Never compared.
+  login text NOT NULL CHECK (length(login) BETWEEN 1 AND 320),
+  display_name text CHECK (length(display_name) <= 200),
+  tenant text CHECK (length(tenant) <= 64),
+  state text NOT NULL CHECK (state IN ('connected', 'reauth_required', 'ended')),
+  -- The room of the control plane that holds this sign-in, while there is one.
+  profile uuid,
+  -- Whether the sign-in itself could write there (null: the provider did not say). Today only ever reads.
+  can_write boolean,
+  checked_at timestamptz,
+  error_code text CHECK (length(error_code) <= 60),
+  last_error text CHECK (length(last_error) <= 500),
+  -- The provider asked Orbit Web to wait: nothing of this connection is read before then.
+  wait_until timestamptz,
+  connected_at timestamptz NOT NULL,
+  connected_by text NOT NULL,
+  ended_at timestamptz,
+  ended_by text,
+  ended_reason text CHECK (ended_reason IN ('disconnected', 'identity_changed')),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, provider, generation),
+  CHECK ((state = 'connected') = (profile IS NOT NULL)),
+  CHECK ((state = 'ended') = (ended_at IS NOT NULL AND ended_by IS NOT NULL AND ended_reason IS NOT NULL))
+);
+CREATE UNIQUE INDEX connections_one_live ON today.connections (account_id, provider) WHERE state <> 'ended';
+CREATE UNIQUE INDEX connections_one_profile ON today.connections (profile) WHERE profile IS NOT NULL;
+CREATE TRIGGER connections_account_fixed BEFORE UPDATE ON today.connections FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.sources (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('github_repository', 'azure_project', 'azure_repository')),
+  -- github:repo:<id> · azure:project:<organization id>:<project id> · azure:repo:<organization id>:<repository id>.
+  scope_key text NOT NULL CHECK (length(scope_key) BETWEEN 3 AND 200),
+  -- Its names as last read: shown, sent in a request's path, never compared.
+  organization text NOT NULL CHECK (length(organization) BETWEEN 1 AND 120),
+  project text CHECK (length(project) <= 200),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
+  -- The id the connection's identity has inside this organization (Azure DevOps gives one per organization).
+  member text CHECK (length(member) <= 100),
+  -- unconfirmed: chosen with an identity that ended, not read until a person confirms it with this one. access_lost: the
+  -- provider no longer lets this identity read it. removed: kept as a record.
+  state text NOT NULL CHECK (state IN ('active', 'paused', 'unconfirmed', 'access_lost', 'removed')),
+  -- Null: the account's.
+  sync_minutes integer CHECK (sync_minutes BETWEEN 5 AND 1440),
+  next_sync_at timestamptz,
+  -- A reading of it under way holds it until then: what a reading writes back is written only while it still holds it.
+  lease_holder uuid,
+  lease_until timestamptz,
+  failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  error_code text CHECK (length(error_code) <= 60),
+  last_error text CHECK (length(last_error) <= 500),
+  -- The last reading that read all it asked for, the last that compared everything, and whether the last one was whole.
+  last_success_at timestamptz,
+  last_full_at timestamptz,
+  complete boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL,
+  created_by text NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
+  CHECK ((lease_until IS NULL) = (lease_holder IS NULL)),
+  CHECK (state = 'active' OR next_sync_at IS NULL)
+);
+CREATE UNIQUE INDEX sources_one_scope ON today.sources (account_id, connection_id, scope_key) WHERE state <> 'removed';
+CREATE INDEX sources_due ON today.sources (next_sync_at) WHERE state = 'active';
+CREATE INDEX sources_by_scope ON today.sources (account_id, scope_key) WHERE state = 'active';
+CREATE TRIGGER sources_account_fixed BEFORE UPDATE ON today.sources FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.source_streams (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  stream text NOT NULL CHECK (stream IN ('issues', 'reviews', 'work_items')),
+  -- The pass under way: its number, when it began, and the next page to read (null: none is under way).
+  pass integer NOT NULL DEFAULT 0 CHECK (pass >= 0),
+  pass_started_at timestamptz,
+  cursor text CHECK (length(cursor) <= 4096),
+  -- What an unchanged answer is recognised by, while the last pass was one page.
+  etag text CHECK (length(etag) <= 200),
+  last_success_at timestamptz,
+  restarts integer NOT NULL DEFAULT 0 CHECK (restarts >= 0),
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, source_id, stream),
+  FOREIGN KEY (account_id, source_id) REFERENCES today.sources (account_id, id)
+);
+CREATE TRIGGER source_streams_account_fixed BEFORE UPDATE ON today.source_streams FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.sync_runs (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  reason text NOT NULL CHECK (reason IN ('schedule', 'manual', 'webhook', 'retry', 'resume')),
+  state text NOT NULL CHECK (state IN ('queued', 'running', 'completed', 'partial', 'failed', 'cancelled')),
+  requested_by text NOT NULL,
+  correlation_id text NOT NULL,
+  requested_at timestamptz NOT NULL,
+  started_at timestamptz,
+  finished_at timestamptz,
+  provider_calls integer NOT NULL DEFAULT 0 CHECK (provider_calls >= 0),
+  retries integer NOT NULL DEFAULT 0 CHECK (retries >= 0),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
+  CHECK ((state IN ('queued', 'running')) = (finished_at IS NULL))
+);
+CREATE INDEX sync_runs_by_account ON today.sync_runs (account_id, requested_at DESC, id);
+CREATE INDEX sync_runs_by_age ON today.sync_runs (requested_at);
+CREATE TRIGGER sync_runs_account_fixed BEFORE UPDATE ON today.sync_runs FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.sync_run_sources (
+  account_id uuid NOT NULL,
+  run_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  state text NOT NULL CHECK (state IN ('queued', 'running', 'completed', 'failed', 'skipped')),
+  started_at timestamptz,
+  finished_at timestamptz,
+  pages integer NOT NULL DEFAULT 0 CHECK (pages >= 0),
+  seen integer NOT NULL DEFAULT 0 CHECK (seen >= 0),
+  changed integer NOT NULL DEFAULT 0 CHECK (changed >= 0),
+  error_code text CHECK (length(error_code) <= 60),
+  error text CHECK (length(error) <= 500),
+  PRIMARY KEY (account_id, run_id, source_id),
+  FOREIGN KEY (account_id, run_id) REFERENCES today.sync_runs (account_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (account_id, source_id) REFERENCES today.sources (account_id, id)
+);
+CREATE INDEX sync_run_sources_by_source ON today.sync_run_sources (account_id, source_id);
+CREATE TRIGGER sync_run_sources_account_fixed BEFORE UPDATE ON today.sync_run_sources FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.items (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  provider text NOT NULL CHECK (provider IN ('github', 'azure_devops')),
+  kind text NOT NULL CHECK (kind IN ('issue', 'pull_request', 'work_item')),
+  -- github:issue|pull:<repository id>:<number> · azure:work_item:<organization id>:<id> ·
+  -- azure:pull:<organization id>:<repository id>:<id>. Never a title, a URL or a number alone.
+  object_key text NOT NULL CHECK (length(object_key) BETWEEN 3 AND 240),
+  -- What the provider said, as last read. Emptied when the connection that proved the right to read it ends.
+  label text NOT NULL CHECK (length(label) <= 40),
+  title text NOT NULL CHECK (length(title) <= 500),
+  url text NOT NULL CHECK (length(url) <= 1000),
+  place text NOT NULL CHECK (length(place) <= 400),
+  item_type text CHECK (length(item_type) <= 80),
+  provider_state text NOT NULL CHECK (length(provider_state) <= 80),
+  author text CHECK (length(author) <= 200),
+  assignee text CHECK (length(assignee) <= 200),
+  due_at timestamptz,
+  -- Where the due date is from, in the provider's words (a milestone, a field): shown beside it.
+  due_from text CHECK (length(due_from) <= 200),
+  base_ref text CHECK (length(base_ref) <= 255),
+  base_sha text CHECK (base_sha ~ '^[0-9a-f]{40,64}$'),
+  head_sha text CHECK (head_sha ~ '^[0-9a-f]{40,64}$'),
+  is_draft boolean,
+  is_fork boolean,
+  provider_created_at timestamptz,
+  -- The provider's own revision of it, a number two revisions are ordered by, and when the read that gave it was asked:
+  -- an older observation never replaces a newer one.
+  revision text NOT NULL CHECK (length(revision) <= 200),
+  revision_order bigint NOT NULL,
+  asked_at timestamptz NOT NULL,
+  -- What Orbit concludes, and only from a read of the object itself or a list that names it.
+  status text NOT NULL CHECK (status IN ('open', 'unassigned', 'request_withdrawn', 'reviewed', 'closed', 'moved', 'access_lost', 'unknown')),
+  status_at timestamptz NOT NULL,
+  round integer NOT NULL DEFAULT 1 CHECK (round >= 1),
+  first_seen_at timestamptz NOT NULL,
+  last_seen_at timestamptz NOT NULL,
+  verified_at timestamptz NOT NULL,
+  emptied_at timestamptz,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, connection_id, object_key),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id)
+);
+CREATE INDEX items_open ON today.items (account_id, due_at) WHERE status = 'open';
+CREATE INDEX items_by_status ON today.items (account_id, status, status_at DESC);
+CREATE TRIGGER items_account_fixed BEFORE UPDATE ON today.items FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.item_matches (
+  account_id uuid NOT NULL,
+  item_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  reason text NOT NULL CHECK (reason IN ('assigned', 'review_requested')),
+  -- The last pass of the source's stream that listed it. False: a full pass did not, and it was read again by its id.
+  pass integer NOT NULL CHECK (pass >= 0),
+  matching boolean NOT NULL,
+  first_seen_at timestamptz NOT NULL,
+  last_seen_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, item_id, source_id, reason),
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  FOREIGN KEY (account_id, source_id) REFERENCES today.sources (account_id, id)
+);
+CREATE INDEX item_matches_by_source ON today.item_matches (account_id, source_id, reason, pass) WHERE matching;
+CREATE TRIGGER item_matches_account_fixed BEFORE UPDATE ON today.item_matches FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.rounds (
+  account_id uuid NOT NULL,
+  item_id uuid NOT NULL,
+  number integer NOT NULL CHECK (number >= 1),
+  reason text NOT NULL CHECK (reason IN ('assigned', 'review_requested')),
+  -- When it became the person's, and who says so: the provider, or only that Orbit first saw it then.
+  started_at timestamptz NOT NULL,
+  started_basis text NOT NULL CHECK (started_basis IN ('provider', 'observed')),
+  requested_by text CHECK (length(requested_by) <= 200),
+  ended_at timestamptz,
+  ended_reason text CHECK (ended_reason IN ('unassigned', 'request_withdrawn', 'reviewed', 'closed', 'moved', 'connection_ended')),
+  PRIMARY KEY (account_id, item_id, number),
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  CHECK ((ended_at IS NULL) = (ended_reason IS NULL))
+);
+CREATE UNIQUE INDEX rounds_one_open ON today.rounds (account_id, item_id) WHERE ended_at IS NULL;
+CREATE TRIGGER rounds_account_fixed BEFORE UPDATE ON today.rounds FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- What changed about an item. An account's events are written one transaction at a time (its events' lock), so their
+-- order is the order they were committed in: whoever read up to one has read all before it.
+CREATE TABLE today.item_events (
+  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  account_id uuid NOT NULL,
+  item_id uuid NOT NULL,
+  source_id uuid,
+  round integer NOT NULL CHECK (round >= 1),
+  type text NOT NULL CHECK (type IN ('found', 'round_started', 'round_ended', 'state', 'assignee', 'due', 'title', 'head', 'base', 'draft', 'access_lost', 'access_back')),
+  detail jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(detail) = 'object' AND octet_length(detail::text) <= 2048),
+  observed_at timestamptz NOT NULL,
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  FOREIGN KEY (account_id, source_id) REFERENCES today.sources (account_id, id)
+);
+CREATE INDEX item_events_by_item ON today.item_events (account_id, item_id, seq);
+CREATE INDEX item_events_by_account ON today.item_events (account_id, seq);
+CREATE INDEX item_events_by_age ON today.item_events (observed_at);
+CREATE TRIGGER item_events_account_fixed BEFORE UPDATE ON today.item_events FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.personal_states (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  -- item:<id>, or a decision inside Orbit by its own key (orbit:<kind>:<id>), which no row here repeats.
+  subject text NOT NULL CHECK (length(subject) BETWEEN 3 AND 200),
+  item_id uuid,
+  pinned boolean NOT NULL DEFAULT false,
+  -- Its place among the pinned and planned, lowest first (null: the ranking's own).
+  position double precision,
+  slot_start timestamptz,
+  slot_end timestamptz,
+  snoozed_until timestamptz,
+  waiting_on text CHECK (length(waiting_on) BETWEEN 1 AND 200),
+  waiting_since timestamptz,
+  -- The last of its events a person has seen.
+  read_seq bigint NOT NULL DEFAULT 0 CHECK (read_seq >= 0),
+  read_at timestamptz,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  PRIMARY KEY (account_id, subject),
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  CHECK ((item_id IS NULL) = (subject NOT LIKE 'item:%')),
+  CHECK ((slot_start IS NULL) = (slot_end IS NULL) AND slot_end > slot_start),
+  CHECK ((waiting_on IS NULL) = (waiting_since IS NULL))
+);
+CREATE INDEX personal_states_slots ON today.personal_states (account_id, slot_start) WHERE slot_start IS NOT NULL;
+CREATE TRIGGER personal_states_account_fixed BEFORE UPDATE ON today.personal_states FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.briefings (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  -- The local date it is for, and the instant it was due.
+  period text NOT NULL CHECK (period ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+  due_at timestamptz NOT NULL,
+  timezone text NOT NULL,
+  first boolean NOT NULL,
+  -- What it says, by reference: subjects, reasons, counts, and how far it had read each source's events.
+  document jsonb NOT NULL CHECK (jsonb_typeof(document) = 'object' AND octet_length(document::text) <= 262144),
+  read_upto bigint NOT NULL CHECK (read_upto >= 0),
+  made_at timestamptz NOT NULL,
+  read_at timestamptz,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, period)
+);
+CREATE TRIGGER briefings_account_fixed BEFORE UPDATE ON today.briefings FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.reminders (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  subject text NOT NULL CHECK (length(subject) BETWEEN 3 AND 200),
+  item_id uuid,
+  round integer NOT NULL CHECK (round >= 0),
+  kind text NOT NULL CHECK (kind IN ('snooze', 'slot', 'due_soon', 'overdue', 'review_wait', 'changed')),
+  -- What it marks: the time a person chose, the due date it is about, the event that mattered.
+  mark text NOT NULL CHECK (length(mark) BETWEEN 1 AND 120),
+  due_at timestamptz NOT NULL,
+  state text NOT NULL CHECK (state IN ('scheduled', 'told', 'cancelled')),
+  settled_at timestamptz,
+  settled_reason text CHECK (length(settled_reason) <= 200),
+  read_at timestamptz,
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, subject, round, kind, mark),
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  CHECK ((state = 'scheduled') = (settled_at IS NULL))
+);
+CREATE INDEX reminders_due ON today.reminders (due_at) WHERE state = 'scheduled';
+CREATE INDEX reminders_told ON today.reminders (account_id, settled_at DESC) WHERE state = 'told';
+CREATE TRIGGER reminders_account_fixed BEFORE UPDATE ON today.reminders FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.links (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  item_id uuid NOT NULL,
+  round integer NOT NULL CHECK (round >= 1),
+  -- delegation: a mission made from it. mission: one that was there already. requirement: a software requirement drafted
+  -- from it, and the order its transfer made.
+  purpose text NOT NULL CHECK (purpose IN ('delegation', 'mission', 'requirement')),
+  mission_id uuid,
+  requirement_id uuid,
+  order_id uuid,
+  -- The item as it was when a person confirmed the link: what it said later is compared with it.
+  item_revision text NOT NULL CHECK (length(item_revision) <= 200),
+  digest text CHECK (digest ~ '^[0-9a-f]{64}$'),
+  state text NOT NULL CHECK (state IN ('active', 'ended')),
+  created_at timestamptz NOT NULL,
+  created_by text NOT NULL,
+  ended_at timestamptz,
+  ended_reason text CHECK (length(ended_reason) <= 200),
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, requirement_id) REFERENCES factory.requirements (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  CHECK ((purpose = 'requirement') = (requirement_id IS NOT NULL)),
+  CHECK (purpose = 'requirement' OR mission_id IS NOT NULL),
+  CHECK ((state = 'ended') = (ended_at IS NOT NULL))
+);
+CREATE UNIQUE INDEX links_one_decision ON today.links (account_id, item_id, round, purpose) WHERE state = 'active' AND purpose <> 'mission';
+CREATE UNIQUE INDEX links_one_mission ON today.links (account_id, item_id, mission_id) WHERE state = 'active' AND mission_id IS NOT NULL;
+CREATE INDEX links_by_mission ON today.links (account_id, mission_id) WHERE mission_id IS NOT NULL;
+CREATE TRIGGER links_account_fixed BEFORE UPDATE ON today.links FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
-// build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 starts from an empty
-// database too (its owner's decision): its initial migration changed, so a database of 0.8.1 or before is refused.
+// build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
+// empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
+// refused.
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -4734,5 +5142,10 @@ END $$;
 ALTER TABLE workforce.assignments
   ADD COLUMN IF NOT EXISTS recovered_from text;
 `,
+  },
+  {
+    version: 23,
+    name: "orbit_today",
+    sql: ORBIT_TODAY,
   },
 ];

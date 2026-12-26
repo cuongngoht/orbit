@@ -60,7 +60,8 @@ async function applied(db: Db): Promise<Map<number, string>> {
   return new Map(rows.map((r) => [Number(r.version), String(r.checksum)]));
 }
 
-// Orbit Web 0.8.x is experimental: no database of an earlier build is upgraded, and nothing is ever reset for the operator.
+// 0.8.x was experimental and 0.9.0 starts afresh: no database of an earlier release or build is upgraded, and nothing is
+// ever reset for the operator.
 const START_AFRESH = "This release starts from an empty database and migrates nothing: back up what you need, stop Orbit Web, then run `node dist/cli/db.js reset --confirm=<database name> --with-data`, or remove the volumes (docker compose down -v).";
 
 function refuseDrift(done: Map<number, string>, migrations: readonly Migration[]): void {
@@ -68,8 +69,8 @@ function refuseDrift(done: Map<number, string>, migrations: readonly Migration[]
   for (const [version, sum] of done) {
     const m = known.get(version);
     if (m === undefined) throw new SchemaError(`The database was migrated to version ${version}, which this build of Orbit Web does not know: it was written by a newer build. Run that build, or a database of this one.`);
-    if (checksum(m) !== sum && version === 1) throw new SchemaError(`This database was created by an earlier release or build of Orbit Web (0.8.1 or before, a release candidate such as 0.8.0-rcNN, or an earlier build of 0.8.2), whose initial schema differs from this build's. ${START_AFRESH}`);
-    if (checksum(m) !== sum) throw new SchemaError(`Migration ${version} (${m.name}) applied to this database is not the one this build carries: its text changed after it was applied (an earlier build of 0.8.2 made it). ${START_AFRESH}`);
+    if (checksum(m) !== sum && version === 1) throw new SchemaError(`This database was created by an earlier release or build of Orbit Web (0.8.2 or before, a release candidate such as 0.8.0-rcNN, or an earlier build of 0.9.0), whose initial schema differs from this build's. ${START_AFRESH}`);
+    if (checksum(m) !== sum) throw new SchemaError(`Migration ${version} (${m.name}) applied to this database is not the one this build carries: its text changed after it was applied (an earlier build of 0.9.0 made it). ${START_AFRESH}`);
   }
 }
 

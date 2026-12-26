@@ -1,5 +1,23 @@
 # Changelog
 
+## Orbit Web 0.9.0
+
+In development on the branch `0.9.0`; the scope and the decisions are in ADR 0067, and what is built and proved is in
+`integrations/orbit-web/docs/0.9.0-acceptance.md`.
+
+**0.9.0 starts from an empty PostgreSQL database.** 0.8.x was experimental: a database made by 0.8.2 or before is refused
+at start and left exactly as it is, with how to back up and start afresh.
+
+### Orbit Today
+
+- **A person's day, on the server.** Working days, the hour of the briefing, quiet hours, how long a review may wait and
+  when work is stale are kept for each account, in an IANA time zone, across daylight saving (`GET` and `PUT
+  /api/today/preferences`, with `If-Match`). Before a first save the server suggests 08:00 on weekdays and schedules
+  nothing.
+- **Seven new policy actions.** Reading Today, managing its sources, changing a personal plan and handing work over are a
+  person's alone. Discovering work, preparing the CEO's daily plan and preparing a review draft may also run as Orbit's
+  own background work, never as an agent or an outside system.
+
 ## 0.7.0
 
 A minor release of the Orbit plugin. **What Orbit learned about a project moves to another computer as one file.** A new

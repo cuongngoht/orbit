@@ -41,7 +41,7 @@ const SCREENS = [
 ];
 
 const out = resolve(arg("out", "tests/ui/results/latest"));
-const release = arg("release", "0.8.2");
+const release = arg("release", "0.9.0");
 const older = (since) => since !== undefined && since > release;
 const screens = list("screens", SCREENS.map((s) => s.id)).map((id) => SCREENS.find((s) => s.id === id)).filter((s) => !older(s.since));
 const viewports = list("viewports", Object.keys(VIEWPORTS));

@@ -3,6 +3,7 @@
 // after a commit, concurrent writers never share a number, and a database that cannot be reached is an error -- never a
 // fallback.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import { Db, DatabaseUnavailable, jsonParam } from "../../src/infra/db/db.js";
 import { MIGRATOR_SCHEMA, migrate, ownedSchemas, schemaState, SchemaError, verifySchema } from "../../src/infra/db/migrate.js";
@@ -44,7 +45,7 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
   test("every table belongs to an Orbit account: account_id uuid NOT NULL, tied by a foreign key toward app.accounts", async () => {
     // Every schema Orbit Web owns (the migrator's own aside), so a schema a later release adds is held too.
     const schemas = ownedSchemas().filter((x) => x !== MIGRATOR_SCHEMA);
-    assert.ok(["enterprise", "security", "automation", "email", "delivery", "intelligence", "objectives", "records", "factory"].every((s) => schemas.includes(s)), schemas.join(", "));
+    assert.ok(["enterprise", "security", "automation", "email", "delivery", "intelligence", "objectives", "records", "factory", "today"].every((s) => schemas.includes(s)), schemas.join(", "));
     const tables = await db.query("SELECT table_schema AS s, table_name AS t FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = ANY($1::text[]) ORDER BY 1, 2", [schemas]);
     // The named exceptions: app.accounts (its id IS the OrbitId), orbit.schema_migrations (the migrator's), and
     // security.feed (the deployment's one stream of what its sensors saw, 0.8.1: not an account's).
@@ -69,10 +70,10 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     assert.deepEqual(problems, []);
   });
 
-  test("what a record of automation, the Enterprise API, email, delivery, an employee's experience or objectives names of its account -- an approval, a department, a template revision, a connection, a destination's revision, a hand-in too -- is tied to it by a key that starts with account_id", async () => {
+  test("what a record of automation, the Enterprise API, email, delivery, an employee's experience, objectives or Orbit Today names of its account -- an approval, a department, a template revision, a connection, a destination's revision, a hand-in too -- is tied to it by a key that starts with account_id", async () => {
     // What names no row of Orbit Web's: a sender's own ids, a policy decision (kept in the audit chain), and a mail
-    // provider's own ids for a message, a thread or a folder, or a Message-ID. And a mailbox sign-in's browser session,
-    // which is never followed: the finish matches it to the caller's own session.
+    // provider's own ids for a message, a thread or a folder, or a Message-ID; a request's own correlation. And a mailbox
+    // sign-in's browser session, which is never followed: the finish matches it to the caller's own session.
     const NAMES_NO_ROW = new Set([
       "automation.incoming_events.correlation_id",
       "automation.incoming_events.external_event_id",
@@ -91,11 +92,12 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
       "intelligence.experience_history.decision_id",
       "objectives.evaluations.decision_id",
       "objectives.proposals.decision_id",
+      "today.sync_runs.correlation_id",
     ]);
     const columns = await db.query(
       `SELECT c.table_schema AS s, c.table_name AS t, c.column_name AS col FROM information_schema.columns c
          JOIN information_schema.tables x ON x.table_schema = c.table_schema AND x.table_name = c.table_name AND x.table_type = 'BASE TABLE'
-        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery', 'intelligence', 'objectives', 'records', 'factory', 'db_intelligence') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
+        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery', 'intelligence', 'objectives', 'records', 'factory', 'db_intelligence', 'today') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
         ORDER BY 1, 2, 3`,
     );
     assert.ok(columns.length > 10, String(columns.length));
@@ -130,13 +132,41 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     assert.deepEqual(await db.query("SELECT version, checksum, applied_at FROM orbit.schema_migrations ORDER BY version"), before);
   });
 
-  test("a database an earlier release or build made (0.8.1, an 0.8.0 release candidate, an earlier 0.8.2 build) is refused, with the fresh start to run -- and so is one a newer build migrated", async () => {
+  test("a database another build made (an earlier build of 0.9.0) is refused, with the fresh start to run -- and so is one a newer build migrated", async () => {
     const changed = MIGRATIONS.map((m) => ({ ...m, sql: `${m.sql}\n-- edited` }));
-    await assert.rejects(migrate(db, changed), (err: unknown) => err instanceof SchemaError && /earlier release or build of Orbit Web \(0\.8\.1 or before/.test(err.message) && /0\.8\.0-rcNN/.test(err.message) && /an earlier build of 0\.8\.2/.test(err.message) && /starts from an empty database and migrates nothing/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
-    // A later migration an earlier 0.8.2 build applied with other text: refused the same way, naming the fresh start.
+    await assert.rejects(migrate(db, changed), (err: unknown) => err instanceof SchemaError && /earlier release or build of Orbit Web \(0\.8\.2 or before/.test(err.message) && /0\.8\.0-rcNN/.test(err.message) && /an earlier build of 0\.9\.0/.test(err.message) && /starts from an empty database and migrates nothing/.test(err.message) && /back up what you need/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
+    // A later migration an earlier 0.9.0 build applied with other text: refused the same way, naming the fresh start.
     const later = MIGRATIONS.map((m) => (m.version === MIGRATIONS.length ? { ...m, sql: `${m.sql}\n-- edited` } : m));
-    await assert.rejects(migrate(db, later), (err: unknown) => err instanceof SchemaError && /its text changed after it was applied \(an earlier build of 0\.8\.2 made it\)/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
+    await assert.rejects(migrate(db, later), (err: unknown) => err instanceof SchemaError && /its text changed after it was applied \(an earlier build of 0\.9\.0 made it\)/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
     await assert.rejects(migrate(db, []), (err: unknown) => err instanceof SchemaError || err instanceof RangeError || err instanceof Error);
+  });
+
+  // 0.9.0 IS A FRESH INSTALL. The database below is 0.8.2's own: made by running the migrations 0.8.2 shipped, whose
+  // initial one is this build's without its first line (its checksum, as 0.8.2 recorded it, is held here).
+  test("a database Orbit Web 0.8.2 made is refused at start and left exactly as it is", async () => {
+    const V082_INITIAL = "92229cbf8a405de6accd43f9f069e9fdcd668546e5c290b6c9c86cb65a46b30c";
+    const shipped = MIGRATIONS.filter((m) => m.version <= 22).map((m) => (m.version === 1 ? { ...m, sql: m.sql.replace(/^-- Orbit Web 0\.9\.0 starts from an empty database[^\n]*\n/m, "") } : m));
+    assert.equal(createHash("sha256").update(shipped[0]?.sql ?? "").digest("hex"), V082_INITIAL, "0.8.2's initial migration, to the byte");
+    const old = await createTestDatabase();
+    const at = open(old.url);
+    try {
+      assert.equal((await migrate(at, shipped)).version, 22);
+      await at.query("INSERT INTO app.accounts (id, kind, display_name, company_name, contact_email, timezone, locale, status, created_at, updated_at) VALUES (gen_random_uuid(), 'customer', 'Kept', '', NULL, 'UTC', 'en', 'active', now(), now())");
+      const pictured = async () => ({
+        tables: await at.query("SELECT table_schema || '.' || table_name AS t FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1"),
+        columns: Number((await at.one("SELECT count(*) AS n FROM information_schema.columns WHERE table_schema NOT IN ('pg_catalog', 'information_schema')"))?.n),
+        accounts: await at.query("SELECT * FROM app.accounts ORDER BY id"),
+        applied: await at.query("SELECT * FROM orbit.schema_migrations ORDER BY version"),
+      });
+      const before = await pictured();
+      await assert.rejects(migrate(at), (err: unknown) => err instanceof SchemaError && /0\.8\.2 or before/.test(err.message) && /back up what you need/.test(err.message));
+      await assert.rejects(verifySchema(at), SchemaError);
+      assert.deepEqual(await pictured(), before, "nothing was added, changed or removed");
+      assert.equal((await at.one("SELECT to_regclass('today.items') AS t"))?.t, null);
+    } finally {
+      await at.close();
+      await old.drop();
+    }
   });
 
   test("a record's files keep their bytes: the blob a record names cannot be deleted, and a record is never deleted or rewritten", async () => {

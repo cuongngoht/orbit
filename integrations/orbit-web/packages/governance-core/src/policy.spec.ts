@@ -350,6 +350,27 @@ test("an action nothing asks a person to approve is said so: approvalSupported, 
   assert.deepEqual(warned.map((w) => w.code), ["APPROVAL_UNSUPPORTED"]);
 });
 
+// 0.9.0, Orbit Today: a person's own day. What a person does is theirs alone; what runs by itself is Orbit Web's own task,
+// never an employee's and never an external system's, whatever a rule says.
+test("Orbit Today: a person connects, reads, plans and hands over; Orbit Web's own tasks only sync and prepare; an agent and an external system do none of it", () => {
+  const people = ["today.source.manage", "today.read", "today.plan.change", "today.delegate"] as const;
+  const tasks = ["today.sync", "executive.plan.prepare", "review.prepare"] as const;
+  const verdictOf = (p: Constitution, principalType: Rule["principalType"], action: Rule["action"]) => evaluate(policy(p), ask({ principalType, principalId: "p", workspaceId: null, action, resource: "x" })).verdict;
+  for (const deployment of ["single", "governed"] as const) {
+    const p = defaultAccountPolicy(ACCOUNT, deployment);
+    for (const action of [...people, ...tasks]) {
+      assert.equal(verdictOf(p, "human", action), "allow", `${deployment}: a person, ${action}`);
+      assert.equal(verdictOf(p, "service", action), (tasks as readonly string[]).includes(action) ? "allow" : "deny", `${deployment}: a task, ${action}`);
+    }
+  }
+  const generous = withRules([...people, ...tasks].map((action, i): Rule => ({ id: `all-${i}`, action, effect: "allow" })));
+  for (const action of [...people, ...tasks]) {
+    for (const principalType of ["agent", "external"] as const) assert.equal(verdictOf(generous, principalType, action), "deny", `${principalType}: ${action}`);
+    assert.equal(approvalSupported(action), false, `nothing asks a person to approve ${action}`);
+    assert.equal(verdictOf(withRules([{ id: "no", action, effect: "deny" }]), "human", action), "deny", `${action} can be turned off for everybody`);
+  }
+});
+
 test("the upgrade draft: a policy published before 0.8.2 gains the recommended rules for what it does not name, and nothing else", () => {
   const old: Constitution = { ...defaultAccountPolicy("acct-1", "single"), rules: defaultAccountPolicy("acct-1", "single").rules.filter((r) => !UPGRADE_ACTIONS.includes(r.action)) };
   assert.deepEqual(upgradeMissing(old), [...UPGRADE_ACTIONS]);

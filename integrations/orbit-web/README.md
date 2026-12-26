@@ -1,4 +1,4 @@
-# Orbit Web 0.8.2
+# Orbit Web 0.9.0
 
 Orbit's **Governed Agentic Workplace** ([what it is](../../README.md)), self-hosted in Docker: a **virtual office of AI
 employees**, each working in containers of its own under the account's policy, approvals and audit record -- and,
@@ -44,12 +44,12 @@ files run the pinned `pgvector/pgvector:0.8.1-pg17` image beside it). The image 
 | git | 2.39 (Debian 12) | the base image's digest |
 | Node.js | 24 | the base image's digest (`node:24-bookworm`) |
 | Orbit plugin | the commit the image is built from (0.7.0 today) | `git archive` of that commit |
-| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.8.2 | `package-lock.json`, exact versions |
+| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.9.0 | `package-lock.json`, exact versions |
 | tini | 0.19.0 | release binary, SHA-256 per architecture |
 
 `GET /api/setup/status` (and Settings → System) reports every one of these versions, the Orbit commit included.
 
-One unified image (`ghcr.io/cuongngoht/orbit-web:0.8.2`) serves every role -- the Orbit Web API/UI, the allocator,
+One unified image (`ghcr.io/cuongngoht/orbit-web:0.9.0`) serves every role -- the Orbit Web API/UI, the allocator,
 session sandboxes, an AI employee's **tool plane** (non-root `employee`, uid 20001, no sudo, Python, Node, git, C
 toolchain, jq, read-only Orbit Engine subset), an AI employee's **model plane** (non-root `orbit`, uid 10001, AI CLIs,
 runner and tool bridge, no `/etc/claude-code`, `PATH` restricted to CLIs), and the allocator's **storage helper**
@@ -100,7 +100,7 @@ public origin, no Secure cookie setting -- and names the condition that failed. 
 person can reach.
 
 **The published images, without this repository.** [`docker/compose.published.yaml`](docker/compose.published.yaml) is
-one file that runs `ghcr.io/cuongngoht/orbit-web*:0.8.2` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
+one file that runs `ghcr.io/cuongngoht/orbit-web*:0.9.0` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
 Linux) with nothing built: the database's first-start script is written into it, and a one-shot `secret-init` service
 makes the allocator's secret in a volume. Copy it alone into an empty directory as `compose.yaml`, then
 `docker compose pull && docker compose up -d` and the setup code above; its header lists the settings a `.env` may give
@@ -116,7 +116,7 @@ docker run -d --name orbit-web --hostname orbit-web \
   -p 127.0.0.1:3000:3000 -v orbit-web-data:/data \
   -e ORBIT_WEB_DATABASE_URL=postgres://orbit:<password>@<host>:5432/orbit \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/cuongngoht/orbit-web:0.8.2
+  ghcr.io/cuongngoht/orbit-web:0.9.0
 ```
 
 | what | command |
@@ -137,11 +137,10 @@ docker run -d --name orbit-web --hostname orbit-web \
 | delete every record, chat, workspace and every connection's login | `docker compose down -v` (Orbit Web's, the database's and the allocator's volumes) |
 | delete the employees' storage (the allocator made it) | `docker compose run --rm --entrypoint node orbit-allocator /opt/orbit-web/apps/api/dist/allocator/main.js destroy-storage --confirm=orbit-web-workforce` |
 
-**A fresh start (an experimental series: nothing is migrated).** 0.8.2 starts from an empty PostgreSQL database
-(migrations 1 through 19). A database created by 0.8.1, an earlier release candidate or an **earlier build of 0.8.2**
-is refused at start, with the command that empties it. An earlier 0.8.2 build's schema differs from this one's: company
-records, run purposes, company/department access rules, managed repositories and the CEO's plans were added in place.
-Nothing is ever emptied by itself. To start afresh, take each step yourself:
+**A fresh start (0.8.x was experimental: nothing of it is migrated).** 0.9.0 starts from an empty PostgreSQL database. A
+database made by 0.8.2 or before, by a release candidate or by an **earlier build of 0.9.0** is refused at start and left
+exactly as it is, with the command that empties it. Nothing is ever emptied by itself. To start afresh, take each step
+yourself:
 
 1. Back up what you want to keep: the database and the data volume ([Back up and restore](#back-up-and-restore)), and
    the employees' storage if you want their desks.
@@ -1552,7 +1551,7 @@ For one person, on their own machine, by default:
 | `too_many_attempts` (HTTP 429) | too many failed sign-ins for that username or from that address: wait the time the page says (it doubles with each failure) |
 | Every browser of a user was signed out | the password was changed, *Sign out everywhere* was used, or `owner revoke-sessions` ran: sign in again |
 | Orbit Web refuses to start: *ORBIT_WEB_TRIAL=1 refused: …* | trial mode runs only where nobody else can reach it: the message names what to remove (an allowed host, an access token, the governed deployment, a public origin or the Secure cookie setting) |
-| *This database was created by a development build or release candidate of Orbit Web 0.8.0* | 0.8.0 starts from an empty database and migrates nothing of a release candidate's: `db.js reset --confirm=<database name> --with-data` (Orbit Web stopped), or remove the volumes |
+| *This database was created by an earlier release or build of Orbit Web* | 0.9.0 starts from an empty database and migrates nothing: back up what you need, then follow *A fresh start* ([Run it](#run-it)) |
 | The chats and governance of an earlier Orbit Web are gone after upgrading | by design: 0.8.0 starts on an empty PostgreSQL database and imports nothing from the SQLite files, which stay in the data volume |
 | *Connect Claude Code (or another CLI) in Settings → AI Connections first* | a chat, a research question and an employee's work run on your account's own connection: add one, and sign it in (the card shows the terminal command for a subscription) |
 | A connection says *Authentication required* | its login ended, was signed out, or its CLI now names another identity: sign it in again (*Reconnect*); one identity is connected to one account at a time |

@@ -35,8 +35,8 @@ const opt = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slic
 const flag = (name) => process.argv.includes(`--${name}`);
 
 export const TETRAGON_IMAGE = "quay.io/cilium/tetragon:v1.8.0@sha256:5ed9088a1582131d71b06c98e0d549a37a71ae63ab13aabefc7a47553c822a9d";
-const WORKSTATION = opt("workstation") ?? "ghcr.io/cuongngoht/orbit-web:0.8.2";
-const MODEL_PLANE = opt("model-plane") ?? "ghcr.io/cuongngoht/orbit-web:0.8.2";
+const WORKSTATION = opt("workstation") ?? "ghcr.io/cuongngoht/orbit-web:0.9.0";
+const MODEL_PLANE = opt("model-plane") ?? "ghcr.io/cuongngoht/orbit-web:0.9.0";
 const HELPER = "alpine:latest";
 // The 0.8.0 images carry no canary of their own (0.8.1 bakes one in): a program they hold that no workload of theirs
 // runs stands in for it here.

@@ -99,6 +99,15 @@ export class OfficeGovernance {
     throw err;
   }
 
+  // A READ A PAGE REPEATS (0.9.0, Orbit Today): the policy in effect is asked every time, by the same evaluation, but a
+  // read it allows leaves no record -- a page that follows the account reads itself again at every change, and a record
+  // each time would bury the chain and make reads wait for one another on its lock. One it does not allow is decided as
+  // any other request is: recorded, and refused.
+  async authorizeRead(actor: Actor, action: string, resource: string): Promise<void> {
+    const asked = await this.policy.preview(actor.governance, { action, resource, scope: scopeOf(actor.principal), grantDepartmentId: actor.grantDepartmentId ?? null });
+    if (asked.verdict !== "allow") await this.authorize(actor, action, resource);
+  }
+
   // Holds the account's audit chain to the end of the command's transaction (AuditService.holdChain). A command that locks
   // a row before its decision is recorded -- to compare the version a person read, say -- holds the chain first: whoever
   // holds the chain and then locks that row (a delivery decided, a mission made from a template) and this command then

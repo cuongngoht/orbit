@@ -167,8 +167,13 @@ export function said(text: unknown): string | null {
   return line === "" ? null : line.length > 240 ? `${line.slice(0, 239)}…` : line;
 }
 
-// The provider's own sentence in an error's JSON ({"message": "..."} at both).
-export const messageOf = (body: unknown): string | null => (isRecord(body) ? said(body.message) : null);
+// The provider's own sentence in an error's JSON ({"message": "..."} at both), and what GitHub says of each thing that is
+// wrong with a request ("Validation Failed" alone says nothing a person can act on).
+export function messageOf(body: unknown): string | null {
+  if (!isRecord(body) || typeof body.message !== "string") return null;
+  const each = Array.isArray(body.errors) ? body.errors.flatMap((e) => (isRecord(e) && typeof e.message === "string" ? [e.message] : [])) : [];
+  return said([body.message, ...each.slice(0, 3)].join(": "));
+}
 
 // Retry-After: seconds, or an HTTP date.
 export function retryAfter(value: string | undefined, now = Date.now()): number | null {
@@ -178,7 +183,7 @@ export function retryAfter(value: string | undefined, now = Date.now()): number 
   return Number.isNaN(at) ? null : Math.max(0, at - now);
 }
 
-const changes = (method: ProviderMethod | undefined): boolean => (method ?? "GET") !== "GET";
+export const changes = (method: ProviderMethod | undefined): boolean => (method ?? "GET") !== "GET";
 
 // A request that got no HTTP status: the CLI could not start, was stopped, or lost the connection.
 export function unanswered(provider: ProviderName, request: ProviderRequest, problem: "unavailable" | "stopped", why: string): ProviderError {

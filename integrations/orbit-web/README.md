@@ -208,6 +208,9 @@ moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base ima
 | `ORBIT_WEB_SECRETS_KEY` / `_FILE` | generated | the key what Orbit Web keeps sealed is sealed with (32 random bytes in base64): mailboxes', webhooks' and Teams accounts' secrets, and the key of the [Microsoft app's certificate](#microsoft-teams-one-app-its-certificate-and-your-accounts). Unset, it is made once, at `/data/control/secret-box.key`. Without it none of those opens again |
 | `ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE` | unset | a file of the keys that one replaced, one a line: what they sealed still opens, and is sealed again with the new one when it is next written |
 | `ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID` / `_CLIENT_SECRET` | unset | Orbit Web's registration at Google, for Gmail mailboxes; the secret also as `…_CLIENT_SECRET_FILE` |
+| `ORBIT_WEB_FACTORY_AUTO_PR` | `0` | `1`: a verified change of the Software Factory may be pushed and opened as a pull request without a person, where the account's policy allows it **and** the project's binding says so ([its pull requests](#a-pull-request-of-the-factorys)). Unset, each one waits for its owner. In 0.8.2 it was on when unset |
+| `ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN` | `1` | `0`: the Orbit plugin's read-only engine that comes in the image has to be approved by a person before the Factory uses it |
+| `ORBIT_WEB_FACTORY_FULL_PLUGIN` | `1` | `0`: the Factory's engineer gets the commands of the catalog alone, not the whole engine of the plugin |
 | `ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID` / `_CLIENT_SECRET` / `_TENANT` | unset | a Microsoft registration for mailboxes alone, in place of the app entered in Settings; still needed for a personal Microsoft mailbox (tenant `common`) |
 | `CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | unset | **ignored**: no credential of the server's own is given to any program; each account connects its CLIs ([AI connections](#ai-connections)) |
 | `ORBIT_WEB_SETUP_CODE` | unset | a test installation's standing setup code (8-64 characters): the setup page fills it in until the first administrator exists; never stored ([Run it](#run-it)) |
@@ -2085,5 +2088,54 @@ Every newly activated company automatically provisions one built-in, routing-iso
 - **Resources (`MAX_AUTHORIZED`)**: Computes the component-wise maximum within host headroom, account budget, model-plane overhead, and employee/department/order ceilings while preserving `HELD_FOR_REVIEWS`, fairness, and joint storage accounting.
 - **Unified Engine, image & runtimes**: Packages the read-only, hook-free Orbit Engine subset (`/opt/orbit/engine/manifest.json`) in the single unified `orbit-web` image (serving control plane, session sandboxes, tool planes, model planes and storage helper with plane-scoped runtime isolation) and exposes typed catalog commands across Claude Code, OpenAI Codex, and Google Antigravity without credential transfer.
 - **Governed databases & capabilities**: Extends `workforce.access_rules` with `database`, `pipeline`, and `environment`. PostgreSQL read access requires non-privileged role attestation and dialect-aware AST validation; external writes require a separate non-privileged write credential, `READ_WRITE` access, `database.external.write` approval, in-transaction preconditions, and `rowCount <= maxAffectedRows` rollback before `COMMIT`.
-- **Durable external effects & production safety**: All remote PRs, merges, staging deploys, rollbacks, external DB writes, and production releases use the 6-step durable dispatch-intent protocol (`factory.external_proposals` → `ApprovalService` `commitInConsume` → `factory.dispatch_intents` → leased `factory.external_attempts` → `UNKNOWN` readback reconciliation). `deployment.production` and `database.production.migrate` are **denied by default** (`PRODUCTION_VERIFIED` closed unless explicitly enabled as `require_approval` in Account Policy); `data.production.destroy` remains permanently disabled.
+- **Durable external effects & production safety**: Pull requests, merges, staging deploys, rollbacks, external DB writes, and production releases use one durable protocol (`factory.external_proposals` → `ApprovalService` `commitInConsume` → `factory.dispatch_intents` → leased `factory.external_attempts` → `UNKNOWN` readback reconciliation). Since 0.9.0 Orbit Web carries out the pull requests itself, at GitHub and in Azure Repos ([below](#a-pull-request-of-the-factorys)); for the other operations it ships no driver, and says so instead of pretending. By default the policy has a person approve each production deploy and each production migration (`deployment.production`, `database.production.migrate`: `require_approval`); set them to `deny` and `PRODUCTION_VERIFIED` is closed. `data.production.destroy` is denied, and no policy opens it.
 - **Disabling without losing records**: Use `POST /api/factory/suspend`, set specific policy actions to `deny`, revoke capabilities (`POST /api/factory/capabilities/:id/revoke`), or revoke database rules. All audit records, evidence, receipts, and read-only reconciliation (`POST /api/factory/intents/:id/reconcile`) remain intact. See [ADR 0065](../../docs/adr/0065-orbit-web-0-8-2-governed-software-factory.md) and [0.8.2-acceptance.md](docs/0.8.2-acceptance.md).
+
+### A pull request of the Factory's
+
+A work order whose target is `PR_VERIFIED` or higher ends in a pull request, and since 0.9.0 Orbit Web makes it: the
+engineer proposes one with its connector's tool, and one worker of the server pushes the branch and opens it, with the
+sign-in the company's work uses (Settings → Connectors) and never the one a person made for Today. `LOCAL_VERIFIED`
+writes nothing outside.
+
+**Say what a project allows (Company settings → Integrations → Project bindings).** The binding names the repositories
+its work may use, the branches a change may go onto (none: each repository's default branch), what each new branch begins
+with, the files and folders held apart, the environments it may change, and two switches: *let a change touch what is held
+apart, and ask me each time*, and *open a verified pull request without asking me*. What decides how changes are built,
+checked and released -- workflows, pipelines, Dockerfiles, code owners -- is held apart always. A change of the binding is
+a revision of its own and counts at once, for work that is under way too. Work without a project goes to the default
+branch and always waits for a person.
+
+**When it waits for you.** Each pull request does, unless four things hold together: the account's policy allows
+`repository.pull_request`, the installation sets `ORBIT_WEB_FACTORY_AUTO_PR=1`, the project's binding has that second
+switch on, and the change touches nothing held apart. A policy that says `require_approval` is never overruled, and one
+that says `deny` refuses it. It waits in Needs me and under Governance → Approvals, with its description, why you are
+asked, the files it touches and the change itself; what you approve is that commit on that branch, once. The commit is
+worked out before you are asked, from the very tree that was verified.
+
+**What can end it before it is sent.** The branch it goes onto moved, or the work has another candidate: the proposal is
+over, you are told why, and the engineer verifies again on the new base before it proposes anew. The Factory is suspended,
+the engineer may not write there any more, or the binding changed: nothing is sent, and it says what is missing. A branch
+that is there already is never written over, whoever made it: a repaired change gets a branch and a pull request of its
+own, and the earlier one is named beside it. The same verified candidate gets no second one, under whatever name. And the
+newest verification counts: one that fails ends a proposal an earlier one had let through.
+
+**When nobody answered.** A push or a request whose answer was lost is *not known yet*. Orbit Web reads what is out there,
+by itself, for some minutes: the pull request that is there is taken for what it is; a branch that stands at that very
+commit is gone on with, after every right was asked again; and what is not there, or is something else, is put before you
+in Needs me and in Today. **Look there now** only reads. **Go on with it** has it made again after another look, **Leave
+it** ends it as it is, and **Call it off** works until it is open. Orbit Web never sends the same step a second time by
+itself unless it saw that the first never arrived, and removes nothing that is out there: a branch that was left is yours
+to delete at the provider.
+
+| It says | What to do |
+|---|---|
+| *The branch trunk is at … now, and the change was verified on …* | Ask for a revision: the engineer takes in the new base and verifies again |
+| *Nothing can be written to …: the sign-in the company's work uses may not write to it* | Sign in with one that may, under Settings → Connectors, then **Go on with it** or propose again |
+| *The project … does not let a change touch …* | Let the project have such changes put before you, or have the work leave those files alone |
+| *There is a branch … on … already* | The engineer proposes under another name; nothing was written |
+| *Its branch … stays on …* | Nothing of Orbit Web's removes it: delete it at the provider if you do not want it |
+
+**Switching it off.** `ORBIT_WEB_FACTORY_AUTO_PR=0` has each one asked for again. `repository.pull_request` set to `deny`
+in the account's policy stops them all, and *Suspend* on the Factory's card stops whatever has not begun; reading back
+what may have happened goes on either way, and no record is lost.

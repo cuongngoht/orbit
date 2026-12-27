@@ -1189,7 +1189,7 @@ export const INBOX_KIND_TEXT: Record<InboxKind, string> = {
   acceptance: "Review a result",
   information: "Provide information",
   external_action: "Approve an outside action",
-  reconciliation: "Reconcile a run",
+  reconciliation: "Settle an outcome",
   delivery_channel: "Set up delivery",
   unschedulable: "Work that can never start as configured",
   blocked: "Work that is blocked",

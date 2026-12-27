@@ -103,6 +103,28 @@ describe("GitHub's issues and pull requests", () => {
     assert.equal(await problem(api.issuesOf("/profile", app, "bob", 1, null)), "invalid_answer");
   });
 
+  test("the pull requests of a branch are those of the repository's own branch of that very name, whatever the list holds", async () => {
+    // GitHub passes over a branch it cannot make out, and lists everybody's.
+    const own = { ...pull, head: side("orbit/fix", 10) };
+    const t = new Scripted([{ body: [own, { ...own, number: 8, state: "closed" }, { ...own, number: 9, head: side("orbit/fix", 77) }, { ...own, number: 10, head: side("orbit/fix-2", 10) }, { ...own, number: 11, head: side("orbit/fix", null) }] }, { body: [{ number: 1 }] }]);
+    const api = new GitHubApi(t as unknown as GhTransport);
+    const app = { owner: "acme", name: "app", id: 10 };
+    assert.deepEqual((await api.pullRequestsFrom("/profile", app, "orbit/fix")).map((p) => [p.number, p.open]), [[7, true], [8, false]], "not a fork's of the same name, nor another branch's");
+    assert.equal(t.asked[0]?.target, "repos/acme/app/pulls?state=all&head=acme%3Aorbit%2Ffix&sort=created&direction=desc&per_page=100");
+    assert.equal(t.asked[0]?.method ?? "GET", "GET");
+    assert.equal(await problem(api.pullRequestsFrom("/profile", app, "orbit/fix")), "invalid_answer");
+  });
+
+  test("a pull request is opened of one branch onto another; an answer that cannot be read does not say it was not", async () => {
+    const t = new Scripted([{ status: 201, body: { ...pull, head: side("orbit/fix", 10) } }, { status: 201, body: { ok: true } }]);
+    const api = new GitHubApi(t as unknown as GhTransport);
+    const asked = { title: "Fix", body: "Why", head: "orbit/fix", base: "main", draft: true };
+    assert.equal((await api.openPullRequest("/profile", { owner: "acme", name: "app" }, asked)).number, 7);
+    assert.deepEqual([t.asked[0]?.method, t.asked[0]?.target, t.asked[0]?.body], ["POST", "repos/acme/app/pulls", asked]);
+    const err = await api.openPullRequest("/profile", { owner: "acme", name: "app" }, asked).then(() => null, (e: unknown) => e as ProviderError);
+    assert.deepEqual([err?.problem, err?.mayHaveHappened], ["invalid_answer", true]);
+  });
+
   test("a name that is no repository's is refused before anything is asked", async () => {
     const t = new Scripted([]);
     assert.equal(await problem(Promise.resolve().then(() => new GitHubApi(t as unknown as GhTransport).issue("/profile", { owner: "acme", name: "../user" }, 1))), "refused");
@@ -198,8 +220,28 @@ describe("Azure DevOps's work items and pull requests", () => {
     assert.equal(t.asked.length, 5, "and is not asked again");
   });
 
+  const repository: AzureRepository = { id: REPOSITORY, name: "app", project: { id: PROJECT, name: "Kế toán" }, disabled: false, defaultBranch: "main" };
+
+  test("the pull requests of a branch are those of the repository's own branch of that very name, whatever became of them", async () => {
+    const own = { ...without(pull, "reviewers"), sourceRefName: "refs/heads/orbit/fix" };
+    const t = new Scripted([{ body: { value: [own, { ...own, pullRequestId: 6, status: "abandoned" }, { ...own, pullRequestId: 7, forkSource: { name: "refs/heads/orbit/fix" } }, { ...own, pullRequestId: 8, sourceRefName: "refs/heads/orbit/fix-2" }, { ...own, pullRequestId: 9, repository: { id: PROJECT } }] } }]);
+    const api = new AzureDevOpsApi(t as unknown as AzTransport);
+    assert.deepEqual((await api.pullRequestsFrom("/profile", "fabrikam", repository, "orbit/fix")).map((p) => [p.id, p.status]), [[5, "active"], [6, "abandoned"]]);
+    assert.equal(t.asked[0]?.target, `https://dev.azure.com/fabrikam/${PROJECT}/_apis/git/repositories/${REPOSITORY}/pullrequests?searchCriteria.status=all&searchCriteria.sourceRefName=refs%2Fheads%2Forbit%2Ffix&$top=100&api-version=7.1`);
+  });
+
+  test("a pull request is opened of one branch onto another; an answer that cannot be read does not say it was not", async () => {
+    const t = new Scripted([{ status: 201, body: without(pull, "reviewers") }, { status: 201, body: { pullRequestId: 5 } }]);
+    const api = new AzureDevOpsApi(t as unknown as AzTransport);
+    const asked = { title: "Sửa đăng nhập", description: "Vì sao", source: "orbit/fix", target: "main", draft: false };
+    assert.equal((await api.openPullRequest("/profile", "fabrikam", repository, asked)).id, 5);
+    assert.deepEqual([t.asked[0]?.method, t.asked[0]?.target], ["POST", `https://dev.azure.com/fabrikam/${PROJECT}/_apis/git/repositories/${REPOSITORY}/pullrequests?api-version=7.1`]);
+    assert.deepEqual(t.asked[0]?.body, { sourceRefName: "refs/heads/orbit/fix", targetRefName: "refs/heads/main", title: "Sửa đăng nhập", description: "Vì sao", isDraft: false });
+    const err = await api.openPullRequest("/profile", "fabrikam", repository, asked).then(() => null, (e: unknown) => e as ProviderError);
+    assert.deepEqual([err?.problem, err?.mayHaveHappened], ["invalid_answer", true]);
+  });
+
   test("a repository is asked for by its ids; what is no organization's name is refused before anything is asked", async () => {
-    const repository: AzureRepository = { id: REPOSITORY, name: "app", project: { id: PROJECT, name: "Kế toán" }, disabled: false, defaultBranch: "main" };
     const t = new Scripted([{ body: { value: [pull] } }, { body: pull }]);
     const api = new AzureDevOpsApi(t as unknown as AzTransport);
     assert.equal((await api.pullRequestsOf("/profile", "fabrikam", repository, ANN, 100))[0]?.id, 5);

@@ -11,7 +11,7 @@
 // - Agents cannot manually jump to VERIFICATION, CANDIDATE, or PR_AND_CI.
 // - Only `factory_verify_candidate` (executed by FactoryVerifierService in a clean archive checkout) issues signed PASS receipts.
 import { Inject, Injectable } from "@nestjs/common";
-import { EVIDENCE_CLASSIFICATIONS, type EvidenceClassification, type FactoryStage } from "@orbit-web/contracts";
+import { EVIDENCE_CLASSIFICATIONS, type EvidenceClassification, type FactoryPullRequestStatus, type FactoryStage } from "@orbit-web/contracts";
 import type { GovernanceContext } from "../../../modules/auth/principal.js";
 import type { ConnectorTools, RunToolScope } from "../../execution/application/connector-tools.port.js";
 import type { ToolAnswer, ToolSpec } from "../../execution/application/tools.service.js";
@@ -32,12 +32,14 @@ const OWNED_TOOLS = new Set([
   FACTORY_VERIFY_CANDIDATE_TOOL,
 ]);
 
+// Where a pull request stands when the engineer may propose one: there is none, or the one there was counts for nothing now.
+const MAY_PROPOSE: ReadonlySet<FactoryPullRequestStatus> = new Set(["not_opened", "outdated", "failed"]);
 const AGENT_ADVANCEABLE_STAGES: ReadonlySet<FactoryStage> = new Set(["DISCOVERY", "DESIGN", "IMPLEMENTATION"]);
 
 const ORDER_STATUS_SPEC: ToolSpec = {
   name: FACTORY_ORDER_STATUS_TOOL,
   description:
-    "Inspect this Software Work Order's current lifecycle stage, frozen acceptance criteria (AC-1..N), delivery target, recorded discovery/design evidence, Orbit Engine receipts, pinned candidate tree, signed verification receipts, and exact remaining gates before PR or handoff.",
+    "Inspect this Software Work Order's current lifecycle stage, frozen acceptance criteria (AC-1..N), delivery target, recorded discovery/design evidence, Orbit Engine receipts, pinned candidate tree, signed verification receipts, where its pull request stands, and exact remaining gates before PR or handoff.",
   inputSchema: {
     type: "object",
     properties: {},
@@ -62,7 +64,7 @@ const RECORD_EVIDENCE_SPEC: ToolSpec = {
         type: "string",
         description: "Short kind tag, e.g. repo.architecture, repo.build_test_config, repo.design, repo.conventions, db.schema",
       },
-      summary: { type: "string", description: "Concise factual summary of what was observed or designed (max 4000 chars)." },
+      summary: { type: "string", description: "Concise factual summary of what was observed or designed (max 2000 chars)." },
       criterionKey: { type: "string", description: "Optional Acceptance Criterion ID (e.g. AC-1) this evidence relates to." },
       revision: { type: "string", description: "Git commit SHA or revision observed (e.g. HEAD SHA)." },
       environment: { type: "string", description: "Where observed (default sandbox-workstation)." },
@@ -98,7 +100,7 @@ const VERIFY_CANDIDATE_SPEC: ToolSpec = {
     type: "object",
     properties: {
       repositoryLeaf: { type: "string", description: "Cloned repository folder name under /work/repos/ (e.g. Coffee)" },
-      baseBranch: { type: "string", description: "Base branch name (default main)" },
+      baseBranch: { type: "string", description: "Base branch name (default: the branch the clone was made of)" },
       headBranch: { type: "string", description: "Feature branch name (must differ from baseBranch; ignored when orbitTaskId is used)" },
       orbitTaskId: { type: "string", description: "Optional Orbit Engine task id (tsk-<12 hex>) when the commit lives in Orbit Engine's delivery/ store" },
       checks: {
@@ -187,6 +189,7 @@ export class FactoryWorkflowToolsService implements ConnectorTools {
         const observedDiscoveryCount = evidence.filter((e) => e.classification === "OBSERVED").length;
         const hasDesignCheckpoint = checkpoints.some((c) => c.stage === "DESIGN");
         const latestCp = checkpoints[0] ?? null;
+        const pull = fullOrder.deliveryReview.pullRequest;
         return {
           text: JSON.stringify(
             {
@@ -220,8 +223,9 @@ export class FactoryWorkflowToolsService implements ConnectorTools {
                 problems: gate.problems,
               },
               receiptCount: receipts.length,
+              pullRequest: { status: pull.status, target: pull.target, headBranch: pull.headBranch, baseBranch: pull.baseBranch, number: pull.number, url: pull.url, state: pull.state, reason: pull.reason },
               readyForPullRequest:
-                order.deliveryTarget !== "LOCAL_VERIFIED" &&
+                MAY_PROPOSE.has(pull.status) &&
                 observedDiscoveryCount > 0 &&
                 hasDesignCheckpoint &&
                 gate.ok &&

@@ -5,7 +5,6 @@
 import {
   Badge,
   Button,
-  Checkbox,
   Field,
   Input,
   MessageBar,
@@ -20,12 +19,14 @@ import {
   shorthands,
   tokens,
 } from "@fluentui/react-components";
-import { Add16Regular, CheckmarkCircle16Regular, Database16Regular, Delete16Regular, DismissCircle16Regular, PlugConnected16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
+import { Add16Regular, CheckmarkCircle16Regular, Database16Regular, Delete16Regular, DismissCircle16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
 import type { CompanyAccess, FactoryEngineStatusView, FactoryReadinessView, ProjectBindingView } from "@orbit-web/contracts";
 import { useState } from "react";
 import { useResource } from "../../hooks/useResource";
+import { useI18n } from "../../i18n";
 import { errorText } from "../../services/api";
 import { office } from "./api";
+import { FactoryBindings } from "./FactoryBindings";
 import {
   factoryApi,
   type FactoryCapabilityView,
@@ -93,6 +94,7 @@ function capColor(state: FactoryCapabilityView["state"]): "success" | "warning" 
 }
 
 export function FactoryGovernancePanel() {
+  const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
   const [tab, setTab] = useState<HubTab>("all");
@@ -102,13 +104,6 @@ export function FactoryGovernancePanel() {
   const [confirmDisable, setConfirmDisable] = useState(false);
 
   // Inline creation form toggles
-  const [addingBinding, setAddingBinding] = useState(false);
-  const [bindingName, setBindingName] = useState("");
-  const [bindingRepoIds, setBindingRepoIds] = useState<string[]>([]);
-  const [bindingBranches, setBindingBranches] = useState("main, feat/*");
-  const [bindingEnv, setBindingEnv] = useState("local, development, staging");
-  const [bindingExport, setBindingExport] = useState(false);
-
   const [addingDb, setAddingDb] = useState(false);
   const [dbName, setDbName] = useState("");
   const [dbEnv, setDbEnv] = useState<"local" | "dev" | "staging" | "production">("staging");
@@ -134,7 +129,7 @@ export function FactoryGovernancePanel() {
   const isOff = readiness.data?.status === "UNPROVISIONED";
   const loadDetails = readiness.data !== null && !isOff;
 
-  const bindings = useResource<ProjectBindingView[]>(loadDetails ? (signal) => factoryApi.listBindingsOptional(signal) : null, [loadDetails]);
+  const bindings = useResource<ProjectBindingView[]>(loadDetails ? (signal) => factoryApi.bindings(signal) : null, [loadDetails]);
   const capabilities = useResource<FactoryCapabilityView[]>(loadDetails ? (signal) => factoryApi.listCapabilitiesOptional(signal) : null, [loadDetails]);
   const pipelines = useResource<FactoryPipelineView[]>(loadDetails ? (signal) => factoryApi.listPipelinesOptional(signal) : null, [loadDetails]);
   const databases = useResource<FactoryDatabaseView[]>(loadDetails ? (signal) => factoryApi.listDatabasesOptional(signal) : null, [loadDetails]);
@@ -151,8 +146,8 @@ export function FactoryGovernancePanel() {
       : null,
     [loadDetails],
   );
-  const activeRepos = (companyAccess.data?.repositories ?? []).filter((r) => r.archivedAt === null);
-  const repoNameById = new Map(activeRepos.map((r) => [r.id, r.fullName]));
+  const registered = companyAccess.data === null ? null : companyAccess.data.repositories.filter((r) => r.archivedAt === null);
+  const automatic = engine.data?.defaults?.automaticPullRequests ?? null;
 
   const binds = bindings.data ?? [];
   const caps = capabilities.data ?? [];
@@ -172,44 +167,6 @@ export function FactoryGovernancePanel() {
       setBusyId(null);
     }
   };
-
-  const handleCreateBinding = () =>
-    runAction(
-      "create-binding",
-      async () => {
-        const branches = bindingBranches.split(",").map((x) => x.trim()).filter(Boolean);
-        const envs = bindingEnv.split(",").map((x) => x.trim()).filter(Boolean);
-        await factoryApi.createBinding({
-          name: bindingName.trim(),
-          config: {
-            allowedRepositoryIds: bindingRepoIds,
-            allowedBranches: branches,
-            environments: envs.length > 0 ? envs : ["local"],
-            permittedApis: [],
-            mcpServerIds: [],
-            databaseConnectionIds: [],
-            observabilityResources: [],
-            dependencySources: [],
-            pipelineIds: [],
-            deploymentTargets: [],
-            protectedPaths: [".github/workflows/**", "docker/**"],
-            gateDefinitions: ["build", "lint", "test"],
-            rollbackConstraints: ["Require verified known-good revision"],
-            dataExportPolicy: {
-              allowedProviders: ["claude", "codex", "agy"],
-              allowRawDataExport: bindingExport,
-            },
-            maxDurationMinutes: 120,
-            maxSpendUsd: null,
-          },
-        });
-        setBindingName("");
-        setBindingRepoIds([]);
-        setAddingBinding(false);
-        await bindings.reload();
-      },
-      "Project binding created.",
-    );
 
   const handleRegisterDb = () =>
     runAction(
@@ -389,9 +346,9 @@ export function FactoryGovernancePanel() {
                       : "Approved (Full Access)"
                     : "Revoked by owner"}
                 </Badge>
-                {engine.data.defaults?.autoPushVerifiedFeaturePr && (
+                {automatic !== null && (
                   <Badge size="small" appearance="tint" color="informative">
-                    Auto-PR after Control-Plane PASS
+                    {t(automatic ? "factory.automatic.on" : "factory.automatic.off")}
                   </Badge>
                 )}
               </div>
@@ -466,112 +423,7 @@ export function FactoryGovernancePanel() {
 
         {showBindings && (
           <div className={s.subBlock}>
-            <div className={s.head}>
-              <div className={s.actions}>
-                <PlugConnected16Regular />
-                <Text as="h3" size={300} weight="semibold" className={o.headingReset}>
-                  Project Bindings
-                </Text>
-              </div>
-              <Button size="small" appearance="secondary" icon={addingBinding ? undefined : <Add16Regular />} className={s.touch} onClick={() => setAddingBinding((v) => !v)}>
-                {addingBinding ? "Close" : "New binding"}
-              </Button>
-            </div>
-
-            {addingBinding && (
-              <div className={s.form}>
-                <div className={s.grid2}>
-                  <Field label="Binding name" required>
-                    <Input value={bindingName} onChange={(_, d) => setBindingName(d.value)} placeholder="e.g. Core Billing Service" />
-                  </Field>
-                  <Field label="Allowed branches (comma-separated)">
-                    <Input value={bindingBranches} onChange={(_, d) => setBindingBranches(d.value)} />
-                  </Field>
-                  <Field label="Allowed environments (comma-separated)">
-                    <Input value={bindingEnv} onChange={(_, d) => setBindingEnv(d.value)} />
-                  </Field>
-                </div>
-                {activeRepos.length > 0 && (
-                  <Field label="Bound registered repositories" hint="Select which registered company repositories Software Work Orders using this binding will clone and target.">
-                    <div className={s.actions}>
-                      {activeRepos.map((repo) => {
-                        const checked = bindingRepoIds.includes(repo.id);
-                        return (
-                          <Checkbox
-                            key={repo.id}
-                            checked={checked}
-                            label={`${repo.fullName}${repo.defaultBranch ? ` (${repo.defaultBranch})` : ""}`}
-                            onChange={(_, d) =>
-                              setBindingRepoIds((prev) =>
-                                d.checked === true ? [...new Set([...prev, repo.id])] : prev.filter((id) => id !== repo.id),
-                              )
-                            }
-                          />
-                        );
-                      })}
-                    </div>
-                  </Field>
-                )}
-                <Switch checked={bindingExport} onChange={(_, d) => setBindingExport(d.checked)} label="Allow raw data export to model provider (off by default)" />
-                <div className={s.actions}>
-                  <Button
-                    size="small"
-                    appearance="primary"
-                    className={s.touch}
-                    disabled={busyId === "create-binding" || bindingName.trim().length < 2}
-                    onClick={() => void handleCreateBinding()}
-                  >
-                    Create binding
-                  </Button>
-                  <Button size="small" appearance="subtle" className={s.touch} onClick={() => setAddingBinding(false)}>
-                    Cancel
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {binds.length === 0 ? (
-              <Text size={200} className={o.muted}>
-                No project bindings yet. Bindings narrow which branches, environments, protected paths, and data-export policies a Software Work Order may use.
-              </Text>
-            ) : (
-              <div className={s.tableWrap}>
-                <table className={s.table} aria-label="Project bindings">
-                  <thead>
-                    <tr>
-                      <th className={s.cell}>Name</th>
-                      <th className={s.cell}>Repositories</th>
-                      <th className={s.cell}>Branches &amp; Envs</th>
-                      <th className={s.cell}>Data Export</th>
-                      <th className={s.cell}>Revision / Digest</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {binds.map((b) => (
-                      <tr key={b.id}>
-                        <td className={s.cell}>{b.name}</td>
-                        <td className={s.cell}>
-                          {(b.config.allowedRepositoryIds ?? []).length > 0
-                            ? b.config.allowedRepositoryIds.map((id) => repoNameById.get(id) ?? id.slice(0, 8)).join(", ")
-                            : "None"}
-                        </td>
-                        <td className={s.cell}>
-                          {(b.config.allowedBranches ?? []).join(", ") || "default"} · {(b.config.environments ?? []).join(", ") || "—"}
-                        </td>
-                        <td className={s.cell}>
-                          <Badge size="small" appearance="tint" color={b.config.dataExportPolicy.allowRawDataExport ? "warning" : "success"}>
-                            {b.config.dataExportPolicy.allowRawDataExport ? "Allowed" : "Blocked"}
-                          </Badge>
-                        </td>
-                        <td className={s.cell}>
-                          rev {b.revision} · <span className={s.mono}>{b.digest.slice(0, 12)}</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            <FactoryBindings bindings={bindings} registered={registered} installationLets={automatic} />
           </div>
         )}
 

@@ -37,7 +37,7 @@ export interface Migration {
 }
 
 const INITIAL = String.raw`
--- Orbit Web 0.9.0 starts from an empty database: one that 0.8.x made is refused by this very line, never upgraded.
+-- Orbit Web 0.9.0 starts from an empty database: one that 0.8.x or an earlier build of 0.9.0 made is refused by this very line, never upgraded.
 CREATE SCHEMA app;
 CREATE SCHEMA research;
 CREATE SCHEMA governance;
@@ -5700,6 +5700,134 @@ CREATE INDEX heard_by_age ON teams.heard (updated_at) WHERE due_at IS NULL;
 CREATE TRIGGER heard_account_fixed BEFORE UPDATE ON teams.heard FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+// (0.9.0) THE FACTORY'S DELIVERIES (ADR 0067, F8): a change is proposed to its repository in two writes, its branch and
+// then its pull request, and each of them has three outcomes: done, not done, not known. What 0.8.2 kept of one effect --
+// a proposal, an intent, its attempts -- keeps saying it; what these columns add is which of the two is next, when somebody
+// looks again, and the one commit everything is about, made before anybody decides.
+//
+// - factory.project_binding_revisions: a project's binding as it was at each revision. Work already under way is held to
+//   the binding as it is now, and what was decided stays readable under the revision it was decided with.
+// - factory.pull_requests: a pull request that was read at its provider and is the one an intent asked for: at the pinned
+//   commit, onto the branch it was decided for. It stands beside the intent because it goes on changing after it.
+const FACTORY_DELIVERIES = String.raw`
+CREATE TABLE factory.project_binding_revisions (
+  account_id uuid NOT NULL,
+  binding_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  name text NOT NULL,
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  config jsonb NOT NULL CHECK (jsonb_typeof(config) = 'object'),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, binding_id, revision),
+  FOREIGN KEY (account_id, binding_id) REFERENCES factory.project_bindings (account_id, id)
+);
+CREATE TRIGGER factory_project_binding_revisions_account_fixed BEFORE UPDATE ON factory.project_binding_revisions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+ALTER TABLE factory.external_proposals
+  DROP CONSTRAINT external_proposals_account_id_order_id_operation_digest_key,
+  -- Whose attempt proposed it (null: no attempt did), and the project's binding as it was then (null: of no project).
+  ADD COLUMN run_id uuid,
+  ADD COLUMN binding_id uuid,
+  ADD COLUMN binding_revision integer,
+  -- Of a pull request: the company's repository, the branch it makes there, and the one commit that branch is made at.
+  ADD COLUMN repository_id uuid,
+  ADD COLUMN head_branch text,
+  ADD COLUMN head_commit text CHECK (head_commit ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  -- Let go without a person's approval; and the policy's decision it stands on.
+  ADD COLUMN automatic boolean NOT NULL DEFAULT false,
+  ADD COLUMN decision_key text,
+  -- Nothing more of it is to be done. What was sent before is still looked for.
+  ADD COLUMN cancelled_at timestamptz,
+  -- Why it came to nothing, or to no more, in words a person reads; and the proposal that took its place.
+  ADD COLUMN ended_reason text CHECK (length(ended_reason) <= 1000),
+  ADD COLUMN superseded_by uuid,
+  -- Which was kept after which. (created_at is the time its commit carries, taken before it was worked out: of two that
+  -- were worked out side by side it says nothing.)
+  ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY,
+  ADD CONSTRAINT external_proposals_run_fk FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id),
+  ADD CONSTRAINT external_proposals_binding_fk FOREIGN KEY (account_id, binding_id, binding_revision) REFERENCES factory.project_binding_revisions (account_id, binding_id, revision),
+  ADD CONSTRAINT external_proposals_repository_fk FOREIGN KEY (account_id, repository_id) REFERENCES workforce.repository_catalog (account_id, id),
+  ADD CONSTRAINT external_proposals_superseded_fk FOREIGN KEY (account_id, superseded_by) REFERENCES factory.external_proposals (account_id, id),
+  ADD CONSTRAINT external_proposals_binding_whole CHECK ((binding_id IS NULL) = (binding_revision IS NULL)),
+  ADD CONSTRAINT external_proposals_branch_whole CHECK ((repository_id IS NULL) = (head_branch IS NULL) AND (head_branch IS NULL) = (head_commit IS NULL));
+-- The same thing is asked for once while it is open or done; one that came to nothing may be asked for again.
+CREATE UNIQUE INDEX external_proposals_once ON factory.external_proposals (account_id, order_id, operation_digest) WHERE state NOT IN ('failed', 'cancelled', 'superseded');
+-- A verified candidate has one pull request in a repository: open, or on its way.
+CREATE UNIQUE INDEX external_proposals_candidate ON factory.external_proposals (account_id, order_id, repository_id, (payload->>'candidateTree')) WHERE repository_id IS NOT NULL AND state NOT IN ('failed', 'cancelled', 'superseded');
+-- A branch of a repository is made for one proposal at a time.
+CREATE UNIQUE INDEX external_proposals_branch ON factory.external_proposals (account_id, repository_id, head_branch) WHERE head_branch IS NOT NULL AND state IN ('proposed', 'approval_requested', 'dispatched', 'reconciling');
+
+CREATE OR REPLACE FUNCTION factory.external_proposal_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.action_kind <> OLD.action_kind OR NEW.operation_kind <> OLD.operation_kind OR NEW.provider_target <> OLD.provider_target
+     OR NEW.operation_digest <> OLD.operation_digest OR NEW.payload IS DISTINCT FROM OLD.payload
+     OR NEW.preconditions IS DISTINCT FROM OLD.preconditions OR NEW.fingerprint <> OLD.fingerprint
+     OR NEW.run_id IS DISTINCT FROM OLD.run_id OR NEW.binding_id IS DISTINCT FROM OLD.binding_id OR NEW.binding_revision IS DISTINCT FROM OLD.binding_revision
+     OR NEW.repository_id IS DISTINCT FROM OLD.repository_id OR NEW.head_branch IS DISTINCT FROM OLD.head_branch OR NEW.head_commit IS DISTINCT FROM OLD.head_commit
+     OR NEW.automatic <> OLD.automatic THEN
+    RAISE EXCEPTION 'external proposal % is immutable once normalized', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+
+ALTER TABLE factory.dispatch_intents
+  -- What is next: of a pull request its branch, then the pull request; of anything else the whole effect.
+  ADD COLUMN step text NOT NULL DEFAULT 'effect' CHECK (step IN ('effect', 'branch', 'pull_request')),
+  -- When the branch was read at the pinned commit in its repository: from then on it is out there.
+  ADD COLUMN branch_at timestamptz,
+  -- When Orbit Web takes it up by itself (null: it does not). While an attempt is under way: when that attempt's time is up.
+  ADD COLUMN due_at timestamptz,
+  -- How often in a row it was taken up and got no further.
+  ADD COLUMN tries integer NOT NULL DEFAULT 0 CHECK (tries >= 0),
+  ADD COLUMN version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  ADD CONSTRAINT dispatch_intents_due_open CHECK (due_at IS NULL OR state IN ('pending', 'in_flight', 'unknown'));
+CREATE INDEX dispatch_intents_due ON factory.dispatch_intents (due_at) WHERE due_at IS NOT NULL;
+
+ALTER TABLE factory.external_attempts ADD COLUMN step text NOT NULL DEFAULT 'effect' CHECK (step IN ('effect', 'branch', 'pull_request'));
+
+CREATE TABLE factory.pull_requests (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  proposal_id uuid NOT NULL,
+  intent_id uuid NOT NULL,
+  repository_id uuid NOT NULL,
+  provider text NOT NULL CHECK (provider IN ('github', 'azure_devops')),
+  -- The repository as its provider names it for good, whatever it is called; and the pull request in it.
+  provider_repository text NOT NULL CHECK (length(provider_repository) BETWEEN 1 AND 120),
+  number integer NOT NULL CHECK (number >= 1),
+  url text NOT NULL CHECK (url ~ '^https://'),
+  head_branch text NOT NULL,
+  base_branch text NOT NULL,
+  -- What was verified and decided on: the commit it was opened at, that commit's tree, and the base it was made on.
+  head_commit text NOT NULL,
+  base_commit text NOT NULL,
+  tree text NOT NULL,
+  draft boolean NOT NULL,
+  -- As it was last read at its provider.
+  state text NOT NULL CHECK (state IN ('open', 'merged', 'closed')),
+  seen_head text,
+  seen_at timestamptz NOT NULL,
+  opened_at timestamptz NOT NULL,
+  -- The later pull request of the same work that took its place.
+  replaced_by uuid,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, intent_id),
+  UNIQUE (account_id, provider, provider_repository, number),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, proposal_id) REFERENCES factory.external_proposals (account_id, id),
+  FOREIGN KEY (account_id, intent_id) REFERENCES factory.dispatch_intents (account_id, id),
+  FOREIGN KEY (account_id, repository_id) REFERENCES workforce.repository_catalog (account_id, id),
+  FOREIGN KEY (account_id, replaced_by) REFERENCES factory.pull_requests (account_id, id)
+);
+CREATE INDEX pull_requests_by_order ON factory.pull_requests (account_id, order_id, created_at DESC);
+CREATE TRIGGER factory_pull_requests_account_fixed BEFORE UPDATE ON factory.pull_requests FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -5865,5 +5993,10 @@ ALTER TABLE workforce.assignments
     version: 27,
     name: "teams",
     sql: TEAMS,
+  },
+  {
+    version: 28,
+    name: "factory_deliveries",
+    sql: FACTORY_DELIVERIES,
   },
 ];

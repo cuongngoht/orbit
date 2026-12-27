@@ -57,16 +57,6 @@ const key = () => ({ "idempotency-key": `f10b-${Date.now()}-${(seq += 1)}` });
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const rootOf = (m: MissionDetail): AssignmentView => m.assignments.find((a) => a.parentId === null) as AssignmentView;
 
-const CLEAN_PATCH = [
-  "diff --git a/src/fix.ts b/src/fix.ts",
-  "--- a/src/fix.ts",
-  "+++ b/src/fix.ts",
-  "@@ -1 +1 @@",
-  "-export const a = 1;",
-  "+export const a = 2;",
-  "",
-].join("\n");
-
 describe("F10b + Scenarios L & V: full tenant isolation, learning separation, operational recovery & metrics", () => {
   let h: Harness;
   let ownerA: Browser;
@@ -158,20 +148,12 @@ describe("F10b + Scenarios L & V: full tenant isolation, learning separation, op
         name: "Alpha Secret Binding",
         config: {
           allowedRepositoryIds: [],
-          allowedBranches: ["feat/*"],
+          branchPrefix: "feat/",
           environments: ["staging"],
-          permittedApis: [],
-          mcpServerIds: [],
           databaseConnectionIds: [],
-          observabilityResources: [],
-          dependencySources: [],
-          pipelineIds: [],
-          deploymentTargets: ["staging:alpha"],
           protectedPaths: ["secrets/"],
           gateDefinitions: ["unit"],
-          rollbackConstraints: [],
           dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: false },
-          maxDurationMinutes: 30,
           maxSpendUsd: null,
         },
       })
@@ -281,14 +263,18 @@ describe("F10b + Scenarios L & V: full tenant isolation, learning separation, op
       verifiedAt,
     });
 
-    const propA = (
-      await post(ownerA, `/api/factory/orders/${orderA.id}/proposals`, {
-        operationKind: "pull_request",
-        environment: "development",
-        providerTarget: "github:alpha/secret-repo",
-        payload: { baseCommit, candidateTree: tree, headBranch: "feat/alpha", baseBranch: "main", patch: CLEAN_PATCH },
-      })
-    ).body as { proposal: ExternalProposalRecord; approvalId: string; fingerprint: string };
+    // A deployment is proposed while the order's target lets it be: what matters here is only whose it is.
+    const target = (to: string) => h.sql("UPDATE factory.orders SET delivery_target = $3 WHERE account_id = $1 AND id = $2", [orbitA, orderA.id, to]);
+    await target("STAGING_VERIFIED");
+    const proposed = await post(ownerA, `/api/factory/orders/${orderA.id}/proposals`, {
+      operationKind: "staging_deploy",
+      environment: "staging",
+      providerTarget: "pipeline:alpha-secret",
+      payload: { revision: baseCommit, artifactDigest: sha("alpha-artifact") },
+    });
+    assert.equal(proposed.status, 201, textOf(proposed.body));
+    const propA = proposed.body as { proposal: ExternalProposalRecord; approvalId: string; fingerprint: string };
+    await target("PR_VERIFIED");
 
     const pipeA = (
       await post(ownerA, "/api/factory/pipelines", {
@@ -327,8 +313,10 @@ describe("F10b + Scenarios L & V: full tenant isolation, learning separation, op
       ["get requirement", ownerB.get(`/api/factory/requirements/${reqA.id}`)],
       ["accept requirement", post(ownerB, `/api/factory/requirements/${reqA.id}/accept`, { revisionId: reqA.revisionId, digest: reqA.digest, note: "hijack" }, ifMatch(accA.version))],
       ["update binding", patch(ownerB, `/api/factory/bindings/${bindingA.id}`, { name: "Hijacked" }, ifMatch(bindingA.version))],
-      ["propose on order", post(ownerB, `/api/factory/orders/${orderA.id}/proposals`, { operationKind: "pull_request", environment: "development", providerTarget: "github:evil/x", payload: {} })],
+      ["propose on order", post(ownerB, `/api/factory/orders/${orderA.id}/proposals`, { operationKind: "staging_deploy", environment: "staging", providerTarget: "pipeline:evil", payload: {} })],
+      ["read the order's proposals", ownerB.get(`/api/factory/orders/${orderA.id}/proposals`)],
       ["cancel proposal", post(ownerB, `/api/factory/proposals/${propA.proposal.id}/cancel`, { reason: "hijack" })],
+      ["propose it again", post(ownerB, `/api/factory/proposals/${propA.proposal.id}/again`, {})],
       ["read approval", ownerB.get(`/api/governance/approvals/${propA.approvalId}`)],
       ["grant approval", post(ownerB, `/api/governance/approvals/${propA.approvalId}/grant`, { fingerprint: propA.fingerprint })],
       ["activate capability", post(ownerB, `/api/factory/capabilities/${capA.id}/activate`, { expectedDigest: capA.digest })],

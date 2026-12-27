@@ -18,6 +18,11 @@
 // what waits on it hears; a sweep expires approvals nobody reads. One the owner GRANTED that runs out of time unspent
 // (its action was not current when it was presented, and nobody presented it again) was approved: what waits on it hears
 // its action failed, never that nobody approved it.
+//
+// (0.9.0) What only the outside can say -- a branch moved since its change was verified -- an executor is asked before the
+// transaction that spends the approval, and no transaction waits for its answer. And an approval whose action will not
+// happen any more, because it was called off or something newer took its place, is taken back: it ends as one that ran out
+// of time does, and says why.
 import { HttpStatus, Inject, Injectable, Logger } from "@nestjs/common";
 import { askRefusal, consumeRefusal, decideRefusal, stateAt, type ActionKind } from "@orbit-web/governance-core";
 import { checkApprovalDecision, type ApprovalView } from "@orbit-web/contracts";
@@ -47,6 +52,10 @@ export interface Executor {
   // the ORIGINAL requester (never the person who approved it), its grants, revocations, destination and credential
   // checked again. A reason refuses the approval's consumption as ACTION_NOT_CURRENT. Absent: the fingerprint is all.
   revalidate?(approval: ApprovalRecord): Promise<string | null>;
+  // (0.9.0) Why the action no longer fits what is out there -- or null: it fits, or nobody out there could say. Asked with
+  // no transaction held, just before the one that spends the approval; a reason refuses it as ACTION_NOT_CURRENT. Only of an
+  // executor whose effect is Orbit Web's own: one that works outside is worked out out there anyway.
+  outside?(approval: ApprovalRecord): Promise<string | null>;
   // (0.8.2) The action's own effect inside Orbit Web, in the transaction that spends its approval (a savepoint of it):
   // the approval and what it did commit together. It acts as the ORIGINAL requester, rebuilt from its own record (as
   // `revalidate` decides as them) -- never as whoever presented the approval -- and settles what it acts for itself: a
@@ -231,11 +240,18 @@ export class ApprovalService {
     // An effect outside Orbit Web is worked out before its approval is spent (that may ask the outside: a remote's head);
     // one of Orbit Web's own is worked out inside the transaction that spends it and commits the effect.
     const before = executor.commitInConsume === undefined ? await this.current(executor, approval) : null;
-    const spent = await this.consume(ctx, accountId, id, before, executor);
+    const unfit = approval.state === "granted" ? ((await executor.outside?.(approval).catch((err: unknown) => this.unasked(approval, err))) ?? null) : null;
+    const spent = await this.consume(ctx, accountId, id, before, unfit, executor);
     const result = spent.result ?? (await this.runOutside(ctx, executor, spent.approval));
     this.changed(accountId, id, result.ok ? "completed" : "failed");
     if (!result.ok) this.logger.warn(`approval ${id}: ${result.outcome}`);
     return this.view(accountId, id);
+  }
+
+  // What could not be asked is no reason against the action: whatever carries it out asks again before it does anything.
+  private unasked(a: ApprovalRecord, err: unknown): null {
+    this.logger.warn(`approval ${a.id}: what is outside could not be asked: ${brief(err, 200)}`);
+    return null;
   }
 
   // The action as it stands now: its fingerprint, and why it may no longer run (an error working either out is a reason
@@ -288,17 +304,19 @@ export class ApprovalService {
   }
 
   // Spends the approval -- once, on the action as it stands now (`before`, or worked out here, inside the transaction) --
-  // and, for an action whose effect is Orbit Web's own, carries it out in the same transaction.
-  private async consume(ctx: GovernanceContext, accountId: string, id: string, before: { fingerprint: string | null; why: string | null } | null, executor: Executor): Promise<{ approval: ApprovalRecord; result: ExecutionResult | null }> {
+  // and, for an action whose effect is Orbit Web's own, carries it out in the same transaction. `unfit`: what is out there
+  // says why it may not run.
+  private async consume(ctx: GovernanceContext, accountId: string, id: string, before: { fingerprint: string | null; why: string | null } | null, unfit: string | null, executor: Executor): Promise<{ approval: ApprovalRecord; result: ExecutionResult | null }> {
     const at = new Date().toISOString();
     const outcome = await this.db.tx(async (): Promise<{ approval: ApprovalRecord; result: ExecutionResult | null } | { refused: string; why: string | null }> => {
       const a = await this.existing(accountId, id);
       const about = this.about(a);
       const now = before ?? (await this.current(executor, a));
-      const refusal = consumeRefusal(a, now.fingerprint, at, now.why === null);
+      const notNow = now.why ?? unfit;
+      const refusal = consumeRefusal(a, now.fingerprint, at, notNow === null);
       if (refusal !== null) {
         await this.audit.record(ctx, { type: "approval.consume.refused", outcome: "refused", ...about, data: { approvalId: id, fingerprint: a.fingerprint, cause: refusal } });
-        return { refused: refusal, why: now.why };
+        return { refused: refusal, why: notNow };
       }
       if (!(await this.store.transition(accountId, id, "granted", "consumed", { consumedAt: at }))) {
         await this.audit.record(ctx, { type: "approval.consume.refused", outcome: "refused", ...about, data: { approvalId: id, fingerprint: a.fingerprint, cause: "APPROVAL_CONSUMED" } });
@@ -320,7 +338,7 @@ export class ApprovalService {
       return { approval: consumed, result };
     });
     if ("refused" in outcome) {
-      const why = outcome.refused === "ACTION_NOT_CURRENT" && outcome.why !== null ? `: ${outcome.why}.` : "";
+      const why = outcome.refused === "ACTION_NOT_CURRENT" && outcome.why !== null ? `: ${outcome.why.replace(/\.$/, "")}.` : "";
       throw new ApiError(HttpStatus.CONFLICT, outcome.refused.toLowerCase(), `${REFUSALS[outcome.refused] ?? "This approval cannot be spent."}${why}`);
     }
     return outcome;
@@ -335,15 +353,23 @@ export class ApprovalService {
 
   // Moves one approval past its time to EXPIRED: false when somebody else already moved it. What waits on it hears it
   // expired -- or, when the owner had granted it, that its action failed (it was approved, and never carried out).
-  private async expire(a: ApprovalRecord): Promise<boolean> {
+  private async expire(a: ApprovalRecord, outcome?: string): Promise<boolean> {
     const moved = await this.db.tx(async () => {
-      if (!(await this.store.transition(a.accountId, a.id, a.state, "expired", {}))) return false;
+      if (!(await this.store.transition(a.accountId, a.id, a.state, "expired", outcome === undefined ? {} : { outcome }))) return false;
       await this.audit.record(systemContext("orbit-web", a.accountId), { type: "approval.expired", outcome: "expired", workspaceId: a.workspaceId, agentId: a.agentId, data: { approvalId: a.id } });
       await this.settled(a, a.state === "granted" ? "failed" : "expired", "system:orbit-web");
       return true;
     });
     if (moved) this.changed(a.accountId, a.id, "expired");
     return moved;
+  }
+
+  // (0.9.0) Takes back a request nobody decided yet, or one that was granted and never spent: what it was about will not
+  // happen any more. False: it had ended already. A decision takes an approval's row before its account's chain, and so does
+  // this: it is a transaction of its own, or the first thing of its caller's.
+  async withdraw(accountId: string, id: string, why: string): Promise<boolean> {
+    const a = await this.store.get(accountId, id);
+    return a !== null && (a.state === "pending" || a.state === "granted") && this.expire(a, brief(why, 300));
   }
 
   // (0.8.2) THE EXPIRY SWEEP: approvals past their time are expired now -- not only when somebody next reads one -- so

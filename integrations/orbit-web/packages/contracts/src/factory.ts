@@ -3,7 +3,7 @@
 // delivery targets, checkpoints, evidence, verification receipts, and capability development.
 import { isRuntimeKind, RUNTIME_KINDS, type RuntimeKind } from "./ai-connections.js";
 import { checkResourceProfile, type ResourceProfile, type SandboxState } from "./resources.js";
-import type { Checked } from "./validate.js";
+import { isBranchName, type Checked } from "./validate.js";
 import { isWorkforceId, type AppointmentState, type Deliverable, type Department, type Employment, type ExpectedAssignee } from "./workforce.js";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -256,22 +256,34 @@ export interface ProjectBindingExportPolicy {
   allowRawDataExport: boolean;
 }
 
+// What the owner lets the Factory's work on one project do. A right holds when it is used: work already under way is held to
+// the binding as it is now, and what it was decided under stays in the binding's history. Nothing stands here that nothing
+// holds the work to: a rule nobody reads would only be believed in.
 export interface ProjectBindingConfig {
+  // The company's repositories the work may use: its pull requests go to one of these, and to no other.
   allowedRepositoryIds: string[];
-  allowedBranches: string[];
+  // The branches a change may be proposed onto, by name; the work starts from the first. None: each repository's default
+  // branch, and only that.
+  baseBranches: string[];
+  // What the name of a branch the Factory makes begins with (null: any name).
+  branchPrefix: string | null;
+  // Whether a verified change may be proposed to its repository without asking the owner -- where the installation and the
+  // account's policy both let it as well.
+  automaticPullRequests: boolean;
+  // Whether a change may touch a protected path, or a file that decides how changes are built and checked, at all: each
+  // that does waits for the owner. Off: it is refused.
+  allowSensitiveChanges: boolean;
+  // Where the work may change something that runs -- deploy it, roll it back, write its database -- by name. None: wherever
+  // the account's policy lets it.
   environments: string[];
-  permittedApis: string[];
-  mcpServerIds: string[];
+  // The databases the work may read (none named: those its employee's access lets it).
   databaseConnectionIds: string[];
-  observabilityResources: string[];
-  dependencySources: string[];
-  pipelineIds: string[];
-  deploymentTargets: string[];
+  // Files and folders held apart, from the repository's root: a name covers what is beneath it; * is anything within one
+  // name, ** any number of folders.
   protectedPaths: string[];
+  // Checks a work order of the project is given besides those of its delivery target.
   gateDefinitions: string[];
-  rollbackConstraints: string[];
   dataExportPolicy: ProjectBindingExportPolicy;
-  maxDurationMinutes: number | null;
   maxSpendUsd: number | null;
 }
 
@@ -339,18 +351,149 @@ export interface FactoryTestEvidenceSummary {
   checks: FactoryTestCheckEvidence[];
 }
 
-export type FactoryPullRequestStatus = "opened" | "pending_approval" | "failed" | "not_opened" | "not_applicable";
+// Where a work order's pull request stands (0.9.0), read off what is written down of it and never out of a sentence:
+//   not_applicable    its delivery target asks for none
+//   not_opened        none was proposed yet
+//   pending_approval  a person of the account decides on it
+//   opening           it may go, and Orbit Web is opening it
+//   opened            it is out there, at the commit that was verified
+//   unknown           it was sent, and what came of it is being looked up
+//   needs_you         a person has to say what becomes of it
+//   outdated          it is of an earlier candidate, or what it was made on has moved since
+//   failed            it was not opened, and Orbit Web does not try again by itself
+export const FACTORY_PULL_REQUEST_STATUSES = ["not_applicable", "not_opened", "pending_approval", "opening", "opened", "unknown", "needs_you", "outdated", "failed"] as const;
+export type FactoryPullRequestStatus = (typeof FACTORY_PULL_REQUEST_STATUSES)[number];
+
+// What a person may do about one now: call it off, have its provider read again (which writes nothing out there), have Orbit
+// Web go on with it, end it, or put the same change before themselves again.
+export const FACTORY_PULL_REQUEST_ACTS = ["cancel", "look", "again", "stop", "propose"] as const;
+export type FactoryPullRequestAct = (typeof FACTORY_PULL_REQUEST_ACTS)[number];
 
 export interface FactoryPullRequestReview {
   status: FactoryPullRequestStatus;
+  // The pull request itself, once it is out there: as its provider had it when it was last read.
   url: string | null;
   number: number | null;
+  state: "open" | "merged" | "closed" | null;
+  draft: boolean;
   title: string | null;
+  // The repository, by its provider's names.
   target: string | null;
   headBranch: string | null;
   baseBranch: string | null;
+  // The commit its branch is made at, the one it was verified on, and the tree that was verified.
+  headCommit: string | null;
+  baseCommit: string | null;
+  tree: string | null;
+  // Its branch is in the repository, with or without a pull request.
+  branchOut: boolean;
+  // Let go by the account's policy and the project's own word, without anybody's approval.
+  automatic: boolean;
   approvalId: string | null;
-  error: string | null;
+  proposalId: string | null;
+  intentId: string | null;
+  // Why it waits, why nobody knows, or why it came to nothing (null: there is nothing to say).
+  reason: string | null;
+  // When Orbit Web goes on with it by itself (null: it does not).
+  nextAt: string | null;
+  may: FactoryPullRequestAct[];
+  // The others that were opened for the same work, the last first.
+  earlier: { number: number; url: string; state: "open" | "merged" | "closed" }[];
+}
+
+// One thing the Factory proposed to do outside Orbit Web, and what became of it.
+export interface FactoryEffectView {
+  proposalId: string;
+  actionKind: string;
+  operationKind: string;
+  environment: string;
+  providerTarget: string;
+  operationDigest: string;
+  fingerprint: string;
+  proposalState: string;
+  automatic: boolean;
+  // The approval it waits for or was let go by, or the policy's decision when nobody was asked.
+  approvalKey: string | null;
+  endedReason: string | null;
+  intentId: string | null;
+  intentState: string | null;
+  step: string | null;
+  nextAt: string | null;
+  resultSummary: Record<string, unknown> | null;
+  errorDetail: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// POST /api/factory/orders/:id/proposals -- one thing done outside Orbit Web in one step, asked for by the account's owner.
+// (A pull request is not among them: the work order's own engineer proposes it, of the candidate that was verified.)
+export const FACTORY_ONE_STEP_OPERATIONS = ["git_merge", "staging_deploy", "db_external_write", "production_deploy", "production_migrate", "rollback"] as const;
+export type FactoryOneStepOperation = (typeof FACTORY_ONE_STEP_OPERATIONS)[number];
+
+export interface FactoryRequiredWorkflow {
+  workflowKey: string;
+  expectedProvider: string;
+  expectedWorkflowRevision?: string | null;
+}
+
+export interface FactoryProposalInput {
+  operationKind: FactoryOneStepOperation;
+  environment: string;
+  providerTarget: string;
+  payload: Record<string, unknown>;
+  preconditions?: Record<string, unknown>;
+  summary?: string;
+  ttlSeconds?: number;
+  requiredWorkflows?: FactoryRequiredWorkflow[];
+}
+
+const PROPOSAL_FIELDS = ["operationKind", "environment", "providerTarget", "payload", "preconditions", "summary", "ttlSeconds", "requiredWorkflows"];
+const WORKFLOWS = 50;
+
+const isWord = (v: unknown, max: number): v is string => typeof v === "string" && v.trim() !== "" && v.length <= max;
+
+const isWorkflow = (v: unknown): v is FactoryRequiredWorkflow =>
+  isRecord(v) && unknownFields(v, ["workflowKey", "expectedProvider", "expectedWorkflowRevision"]).length === 0 && isWord(v.workflowKey, 200) && isWord(v.expectedProvider, 64) && ((v.expectedWorkflowRevision ?? null) === null || isWord(v.expectedWorkflowRevision, 128));
+
+export function checkFactoryProposal(v: unknown): Checked<FactoryProposalInput> {
+  if (!isRecord(v)) return { ok: false, errors: ["body must be an object"] };
+  const errors = unknownFields(v, PROPOSAL_FIELDS);
+  if (v.operationKind === "pull_request") errors.push("a pull request is proposed by the work order's own engineer, of the candidate that was verified");
+  else if (!(FACTORY_ONE_STEP_OPERATIONS as readonly unknown[]).includes(v.operationKind)) errors.push(`operationKind is one of: ${FACTORY_ONE_STEP_OPERATIONS.join(", ")}`);
+  if (!isWord(v.environment, 64)) errors.push("environment is required (at most 64 characters)");
+  if (!isWord(v.providerTarget, 300)) errors.push("providerTarget is required (at most 300 characters)");
+  if (!isRecord(v.payload)) errors.push("payload must be an object");
+  if (v.preconditions !== undefined && !isRecord(v.preconditions)) errors.push("preconditions must be an object");
+  if (v.summary !== undefined && !isWord(v.summary, 1000)) errors.push("summary is text of at most 1000 characters");
+  if (v.ttlSeconds !== undefined && !(typeof v.ttlSeconds === "number" && Number.isInteger(v.ttlSeconds) && v.ttlSeconds > 0)) errors.push("ttlSeconds is a whole number of seconds");
+  if (v.requiredWorkflows !== undefined && !(Array.isArray(v.requiredWorkflows) && v.requiredWorkflows.length <= WORKFLOWS && v.requiredWorkflows.every(isWorkflow))) errors.push(`requiredWorkflows lists at most ${WORKFLOWS} workflows, each with its provider and its key`);
+  return checked(errors, () => v as unknown as FactoryProposalInput);
+}
+
+// What an act on a pull request answers with: the work order as it stands now, and what there is to say of what was found.
+export interface FactoryPullRequestAnswer {
+  order: FactoryOrderView;
+  said: string | null;
+}
+
+// POST /api/factory/intents/:id/decision -- what a person decides of one nobody else can settle.
+export const FACTORY_INTENT_DECISIONS = ["again", "stop"] as const;
+export type FactoryIntentDecision = (typeof FACTORY_INTENT_DECISIONS)[number];
+
+export function checkFactoryIntentDecision(v: unknown): Checked<{ decision: FactoryIntentDecision }> {
+  if (!isRecord(v)) return { ok: false, errors: ["body must be an object"] };
+  const errors = unknownFields(v, ["decision"]);
+  if (!(FACTORY_INTENT_DECISIONS as readonly unknown[]).includes(v.decision)) errors.push(`decision is one of: ${FACTORY_INTENT_DECISIONS.join(", ")}`);
+  return checked(errors, () => ({ decision: v.decision as FactoryIntentDecision }));
+}
+
+// POST /api/factory/proposals/:id/cancel
+export function checkFactoryCancelProposal(v: unknown): Checked<{ reason: string }> {
+  const body = v === undefined || v === null ? {} : v;
+  if (!isRecord(body)) return { ok: false, errors: ["body must be an object"] };
+  const errors = unknownFields(body, ["reason"]);
+  if (body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 500)) errors.push("reason is text of at most 500 characters");
+  return checked(errors, () => ({ reason: typeof body.reason === "string" && body.reason.trim() !== "" ? body.reason.trim() : "Cancelled by its owner." }));
 }
 
 export interface FactoryDeliveryReviewView {
@@ -386,8 +529,8 @@ export interface FactoryOrderView {
   receipts: FactoryEngineReceiptView[];
   verificationReceipts?: FactoryVerificationReceiptView[];
   evidence?: FactoryEvidenceRecordView[];
-  actions: unknown[];
-  deliveryReview?: FactoryDeliveryReviewView;
+  actions: FactoryEffectView[];
+  deliveryReview: FactoryDeliveryReviewView;
   publicationState: string | null;
   createdBy: string;
   createdAt: string;
@@ -410,7 +553,9 @@ export interface FactoryOrbitDefaultsView {
   scope: "software_factory_only";
   autoApproveShippedPlugin: boolean;
   fullOrbitPluginAccess: boolean;
-  autoPushVerifiedFeaturePr: boolean;
+  // Whether this installation lets a pull request be opened without its owner's approval at all; a project's binding and
+  // the account's policy must each let it too.
+  automaticPullRequests: boolean;
   protectedBoundariesPreserved: true;
 }
 
@@ -882,11 +1027,35 @@ export function checkFactoryTransfer(body: unknown): Checked<FactoryTransferRequ
   }));
 }
 
+const BINDING_FIELDS: readonly (keyof ProjectBindingConfig)[] = [
+  "allowedRepositoryIds",
+  "baseBranches",
+  "branchPrefix",
+  "automaticPullRequests",
+  "allowSensitiveChanges",
+  "environments",
+  "databaseConnectionIds",
+  "protectedPaths",
+  "gateDefinitions",
+  "dataExportPolicy",
+  "maxSpendUsd",
+];
+const BASE_BRANCHES_MAX = 20;
+const BRANCH_PREFIX_MAX = 80;
+
+// A rule over paths that can hold: from the root, a name in every part, no way out of the repository.
+export const isPathRule = (v: string): boolean => {
+  const parts = v.replace(/^\//, "").replace(/\/$/, "").split("/");
+  return !v.includes("\\") && parts.every((p) => p !== "" && p !== "." && p !== "..");
+};
+
 function checkProjectBindingConfig(v: unknown, errors: string[]): ProjectBindingConfig | null {
   if (!isRecord(v)) {
     errors.push("config must be a JSON object");
     return null;
   }
+  // A rule nobody reads is no rule: a field this does not know is refused, never dropped.
+  errors.push(...unknownFields(v, BINDING_FIELDS).map((e) => `config.${e}`));
   const strList = (val: unknown, name: string, max = 50): string[] => {
     if (val === undefined) return [];
     const parsed = lines(val, max, 200);
@@ -904,6 +1073,19 @@ function checkProjectBindingConfig(v: unknown, errors: string[]): ProjectBinding
     }
     return val;
   };
+  const flag = (val: unknown, name: string): boolean => {
+    if (val !== undefined && typeof val !== "boolean") errors.push(`config.${name} must be true or false`);
+    return val === true;
+  };
+  const baseBranches = strList(v.baseBranches, "baseBranches", BASE_BRANCHES_MAX);
+  if (!baseBranches.every(isBranchName)) errors.push("config.baseBranches must name branches exactly, such as main or release/4.2");
+  if (new Set(baseBranches).size !== baseBranches.length) errors.push("config.baseBranches must name each branch once");
+  const branchPrefix = v.branchPrefix === undefined || v.branchPrefix === null ? null : v.branchPrefix;
+  if (branchPrefix !== null && (typeof branchPrefix !== "string" || branchPrefix.length > BRANCH_PREFIX_MAX || !isBranchName(`${branchPrefix}x`))) {
+    errors.push(`config.branchPrefix must be the beginning of a branch name, such as orbit/ (at most ${BRANCH_PREFIX_MAX} characters), or null`);
+  }
+  const protectedPaths = strList(v.protectedPaths, "protectedPaths");
+  for (const p of protectedPaths) if (!isPathRule(p)) errors.push(`config.protectedPaths: "${p}" names no path of a repository`);
   let allowedProviders: RuntimeKind[] = [...RUNTIME_KINDS];
   let allowRawDataExport = false;
   if (v.dataExportPolicy !== undefined) {
@@ -922,12 +1104,6 @@ function checkProjectBindingConfig(v: unknown, errors: string[]): ProjectBinding
       }
     }
   }
-  let maxDurationMinutes: number | null = null;
-  if (v.maxDurationMinutes !== undefined && v.maxDurationMinutes !== null) {
-    if (typeof v.maxDurationMinutes !== "number" || !Number.isInteger(v.maxDurationMinutes) || v.maxDurationMinutes < 1 || v.maxDurationMinutes > 10080) {
-      errors.push("config.maxDurationMinutes must be an integer 1..10080 or null");
-    } else maxDurationMinutes = v.maxDurationMinutes;
-  }
   let maxSpendUsd: number | null = null;
   if (v.maxSpendUsd !== undefined && v.maxSpendUsd !== null) {
     if (typeof v.maxSpendUsd !== "number" || !Number.isFinite(v.maxSpendUsd) || v.maxSpendUsd < 0) {
@@ -936,20 +1112,15 @@ function checkProjectBindingConfig(v: unknown, errors: string[]): ProjectBinding
   }
   return {
     allowedRepositoryIds: uuidList(v.allowedRepositoryIds, "allowedRepositoryIds"),
-    allowedBranches: strList(v.allowedBranches, "allowedBranches"),
+    baseBranches,
+    branchPrefix: branchPrefix as string | null,
+    automaticPullRequests: flag(v.automaticPullRequests, "automaticPullRequests"),
+    allowSensitiveChanges: flag(v.allowSensitiveChanges, "allowSensitiveChanges"),
     environments: strList(v.environments, "environments"),
-    permittedApis: strList(v.permittedApis, "permittedApis"),
-    mcpServerIds: uuidList(v.mcpServerIds, "mcpServerIds"),
     databaseConnectionIds: uuidList(v.databaseConnectionIds, "databaseConnectionIds"),
-    observabilityResources: strList(v.observabilityResources, "observabilityResources"),
-    dependencySources: strList(v.dependencySources, "dependencySources"),
-    pipelineIds: strList(v.pipelineIds, "pipelineIds"),
-    deploymentTargets: strList(v.deploymentTargets, "deploymentTargets"),
-    protectedPaths: strList(v.protectedPaths, "protectedPaths"),
+    protectedPaths,
     gateDefinitions: strList(v.gateDefinitions, "gateDefinitions"),
-    rollbackConstraints: strList(v.rollbackConstraints, "rollbackConstraints"),
     dataExportPolicy: { allowedProviders, allowRawDataExport },
-    maxDurationMinutes,
     maxSpendUsd,
   };
 }

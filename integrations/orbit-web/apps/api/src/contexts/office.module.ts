@@ -224,7 +224,8 @@ import { RecordsRepository } from "./records/infrastructure/records.repository.j
 import { RecordsController } from "./records/presentation/records.controller.js";
 import { CapabilityFactoryService } from "./factory/application/capability-factory.service.js";
 import { EngineToolsService } from "./factory/application/engine-tools.service.js";
-import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER, EXTERNAL_EFFECT_FAULT, ExternalEffectsService } from "./factory/application/external-effects.service.js";
+import { EXTERNAL_EFFECT_DRIVER, EXTERNAL_EFFECT_FAULT } from "./factory/application/effect-driver.port.js";
+import { ExternalEffectsService } from "./factory/application/external-effects.service.js";
 import { FactoryMetricsService } from "./factory/application/factory-metrics.service.js";
 import { FactoryOrchestratorService } from "./factory/application/factory-orchestrator.service.js";
 import { FactoryPrGateAdapter } from "./factory/application/factory-pr-gate.adapter.js";
@@ -233,9 +234,21 @@ import { FactoryProvisioningService } from "./factory/application/factory-provis
 import { FactoryRequirementsService, FACTORY_TRANSFER_FAULT } from "./factory/application/factory-requirements.service.js";
 import { FactoryVerifierService } from "./factory/application/factory-verifier.service.js";
 import { FactoryWorkflowToolsService } from "./factory/application/factory-workflow-tools.service.js";
+import { ProposalApprovals } from "./factory/application/proposal-approvals.js";
+import { PullRequestApprovals } from "./factory/application/pull-request-approvals.js";
+import { PullRequestProposals } from "./factory/application/pull-request-proposals.service.js";
+import { PullRequestRecord } from "./factory/application/pull-request-record.js";
+import { PullRequestRights } from "./factory/application/pull-request-rights.js";
+import { PullRequestWorker } from "./factory/application/pull-request-worker.js";
+import { PullRequestsService } from "./factory/application/pull-requests.service.js";
 import { ReleasePipelineService } from "./factory/application/release-pipeline.service.js";
 import { RuntimeSelectorService } from "./factory/application/runtime-selector.service.js";
+import { WorkspacePatches } from "./factory/application/workspace-patch.js";
+import { CandidateGit } from "./factory/infrastructure/candidate-git.js";
+import { EffectsRepository } from "./factory/infrastructure/effects.repository.js";
 import { FactoryRepository } from "./factory/infrastructure/factory.repository.js";
+import { ProviderEffectDriver } from "./factory/infrastructure/provider-effect.driver.js";
+import { PullRequestHosts } from "./factory/infrastructure/pull-request.hosts.js";
 import { FactoryController } from "./factory/presentation/factory.controller.js";
 import { PULL_REVIEWS } from "./automation/application/pull-reviews.port.js";
 import { ReviewStanding } from "./pull-reviews/application/review-standing.js";
@@ -540,6 +553,20 @@ const PROVIDERS: Provider[] = [
   FactoryOrchestratorService,
   FactoryVerifierService,
   FactoryWorkflowToolsService,
+  // (0.9.0, ADR 0067 F8) what the Factory does outside Orbit Web: kept in one place, and a pull request -- proposed by its
+  // engineer, let go by a person or the policy, made and read back by one worker with this installation's own sign-ins.
+  EffectsRepository,
+  CandidateGit,
+  PullRequestHosts,
+  ProviderEffectDriver,
+  ProposalApprovals,
+  PullRequestRecord,
+  PullRequestRights,
+  WorkspacePatches,
+  PullRequestProposals,
+  PullRequestApprovals,
+  PullRequestWorker,
+  PullRequestsService,
   FactoryPrGateAdapter,
   FactoryTransferredRecordsAdapter,
   CapabilityFactoryService,
@@ -662,7 +689,9 @@ export class OfficeModule {
       ...(bound.has(FACTORY_VERIFICATION_GATE) ? [] : [{ provide: FACTORY_VERIFICATION_GATE, useExisting: FactoryVerifierService }]),
       // Governed staging of accepted Company Records explicitly transferred with a Software Work Order (ADR 0065 §6).
       ...(bound.has(FACTORY_TRANSFERRED_RECORDS) ? [] : [{ provide: FACTORY_TRANSFERRED_RECORDS, useExisting: FactoryTransferredRecordsAdapter }]),
-      ...(bound.has(EXTERNAL_EFFECT_DRIVER) ? [] : [{ provide: EXTERNAL_EFFECT_DRIVER, useFactory: () => new DefaultExternalEffectDriver() }]),
+      // What does the Factory's effects out there: pull requests at GitHub and Azure DevOps, and a plain refusal of any other
+      // (a test binds one of its own).
+      ...(bound.has(EXTERNAL_EFFECT_DRIVER) ? [] : [{ provide: EXTERNAL_EFFECT_DRIVER, useExisting: ProviderEffectDriver }]),
       ...(bound.has(EXTERNAL_EFFECT_FAULT) ? [] : [{ provide: EXTERNAL_EFFECT_FAULT, useValue: null }]),
       // Where Orbit Today finds a person's work, by provider.
       ...(bound.has(TODAY_PROVIDER_PORTS) ? [] : [{ provide: TODAY_PROVIDER_PORTS, useFactory: (...ports: TodayProviderPort[]) => new Map(ports.map((p) => [p.provider, p])), inject: [GitHubTodayAdapter, AzureTodayAdapter, TeamsTodayAdapter] }]),

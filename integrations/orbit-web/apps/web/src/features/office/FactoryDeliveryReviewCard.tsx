@@ -1,19 +1,14 @@
 // SOFTWARE FACTORY DELIVERY & REVIEW SUMMARY CARD:
 // Prominently presents authoritative control-plane Test & Verification Evidence (verdict, pass/fail/skip counts,
-// executed commands, exit codes, verified commit/tree SHA, acceptance criteria) alongside the Pull Request for Review
-// (clickable PR link, branch head -> base, status/approval/error). Rendered both on Mission Overview (FactoryOrderTimeline)
-// and right above hand-in review controls on the Handoffs tab.
-import { Badge, Link, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
-import { CheckmarkCircle16Regular, Code16Regular, Open16Regular, Warning16Regular } from "@fluentui/react-icons";
-import type {
-  FactoryDeliveryReviewView,
-  FactoryOrderView,
-  FactoryPullRequestReview,
-  FactoryTestCheckEvidence,
-  FactoryTestEvidenceSummary,
-} from "@orbit-web/contracts";
-import { useResource } from "../../hooks/useResource";
-import { factoryApi } from "./factoryApi";
+// executed commands, exit codes, verified commit/tree SHA, acceptance criteria) alongside where its pull request stands
+// (FactoryPullRequest). Rendered both on Mission Overview (FactoryOrderTimeline) and right above hand-in review controls on
+// the Handoffs tab. All of it is the server's own summary of what is written down (`order.deliveryReview`).
+import { Badge, MessageBar, MessageBarBody, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
+import { CheckmarkCircle16Regular } from "@fluentui/react-icons";
+import type { FactoryOrderView } from "@orbit-web/contracts";
+import { useI18n } from "../../i18n";
+import { DELIVERY_TARGET_SHORT, useMissionOrder } from "./factoryApi";
+import { FactoryPullRequest } from "./FactoryPullRequest";
 import { useOfficeStyles } from "./parts";
 
 const useStyles = makeStyles({
@@ -58,26 +53,6 @@ const useStyles = makeStyles({
     flexWrap: "wrap",
     minWidth: 0,
   },
-  prLinkBox: {
-    display: "flex",
-    flexDirection: "column",
-    gap: "4px",
-    paddingTop: "8px",
-    paddingRight: "10px",
-    paddingBottom: "8px",
-    paddingLeft: "10px",
-    borderRadius: "8px",
-    backgroundColor: tokens.colorNeutralBackground1,
-    ...shorthands.border("1px", "solid", tokens.colorBrandStroke2),
-    minWidth: 0,
-  },
-  prLink: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "6px",
-    fontWeight: tokens.fontWeightSemibold,
-    overflowWrap: "anywhere",
-  },
   checkList: {
     listStyleType: "none",
     marginTop: 0,
@@ -120,297 +95,16 @@ const useStyles = makeStyles({
   },
 });
 
-function isPrUrl(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  const trimmed = value.trim();
-  return trimmed.startsWith("https://") && !trimmed.endsWith(".git") && /\/(pull|pullrequest)\/\d+(?:$|[/?#])/i.test(trimmed);
-}
-
-function prNumberOf(url: string): number | null {
-  const m = /\/(?:pull|pullrequest)\/(\d+)(?:$|[/?#])/i.exec(url);
-  return m && m[1] ? Number(m[1]) : null;
-}
-
-function splitOutsideBackticks(text: string): string[] {
-  const parts: string[] = [];
-  let inTick = false;
-  let start = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    if (text[i] === "`") {
-      inTick = !inTick;
-      continue;
-    }
-    if (!inTick && text.startsWith(" | ", i)) {
-      parts.push(text.slice(start, i));
-      i += 2;
-      start = i + 1;
-    }
-  }
-  parts.push(text.slice(start));
-  return parts;
-}
-
-function parseChecks(summary: string): FactoryTestCheckEvidence[] {
-  const body = summary.replace(/^(?:PASS|FAIL)\s+on\s+[^:]+:\s*/i, "");
-  if (body.trim().length === 0) return [];
-  const out: FactoryTestCheckEvidence[] = [];
-  for (const raw of splitOutsideBackticks(body)) {
-    const match = /^(.+?)\s+\(([^)]+)\):\s+(PASS|FAIL)\s+\[(.+)\]$/.exec(raw.trim());
-    if (!match) continue;
-    const meta = match[4] ?? "";
-    const num = (k: string) => {
-      const m = new RegExp(`(?:^|,\\s*)${k}=(-?\\d+)(?:$|,)`).exec(meta);
-      return m && m[1] !== undefined ? Number(m[1]) : null;
-    };
-    const strVal = (k: string) => {
-      const m = new RegExp(`(?:^|,\\s*)${k}=([^,\`]+)(?:$|,)`).exec(meta);
-      return m && m[1] ? m[1].trim() : null;
-    };
-    const cmd = /(?:^|,\s*)cmd=`([^`]*)`/.exec(meta)?.[1] ?? null;
-    out.push({
-      name: match[1]?.trim() ?? "",
-      kind: match[2]?.trim() ?? null,
-      command: cmd,
-      cwd: strVal("cwd"),
-      verdict: match[3] === "PASS" ? "PASS" : "FAIL",
-      exitCode: num("exit"),
-      durationMs: num("ms"),
-      passed: num("pass") ?? 0,
-      failed: num("fail") ?? 0,
-      skipped: num("skip") ?? 0,
-      outputDigest: strVal("digest"),
-    });
-  }
-  return out;
-}
-
-// Uses server-provided `order.deliveryReview` when present, falling back gracefully for older records/fixtures.
-export function deliveryReviewOf(order: FactoryOrderView): FactoryDeliveryReviewView {
-  if (order.deliveryReview !== undefined) return order.deliveryReview;
-  const receipts = order.verificationReceipts ?? [];
-  const evidence = order.evidence ?? [];
-  const checkpoints = order.checkpoints ?? [];
-  const latestCp = checkpoints[0] ?? null;
-  const pinnedTree = latestCp?.candidateTree ?? receipts[0]?.candidateTree ?? null;
-  const matching = pinnedTree ? receipts.filter((r) => r.candidateTree === pinnedTree) : receipts;
-  const passReceipts = matching.filter((r) => r.verdict === "PASS");
-  const failReceipts = matching.filter((r) => r.verdict === "FAIL");
-  const active = passReceipts.length > 0 ? passReceipts : failReceipts.length > 0 ? failReceipts : matching;
-  const primary = active[0] ?? null;
-  const verifyEv = evidence.find((e) => e.sourceKind === "control_plane.sandbox_verification");
-  const checks: FactoryTestCheckEvidence[] =
-    verifyEv !== undefined
-      ? parseChecks(verifyEv.summary)
-      : (primary?.executedTests ?? []).map((name) => ({
-          name,
-          kind: null,
-          command: null,
-          cwd: null,
-          verdict: primary?.verdict === "PASS" ? "PASS" : "FAIL",
-          exitCode: primary?.verdict === "PASS" ? 0 : null,
-          durationMs: null,
-          passed: primary?.executedTests.length === 1 ? primary.passedCount : primary?.verdict === "PASS" ? 1 : 0,
-          failed: primary?.executedTests.length === 1 ? primary.failedCount : primary?.verdict === "PASS" ? 0 : 1,
-          skipped: primary?.executedTests.length === 1 ? primary.skippedCount : 0,
-          outputDigest: null,
-        }));
-
-  const testEvidence: FactoryTestEvidenceSummary = {
-    verdict: passReceipts.length > 0 ? "PASS" : failReceipts.length > 0 ? "FAIL" : "PENDING",
-    passedCount: primary?.passedCount ?? 0,
-    failedCount: primary?.failedCount ?? 0,
-    skippedCount: primary?.skippedCount ?? 0,
-    receiptCount: active.length,
-    criteriaCovered: [...new Set(active.map((r) => r.criterionKey))].sort(),
-    suite: primary ? `${primary.suiteKey}@${primary.suiteVersion}` : null,
-    candidateRef: checkpoints.find((c) => c.candidateRef !== null)?.candidateRef ?? null,
-    baseCommit: latestCp?.baseCommit ?? primary?.sourceCommit ?? null,
-    candidateCommit: checkpoints.find((c) => c.candidateCommit !== null)?.candidateCommit ?? null,
-    candidateTree: pinnedTree,
-    artifactHash: primary?.artifactHash ?? null,
-    verifiedAt: primary?.verifiedAt ?? null,
-    checks,
-  };
-
-  const prEv = evidence.find((e) => e.sourceKind === "factory.pull_request" && isPrUrl(e.redactedRef));
-  const cpUrl = checkpoints.find((c) => isPrUrl(c.externalOpRef));
-  const actionUrl = (order.actions as { operationKind?: string; providerTarget?: string; resultSummary?: { remoteRef?: unknown } | null }[]).find(
-    (a) => a.operationKind === "pull_request" && isPrUrl(a.resultSummary?.remoteRef),
-  );
-  const url = prEv ? prEv.redactedRef : cpUrl?.externalOpRef ?? (actionUrl ? String(actionUrl.resultSummary?.remoteRef) : null);
-
-  let pullRequest: FactoryPullRequestReview;
-  if (url !== null && isPrUrl(url)) {
-    pullRequest = {
-      status: "opened",
-      url,
-      number: prNumberOf(url),
-      title: null,
-      target: actionUrl?.providerTarget ?? null,
-      headBranch: testEvidence.candidateRef,
-      baseBranch: null,
-      approvalId: null,
-      error: null,
-    };
-  } else if (checkpoints.some((c) => c.stage === "PR_AND_CI" && c.pendingDecisionKey !== null)) {
-    const pending = checkpoints.find((c) => c.stage === "PR_AND_CI" && c.pendingDecisionKey !== null)!;
-    pullRequest = {
-      status: "pending_approval",
-      url: null,
-      number: null,
-      title: null,
-      target: null,
-      headBranch: pending.candidateRef ?? testEvidence.candidateRef,
-      baseBranch: null,
-      approvalId: pending.pendingDecisionKey,
-      error: null,
-    };
-  } else if (order.deliveryTarget === "LOCAL_VERIFIED") {
-    pullRequest = {
-      status: "not_applicable",
-      url: null,
-      number: null,
-      title: null,
-      target: null,
-      headBranch: testEvidence.candidateRef,
-      baseBranch: null,
-      approvalId: null,
-      error: null,
-    };
-  } else {
-    pullRequest = {
-      status: "not_opened",
-      url: null,
-      number: null,
-      title: null,
-      target: null,
-      headBranch: testEvidence.candidateRef,
-      baseBranch: null,
-      approvalId: null,
-      error: null,
-    };
-  }
-
-  return {
-    orderId: order.id,
-    deliveryTarget: order.deliveryTarget,
-    stage: order.stage,
-    state: order.state,
-    testEvidence,
-    pullRequest,
-  };
-}
-
-export function FactoryDeliveryReviewCard({ order, standalone = false }: { order: FactoryOrderView; standalone?: boolean }) {
+// `onChanged`: a person did something about the pull request, and the work order is read again.
+export function FactoryDeliveryReviewCard({ order, onChanged, standalone = false }: { order: FactoryOrderView; onChanged: () => Promise<void>; standalone?: boolean }) {
+  const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
-  const review = deliveryReviewOf(order);
-  const { testEvidence: te, pullRequest: pr } = review;
+  const { testEvidence: te, pullRequest } = order.deliveryReview;
 
   const content = (
     <div className={s.grid} role="region" aria-label="Test evidence and pull request review">
-      {/* Pull Request for Review */}
-      <div className={s.panel} aria-label="Pull request for review">
-        <div className={s.head}>
-          <span className={s.titleRow}>
-            <Code16Regular aria-hidden />
-            <Text size={300} weight="semibold">
-              Pull Request for Review
-            </Text>
-          </span>
-          {pr.status === "opened" && (
-            <Badge size="small" appearance="tint" color="success">
-              {pr.number !== null ? `PR #${pr.number} · Ready` : "PR Ready"}
-            </Badge>
-          )}
-          {pr.status === "pending_approval" && (
-            <Badge size="small" appearance="tint" color="warning">
-              Awaiting Approval
-            </Badge>
-          )}
-          {pr.status === "failed" && (
-            <Badge size="small" appearance="tint" color="danger">
-              PR Failed
-            </Badge>
-          )}
-          {pr.status === "not_applicable" && (
-            <Badge size="small" appearance="tint" color="informative">
-              Local Verified
-            </Badge>
-          )}
-          {pr.status === "not_opened" && (
-            <Badge size="small" appearance="tint" color="warning">
-              Not Opened Yet
-            </Badge>
-          )}
-        </div>
-
-        {pr.status === "opened" && pr.url !== null && (
-          <div className={s.prLinkBox}>
-            {pr.title && (
-              <Text size={200} weight="semibold">
-                {pr.title}
-              </Text>
-            )}
-            <Link className={s.prLink} href={pr.url} target="_blank" rel="noreferrer">
-              Review Pull Request{pr.number !== null ? ` #${pr.number}` : ""} <Open16Regular aria-hidden />
-            </Link>
-            <Text size={100} className={s.mono}>
-              {pr.url}
-            </Text>
-            {(pr.headBranch || pr.baseBranch || pr.target) && (
-              <Text size={100} className={o.muted}>
-                {pr.target ? `${pr.target}` : ""}
-                {pr.target && pr.headBranch ? " · " : ""}
-                {pr.headBranch ? (pr.baseBranch ? `${pr.headBranch} → ${pr.baseBranch}` : pr.headBranch) : ""}
-              </Text>
-            )}
-          </div>
-        )}
-
-        {pr.status === "pending_approval" && (
-          <>
-            <Text size={200}>
-              Pull request is prepared and waiting for owner approval{pr.approvalId ? ` (${pr.approvalId})` : ""}.
-            </Text>
-            {(pr.headBranch || pr.target) && (
-              <Text size={100} className={o.muted}>
-                {pr.target ?? ""}
-                {pr.target && pr.headBranch ? " · " : ""}
-                {pr.headBranch ? (pr.baseBranch ? `${pr.headBranch} → ${pr.baseBranch}` : pr.headBranch) : ""}
-              </Text>
-            )}
-            <Link href="#/governance/approvals" inline>
-              Open Governance → Approvals to approve PR
-            </Link>
-          </>
-        )}
-
-        {pr.status === "failed" && (
-          <Text size={200} className={o.danger}>
-            <Warning16Regular aria-hidden /> {pr.error ?? "Pull request creation failed."}
-          </Text>
-        )}
-
-        {pr.status === "not_applicable" && (
-          <Text size={200} className={o.muted}>
-            Delivery target is <strong>LOCAL_VERIFIED</strong> — verified locally
-            {pr.headBranch ? (
-              <>
-                {" "}
-                on branch <span className={s.mono}>{pr.headBranch}</span>
-              </>
-            ) : null}
-            , no remote pull request created.
-          </Text>
-        )}
-
-        {pr.status === "not_opened" && (
-          <Text size={200} className={o.muted}>
-            No pull request has been opened yet for target <strong>{review.deliveryTarget}</strong>.
-          </Text>
-        )}
-      </div>
+      <FactoryPullRequest review={pullRequest} onChanged={onChanged} />
 
       {/* Test & Verification Evidence */}
       <div className={s.panel} aria-label="Test and verification evidence">
@@ -482,7 +176,7 @@ export function FactoryDeliveryReviewCard({ order, standalone = false }: { order
                       {c.name}
                     </Text>
                     {c.kind && (
-                      <Badge size="extra-small" appearance="outline">
+                      <Badge size="small" appearance="outline">
                         {c.kind}
                       </Badge>
                     )}
@@ -523,16 +217,26 @@ export function FactoryDeliveryReviewCard({ order, standalone = false }: { order
         <Text as="h2" size={400} weight="semibold" className={o.headingReset}>
           Software Factory Delivery &amp; Review Evidence
         </Text>
-        <Badge appearance="outline">{order.deliveryTarget}</Badge>
+        <Badge appearance="outline">{t("factory.order.target", { target: DELIVERY_TARGET_SHORT[order.deliveryTarget] })}</Badge>
       </div>
       {content}
     </section>
   );
 }
 
+// What a read of a mission's work order that failed says: on the page of one that has none, nobody misses it.
+export function OrderUnread({ error }: { error: string | null }) {
+  const { t } = useI18n();
+  if (error === null) return null;
+  return (
+    <MessageBar intent="warning">
+      <MessageBarBody>{t("factory.order.unread", { error })}</MessageBarBody>
+    </MessageBar>
+  );
+}
+
 export function FactoryMissionDeliveryReview({ missionId }: { missionId: string }) {
-  const orders = useResource<FactoryOrderView[]>((signal) => factoryApi.listOrdersOptional(signal), [missionId]);
-  const order = (orders.data ?? []).find((x) => x.missionId === missionId) ?? null;
-  if (order === null) return null;
-  return <FactoryDeliveryReviewCard order={order} standalone />;
+  const order = useMissionOrder(missionId);
+  if (order.data === null) return <OrderUnread error={order.error} />;
+  return <FactoryDeliveryReviewCard order={order.data} onChanged={order.reload} standalone />;
 }

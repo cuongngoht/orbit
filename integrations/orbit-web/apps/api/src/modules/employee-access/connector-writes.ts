@@ -8,7 +8,8 @@
 // pushes with the installation's sign-in (`az rest`, `gh api`, control-plane git), on its own side; the employee is never
 // given any credential. (0.8.2) An approved write runs only while the employee that proposed it may still make it: an
 // archived or suspended employee, a write right taken away, a repository no longer granted, or a policy that now denies
-// it leaves the approval unspent (ACTION_NOT_CURRENT).
+// it leaves the approval unspent (ACTION_NOT_CURRENT). (0.9.0) A Software Factory work order's pull request is not written
+// here at all: the Factory proposes, opens and reads back its own (contexts/factory/application/pull-request-worker.ts).
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,13 +26,11 @@ import { contextOf, type GovernanceContext, type Principal } from "../auth/princ
 import { pushRefusal } from "../broker/push-target.js";
 import { GitGateway } from "../changes/git.gateway.js";
 import { ApprovalService, type ExecutionResult, type Executor } from "../governance/approvals.service.js";
-import { AuditService } from "../governance/audit.service.js";
 import { PolicyService } from "../governance/policy.service.js";
 import { AZURE_DEVOPS_RESOURCE } from "../sources/azure-parse.js";
 import { SourcesService } from "../sources/sources.module.js";
 import { writeRefusal } from "./connector-access.js";
 import { EffectiveAccessService } from "./effective-access.service.js";
-import { FACTORY_PR_GATE, type FactoryPrGate } from "./factory-pr-gate.port.js";
 import { asked } from "./provider-asks.js";
 import { validatePatchFidelity } from "../../contexts/factory/domain/git-ci.js";
 
@@ -72,15 +71,6 @@ export interface ConnectorPullRequestWrite {
   // Optional pinned base commit SHA & expected candidate tree SHA (bound during preparePullRequest; checked before push).
   expectedBaseCommit?: string | null;
   expectedCandidateTree?: string | null;
-  // Optional Software Factory control-plane verification proof bound into PR gate & timeline sync.
-  factoryOrderId?: string | null;
-  verifiedCandidateTree?: string | null;
-  verifiedBaseCommit?: string | null;
-  verificationSummary?: string | null;
-  // Server-derived from FactoryPrGate: when true, verified feature-branch PRs execute immediately without manual approval wait.
-  autoExecuteVerifiedPr?: boolean;
-  fence?: number;
-  runtime?: string | null;
 }
 
 // One write, as the employee proposed it and as it is approved, run and recorded.
@@ -141,10 +131,6 @@ const paramsOf = (w: ConnectorWrite, repoId?: string): Params => {
       patch: normalizePatch(w.patch),
       expectedBaseCommit: w.expectedBaseCommit ?? null,
       expectedCandidateTree: w.expectedCandidateTree ?? null,
-      ...(w.factoryOrderId ? { factoryOrderId: w.factoryOrderId } : {}),
-      ...(w.verifiedCandidateTree ? { verifiedCandidateTree: w.verifiedCandidateTree } : {}),
-      ...(w.verifiedBaseCommit ? { verifiedBaseCommit: w.verifiedBaseCommit } : {}),
-      ...(w.verificationSummary ? { verificationSummary: w.verificationSummary } : {}),
     };
   }
   return { connector: w.connector, target: targetOf(w), operation: w.operation, digest: digestOf(w), owner: w.owner, container: w.container, item: w.item, value: w.value };
@@ -168,10 +154,6 @@ const writeOf = (p: ApprovalRecord["params"]): ConnectorWrite => {
       patch: String(p.patch),
       expectedBaseCommit: typeof p.expectedBaseCommit === "string" && p.expectedBaseCommit !== "" ? p.expectedBaseCommit : null,
       expectedCandidateTree: typeof p.expectedCandidateTree === "string" && p.expectedCandidateTree !== "" ? p.expectedCandidateTree : null,
-      factoryOrderId: typeof p.factoryOrderId === "string" && p.factoryOrderId !== "" ? p.factoryOrderId : null,
-      verifiedCandidateTree: typeof p.verifiedCandidateTree === "string" && p.verifiedCandidateTree !== "" ? p.verifiedCandidateTree : null,
-      verifiedBaseCommit: typeof p.verifiedBaseCommit === "string" && p.verifiedBaseCommit !== "" ? p.verifiedBaseCommit : null,
-      verificationSummary: typeof p.verificationSummary === "string" && p.verificationSummary !== "" ? p.verificationSummary : null,
     };
   }
   return { connector, operation: p.operation === "state" ? "state" : "comment", owner: String(p.owner), container: String(p.container), item: Number(p.item), value: String(p.value) };
@@ -193,8 +175,6 @@ interface PreparedPr {
   baseBranch: string;
   baseCommit: string | null;
   candidateTree: string | null;
-  // When live baseBranch moved ahead of verifiedBaseCommit, the tree reconstructed by applying the exact same patch onto verifiedBaseCommit.
-  verifiedTreeOnBase: string | null;
   change: { files: number; insertions: number; deletions: number; commits: number; diffstat: string };
 }
 
@@ -209,8 +189,6 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     @Optional() @Inject(GitGateway) private readonly git: GitGateway | null = null,
     @Optional() @Inject(RunBindingStore) private readonly bindings: RunBindingStore | null = null,
     @Optional() @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService | null = null,
-    @Optional() @Inject(FACTORY_PR_GATE) private readonly factoryPrGate: FactoryPrGate | null = null,
-    @Optional() @Inject(AuditService) private readonly audit: AuditService | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -269,22 +247,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     const w = writeOf(approval.params);
     if (w.operation === "pull_request") {
       const repoId = typeof approval.params.repoId === "string" && approval.params.repoId !== "" ? approval.params.repoId : `${w.owner}/${w.container}`;
-      const result = await this.executePullRequest(w, repoId);
-      if (w.factoryOrderId && this.factoryPrGate !== null) {
-        const urlMatch = result.ok ? /https:\/\/\S+/.exec(result.outcome) : null;
-        await this.factoryPrGate.onPullRequestExecuted(approval.accountId, w.factoryOrderId, {
-          approvalId: approval.id,
-          ok: result.ok,
-          outcome: result.outcome,
-          prUrl: urlMatch ? urlMatch[0] : null,
-          target: `${w.owner}/${w.container}`,
-          headBranch: w.headBranch,
-          baseBranch: w.baseBranch ?? "",
-          title: w.title,
-          candidateTree: w.verifiedCandidateTree ?? w.expectedCandidateTree ?? null,
-        });
-      }
-      return result;
+      return this.executePullRequest(w, repoId);
     }
     return this.writeItem(w);
   }
@@ -297,46 +260,9 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     const prepared = await this.preparePullRequest(w);
     if (typeof prepared === "string") return { text: prepared, isError: true };
 
-    // Hard Software Factory Candidate Tree Check: reconstructed PR tree MUST match the verified candidateTree!
-    // If live baseBranch advanced after verification, `prepared.verifiedTreeOnBase` proves byte-for-byte tamper-freedom
-    // against `w.verifiedBaseCommit` while `prepared.candidateTree` confirms a conflict-free apply onto live `baseBranch`.
-    if (w.factoryOrderId && w.verifiedCandidateTree && this.factoryPrGate !== null) {
-      const treeOk = await this.factoryPrGate.verifyReconstructedTree(
-        ctx.accountId ?? "",
-        w.factoryOrderId,
-        prepared.verifiedTreeOnBase ?? prepared.candidateTree,
-        w.verifiedCandidateTree,
-      );
-      if (!treeOk.ok) return { text: treeOk.message, isError: true };
-    }
-
-    const rebasedNote =
-      prepared.verifiedTreeOnBase &&
-      prepared.candidateTree &&
-      prepared.candidateTree !== prepared.verifiedTreeOnBase &&
-      w.verifiedBaseCommit
-        ? `- **Applied Cleanly to Current Base**: \`${prepared.baseBranch}@${(prepared.baseCommit ?? "").slice(0, 12)}\` → tree \`${prepared.candidateTree.slice(0, 12)}\` (verified on \`${w.verifiedBaseCommit.slice(0, 12)}\`, 0 conflicts)`
-        : null;
-    const proofBlock =
-      w.factoryOrderId && w.verifiedCandidateTree
-        ? [
-            "",
-            "---",
-            "### Orbit Software Factory Control-Plane Verification",
-            `- **Work Order**: \`${w.factoryOrderId}\``,
-            `- **Verified Candidate Tree**: \`${w.verifiedCandidateTree}\``,
-            ...(rebasedNote ? [rebasedNote] : []),
-            `- **Verification Proof**: ${w.verificationSummary ?? "PASS (control-plane verified)"}`,
-          ].join("\n")
-        : "";
-    const enrichedBody = proofBlock && !w.body.includes("Orbit Software Factory Control-Plane Verification")
-      ? `${w.body.trimEnd()}${proofBlock}`.slice(0, MAX_PR_BODY)
-      : w.body;
-
     const resolved: ConnectorPullRequestWrite = {
       ...w,
       baseBranch: prepared.baseBranch,
-      body: enrichedBody,
       patch: normalizePatch(w.patch),
       expectedBaseCommit: prepared.baseCommit,
       expectedCandidateTree: prepared.candidateTree,
@@ -350,58 +276,8 @@ export class ConnectorWrites implements Executor, OnModuleInit {
       params: { connector: params.connector, target: params.target, operation: params.operation, digest: params.digest },
     });
     if (decision.verdict === "deny") return { text: `The account's policy in effect does not let you open a pull request on ${resourceOf(resolved)} (${decision.reasonCodes.join(", ") || "deny"}; decision ${decision.decisionId}).`, isError: true };
-    const autoVerifiedFactoryPr =
-      decision.verdict === "require_approval" &&
-      w.autoExecuteVerifiedPr === true &&
-      typeof w.factoryOrderId === "string" &&
-      w.factoryOrderId.length > 0 &&
-      typeof w.verifiedCandidateTree === "string" &&
-      w.verifiedCandidateTree.length > 0;
-    if (decision.verdict === "allow" || autoVerifiedFactoryPr) {
-      const binding = ctx.principal.kind === "agent" ? ctx.principal.binding : null;
-      const autoApprovalRef = autoVerifiedFactoryPr ? `factory-auto:${decision.decisionId}` : decision.decisionId;
-      if (autoVerifiedFactoryPr && this.audit !== null) {
-        await this.audit.record(ctx, {
-          type: "protected.executing",
-          outcome: "auto_authorized",
-          decisionId: decision.decisionId,
-          agentId: binding?.agentId ?? null,
-          runId: binding?.runId ?? null,
-          reasonCodes: ["FACTORY_VERIFIED_FEATURE_PR_AUTO"],
-          data: { approvalId: autoApprovalRef, action: "connector.write", fingerprint: decision.fingerprint ?? "" },
-        });
-      }
+    if (decision.verdict === "allow") {
       const done = await this.executePullRequest(resolved, prepared.repoId);
-      if (autoVerifiedFactoryPr && this.audit !== null) {
-        await this.audit.record(ctx, {
-          type: done.ok ? "protected.completed" : "protected.failed",
-          outcome: done.ok ? "ok" : "failed",
-          decisionId: decision.decisionId,
-          agentId: binding?.agentId ?? null,
-          runId: binding?.runId ?? null,
-          reasonCodes: ["FACTORY_VERIFIED_FEATURE_PR_AUTO"],
-          data: {
-            approvalId: autoApprovalRef,
-            action: "connector.write",
-            fingerprint: decision.fingerprint ?? "",
-            ...(done.ok ? {} : { cause: done.outcome.slice(0, 240) }),
-          },
-        });
-      }
-      if (w.factoryOrderId && this.factoryPrGate !== null && ctx.accountId) {
-        const urlMatch = done.ok ? /https:\/\/\S+/.exec(done.outcome) : null;
-        await this.factoryPrGate.onPullRequestExecuted(ctx.accountId, w.factoryOrderId, {
-          approvalId: autoApprovalRef,
-          ok: done.ok,
-          outcome: done.outcome,
-          prUrl: urlMatch ? urlMatch[0] : null,
-          target: `${w.owner}/${w.container}`,
-          headBranch: resolved.headBranch,
-          baseBranch: prepared.baseBranch,
-          title: resolved.title,
-          candidateTree: w.verifiedCandidateTree ?? prepared.candidateTree,
-        });
-      }
       return { text: done.ok ? `Done: ${done.outcome}` : `The pull request was not created: ${done.outcome}`, isError: !done.ok };
     }
     const binding = ctx.principal.kind === "agent" ? ctx.principal.binding : null;
@@ -417,19 +293,8 @@ export class ConnectorWrites implements Executor, OnModuleInit {
       runId: binding?.runId ?? null,
       change: prepared.change,
     });
-    if (w.factoryOrderId && this.factoryPrGate !== null && ctx.accountId) {
-      await this.factoryPrGate.onPullRequestProposed(ctx.accountId, w.factoryOrderId, {
-        approvalId: approval.id,
-        target: `${w.owner}/${w.container}`,
-        headBranch: resolved.headBranch,
-        baseBranch: prepared.baseBranch,
-        candidateTree: w.verifiedCandidateTree ?? prepared.candidateTree,
-        fence: w.fence,
-        runtime: w.runtime,
-      });
-    }
     return {
-      text: `Validated patch cleanly (${prepared.change.files} file(s), +${prepared.change.insertions} -${prepared.change.deletions}${w.verifiedCandidateTree ? `, verified tree ${w.verifiedCandidateTree.slice(0, 12)}` : ""}) and asked the account's owner to approve it (approval ${approval.id}): ${summaryOf(resolved)}. Nothing was pushed yet -- Orbit Web creates the branch and pull request once the owner approves it in Needs me or Governance → Approvals. Mention approval ${approval.id} in your hand-in.`,
+      text: `Validated patch cleanly (${prepared.change.files} file(s), +${prepared.change.insertions} -${prepared.change.deletions}) and asked the account's owner to approve it (approval ${approval.id}): ${summaryOf(resolved)}. Nothing was pushed yet -- Orbit Web creates the branch and pull request once the owner approves it in Needs me or Governance → Approvals. Mention approval ${approval.id} in your hand-in.`,
       isError: false,
     };
   }
@@ -441,7 +306,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     if (w.body.length > MAX_PR_BODY) return `body must be at most ${MAX_PR_BODY} characters.`;
     if (w.commitMessage.trim() === "" || w.commitMessage.length > MAX_COMMIT_MESSAGE) return `commitMessage must be 1 to ${MAX_COMMIT_MESSAGE} characters.`;
     if (w.patch.trim() === "" || Buffer.byteLength(w.patch, "utf8") > MAX_PATCH_BYTES) return `patch must be non-empty unified diff text of at most ${Math.round(MAX_PATCH_BYTES / 1024)} KiB.`;
-    const fidelity = validatePatchFidelity(w.patch, [], { allowSensitiveChanges: true, maxBytes: MAX_PATCH_BYTES });
+    const fidelity = validatePatchFidelity(w.patch, MAX_PATCH_BYTES);
     if (!fidelity.ok) return fidelity.errors.join(" ");
     return null;
   }
@@ -493,64 +358,9 @@ export class ConnectorWrites implements Executor, OnModuleInit {
       const insertions = n(/(\d+)\s+insertion/);
       const deletions = n(/(\d+)\s+deletion/);
       if (files === 0) return "The patch produced no file changes.";
-      let verifiedTreeOnBase: string | null = null;
-      if (
-        w.verifiedCandidateTree &&
-        candidateTree !== w.verifiedCandidateTree &&
-        w.verifiedBaseCommit &&
-        /^[0-9a-f]{40}$/i.test(w.verifiedBaseCommit) &&
-        w.verifiedBaseCommit !== baseCommit
-      ) {
-        verifiedTreeOnBase = await this.reconstructTreeOnVerifiedBase(
-          repoDir,
-          repo.id,
-          w.connector,
-          baseBranch,
-          w.verifiedBaseCommit,
-          patchFile,
-          env,
-        );
-      }
-      return { repoId: repo.id, baseBranch, baseCommit, candidateTree, verifiedTreeOnBase, change: { files, insertions, deletions, commits: 1, diffstat: stat.stdout.trim().slice(0, 4000) } };
+      return { repoId: repo.id, baseBranch, baseCommit, candidateTree, change: { files, insertions, deletions, commits: 1, diffstat: stat.stdout.trim().slice(0, 4000) } };
     } finally {
       rmSync(room, { recursive: true, force: true });
-    }
-  }
-
-  // Proves byte-for-byte tamper-freedom when live `baseBranch` moved ahead of `verifiedBaseCommit` while the assignment
-  // kept its pinned repository base: fetches `verifiedBaseCommit` into the throwaway staging clone, applies the exact
-  // same patch, and returns the resulting tree SHA (which must equal `verifiedCandidateTree`).
-  private async reconstructTreeOnVerifiedBase(
-    repoDir: string,
-    repoId: string,
-    connector: AccessConnector,
-    baseBranch: string,
-    verifiedBaseCommit: string,
-    patchFile: string,
-    env: Record<string, string>,
-  ): Promise<string | null> {
-    if (this.sources === null || this.git === null) return null;
-    try {
-      const hasCommit = async () => succeeded(await this.git!.controlGit(repoDir, ["cat-file", "-e", `${verifiedBaseCommit}^{commit}`], env));
-      if (!(await hasCommit())) {
-        const remote = await this.sources.pushRemote(connector, repoId);
-        await this.git.controlGit(repoDir, [...remote.helper, "fetch", "--no-tags", "--deepen=50", "--", remote.url, `refs/heads/${baseBranch}`], remote.env);
-        if (!(await hasCommit())) {
-          await this.git.controlGit(repoDir, [...remote.helper, "fetch", "--no-tags", "--depth=1", "--", remote.url, verifiedBaseCommit], remote.env);
-        }
-        if (!(await hasCommit())) return null;
-      }
-      const reset = await this.git.controlGit(repoDir, ["reset", "--hard", "HEAD"], env);
-      if (!succeeded(reset)) return null;
-      await this.git.controlGit(repoDir, ["clean", "-fdx"], env);
-      const checkedOut = await this.git.controlGit(repoDir, ["checkout", "--detach", "--force", verifiedBaseCommit], env);
-      if (!succeeded(checkedOut)) return null;
-      const applied = await this.git.controlGit(repoDir, ["apply", "--index", "--whitespace=nowarn", patchFile], env);
-      if (!succeeded(applied)) return null;
-      const treeRes = await this.git.controlGit(repoDir, ["write-tree"], env);
-      return succeeded(treeRes) ? treeRes.stdout.trim() : null;
-    } catch {
-      return null;
     }
   }
 
@@ -602,7 +412,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
       if (/without ['"`]?workflow['"`]? scope/i.test(raw)) {
         return {
           ok: false,
-          outcome: `GitHub rejected pushing .github/workflows/* because the connected GitHub OAuth token lacks the 'workflow' scope. Reconnect GitHub in Settings → Connectors (requests 'workflow' scope), or remove .github/workflows/* from the branch, re-run factory_verify_candidate, and retry PR creation with the workflow diff attached. (${raw.slice(0, 160)})`,
+          outcome: `GitHub rejected pushing .github/workflows/* because the connected GitHub OAuth token lacks the 'workflow' scope. Reconnect GitHub in Settings → Connectors (requests 'workflow' scope), or remove .github/workflows/* from the change and propose the pull request again. (${raw.slice(0, 160)})`,
         };
       }
       return { ok: false, outcome: raw.slice(0, 300) };

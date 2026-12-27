@@ -2,30 +2,19 @@
 // Derives every stage state strictly from authoritative Factory checkpoints, excluded stages, signed independent
 // verification receipts, and external dispatch intents. Never displays guessed percentages.
 // Responsive mobile-safe tables + Next Decision banner + attempt-boundary runtime switcher.
-import { Badge, Button, Link, MessageBar, MessageBarBody, Select, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
+// It is read again as the mission moves (0.9.0): what is done outside Orbit Web goes on by itself.
+import { Badge, Button, MessageBar, MessageBarBody, Select, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import { ArrowSwap16Regular } from "@fluentui/react-icons";
-import { FACTORY_STAGES, RUNTIME_KINDS, RUNTIME_LABELS, type FactoryOrderView, type FactoryStage, type RuntimeKind } from "@orbit-web/contracts";
+import { FACTORY_STAGES, RUNTIME_KINDS, RUNTIME_LABELS, type FactoryEffectView, type FactoryOrderView, type FactoryStage, type RuntimeKind } from "@orbit-web/contracts";
 import { useState } from "react";
-import { useResource } from "../../hooks/useResource";
+import { useI18n } from "../../i18n";
 import { errorText } from "../../services/api";
-import { DELIVERY_TARGET_SHORT, STAGE_LABELS, factoryApi } from "./factoryApi";
-import { FactoryDeliveryReviewCard, deliveryReviewOf } from "./FactoryDeliveryReviewCard";
+import { DELIVERY_TARGET_SHORT, STAGE_LABELS, factoryApi, useMissionOrder } from "./factoryApi";
+import { FactoryDeliveryReviewCard, OrderUnread } from "./FactoryDeliveryReviewCard";
+import { FactoryEffects, isLeftOpen } from "./FactoryEffects";
 import { useOfficeStyles } from "./parts";
 
 type StageDisplayState = "Completed" | "Running" | "Blocked" | "Failed" | "Inapplicable" | "Waiting";
-
-interface OrderActionRow {
-  proposalId: string;
-  actionKind: string;
-  operationKind: string;
-  environment: string;
-  providerTarget: string;
-  proposalState: string;
-  intentId: string | null;
-  intentState: string | null;
-  errorDetail: string | null;
-  resultSummary: Record<string, unknown> | null;
-}
 
 const useStyles = makeStyles({
   stageGrid: {
@@ -111,6 +100,7 @@ export function deriveStageStates(order: FactoryOrderView): { stage: FactoryStag
 }
 
 export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
+  const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -119,29 +109,28 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
   const [switchOpen, setSwitchOpen] = useState(false);
   const [nextRuntime, setNextRuntime] = useState<RuntimeKind>("claude");
 
-  const orders = useResource<FactoryOrderView[]>((signal) => factoryApi.listOrdersOptional(signal), [missionId]);
-  const order = (orders.data ?? []).find((x) => x.missionId === missionId) ?? null;
-  if (order === null) return null;
+  const read = useMissionOrder(missionId);
+  const order = read.data;
+  if (order === null) return <OrderUnread error={read.error} />;
 
   const stages = deriveStageStates(order);
   const receipts = order.verificationReceipts ?? [];
   const evidence = order.evidence ?? [];
-  const actions = (order.actions ?? []) as OrderActionRow[];
   const latestCp = order.checkpoints[0] ?? null;
-  const externalPrUrl = deliveryReviewOf(order).pullRequest.url;
-  const pendingReconcileCount = actions.filter(
-    (a) => a.intentId !== null && (a.intentState === "unknown" || a.intentState === "needs_human_reconciliation" || a.intentState === "in_flight"),
-  ).length;
+  // (Where its pull request stands is said in its own panel.)
+  const leftOpen = order.actions.filter(isLeftOpen).length;
+  const waitsFor = latestCp?.waitingReason ?? null;
+  const saidOfPull = waitsFor !== null && waitsFor === order.deliveryReview.pullRequest.reason;
   const canSwitchRuntime = order.state !== "ACCEPTED" && order.state !== "CANCELLED" && order.state !== "DELIVERED";
 
-  const reconcile = async (intentId: string) => {
-    setBusyId(intentId);
+  const lookAgain = async (e: FactoryEffectView & { intentId: string }) => {
+    setBusyId(e.intentId);
     setError(null);
     setNotice(null);
     try {
-      await factoryApi.reconcileIntent(intentId);
-      setNotice("Reconciliation completed.");
-      await orders.reload();
+      const { action } = await factoryApi.reconcileIntent(e.intentId);
+      setNotice(t(`factory.effects.said.${action}`));
+      await read.reload();
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -161,7 +150,7 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
       });
       setSwitchOpen(false);
       setNotice(`Next attempt will run on ${RUNTIME_LABELS[nextRuntime]}.`);
-      await orders.reload();
+      await read.reload();
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -177,7 +166,7 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
         </Text>
         <div className={s.row}>
           <Badge appearance="tint" color="brand">
-            {DELIVERY_TARGET_SHORT[order.deliveryTarget] ?? order.deliveryTarget}
+            {t("factory.order.target", { target: DELIVERY_TARGET_SHORT[order.deliveryTarget] })}
           </Badge>
           <Badge appearance="outline">{order.state}</Badge>
           {order.publicationState !== null && <Badge appearance="tint">Record: {order.publicationState}</Badge>}
@@ -199,25 +188,16 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
             · Verified tree: <span className={s.mono}>{latestCp.candidateTree.slice(0, 12)}</span>
           </>
         ) : null}
-        {externalPrUrl !== null && (
-          <>
-            {" "}
-            ·{" "}
-            <Link href={externalPrUrl} target="_blank" rel="noreferrer">
-              Open Pull Request
-            </Link>
-          </>
-        )}
       </Text>
 
-      <FactoryDeliveryReviewCard order={order} />
+      <FactoryDeliveryReviewCard order={order} onChanged={read.reload} />
 
-      {(order.state === "BLOCKED" || order.state === "FAILED" || pendingReconcileCount > 0) && (
+      {(leftOpen > 0 || ((order.state === "BLOCKED" || order.state === "FAILED") && !saidOfPull)) && (
         <MessageBar intent={order.state === "FAILED" ? "error" : "warning"}>
           <MessageBarBody>
             <strong>Next attention required:</strong>{" "}
-            {pendingReconcileCount > 0
-              ? `${pendingReconcileCount} external operation(s) have an unknown or in-flight status — reconcile below before retrying.`
+            {leftOpen > 0
+              ? t(leftOpen === 1 ? "factory.effects.attention.one" : "factory.effects.attention.many", { count: leftOpen })
               : latestCp?.waitingReason ?? `Order is ${order.state} at ${STAGE_LABELS[order.stage] ?? order.stage}.`}
           </MessageBarBody>
         </MessageBar>
@@ -280,7 +260,7 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
           <Text as="h3" size={300} weight="semibold">
             Discovery &amp; Engineering Evidence ({evidence.length})
           </Text>
-          <div className={s.tableWrap}>
+          <div className={s.tableWrap} role="region" aria-label="Discovery and engineering evidence" tabIndex={0}>
             <table className={s.table} aria-label="Discovery and engineering evidence">
               <thead>
                 <tr>
@@ -329,7 +309,7 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
           <Text as="h3" size={300} weight="semibold">
             Independent Verification Receipts
           </Text>
-          <div className={s.tableWrap}>
+          <div className={s.tableWrap} role="region" aria-label="Independent verification receipts" tabIndex={0}>
             <table className={s.table} aria-label="Independent verification receipts">
               <thead>
                 <tr>
@@ -366,50 +346,7 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
         </div>
       )}
 
-      {actions.length > 0 && (
-        <div>
-          <Text as="h3" size={300} weight="semibold">
-            Governed External Operations &amp; Reconciliation
-          </Text>
-          <div className={s.tableWrap}>
-            <table className={s.table} aria-label="External operations">
-              <thead>
-                <tr>
-                  <th className={s.cell}>Operation</th>
-                  <th className={s.cell}>Target</th>
-                  <th className={s.cell}>Proposal / Intent</th>
-                  <th className={s.cell}>Outcome</th>
-                  <th className={s.cell}>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {actions.map((a) => {
-                  const needsReconcile =
-                    a.intentId !== null && (a.intentState === "unknown" || a.intentState === "needs_human_reconciliation" || a.intentState === "in_flight");
-                  const remoteRef = typeof a.resultSummary?.remoteRef === "string" ? a.resultSummary.remoteRef : null;
-                  return (
-                    <tr key={a.proposalId}>
-                      <td className={s.cell}>{a.operationKind}</td>
-                      <td className={s.cell}>{a.providerTarget}</td>
-                      <td className={s.cell}>
-                        {a.proposalState} / {a.intentState ?? "awaiting_approval"}
-                      </td>
-                      <td className={s.cell}>{remoteRef ?? a.errorDetail ?? "—"}</td>
-                      <td className={s.cell}>
-                        {needsReconcile && a.intentId !== null && (
-                          <Button size="small" appearance="secondary" className={s.touch} disabled={busyId === a.intentId} onClick={() => void reconcile(a.intentId!)}>
-                            Reconcile
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      <FactoryEffects effects={order.actions} busy={busyId} onLook={(e) => void lookAgain(e)} />
     </section>
   );
 }

@@ -24,7 +24,8 @@ const PUBLIC_ORIGIN = "https://orbit.example.com";
 // The integration tests' fast clocks: a worker that looks every 100 ms, quick heartbeats and recovery.
 const FAST = { ORBIT_WEB_SANDBOX_HOST: "127.0.0.1", ORBIT_WEB_WORKER_TICK_MS: "100", ORBIT_WEB_RUN_HEARTBEAT_MS: "300", ORBIT_WEB_RECOVERY_SWEEP_MS: "500", ORBIT_WEB_RUN_LEASE_MS: "2000", ORBIT_WEB_STOP_GRACE_MS: "300" };
 
-const load = (rel) => import(pathToFileURL(join(SPEC, rel)).href);
+// A module of the API's compiled tests.
+export const load = (rel) => import(pathToFileURL(join(SPEC, rel)).href);
 
 export async function boot(o = {}) {
   if (!existsSync(join(SPEC, "src", "testing", "harness.js"))) throw new Error("The API's tests are not compiled: npm run test:compile -w @orbit-web/api");
@@ -48,6 +49,7 @@ export async function boot(o = {}) {
   const { PullReviewKeeper } = await load("src/contexts/pull-reviews/application/review-keeper.js");
   const { ConversationListener } = await load("src/contexts/teams/application/conversation-listener.js");
   const { OutboundSender } = await load("src/contexts/teams/application/outbound-sender.js");
+  const { PullRequestWorker } = await load("src/contexts/factory/application/pull-request-worker.js");
   const { GitRepository } = await load("src/testing/git-repository.js");
   const { TodaySyncRunner } = await load("src/contexts/today/application/sync-runner.js");
   const sandbox = new FakeSandboxProvider();
@@ -86,12 +88,13 @@ export async function boot(o = {}) {
     fake.on((file, args) => program("gh", "api")(file, args) && !args.includes("--include") && args.some((a) => a.startsWith("user/repos?")), { run: { stdout: ["octo/sum-fixture", "acme/tools", ...names].map(line).join("\n") } });
   };
   // What Orbit Today does by the clock at this minute, done to its end; then what whoever listens to Teams conversations does,
-  // or looks for a message there, whoever prepares reviews, and the CEO's plan of the day: a run one of them asks for goes on by
-  // itself. Twice: a round that was under way had looked at the clock before it was moved.
+  // or looks for a message there, or carries out the Factory's pull requests, whoever prepares reviews, and the CEO's plan of the
+  // day: a run one of them asks for goes on by itself. Twice: a round that was under way had looked at the clock before it was
+  // moved.
   const minute = async () => {
     for (let i = 0; i < 2; i += 1) await h.app.get(TodayDayKeeper).tick();
     await h.app.get(JobQueue).drained(30_000);
-    for (let i = 0; i < 2; i += 1) await Promise.all([h.app.get(ConversationListener).tick(), h.app.get(OutboundSender).tick()]);
+    for (let i = 0; i < 2; i += 1) await Promise.all([h.app.get(ConversationListener).tick(), h.app.get(OutboundSender).tick(), h.app.get(PullRequestWorker).tick()]);
     await h.app.get(JobQueue).drained(30_000);
     for (let i = 0; i < 2; i += 1) {
       await h.app.get(PullReviewKeeper).tick();
@@ -105,5 +108,5 @@ export async function boot(o = {}) {
     await h.app.get(TodaySyncRunner).tick();
     await h.app.get(JobQueue).drained(30_000);
   };
-  return { h, sandbox, github, azure, microsoft, ceo, git, publicOrigin: PUBLIC_ORIGIN, installationLists, clock, minute, later, eventually, scriptedEmployee, program };
+  return { h, sandbox, fake, github, azure, microsoft, ceo, git, publicOrigin: PUBLIC_ORIGIN, installationLists, clock, minute, later, eventually, scriptedEmployee, program };
 }

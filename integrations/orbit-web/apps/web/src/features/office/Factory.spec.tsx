@@ -1,14 +1,15 @@
 // F11 REACT UNIT & ACCESSIBILITY TESTS FOR SOFTWARE FACTORY UX (ADR 0065 §19):
 // Verifies FactoryOfficeCard, FactoryOrderTimeline, FactoryTransferDialog, FactoryGovernancePanel & ApprovalCard.
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ApprovalView, FactoryOrderView, FactoryReadinessView, FactoryRequirementView, ResourceSummary } from "@orbit-web/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
+import { deliveryReview, factoryEffect, projectBinding, pullRequest, registeredRepository } from "../../testing/factoryFixtures";
 import { FactoryTransferDialog } from "../executive/FactoryTransferDialog";
 import { ApprovalCard } from "../governance/ApprovalCard";
 import { FactoryOfficeCard } from "./FactoryCard";
-import { FactoryDeliveryReviewCard, FactoryMissionDeliveryReview } from "./FactoryDeliveryReviewCard";
+import { FactoryMissionDeliveryReview } from "./FactoryDeliveryReviewCard";
 import { FactoryGovernancePanel } from "./FactoryGovernancePanel";
 import { deriveStageStates, FactoryOrderTimeline } from "./FactoryOrderTimeline";
 import { FactorySetupDialog } from "./FactorySetupDialog";
@@ -137,24 +138,52 @@ const SAMPLE_ORDER: FactoryOrderView = {
     },
   ],
   evidence: [],
-  actions: [
-    {
-      proposalId: "prop-1",
-      actionKind: "repository.pull_request",
-      operationKind: "pull_request",
-      environment: "development",
-      providerTarget: "github:acme/app",
-      proposalState: "reconciling",
-      intentId: "int-1",
-      intentState: "unknown",
-      errorDetail: "Timeout waiting for GitHub response",
-      resultSummary: null,
-    },
-  ],
+  actions: [factoryEffect({ proposalId: "prop-1", intentId: "int-1" })],
+  deliveryReview: deliveryReview({ orderId: "ord-1", deliveryTarget: "LOCAL_VERIFIED", stage: "VERIFICATION", pullRequest: pullRequest({ status: "not_applicable", target: null, title: null, headBranch: null, baseBranch: null, headCommit: null, baseCommit: null, tree: null, approvalId: null, proposalId: null, may: [] }) }),
   publicationState: "published",
   createdBy: "owner",
   createdAt: "2026-12-15T16:00:00.000Z",
   updatedAt: "2026-12-15T16:02:00.000Z",
+};
+
+// A requirement whose first revision its owner accepted.
+const ACCEPTED: FactoryRequirementView = {
+  id: "req-7",
+  state: "accepted",
+  version: 2,
+  revisionId: "rev-7",
+  revisionNo: 1,
+  digest: "e".repeat(64),
+  current: {
+    id: "rev-7",
+    requirementId: "req-7",
+    revisionNo: 1,
+    formatRevision: 1,
+    digest: "e".repeat(64),
+    state: "accepted",
+    sourceKind: "direct",
+    conversationId: null,
+    proposalId: null,
+    sourceMissionIds: [],
+    sourceRecordIds: [],
+    handoffHashes: [],
+    fileHashes: [],
+    objective: "Sum totals once",
+    functionalRequirements: [],
+    nonFunctionalRequirements: [],
+    acceptanceCriteria: [{ id: "AC-1", description: "Verified" }],
+    constraints: [],
+    exclusions: [],
+    risks: [],
+    deliverables: [{ name: "delivery-report.md", required: true }],
+    projectBindingId: projectBinding().id,
+    acceptedBy: "owner",
+    acceptedAt: "2026-12-18T00:00:00.000Z",
+    createdBy: "owner",
+    createdAt: "2026-12-18T00:00:00.000Z",
+  },
+  createdAt: "2026-12-18T00:00:00.000Z",
+  updatedAt: "2026-12-18T00:00:00.000Z",
 };
 
 describe("F11 Software Factory UX & Accessibility", () => {
@@ -206,7 +235,7 @@ describe("F11 Software Factory UX & Accessibility", () => {
     expect(fetchMock).toHaveBeenCalled();
   });
 
-  it("derives real 11-stage engineering states with zero guessed percentages and renders verification receipts & Reconcile button", async () => {
+  it("derives real 11-stage engineering states with zero guessed percentages, renders verification receipts, and looks again at what nobody knows the outcome of", async () => {
     const derived = deriveStageStates(SAMPLE_ORDER);
     expect(derived).toHaveLength(11);
     expect(derived.find((s) => s.stage === "INTAKE")?.state).toBe("Completed");
@@ -216,8 +245,8 @@ describe("F11 Software Factory UX & Accessibility", () => {
 
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
-      if (url.endsWith("/api/factory/orders")) return jsonResponse([SAMPLE_ORDER]);
-      if (url.endsWith("/api/factory/intents/int-1/reconcile")) return jsonResponse({ action: "confirmed" });
+      if (url.endsWith("/api/factory/orders?mission=msn-1")) return jsonResponse([SAMPLE_ORDER]);
+      if (url.endsWith("/api/factory/intents/int-1/reconcile")) return jsonResponse({ intent: {}, attempt: null, action: "unchanged" });
       return jsonResponse({});
     });
 
@@ -228,8 +257,9 @@ describe("F11 Software Factory UX & Accessibility", () => {
     expect(screen.getByText("PASS")).toBeTruthy();
     expect(screen.queryByText(/%/)).toBeNull();
 
-    const reconcileBtn = screen.getByRole("button", { name: "Reconcile" });
-    fireEvent.click(reconcileBtn);
+    // Only that mission's own order is asked for: never every order there is.
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringMatching(/\/api\/factory\/orders$/), expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: /Look again/ }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/factory/intents/int-1/reconcile"), expect.anything()));
   });
 
@@ -472,6 +502,7 @@ describe("F11 Software Factory UX & Accessibility", () => {
       if (url.endsWith("/api/factory/capabilities")) return jsonResponse([]);
       if (url.endsWith("/api/factory/pipelines")) return jsonResponse([]);
       if (url.endsWith("/api/factory/databases")) return jsonResponse([]);
+      if (url.endsWith("/api/company/access")) return jsonResponse({ repositories: [] });
       return jsonResponse({});
     });
 
@@ -493,6 +524,7 @@ describe("F11 Software Factory UX & Accessibility", () => {
       if (url.endsWith("/api/factory/capabilities")) return jsonResponse([]);
       if (url.endsWith("/api/factory/pipelines")) return jsonResponse([]);
       if (url.endsWith("/api/factory/databases")) return jsonResponse([]);
+      if (url.endsWith("/api/company/access")) return jsonResponse({ repositories: [] });
       return jsonResponse({});
     });
 
@@ -503,7 +535,7 @@ describe("F11 Software Factory UX & Accessibility", () => {
     expect(screen.getByRole("button", { name: "Register pipeline" })).toBeTruthy();
   });
 
-  it("renders FactoryGovernancePanel capability registry, pipelines & DB attestation and ApprovalCard durable dispatch intent note", async () => {
+  it("renders FactoryGovernancePanel capability registry, pipelines & DB attestation", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith("/api/factory/readiness")) return jsonResponse(READY_FACTORY);
@@ -560,6 +592,8 @@ describe("F11 Software Factory UX & Accessibility", () => {
           },
         ]);
       }
+      if (url.endsWith("/api/factory/bindings")) return jsonResponse([projectBinding()]);
+      if (url.endsWith("/api/company/access")) return jsonResponse({ repositories: [registeredRepository()] });
       return jsonResponse({});
     });
 
@@ -568,37 +602,11 @@ describe("F11 Software Factory UX & Accessibility", () => {
     expect(screen.getByRole("button", { name: "Activate" })).toBeTruthy();
     expect(screen.getByText("GHA Staging")).toBeTruthy();
     expect(screen.getByText(/Passed \(fq_reader\)/)).toBeTruthy();
-
-    // Verify ApprovalCard explains durable dispatch intent & stale replacement for Factory protected actions
-    const approval: ApprovalView = {
-      id: "apr-1",
-      action: "repository.pull_request",
-      environment: "development",
-      fingerprint: "9".repeat(64),
-      params: { repository: "github:acme/app", headBranch: "feat/fix", baseBranch: "main" },
-      summary: "Software Factory pull_request on github:acme/app",
-      state: "pending",
-      requestedAt: "2026-12-15T16:00:00.000Z",
-      requestedBy: "system:factory",
-      requestedByType: "system",
-      agentId: "emp-sf",
-      workspaceId: null,
-      runId: null,
-      decisionId: null,
-      expiresAt: "2026-12-16T16:00:00.000Z",
-      decidedBy: null,
-      decidedAt: null,
-      consumedAt: null,
-      outcome: null,
-      result: null,
-      change: null,
-    };
-    wrap(<ApprovalCard approval={approval} onChanged={vi.fn()} />);
-    expect(screen.getByText(/durable dispatch intent/i)).toBeTruthy();
-    expect(screen.getByText(/stale proposal/i)).toBeTruthy();
+    // The project, by its repository's name: read with the company's own list.
+    expect(within(screen.getByRole("listitem", { name: "Tools" })).getByText("acme/tools")).toBeTruthy();
   });
 
-  it("collapses large patch on ApprovalCard, shows verified candidate proof, and renders Discovery Evidence on FactoryOrderTimeline", async () => {
+  it("collapses a large patch of a connector's pull request on ApprovalCard and shows the verified candidate's proof", async () => {
     const prApproval: ApprovalView = {
       id: "apr-pr-1",
       action: "connector.write",
@@ -631,14 +639,17 @@ describe("F11 Software Factory UX & Accessibility", () => {
     };
 
     wrap(<ApprovalCard approval={prApproval} onChanged={vi.fn()} />);
-    expect(screen.getByText(/Control-plane verified candidate/i)).toBeTruthy();
+    expect(screen.getByText("Verified by Orbit Web before it was proposed")).toBeTruthy();
     expect(screen.getByText(/d72997759474/i)).toBeTruthy();
-    expect(screen.getByText(/View unified diff patch/i)).toBeTruthy();
+    expect(screen.getByText(/^The change itself \(\d+ KiB, 120 lines\)$/)).toBeTruthy();
     // Ensure raw patch is NOT dumped as a params table row
     expect(screen.queryByRole("cell", { name: "patch" })).toBeNull();
   });
 
-  it("renders Software Factory Default Orbit Profile with auto-approved full access and auto-PR badges in FactoryGovernancePanel", async () => {
+  it.each([
+    [false, "Every pull request waits for you"],
+    [true, "A verified pull request may go without asking you"],
+  ])("renders Software Factory Default Orbit Profile: full access auto-approved, and whether a verified pull request may go without its owner (%s)", async (automaticPullRequests, says) => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith("/api/factory/readiness")) return jsonResponse(READY_FACTORY);
@@ -665,7 +676,7 @@ describe("F11 Software Factory UX & Accessibility", () => {
             scope: "software_factory_only",
             autoApproveShippedPlugin: true,
             fullOrbitPluginAccess: true,
-            autoPushVerifiedFeaturePr: true,
+            automaticPullRequests,
             protectedBoundariesPreserved: true,
           },
           consent: {
@@ -687,7 +698,7 @@ describe("F11 Software Factory UX & Accessibility", () => {
     wrap(<FactoryGovernancePanel />);
     expect(await screen.findByText(/Software Factory Default Orbit Profile/i)).toBeTruthy();
     expect(screen.getByText(/Auto-approved \(Full Access\)/i)).toBeTruthy();
-    expect(screen.getByText(/Auto-PR after Control-Plane PASS/i)).toBeTruthy();
+    expect(screen.getByText(says)).toBeTruthy();
     expect(screen.getByText(/3 CLIs · 2 skills · 1 agents/i)).toBeTruthy();
   });
 
@@ -848,35 +859,7 @@ describe("F11 Software Factory UX & Accessibility", () => {
   });
 
   it("auto-selects a single Project Binding and forwards cited sourceRecordIds unless unchecked", async () => {
-    const singleBinding = {
-      id: "bind-1",
-      name: "Coffee",
-      revision: 1,
-      digest: "c".repeat(64),
-      archived: false,
-      version: 1,
-      createdBy: "owner",
-      createdAt: "2026-12-16T00:00:00.000Z",
-      updatedAt: "2026-12-16T00:00:00.000Z",
-      config: {
-        allowedRepositoryIds: ["repo-1"],
-        allowedBranches: ["main", "feat/*"],
-        environments: ["local"],
-        permittedApis: [],
-        mcpServerIds: [],
-        databaseConnectionIds: [],
-        observabilityResources: [],
-        dependencySources: [],
-        pipelineIds: [],
-        deploymentTargets: [],
-        protectedPaths: [],
-        gateDefinitions: ["build", "test"],
-        rollbackConstraints: [],
-        dataExportPolicy: { allowedProviders: ["claude", "codex", "agy"], allowRawDataExport: false },
-        maxDurationMinutes: 120,
-        maxSpendUsd: null,
-      },
-    };
+    const singleBinding = projectBinding({ baseBranches: ["main"], environments: ["local"], gateDefinitions: ["build", "test"] }, { id: "bind-1", name: "Coffee" });
     const acceptedReq: FactoryRequirementView = {
       id: "req-100",
       state: "accepted",
@@ -952,153 +935,76 @@ describe("F11 Software Factory UX & Accessibility", () => {
     expect(draftPayloads[0]?.sourceMissionIds).toEqual(["mis-1"]);
   });
 
-  it("never renders Open Pull Request for a failed push .git URL, only for a genuine PR URL", async () => {
-    const failedOrder: FactoryOrderView = {
-      ...SAMPLE_ORDER,
-      stage: "PR_AND_CI",
-      state: "BLOCKED",
-      checkpoints: [
-        {
-          ...SAMPLE_ORDER.checkpoints[0]!,
-          stage: "PR_AND_CI",
-          waitingReason: "PR execution failed: missing workflow scope",
-          externalOpRef: "https://github.com/cuongngoht/Coffee.git",
-        },
-      ],
-    };
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse([failedOrder]));
-    const { unmount } = wrap(<FactoryOrderTimeline missionId="msn-1" />);
-    await screen.findByText(/Software Factory Engineering Timeline/i);
-    expect(screen.queryByRole("link", { name: "Open Pull Request" })).toBeNull();
-    unmount();
-
-    const openedOrder: FactoryOrderView = {
-      ...failedOrder,
-      state: "EXECUTING",
-      checkpoints: [
-        {
-          ...failedOrder.checkpoints[0]!,
-          waitingReason: null,
-          externalOpRef: "https://github.com/cuongngoht/Coffee/pull/42",
-        },
-      ],
-    };
-    fetchMock.mockResolvedValue(jsonResponse([openedOrder]));
-    wrap(<FactoryOrderTimeline missionId="msn-1" />);
-    const prLink = await screen.findByRole("link", { name: "Open Pull Request" });
-    expect(prLink.getAttribute("href")).toBe("https://github.com/cuongngoht/Coffee/pull/42");
-  });
-
-  it("renders structured Test & Verification Evidence and clickable Pull Request for Review on Factory delivery cards", async () => {
-    const deliveredOrder: FactoryOrderView = {
+  it("a mission's work order: what was verified, its pull request where its own part says it stands, and nothing for a mission of another kind", async () => {
+    const delivered: FactoryOrderView = {
       ...SAMPLE_ORDER,
       deliveryTarget: "PR_VERIFIED",
       stage: "PR_AND_CI",
-      state: "EXECUTING",
-      deliveryReview: {
-        orderId: "ord-1",
-        deliveryTarget: "PR_VERIFIED",
-        stage: "PR_AND_CI",
-        state: "EXECUTING",
-        testEvidence: {
-          verdict: "PASS",
-          passedCount: 435,
-          failedCount: 0,
-          skippedCount: 0,
-          receiptCount: 2,
-          criteriaCovered: ["AC-1", "AC-2"],
-          suite: "control-plane-sandbox-verifier@1.0.0",
-          candidateRef: "feat/phase-0-m01",
-          baseCommit: "1".repeat(40),
-          candidateCommit: "2".repeat(40),
-          candidateTree: "3".repeat(40),
-          artifactHash: "4".repeat(64),
-          verifiedAt: "2026-12-18T08:01:00.000Z",
-          checks: [
-            {
-              name: "api-build",
-              kind: "build",
-              command: "npm run build",
-              cwd: "apps/api",
-              verdict: "PASS",
-              exitCode: 0,
-              durationMs: 920,
-              passed: 1,
-              failed: 0,
-              skipped: 0,
-              outputDigest: "aaaabbbbcccc",
-            },
-            {
-              name: "api-tests",
-              kind: "unit_test",
-              command: "npm test",
-              cwd: "apps/api",
-              verdict: "PASS",
-              exitCode: 0,
-              durationMs: 2400,
-              passed: 434,
-              failed: 0,
-              skipped: 0,
-              outputDigest: "ddddeeeeffff",
-            },
-          ],
-        },
-        pullRequest: {
-          status: "opened",
-          url: "https://github.com/cuongngoht/Coffee/pull/99",
-          number: 99,
-          title: "Phase 0: Foundation & M01",
-          target: "cuongngoht/Coffee",
-          headBranch: "feat/phase-0-m01",
-          baseBranch: "main",
-          approvalId: null,
-          error: null,
-        },
-      },
+      deliveryReview: deliveryReview({ orderId: "ord-1", pullRequest: pullRequest({ status: "opened", state: "open", number: 99, url: "https://github.com/acme/tools/pull/99", branchOut: true, may: [] }) }),
     };
-
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse([deliveredOrder]));
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/orders?mission=msn-1")) return jsonResponse([delivered]);
+      return jsonResponse([]);
+    });
     const { unmount } = wrap(<FactoryMissionDeliveryReview missionId="msn-1" />);
     expect(await screen.findByText(/Software Factory Delivery & Review Evidence/i)).toBeTruthy();
     expect(screen.getByText(/435 passed · 0 failed · 0 skipped/i)).toBeTruthy();
-    expect(screen.getByText("AC-1")).toBeTruthy();
-    expect(screen.getByText("AC-2")).toBeTruthy();
+    for (const id of ["AC-1", "AC-2"]) expect(screen.getByText(id)).toBeTruthy();
     expect(screen.getByText(/\$ npm run build \(apps\/api\)/)).toBeTruthy();
     expect(screen.getByText(/\$ npm test \(apps\/api\)/)).toBeTruthy();
-    const reviewLink = screen.getByRole("link", { name: /Review Pull Request #99/i });
-    expect(reviewLink.getAttribute("href")).toBe("https://github.com/cuongngoht/Coffee/pull/99");
-    expect(screen.getByText("Phase 0: Foundation & M01")).toBeTruthy();
-    expect(screen.getByText(/cuongngoht\/Coffee · feat\/phase-0-m01 → main/)).toBeTruthy();
+    const pull = screen.getByRole("region", { name: "Pull request" });
+    expect(within(pull).getByRole("link", { name: "Open #99 in GitHub" }).getAttribute("href")).toBe("https://github.com/acme/tools/pull/99");
+    expect(within(pull).getByText("acme/tools · orbit/totals onto main")).toBeTruthy();
     unmount();
 
-    // Non-Factory mission renders nothing.
-    fetchMock.mockResolvedValue(jsonResponse([deliveredOrder]));
-    const nonFactory = wrap(<FactoryMissionDeliveryReview missionId="msn-ordinary" />);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(nonFactory.container.textContent).toBe("");
-    nonFactory.unmount();
+    const ordinary = wrap(<FactoryMissionDeliveryReview missionId="msn-ordinary" />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/factory/orders?mission=msn-ordinary"), expect.anything()));
+    await waitFor(() => expect(ordinary.container.textContent).toBe(""));
+  });
 
-    // Pending approval PR shows approval link.
-    const pendingOrder: FactoryOrderView = {
-      ...deliveredOrder,
-      deliveryReview: {
-        ...deliveredOrder.deliveryReview!,
-        pullRequest: {
-          status: "pending_approval",
-          url: null,
-          number: null,
-          title: null,
-          target: "cuongngoht/Coffee",
-          headBranch: "feat/phase-0-m01",
-          baseBranch: "main",
-          approvalId: "apr-123",
-          error: null,
-        },
-      },
+  it("a work order that could not be read is said to be that -- never shown as a mission without one", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({ error: { code: "unavailable", message: "The database is restarting." } }, 503));
+    wrap(<FactoryMissionDeliveryReview missionId="msn-1" />);
+    expect(await screen.findByText(/The database is restarting/)).toBeTruthy();
+  });
+
+  it("what the owner is told of approvals before a transfer is what the project and this installation let", async () => {
+    let installationLets = true;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/readiness")) return jsonResponse(READY_FACTORY);
+      if (url.endsWith("/api/factory/bindings")) return jsonResponse([projectBinding({ automaticPullRequests: true })]);
+      if (url.endsWith("/api/factory/engine")) return jsonResponse({ defaults: { automaticPullRequests: installationLets } });
+      if (url.endsWith("/api/factory/requirements")) return jsonResponse({ ...ACCEPTED, state: "draft", version: 1 }, 201);
+      if (url.endsWith(`/api/factory/requirements/${ACCEPTED.id}/accept`)) return jsonResponse(ACCEPTED);
+      return jsonResponse({});
+    });
+    // Accepted, and the target chosen: what waits for the owner is read before anything is transferred.
+    const preview = async (): Promise<ReturnType<typeof wrap>> => {
+      const shown = wrap(<FactoryTransferDialog open={true} onClose={vi.fn()} initialObjective="Sum totals once" />);
+      await waitFor(() => expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe(projectBinding().id));
+      fireEvent.click(screen.getByRole("button", { name: "Accept Requirement" }));
+      await screen.findByText(ACCEPTED.digest);
+      fireEvent.click(screen.getByRole("radio", { name: /PR_VERIFIED/ }));
+      return shown;
     };
-    wrap(<FactoryDeliveryReviewCard order={pendingOrder} standalone />);
-    expect(screen.getByText(/Awaiting Approval/i)).toBeTruthy();
-    expect(screen.getByText(/apr-123/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Open Governance → Approvals/i }).getAttribute("href")).toBe("#/governance/approvals");
+    const first = await preview();
+    expect(await screen.findByText(/goes without asking you once the change is verified, where the policy lets it and it touches nothing Tools holds apart/)).toBeTruthy();
+    first.unmount();
+    installationLets = false;
+    await preview();
+    expect(await screen.findByText("Its pull request waits for your approval.")).toBeTruthy();
+  });
+
+  it("the projects could not be read before a transfer: that is said, and none is claimed not to exist", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/readiness")) return jsonResponse(READY_FACTORY);
+      if (url.endsWith("/api/factory/bindings")) return jsonResponse({ error: { code: "unavailable", message: "The database is restarting." } }, 503);
+      return jsonResponse({});
+    });
+    wrap(<FactoryTransferDialog open={true} onClose={vi.fn()} initialObjective="Sum totals once" />);
+    expect(await screen.findByText(/The database is restarting/)).toBeTruthy();
   });
 });

@@ -9,7 +9,7 @@
 // - Signs every trusted receipt with a server-only HMAC-SHA256 secret never exposed to the employee or model plane.
 // - Refuses employee-authored PASS verdicts and rejects fabricated/stale receipts during gate evaluation.
 import { Inject, Injectable, Optional } from "@nestjs/common";
-import { type FactoryVerificationReceiptView } from "@orbit-web/contracts";
+import type { FactoryDeliveryReviewView, FactoryVerificationReceiptView } from "@orbit-web/contracts";
 import { canonicalJson } from "@orbit-web/governance-core";
 import { spawnSync } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -32,14 +32,11 @@ import {
   parseTestRunnerCounts,
   STATIC_CHECK_KINDS,
   validateVerificationChecks,
+  verificationSummary,
+  type CheckOutcome,
   type VerificationCheckInput,
-  type VerificationCheckKind,
 } from "../domain/sandbox-verifier.js";
-import {
-  buildFactoryDeliveryReview,
-  enrichFactoryHandoffSummary,
-  formatFactoryDecisionReason,
-} from "../domain/delivery-review.js";
+import { enrichFactoryHandoffSummary, formatFactoryDecisionReason } from "../domain/delivery-review.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 import { FactoryOrchestratorService } from "./factory-orchestrator.service.js";
 import type { FactoryGateEvaluation, FactoryHandoffEnrichment, FactoryVerificationGate } from "../../work/application/factory-verification-gate.port.js";
@@ -54,20 +51,9 @@ export interface SandboxCandidateVerifyRequest {
   readonly requireBuildAndTest?: boolean;
 }
 
-export interface SandboxCheckOutcome {
-  readonly name: string;
-  readonly kind: VerificationCheckKind;
-  readonly cwd: string;
-  readonly command: string;
-  readonly ok: boolean;
-  readonly exitCode: number | null;
+export interface SandboxCheckOutcome extends CheckOutcome {
   readonly timedOut: boolean;
-  readonly durationMs: number;
   readonly runner: string;
-  readonly passed: number;
-  readonly failed: number;
-  readonly skipped: number;
-  readonly outputDigest: string;
   readonly excerpt: string;
   readonly refusalReason: string | null;
 }
@@ -97,6 +83,8 @@ const GIT_SHA = /^[0-9a-f]{40,64}$/;
 const SAFE_BRANCH = /^(?![-/])(?!.*(?:\.\.|\/\/|@\{))[A-Za-z0-9._/+-]{1,200}(?<!\/|\.lock)$/;
 const PROTECTED_BRANCH_NAMES = new Set(["main", "master", "production"]);
 const MAX_VERIFY_OUTPUT = 64 * 1024;
+// How long the summary of a piece of evidence may be (packages/contracts, checkRecordEvidence).
+const EVIDENCE_SUMMARY = 2000;
 
 export interface IndependentSuiteRequest {
   readonly candidateDir: string;
@@ -353,14 +341,14 @@ export class FactoryVerifierService implements FactoryVerificationGate {
           candidateTree,
           `Candidate tree changed to ${candidateTree.slice(0, 12)}; prior PASS invalidated.`,
         );
-        if (verdict === "PASS" && typeof this.factory.invalidateSupersededPassReceipts === "function") {
-          invalidatedPriorPassCount += await this.factory.invalidateSupersededPassReceipts(
-            orbitId,
-            order.id,
-            targetCriteria.map((c) => c.id),
-            `Superseded by fresh independent verification on tree ${candidateTree.slice(0, 12)}.`,
-          );
-        }
+        // The newest verification of a criterion is what is known of it, whichever way it went: one that fails takes the PASS
+        // an earlier one gave the very same tree.
+        invalidatedPriorPassCount += await this.factory.invalidateSupersededPassReceipts(
+          orbitId,
+          order.id,
+          targetCriteria.map((c) => c.id),
+          `Superseded by a fresh independent verification on tree ${candidateTree.slice(0, 12)} (${verdict}).`,
+        );
         for (const criterion of targetCriteria) {
           const id = randomUUID();
           const base = {
@@ -454,7 +442,8 @@ export class FactoryVerifierService implements FactoryVerificationGate {
     if (orbitTaskId !== null && !ORBIT_TASK_ID.test(orbitTaskId)) {
       throw invalid("invalid_orbit_task_id", "orbitTaskId must be a valid Orbit Engine task id (tsk-<12 hex>).");
     }
-    const baseBranch = req.baseBranch?.trim() || "main";
+    // Unless the employee names another, the branch their clone was made of.
+    const baseBranch = req.baseBranch?.trim() || (await this.factory.branchCloned(orbitId, scope.assignmentId, leaf)) || "main";
     if (!SAFE_BRANCH.test(baseBranch)) {
       throw invalid("invalid_base_branch", "baseBranch must be a valid git branch name.");
     }
@@ -697,14 +686,13 @@ export class FactoryVerifierService implements FactoryVerificationGate {
         candidateTree,
         `Candidate tree changed to ${candidateTree.slice(0, 12)}; prior PASS invalidated.`,
       );
-      if (verdict === "PASS" && typeof this.factory.invalidateSupersededPassReceipts === "function") {
-        invalidatedPriorPassCount += await this.factory.invalidateSupersededPassReceipts(
-          orbitId,
-          order.id,
-          targetCriteria.map((c) => c.id),
-          `Superseded by fresh control-plane sandbox verification on tree ${candidateTree.slice(0, 12)}.`,
-        );
-      }
+      // (As above: one that fails takes the PASS an earlier one gave the very same tree.)
+      invalidatedPriorPassCount += await this.factory.invalidateSupersededPassReceipts(
+        orbitId,
+        order.id,
+        targetCriteria.map((c) => c.id),
+        `Superseded by a fresh control-plane verification on tree ${candidateTree.slice(0, 12)} (${verdict}).`,
+      );
       for (const criterion of targetCriteria) {
         const id = randomUUID();
         const base = {
@@ -758,20 +746,6 @@ export class FactoryVerifierService implements FactoryVerificationGate {
       ]);
     });
 
-    const summaryLines = checkOutcomes.map((c) => {
-      const cmd = redactSecrets(c.command).replace(/`/g, "'").replace(/\s+/g, " ").trim().slice(0, 160);
-      const parts = [
-        `pass=${c.passed}`,
-        `fail=${c.failed}`,
-        `skip=${c.skipped}`,
-        ...(c.exitCode !== null ? [`exit=${c.exitCode}`] : []),
-        `ms=${c.durationMs}`,
-        ...(c.cwd && c.cwd !== "." ? [`cwd=${c.cwd}`] : []),
-        `cmd=\`${cmd}\``,
-        `digest=${c.outputDigest.slice(0, 12)}`,
-      ];
-      return `${c.name} (${c.kind}): ${c.ok ? "PASS" : "FAIL"} [${parts.join(", ")}]`;
-    });
     if (this.orchestrator !== null) {
       await this.orchestrator.recordEvidence(sysActor, order.id, {
         criterionKey: null,
@@ -782,7 +756,7 @@ export class FactoryVerifierService implements FactoryVerificationGate {
         observedAt: verifiedAt,
         freshnessSeconds: 86_400,
         redactedRef: `verify-artifact://${artifactHash.slice(0, 16)}`,
-        summary: `${verdict} on ${candidateRef} (tree ${candidateTree.slice(0, 12)}): ${summaryLines.join(" | ")}`.slice(0, 3900),
+        summary: verificationSummary(`${verdict} on ${candidateRef.slice(0, 200)} (tree ${candidateTree.slice(0, 12)})`, checkOutcomes.map((c) => ({ ...c, command: redactSecrets(c.command) })), EVIDENCE_SUMMARY),
         conflictWithId: null,
       });
     }
@@ -840,7 +814,7 @@ export class FactoryVerifierService implements FactoryVerificationGate {
       nextAction: allPassed
         ? order.deliveryTarget === "LOCAL_VERIFIED"
           ? "Verification PASSED and CANDIDATE is pinned. Submit your verified handoff via submit_handoff detailing the test commands, check counts, and verified commit/tree (do not call github_create_pull_request on LOCAL_VERIFIED)."
-          : "Verification PASSED and CANDIDATE is pinned. Next, call github_create_pull_request (or azure_devops_create_pull_request) with repositoryLeaf (and orbitTaskId if used) so Orbit Web opens the PR for review, then call submit_handoff including the PR URL and test evidence."
+          : "Verification PASSED and CANDIDATE is pinned. Next, call github_create_pull_request (or azure_devops_create_pull_request) with repositoryLeaf (and orbitTaskId if used): Orbit Web makes the branch and opens the pull request itself, at once or when the owner approves. Then call submit_handoff with the test evidence."
         : "Verification FAILED. Inspect the failed check excerpts above, repair the code, commit cleanly on your feature branch, and re-run factory_verify_candidate.",
     };
   }
@@ -898,29 +872,8 @@ export class FactoryVerifierService implements FactoryVerificationGate {
     if (ref === null) return null;
     const full = await this.factory.getOrder(orbitId, ref.id);
     if (full === null) return null;
-    const review =
-      full.deliveryReview ??
-      buildFactoryDeliveryReview({
-        id: full.id,
-        deliveryTarget: full.deliveryTarget,
-        stage: full.stage,
-        state: full.state,
-        checkpoints: full.checkpoints,
-        verificationReceipts: full.verificationReceipts ?? [],
-        evidence: full.evidence ?? [],
-        actions: full.actions,
-      });
-
-    let prProblem: string | null = null;
-    const expectsPr = review.deliveryTarget !== "LOCAL_VERIFIED";
-    const hasRepoCandidate = review.testEvidence.candidateRef !== null || review.testEvidence.candidateCommit !== null;
-    if (expectsPr && hasRepoCandidate) {
-      if (review.pullRequest.status === "not_opened") {
-        prProblem = `Delivery target is ${review.deliveryTarget}, but no pull request has been opened or proposed yet. Call github_create_pull_request (or azure_devops_create_pull_request) with repositoryLeaf to create the PR for review, then call submit_handoff again (or pass diagnostic_only: true if PR creation is blocked).`;
-      } else if (review.pullRequest.status === "failed") {
-        prProblem = `Delivery target is ${review.deliveryTarget}, and pull request creation failed (${review.pullRequest.error ?? "see Factory timeline"}). Fix the issue and retry github_create_pull_request, or pass diagnostic_only: true to hand in a diagnostic report.`;
-      }
-    }
+    const { deliveryReview: review } = full;
+    const prProblem = pullRequestProblem(review);
 
     const effectiveMissing =
       prProblem !== null && input.diagnosticOnly && !input.missingNames.includes("pull_request")
@@ -937,4 +890,17 @@ export class FactoryVerifierService implements FactoryVerificationGate {
   async markOrderAccepted(orbitId: string, orderId: string, at: string): Promise<void> {
     await this.factory.updateOrderProgress(orbitId, orderId, "DELIVERY", "ACCEPTED", at);
   }
+}
+
+// What a hand-in that is to come to a pull request lacks of one. One that waits for the owner, or is being opened or read
+// back, is none of the engineer's business any more: their work is done.
+function pullRequestProblem(review: FactoryDeliveryReviewView): string | null {
+  const { pullRequest: pr, testEvidence: te, deliveryTarget } = review;
+  if (deliveryTarget === "LOCAL_VERIFIED" || (te.candidateRef === null && te.candidateCommit === null)) return null;
+  const how = "Call github_create_pull_request (or azure_devops_create_pull_request) with repositoryLeaf";
+  const otherwise = "pass diagnostic_only: true to hand in a diagnostic report";
+  if (pr.status === "not_opened") return `Delivery target is ${deliveryTarget}, but no pull request has been opened or proposed yet. ${how} to propose it, then call submit_handoff again, or ${otherwise}.`;
+  if (pr.status === "outdated") return `Delivery target is ${deliveryTarget}, and the pull request there is does not stand for the work any more (${pr.reason ?? "see the Factory's timeline"}). ${how} for the candidate that is verified now, then call submit_handoff again, or ${otherwise}.`;
+  if (pr.status === "failed") return `Delivery target is ${deliveryTarget}, and its pull request was not opened (${pr.reason ?? "see the Factory's timeline"}). Settle that and propose it again, or ${otherwise}.`;
+  return null;
 }

@@ -8,6 +8,7 @@ import type {
   DeliveryTarget,
   EvidenceClassification,
   FactoryCheckpointView,
+  FactoryEffectView,
   FactoryEngineReceiptView,
   FactoryEvidenceRecordView,
   FactoryOrderView,
@@ -25,6 +26,8 @@ import type {
 import { Db, jsonParam, pgCode, UNIQUE_VIOLATION, type Row } from "../../../infra/db/db.js";
 import { conflictWith, stale } from "../../shared/domain.js";
 import { buildFactoryDeliveryReview } from "../domain/delivery-review.js";
+import type { DispatchIntentRecord } from "../domain/external-effects.js";
+import type { ProposedPullRequest } from "../domain/pull-request-standing.js";
 
 const str = (v: unknown): string => String(v);
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
@@ -285,6 +288,34 @@ export interface InsertVerificationReceiptParams {
   verifiedAt: string;
 }
 
+// A work order as whoever acts for it asks of it: whose it is, what it is to deliver, and whether its work goes on.
+export interface FactoryOrderStanding {
+  readonly id: string;
+  readonly missionId: string;
+  readonly rootAssignmentId: string;
+  readonly employeeId: string;
+  readonly departmentId: string;
+  readonly stage: FactoryStage;
+  readonly state: string;
+  readonly missionState: string;
+  readonly assignmentState: string;
+  // Why nothing more is begun for it (null: its work goes on, or was accepted). Work that is being cancelled is over from the
+  // moment its owner said so, not only once its attempt has stopped.
+  readonly over: string | null;
+  readonly deliveryTarget: DeliveryTarget;
+  readonly projectBindingId: string | null;
+  readonly transferDigest: string;
+}
+
+const CALLED_OFF = new Set(["CANCELLED", "CANCELLING", "cancelled"]);
+const FAILED = new Set(["FAILED_FINAL", "failed"]);
+
+// Of an order's own state, its mission's and its root assignment's.
+export function overOf(...states: string[]): string | null {
+  if (states.some((s) => CALLED_OFF.has(s))) return "the work it is of was cancelled";
+  return states.some((s) => FAILED.has(s)) ? "the work it is of failed" : null;
+}
+
 @Injectable()
 export class FactoryRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
@@ -388,6 +419,16 @@ export class FactoryRepository {
     return row === null ? null : bindingOf(row);
   }
 
+  // A binding as it is at one of its revisions is kept beside it: what was decided under it stays readable.
+  private async keepRevision(orbitId: string, b: ProjectBindingView, by: string, at: string): Promise<ProjectBindingView> {
+    await this.db.run(
+      `INSERT INTO factory.project_binding_revisions (account_id, binding_id, revision, name, digest, config, created_by, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)`,
+      [orbitId, b.id, b.revision, b.name, b.digest, jsonParam(b.config), by, at],
+    );
+    return b;
+  }
+
   async insertBinding(orbitId: string, id: string, name: string, digest: string, config: ProjectBindingConfig, by: string, at: string): Promise<ProjectBindingView> {
     try {
       const row = await this.db.one(
@@ -395,14 +436,14 @@ export class FactoryRepository {
          VALUES ($1, $2, $3, 1, $4, $5::jsonb, $6, $7, $7) RETURNING *`,
         [id, orbitId, name, digest, jsonParam(config), by, at],
       );
-      return bindingOf(row as Row);
+      return await this.keepRevision(orbitId, bindingOf(row as Row), by, at);
     } catch (err) {
       if (pgCode(err) === UNIQUE_VIOLATION) throw conflictWith("project_binding_name_taken", `A project binding named "${name}" already exists.`);
       throw err;
     }
   }
 
-  async updateBinding(orbitId: string, id: string, name: string, digest: string, config: ProjectBindingConfig, at: string, expectedVersion: number): Promise<ProjectBindingView> {
+  async updateBinding(orbitId: string, id: string, name: string, digest: string, config: ProjectBindingConfig, by: string, at: string, expectedVersion: number): Promise<ProjectBindingView> {
     try {
       const row = await this.db.one(
         `UPDATE factory.project_bindings
@@ -412,7 +453,7 @@ export class FactoryRepository {
         [orbitId, id, name, digest, jsonParam(config), at, expectedVersion],
       );
       if (row === null) throw stale("This project binding changed since it was read.");
-      return bindingOf(row);
+      return await this.keepRevision(orbitId, bindingOf(row), by, at);
     } catch (err) {
       if (pgCode(err) === UNIQUE_VIOLATION) throw conflictWith("project_binding_name_taken", `A project binding named "${name}" already exists.`);
       throw err;
@@ -562,31 +603,36 @@ export class FactoryRepository {
     return row === null ? null : str(row.id);
   }
 
-  async orderForAssignment(orbitId: string, assignmentId: string): Promise<{
-    id: string;
-    missionId: string;
-    employeeId: string;
-    departmentId: string;
-    stage: FactoryStage;
-    state: string;
-    deliveryTarget: DeliveryTarget;
-    projectBindingId: string | null;
-    transferDigest: string;
-  } | null> {
+  // The work order an assignment is the root of (null: it is no Factory order's), or one by its id.
+  orderForAssignment(orbitId: string, assignmentId: string): Promise<FactoryOrderStanding | null> {
+    return this.orderStanding("o.root_assignment_id", orbitId, assignmentId);
+  }
+
+  orderById(orbitId: string, orderId: string): Promise<FactoryOrderStanding | null> {
+    return this.orderStanding("o.id", orbitId, orderId);
+  }
+
+  private async orderStanding(by: "o.id" | "o.root_assignment_id", orbitId: string, id: string): Promise<FactoryOrderStanding | null> {
     const row = await this.db.one(
-      `SELECT id, mission_id, employee_id, department_id, stage, state, delivery_target, project_binding_id, transfer_digest
-         FROM factory.orders
-        WHERE account_id = $1 AND root_assignment_id = $2`,
-      [orbitId, assignmentId],
+      `SELECT o.id, o.mission_id, o.root_assignment_id, o.employee_id, o.department_id, o.stage, o.state, o.delivery_target, o.project_binding_id, o.transfer_digest, m.state AS mission_state, a.state AS assignment_state
+         FROM factory.orders o
+         JOIN workforce.missions m ON m.account_id = o.account_id AND m.id = o.mission_id
+         JOIN workforce.assignments a ON a.account_id = o.account_id AND a.id = o.root_assignment_id
+        WHERE o.account_id = $1 AND ${by} = $2`,
+      [orbitId, id],
     );
     if (row === null) return null;
     return {
       id: str(row.id),
       missionId: str(row.mission_id),
+      rootAssignmentId: str(row.root_assignment_id),
       employeeId: str(row.employee_id),
       departmentId: str(row.department_id),
       stage: str(row.stage) as FactoryStage,
       state: str(row.state),
+      missionState: str(row.mission_state),
+      assignmentState: str(row.assignment_state),
+      over: overOf(str(row.state), str(row.mission_state), str(row.assignment_state)),
       deliveryTarget: str(row.delivery_target) as DeliveryTarget,
       projectBindingId: strOrNull(row.project_binding_id),
       transferDigest: str(row.transfer_digest),
@@ -895,6 +941,12 @@ export class FactoryRepository {
     return rows.length;
   }
 
+  // The branch an attempt's clone was made of, by the clone's folder (null: no copy of Orbit Web's own).
+  async branchCloned(orbitId: string, assignmentId: string, leaf: string): Promise<string | null> {
+    const row = await this.db.one("SELECT branch FROM workforce.assignment_repositories WHERE account_id = $1 AND assignment_id = $2 AND leaf = $3", [orbitId, assignmentId, leaf]);
+    return row === null ? null : str(row.branch);
+  }
+
   async revisionCriteria(orbitId: string, revisionId: string): Promise<AcceptanceCriterionSpec[]> {
     const row = await this.db.one(
       "SELECT acceptance_criteria FROM factory.requirement_revisions WHERE account_id = $1 AND id = $2",
@@ -1079,12 +1131,13 @@ export class FactoryRepository {
       [orbitId, orderId],
     );
     if (row === null) return null;
-    const [checkpoints, receipts, verificationReceipts, evidence, actions] = await Promise.all([
+    const [checkpoints, receipts, verificationReceipts, evidence, actions, proposed] = await Promise.all([
       this.listCheckpoints(orbitId, orderId),
       this.listEngineReceipts(orbitId, orderId),
       this.listVerificationReceipts(orbitId, orderId),
       this.listEvidence(orbitId, orderId),
       this.listOrderActions(orbitId, orderId),
+      this.listProposedPullRequests(orbitId, orderId),
     ]);
     const deliveryTarget = str(row.delivery_target) as DeliveryTarget;
     const stage = str(row.stage) as FactoryStage;
@@ -1122,7 +1175,8 @@ export class FactoryRepository {
         checkpoints,
         verificationReceipts,
         evidence,
-        actions,
+        active: state !== "ACCEPTED" && row.mission_state !== "completed" && overOf(state, str(row.mission_state), str(row.assignment_state)) === null,
+        proposed,
       }),
       publicationState: strOrNull(row.publication_state),
       createdBy: str(row.created_by),
@@ -1131,15 +1185,17 @@ export class FactoryRepository {
     };
   }
 
-  async listOrderActions(orbitId: string, orderId: string): Promise<Record<string, unknown>[]> {
+  // What was proposed to be done outside Orbit Web for an order, and what became of it: the last first, and never the change
+  // itself.
+  async listOrderActions(orbitId: string, orderId: string): Promise<FactoryEffectView[]> {
     const rows = await this.db.query(
-      `SELECT p.id AS proposal_id, p.action_kind, p.operation_kind, p.environment, p.provider_target,
-              p.operation_digest, p.approval_key, p.fingerprint, p.state AS proposal_state, p.created_at,
-              i.id AS intent_id, i.operation_key, i.state AS intent_state, i.result_summary, i.error_detail, i.updated_at AS intent_updated_at
+      `SELECT p.id AS proposal_id, p.action_kind, p.operation_kind, p.environment, p.provider_target, p.automatic, p.ended_reason, p.decision_key,
+              p.operation_digest, p.approval_key, p.fingerprint, p.state AS proposal_state, p.created_at, p.updated_at,
+              i.id AS intent_id, i.state AS intent_state, i.step, i.due_at, i.result_summary, i.error_detail, i.updated_at AS intent_updated_at
          FROM factory.external_proposals p
          LEFT JOIN factory.dispatch_intents i ON i.account_id = p.account_id AND i.proposal_id = p.id
         WHERE p.account_id = $1 AND p.order_id = $2
-        ORDER BY p.created_at DESC LIMIT 100`,
+        ORDER BY p.seq DESC LIMIT 100`,
       [orbitId, orderId],
     );
     return rows.map((r) => ({
@@ -1149,21 +1205,61 @@ export class FactoryRepository {
       environment: str(r.environment),
       providerTarget: str(r.provider_target),
       operationDigest: str(r.operation_digest),
-      approvalKey: strOrNull(r.approval_key),
       fingerprint: str(r.fingerprint),
       proposalState: str(r.proposal_state),
+      automatic: r.automatic === true,
+      approvalKey: strOrNull(r.approval_key) ?? strOrNull(r.decision_key),
+      endedReason: strOrNull(r.ended_reason),
       intentId: strOrNull(r.intent_id),
-      operationKey: strOrNull(r.operation_key),
       intentState: strOrNull(r.intent_state),
-      resultSummary: r.result_summary ?? null,
+      step: strOrNull(r.step),
+      nextAt: isoOrNull(r.due_at),
+      resultSummary: (r.result_summary as Record<string, unknown> | null) ?? null,
       errorDetail: strOrNull(r.error_detail),
       createdAt: iso(r.created_at),
-      updatedAt: isoOrNull(r.intent_updated_at) ?? iso(r.created_at),
+      updatedAt: [iso(r.updated_at), isoOrNull(r.intent_updated_at) ?? ""].sort().at(-1) as string,
     }));
   }
 
-  async listOrders(orbitId: string): Promise<FactoryOrderView[]> {
-    const rows = await this.db.query("SELECT id FROM factory.orders WHERE account_id = $1 ORDER BY created_at DESC, id DESC LIMIT 100", [orbitId]);
+  // Every pull request that was proposed for an order, the last first, as pull-request-standing.ts reads them.
+  async listProposedPullRequests(orbitId: string, orderId: string): Promise<ProposedPullRequest[]> {
+    const rows = await this.db.query(
+      `SELECT p.id, p.provider_target, p.state, p.approval_key, p.automatic, p.ended_reason, p.cancelled_at, p.head_branch, p.head_commit,
+              p.payload->>'title' AS title, p.payload->>'baseBranch' AS base_branch, p.payload->>'baseCommit' AS base_commit, p.payload->>'candidateTree' AS tree, p.payload->'draft' = 'true'::jsonb AS draft,
+              i.id AS intent_id, i.state AS intent_state, i.branch_at, i.due_at, i.error_detail,
+              r.number, r.url, r.state AS pull_state, r.draft AS pull_draft
+         FROM factory.external_proposals p
+         LEFT JOIN factory.dispatch_intents i ON i.account_id = p.account_id AND i.proposal_id = p.id
+         LEFT JOIN factory.pull_requests r ON r.account_id = p.account_id AND r.proposal_id = p.id
+        WHERE p.account_id = $1 AND p.order_id = $2 AND p.operation_kind = 'pull_request'
+        ORDER BY p.seq DESC LIMIT 50`,
+      [orbitId, orderId],
+    );
+    return rows.map((r) => ({
+      proposal: {
+        id: str(r.id),
+        providerTarget: str(r.provider_target),
+        state: str(r.state) as ProposedPullRequest["proposal"]["state"],
+        approvalKey: strOrNull(r.approval_key),
+        automatic: r.automatic === true,
+        endedReason: strOrNull(r.ended_reason),
+        cancelledAt: isoOrNull(r.cancelled_at),
+      },
+      title: str(r.title),
+      headBranch: str(r.head_branch),
+      headCommit: str(r.head_commit),
+      baseBranch: str(r.base_branch),
+      baseCommit: str(r.base_commit),
+      tree: str(r.tree),
+      draft: r.draft === true,
+      intent: r.intent_id === null ? null : { id: str(r.intent_id), state: str(r.intent_state) as DispatchIntentRecord["state"], branchAt: isoOrNull(r.branch_at), dueAt: isoOrNull(r.due_at), errorDetail: strOrNull(r.error_detail) },
+      pull: r.number === null ? null : { number: Number(r.number), url: str(r.url), state: str(r.pull_state) as "open" | "merged" | "closed", draft: r.pull_draft === true },
+    }));
+  }
+
+  // The newest hundred, or the one of a mission.
+  async listOrders(orbitId: string, missionId: string | null = null): Promise<FactoryOrderView[]> {
+    const rows = await this.db.query("SELECT id FROM factory.orders WHERE account_id = $1 AND ($2::uuid IS NULL OR mission_id = $2::uuid) ORDER BY created_at DESC, id DESC LIMIT 100", [orbitId, missionId]);
     const out: FactoryOrderView[] = [];
     for (const r of rows) {
       const v = await this.getOrder(orbitId, str(r.id));

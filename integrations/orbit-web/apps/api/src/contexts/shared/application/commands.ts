@@ -94,9 +94,13 @@ export class OfficeGovernance {
     const decision = await this.policy.decide(actor.governance, { action, resource, scope, params, ...(grant !== undefined ? { grant } : {}), grantDepartmentId: actor.grantDepartmentId ?? null });
     if (decision.verdict === "allow") return decision;
     const why = decision.verdict === "require_approval" ? "needs an approval the office does not ask for yet" : `is not allowed (${decision.reasonCodes.join(", ")})`;
-    const err = refused("policy_denied", `The account's policy ${why}: ${action}. Decision ${decision.decisionId}.`, { decisionId: decision.decisionId, action, reasonCodes: decision.reasonCodes });
+    throw this.refusedOn(decision, refused("policy_denied", `The account's policy ${why}: ${action}. Decision ${decision.decisionId}.`, { decisionId: decision.decisionId, action, reasonCodes: decision.reasonCodes }));
+  }
+
+  // A refusal, and the decision it was made on: what `command` records of it cites that decision, and keeps it.
+  refusedOn(decision: Decision, err: DomainError): DomainError {
     REFUSED_ON.set(err, decision);
-    throw err;
+    return err;
   }
 
   // A READ A PAGE REPEATS (0.9.0, Orbit Today): the policy in effect is asked every time, by the same evaluation, but a

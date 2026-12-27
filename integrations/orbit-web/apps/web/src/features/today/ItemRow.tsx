@@ -71,6 +71,7 @@ function decisionDeed(i: TodayItemView): Deed {
   if (i.type === "acceptance" && i.mission !== null) return inOffice("today.do.review", "mission", i.mission.id, "handoffs");
   if (i.type === "information") return inOffice("today.do.answer", "inbox", null, null, { category: "clarifications" });
   if (i.notice) return inOffice("today.do.read", "inbox", null, null, { category: "notices" });
+  if (i.type === "reconciliation" && i.mission !== null) return inOffice("today.do.settle", "mission", i.mission.id);
   return inOffice("today.do.decide", "inbox", null, null, { category: "other" });
 }
 

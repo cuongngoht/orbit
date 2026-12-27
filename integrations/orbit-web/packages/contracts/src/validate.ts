@@ -84,12 +84,13 @@ export function isRepositoryRef(v: unknown): v is RepositoryRef {
   return v.source === "github" ? splitFullName(v.id) !== null : splitAzureId(v.id) !== null;
 }
 
-// A branch name git would accept and no program would read as an option.
+// A branch name git would accept and no program would read as an option. (git holds every part between two slashes to its
+// rules, not the whole name alone.)
 export function isBranchName(v: unknown): v is string {
   if (typeof v !== "string" || v.length === 0 || v.length > LIMITS.branchLength) return false;
-  if (REF_FORBIDDEN.test(v) || v.includes("..") || v.includes("@{") || v.includes("//")) return false;
-  if (v.startsWith("-") || v.startsWith("/") || v.startsWith(".") || v === "@") return false;
-  return !(v.endsWith("/") || v.endsWith(".") || v.endsWith(".lock"));
+  if (REF_FORBIDDEN.test(v) || v.includes("..") || v.includes("@{")) return false;
+  if (v.startsWith("-") || v.endsWith(".") || v === "@") return false;
+  return v.split("/").every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"));
 }
 
 export function cleanTitle(v: unknown): string | null {

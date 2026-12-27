@@ -3,7 +3,8 @@
 // changes them as people do; they are answered as Azure DevOps answers at 7.1:
 //   - a query (WIQL) returns ids and nothing else, and the items themselves are read in batches by id;
 //   - a work item says the name of the project it is in now, and nobody sees one of a project they may not read;
-//   - a reviewer's entry carries the vote, and stays when it is given.
+//   - a reviewer's entry carries the vote, and stays when it is given;
+//   - a pull request is opened of a branch that is there, onto one that is there, and one alone is active of each such two.
 import { randomBytes, randomUUID } from "node:crypto";
 import type { AzureContext, AzureOrganization, AzurePerson, AzureRepo, AzureRoute, AzureTeamProject, FakeAzureDevOps } from "./fake-azure-devops.js";
 import type { Asked, Told } from "./fake-provider.js";
@@ -46,6 +47,7 @@ export interface AzurePull {
   project: AzureTeamProject;
   repository: AzureRepo;
   title: string;
+  description: string;
   status: "active" | "completed" | "abandoned";
   draft: boolean;
   fork: boolean;
@@ -80,6 +82,8 @@ export class AzureWork {
   private readonly kinds = new Map<AzureTeamProject, AzureKind[]>();
   // The resources this Azure DevOps has only in preview at 7.1 ("wiql", "workitemtypes", "workitemsbatch").
   readonly previews = new Set<string>();
+  // Where a branch of a repository stands: a test whose repositories are real ones says (null: there is no such branch).
+  tipOf: (r: AzureRepo, branch: string) => string | null = () => null;
 
   constructor(private readonly at: FakeAzureDevOps) {}
 
@@ -88,6 +92,7 @@ export class AzureWork {
     ["POST", /^([^/]+)\/_apis\/wit\/(wiql)$/, (a, m, c) => this.released(a, m[2], () => this.inProject(m, c, (p) => this.queried(a, c, p)))],
     ["POST", /^()_apis\/wit\/(workitemsbatch)$/, (a, m, c) => this.released(a, m[2], () => this.batch(a, c))],
     ["GET", /^([^/]+)\/_apis\/git\/repositories\/([^/]+)\/pullrequests$/, (a, m, c) => this.inRepository(m, c, (r) => this.requested(a, r))],
+    ["POST", /^([^/]+)\/_apis\/git\/repositories\/([^/]+)\/pullrequests$/, (a, m, c) => this.inProject(m, c, (p) => this.inRepository(m, c, (r) => this.opened(a, c, p, r)))],
     ["GET", /^([^/]+)\/_apis\/git\/repositories\/([^/]+)\/pullrequests\/(\d+)$/, (_a, m, c) =>
       this.inRepository(m, c, (r) => {
         const p = this.pulls.find((x) => x.repository === r && x.id === Number(m[3]));
@@ -131,7 +136,7 @@ export class AzureWork {
     const people = (o.reviewers ?? []).map((p): AzureReviewer => ({ person: p, id: organization.members.get(p.id) as string, vote: 0, declined: false }));
     const groups = Array.from({ length: o.groups ?? 0 }, (): AzureReviewer => ({ person: null, id: randomUUID(), vote: 0, declined: false }));
     const id = this.idIn(this.pulls, organization);
-    const p: AzurePull = { id, organization, project, repository: r, title, status: "active", draft: o.draft ?? false, fork: o.fork ?? false, by: o.by ?? this.somebody(organization), base: { ref: o.base ?? r.defaultBranch, sha: commit() }, head: { ref: `change/${id}`, sha: commit() }, reviewers: [...people, ...groups], createdAt: this.at.now().toISOString() };
+    const p: AzurePull = { id, organization, project, repository: r, title, description: "", status: "active", draft: o.draft ?? false, fork: o.fork ?? false, by: o.by ?? this.somebody(organization), base: { ref: o.base ?? r.defaultBranch, sha: commit() }, head: { ref: `change/${id}`, sha: commit() }, reviewers: [...people, ...groups], createdAt: this.at.now().toISOString() };
     this.pulls.push(p);
     return p;
   }
@@ -158,7 +163,25 @@ export class AzureWork {
     return p.head.sha;
   }
 
+  // The pull requests of one repository, in the order they were opened.
+  pullsOf(repository: AzureRepo): AzurePull[] {
+    return this.pulls.filter((p) => p.repository === repository);
+  }
+
   // ---- how Azure DevOps answers ----------------------------------------------------------------------------------------
+
+  private opened(a: Asked, c: AzureContext, project: AzureTeamProject, r: AzureRepo): Told {
+    const { sourceRefName, targetRefName, title, description, isDraft } = a.body as { sourceRefName: string; targetRefName: string; title: string; description?: string; isDraft?: boolean };
+    const named = (ref: string): string => ref.replace(/^refs\/heads\//, "");
+    const [source, target] = [named(sourceRefName), named(targetRefName)];
+    const [head, base] = [this.tipOf(r, source), this.tipOf(r, target)];
+    if (head === null || base === null) return refusal(400, "The source or the target branch of the pull request does not exist.");
+    if ((description ?? "").length > 4000) return refusal(400, "Invalid argument value. Parameter name: Description for pull request must not be longer than 4000 characters.");
+    if (this.pullsOf(r).some((p) => p.status === "active" && p.head.ref === source && p.base.ref === target)) return refusal(409, "TF401179: An active pull request for the source and target branch already exists.");
+    const p = this.pullRequest(c.organization, project, r.name, title, { by: c.me, draft: isDraft === true, base: target });
+    Object.assign(p, { description: description ?? "", head: { ref: source, sha: head }, base: { ref: target, sha: base } });
+    return { status: 201, body: this.pullBody(p) };
+  }
 
   private kindsOf(p: AzureTeamProject): AzureKind[] {
     return this.kinds.get(p) ?? AGILE;
@@ -241,7 +264,11 @@ export class AzureWork {
   private requested(a: Asked, r: AzureRepo): Told {
     const q = a.url.searchParams;
     const reviewer = q.get("searchCriteria.reviewerId");
-    const list = this.pulls.filter((p) => p.repository === r && p.status === (q.get("searchCriteria.status") ?? "active") && (reviewer === null || p.reviewers.some((x) => x.id === reviewer))).reverse();
+    const source = q.get("searchCriteria.sourceRefName");
+    const status = q.get("searchCriteria.status") ?? "active";
+    const list = this.pullsOf(r)
+      .filter((p) => (status === "all" || p.status === status) && (reviewer === null || p.reviewers.some((x) => x.id === reviewer)) && (source === null || source === `refs/heads/${p.head.ref}`))
+      .reverse();
     return this.at.listed(a, list.map((p) => this.pullBody(p)));
   }
 
@@ -255,6 +282,7 @@ export class AzureWork {
       createdBy: this.identity(p.organization, p.by),
       creationDate: p.createdAt,
       title: p.title,
+      ...(p.description === "" ? {} : { description: p.description }),
       sourceRefName: `refs/heads/${p.head.ref}`,
       targetRefName: `refs/heads/${p.base.ref}`,
       mergeStatus: "succeeded",

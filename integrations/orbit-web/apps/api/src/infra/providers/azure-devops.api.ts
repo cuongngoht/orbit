@@ -213,6 +213,18 @@ export function organizationUrl(organization: string, path: string, query: Recor
 
 export type AzureCall = Pick<ProviderRequest, "signal" | "timeoutMs" | "meter">;
 
+// A pull request to open, of a branch the repository has.
+export interface NewAzurePullRequest {
+  title: string;
+  description: string;
+  source: string;
+  target: string;
+  draft: boolean;
+}
+
+// One whose reviewers nothing is decided on: an answer that leaves them out is read as well.
+const whoeverReviews = (v: unknown): AzurePullRequest | null => parseAzurePullRequest(isRecord(v) && v.reviewers === undefined ? { ...v, reviewers: [] } : v);
+
 // What Azure DevOps says of a resource whose 7.1 is still in preview, having done nothing.
 const IN_PREVIEW = /under preview/i;
 
@@ -343,6 +355,22 @@ export class AzureDevOpsApi {
     const found = parseAzurePullRequest(a.body);
     if (found === null) throw unreadable(`the pull request ${pullRequestId} of ${r.name}`);
     return found;
+  }
+
+  // The newest hundred pull requests of one branch of the repository's own, whatever became of them.
+  async pullRequestsFrom(profile: string, organization: string, r: AzureRepository, source: string, o: AzureCall = {}): Promise<AzurePullRequest[]> {
+    const query = { "searchCriteria.status": "all", "searchCriteria.sourceRefName": `refs/heads/${source}`, $top: String(PULL_REQUESTS_A_PAGE) };
+    const a = await this.transport.send(profile, { target: organizationUrl(organization, `${r.project.id}/_apis/git/repositories/${r.id}/pullrequests`, query), ...o });
+    return valuesOf(a, `the pull requests of ${r.name} from ${source}`, whoeverReviews).filter((p) => p.head.ref === source && !p.fromFork && p.repositoryId === r.id);
+  }
+
+  // Opens one. (An answer that cannot be read says nothing of whether it was opened.)
+  async openPullRequest(profile: string, organization: string, r: AzureRepository, p: NewAzurePullRequest, o: AzureCall = {}): Promise<AzurePullRequest> {
+    const body = { sourceRefName: `refs/heads/${p.source}`, targetRefName: `refs/heads/${p.target}`, title: p.title, description: p.description, isDraft: p.draft };
+    const a = await this.transport.send(profile, { method: "POST", target: organizationUrl(organization, `${r.project.id}/_apis/git/repositories/${r.id}/pullrequests`), body, ...o });
+    const opened = whoeverReviews(a.body);
+    if (opened === null) throw new ProviderError("azure_devops", `Azure DevOps's answer about the pull request of ${p.source} could not be read`, { problem: "invalid_answer", mayHaveHappened: true });
+    return opened;
   }
 
   // A read of a resource that may still be in preview at 7.1: Azure DevOps says so of one that is, having done nothing, and

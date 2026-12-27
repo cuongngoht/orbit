@@ -5,7 +5,8 @@
 // project's work items and wiki when it may read one of the project's repositories, a file at a branch its access lets;
 // then decided by the account's policy (`tool.connector`, the repository or project its resource), recorded, and answered
 // as data the employee must not take instructions from, cut to a size. Reads only: a write is proposed
-// (connector-writes.ts), and only where the employee may write.
+// (connector-writes.ts), and only where the employee may write. (0.9.0) The pull request of a Software Factory work order is
+// the Factory's to propose (factory-pr-gate.port.ts): none of it is written here.
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { ACCESS_CONNECTOR_LABELS, ACCESS_CONNECTORS, type AccessConnector } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
@@ -22,7 +23,7 @@ import { ofConnector, readOf, refRefusal, writeRefusal } from "./connector-acces
 import { parseWorkItemUrl, untrusted, workItemText } from "./connector-text.js";
 import { ConnectorWrites, type ConnectorWrite } from "./connector-writes.js";
 import { EffectiveAccessService, readable, writable } from "./effective-access.service.js";
-import { FACTORY_PR_GATE, type FactoryPrGate } from "./factory-pr-gate.port.js";
+import { FACTORY_PR_GATE, type FactoryPrGate, type PullRequestAsk } from "./factory-pr-gate.port.js";
 import { asked, asking, type Asks } from "./provider-asks.js";
 
 const obj = (properties: Record<string, unknown>, required: string[]): Record<string, unknown> => ({ type: "object", properties, required, additionalProperties: false });
@@ -54,7 +55,7 @@ const WRITE_TOOLS: Record<AccessConnector, ToolSpec[]> = {
     {
       name: "github_create_pull_request",
       description:
-        "Propose creating a new feature branch, applying a unified git diff patch, committing, pushing, and opening a GitHub pull request on a repository you were let write to. Preferred fast mode: pass `repositoryLeaf` (the cloned directory name under /work/repos/, plus optional `orbitTaskId` if committed via Orbit Engine) so Orbit Web extracts the exact clean unified diff directly from your verified workspace without streaming large patches in JSON; alternatively pass `patch` directly (max 512 KiB). For Software Factory work orders, Orbit Web enforces the Hard PR Gate: DISCOVERY, DESIGN, and control-plane `factory_verify_candidate` PASS receipts matching the exact candidate tree are mandatory before this tool succeeds.",
+        "Propose creating a new feature branch, applying a unified git diff patch, committing, pushing, and opening a GitHub pull request on a repository you were let write to. Preferred fast mode: pass `repositoryLeaf` (the cloned directory name under /work/repos/, plus optional `orbitTaskId` if committed via Orbit Engine) so Orbit Web extracts the exact clean unified diff directly from your verified workspace without streaming large patches in JSON; alternatively pass `patch` directly (max 512 KiB). In a Software Factory work order the change must be exactly the candidate `factory_verify_candidate` passed, on the commit it was verified on, after DISCOVERY and DESIGN; Orbit Web then makes the branch and opens the pull request itself, once a person approves it, or at once where the account's policy and the project let it.",
       inputSchema: obj(
         {
           repository: str("owner/name"),
@@ -78,7 +79,7 @@ const WRITE_TOOLS: Record<AccessConnector, ToolSpec[]> = {
     {
       name: "azure_devops_create_pull_request",
       description:
-        "Propose creating a new feature branch, applying a unified git diff patch, committing, pushing, and opening an Azure DevOps pull request on a repository you were let write to. Pass `repositoryLeaf` (preferred) or `patch` directly. For Software Factory work orders, control-plane verification PASS matching the exact candidate tree is mandatory first.",
+        "Propose creating a new feature branch, applying a unified git diff patch, committing, pushing, and opening an Azure DevOps pull request on a repository you were let write to. Pass `repositoryLeaf` (preferred) or `patch` directly. In a Software Factory work order the change must be exactly the candidate `factory_verify_candidate` passed, on the commit it was verified on; Orbit Web then makes the branch and opens the pull request itself, once a person approves it, or at once where the account's policy and the project let it.",
       inputSchema: obj(
         {
           organization: str("The organization"),
@@ -102,6 +103,7 @@ const WRITE_TOOLS: Record<AccessConnector, ToolSpec[]> = {
 
 const TOOLS: Record<AccessConnector, ToolSpec[]> = { github: GITHUB_TOOLS, azure: AZURE_TOOLS };
 const WRITE_NAMES = new Set([...WRITE_TOOLS.github, ...WRITE_TOOLS.azure].map((t) => t.name));
+const PULL_REQUEST_NAMES = new Set(["github_create_pull_request", "azure_devops_create_pull_request"]);
 const NAMES = new Set([...GITHUB_TOOLS, ...AZURE_TOOLS].map((t) => t.name).concat([...WRITE_NAMES]));
 
 const GITHUB_REPO = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})$/;
@@ -136,6 +138,32 @@ interface Target {
   owner: string;
   project: string | null;
   name?: string;
+}
+
+const PATCH_BYTES = 512 * 1024;
+const given = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
+
+// What a pull request's tool asks for, as it was said: its shape alone is held to anything here.
+function pullRequestAsk(connector: AccessConnector, args: Json, t: Target): PullRequestAsk {
+  const title = text(args.title, "title", 200);
+  const body = args.body === undefined || args.body === null ? "" : typeof args.body === "string" && args.body.length <= 16_000 ? args.body : refuse("body must be text of at most 16000 characters.");
+  const patch = typeof args.patch === "string" && args.patch.trim() !== "" ? args.patch : null;
+  if (patch !== null && Buffer.byteLength(patch, "utf8") > PATCH_BYTES) refuse("patch must be non-empty unified diff text (max 512 KiB).");
+  return {
+    connector,
+    owner: t.owner,
+    project: t.project,
+    repository: t.name ?? "",
+    baseBranch: given(args.baseBranch) === null ? null : text(args.baseBranch, "baseBranch", 200),
+    headBranch: text(args.headBranch, "headBranch", 200),
+    title,
+    body,
+    commitMessage: given(args.commitMessage) === null ? title : text(args.commitMessage, "commitMessage", 1000),
+    draft: args.draft === true,
+    repositoryLeaf: given(args.repositoryLeaf),
+    orbitTaskId: given(args.orbitTaskId),
+    patch,
+  };
 }
 
 @Injectable()
@@ -195,7 +223,10 @@ export class ConnectorBroker implements ConnectorTools {
     // own: what it may write (a branch it may write, never a protected one), the item its project's, and the write's own
     // decision (connector-writes.ts).
     if (WRITE_NAMES.has(name)) {
-      const write = await this.writeOf(orbitId, name, args, target, scope);
+      const ask = PULL_REQUEST_NAMES.has(name) ? pullRequestAsk(connector, args, target) : null;
+      const theirs = ask === null || scope === undefined ? null : ((await this.factoryPrGate?.propose(ctx, orbitId, employeeId, scope, ask)) ?? null);
+      if (theirs !== null) return theirs;
+      const write = ask === null ? this.itemWriteOf(name, args, target) : await this.pullRequestOf(ask, scope);
       const why = writeRefusal(map as NonNullable<typeof map>, write);
       if (why !== null) refuse(why);
       if (write.connector === "azure" && write.operation !== "pull_request") await this.ownItem(write.owner, write.container, write.item);
@@ -216,70 +247,22 @@ export class ConnectorBroker implements ConnectorTools {
     if (own.toLowerCase() !== project.toLowerCase()) refuse(`Work item ${id} is not a work item of ${org}/${project}.`);
   }
 
-  // What a write tool proposes: on which item or repository, and what.
-  private async writeOf(orbitId: string, name: string, args: Json, t: Target, scope?: RunToolScope): Promise<ConnectorWrite> {
-    if (name === "github_create_pull_request" || name === "azure_devops_create_pull_request") {
-      const title = text(args.title, "title", 200);
-      const body = args.body === undefined || args.body === null ? "" : typeof args.body === "string" && args.body.length <= 16_000 ? args.body : refuse("body must be text of at most 16000 characters.");
-      const commitMessage = args.commitMessage === undefined || args.commitMessage === null || args.commitMessage === "" ? title : text(args.commitMessage, "commitMessage", 1000);
-      const headBranch = text(args.headBranch, "headBranch", 200);
-      const baseBranch = args.baseBranch === undefined || args.baseBranch === null || args.baseBranch === "" ? null : text(args.baseBranch, "baseBranch", 200);
-      const draft = args.draft === true;
-      const repositoryLeaf = typeof args.repositoryLeaf === "string" && args.repositoryLeaf.trim() !== "" ? args.repositoryLeaf.trim() : null;
-      const orbitTaskId = typeof args.orbitTaskId === "string" && args.orbitTaskId.trim() !== "" ? args.orbitTaskId.trim() : null;
+  // A pull request as the connector writes it, its change read from the employee's own clone unless it was handed over.
+  private async pullRequestOf(a: PullRequestAsk, scope?: RunToolScope): Promise<ConnectorWrite> {
+    const { connector, owner, project, repository, baseBranch, headBranch, title, body, commitMessage, draft } = a;
+    const patch = a.patch ?? (await this.extracted(a, scope));
+    return { connector, operation: "pull_request", owner, container: connector === "github" ? repository : (project ?? ""), repository, baseBranch, headBranch, title, body, commitMessage, patch, draft };
+  }
 
-      // Hard Software Factory PR Gate (ADR 0065 §§14–15): refuse before patch preparation if lifecycle or
-      // control-plane verification has not passed!
-      let factoryMeta:
-        | {
-            factoryOrderId: string;
-            verifiedCandidateTree: string;
-            verifiedBaseCommit: string | null;
-            verificationSummary: string;
-            autoExecuteVerifiedPr: boolean;
-            fence?: number;
-            runtime?: string | null;
-          }
-        | undefined;
-      if (scope !== undefined && this.factoryPrGate !== null) {
-        const repoLabel = name === "github_create_pull_request" ? `${t.owner}/${t.name ?? ""}` : `${t.owner}/${t.project ?? ""}/${t.name ?? ""}`;
-        const pre = await this.factoryPrGate.checkBeforePullRequest(orbitId, scope.assignmentId, {
-          repository: repoLabel,
-          headBranch,
-          baseBranch,
-        });
-        if (pre.isFactoryOrder) {
-          if (!pre.ok) throw new Refusal(pre.message);
-          factoryMeta = {
-            factoryOrderId: pre.orderId,
-            verifiedCandidateTree: pre.verifiedCandidateTree,
-            verifiedBaseCommit: pre.verifiedBaseCommit,
-            verificationSummary: pre.verificationSummary,
-            autoExecuteVerifiedPr: pre.autoExecuteVerifiedPr === true,
-            fence: scope.fence,
-            runtime: scope.runtime,
-          };
-        }
-      }
+  private async extracted(a: PullRequestAsk, scope?: RunToolScope): Promise<string> {
+    if (a.repositoryLeaf === null) return refuse("Provide either `repositoryLeaf` (preferred: extracts diff directly from /work/repos/<leaf>) or `patch` (non-empty unified diff text, max 512 KiB).");
+    if (scope === undefined || this.factoryPrGate === null) return refuse("repositoryLeaf patch extraction requires an active sandbox run scope.");
+    const found = await this.factoryPrGate.extractWorkspacePatch(scope, { repositoryLeaf: a.repositoryLeaf, baseBranch: a.baseBranch, orbitTaskId: a.orbitTaskId });
+    return found.ok ? found.patch : refuse(found.message);
+  }
 
-      let patch: string;
-      if (typeof args.patch === "string" && args.patch.trim() !== "") {
-        if (Buffer.byteLength(args.patch, "utf8") > 512 * 1024) throw new Refusal("patch must be non-empty unified diff text (max 512 KiB).");
-        patch = args.patch;
-      } else if (repositoryLeaf !== null) {
-        if (scope === undefined || this.factoryPrGate === null) throw new Refusal("repositoryLeaf patch extraction requires an active sandbox run scope.");
-        const extracted = await this.factoryPrGate.extractWorkspacePatch(scope, { repositoryLeaf, baseBranch, headBranch, orbitTaskId });
-        if (!extracted.ok) throw new Refusal(extracted.message);
-        patch = extracted.patch;
-      } else {
-        throw new Refusal("Provide either `repositoryLeaf` (preferred: extracts diff directly from /work/repos/<leaf>) or `patch` (non-empty unified diff text, max 512 KiB).");
-      }
-
-      if (name === "github_create_pull_request") {
-        return { connector: "github", operation: "pull_request", owner: t.owner, container: t.name ?? "", repository: t.name ?? "", baseBranch, headBranch, title, body, commitMessage, patch, draft, ...(factoryMeta ?? {}) };
-      }
-      return { connector: "azure", operation: "pull_request", owner: t.owner, container: t.project ?? "", repository: t.name ?? "", baseBranch, headBranch, title, body, commitMessage, patch, draft, ...(factoryMeta ?? {}) };
-    }
+  // What any other write tool proposes: on which item, and what.
+  private itemWriteOf(name: string, args: Json, t: Target): ConnectorWrite {
     if (name === "github_comment") return { connector: "github", operation: "comment", owner: t.owner, container: t.name ?? "", item: number(args.number, "number"), value: text(args.text, "text", 8000) };
     const id = typeof args.url === "string" ? (parseWorkItemUrl(args.url)?.id ?? 0) : number(args.id, "id");
     if (name === "azure_devops_set_state") return { connector: "azure", operation: "state", owner: t.owner, container: t.project ?? "", item: id, value: named(args.state, "state") };

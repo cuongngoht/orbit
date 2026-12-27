@@ -141,8 +141,9 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
   onModuleInit(): void {
     this.hiring.useHeldWork({
       holds: async (orbitId, employeeId) => (await this.assignments.heldBy(orbitId, employeeId)) !== null,
-      pauseHeld: (actor, employeeId, reason) => this.onHeld(actor, employeeId, async (a) => this.pauseIn(actor, a, reason)),
-      cancelHeld: (actor, employeeId, reason) => this.onHeld(actor, employeeId, async (a) => this.cancelIn(actor, a, reason)),
+      // Work that stands still already, or is ending, is left as it is: whoever stops an employee is never refused for it.
+      pauseHeld: (actor, employeeId, reason) => this.onHeld(actor, employeeId, async (a) => (a.state === "PAUSED" || a.state === "CANCELLING" ? null : this.pauseIn(actor, a, reason))),
+      cancelHeld: (actor, employeeId, reason) => this.onHeld(actor, employeeId, async (a) => (a.state === "CANCELLING" ? null : this.cancelIn(actor, a, reason))),
       cancelOpen: (actor, employeeId, reason) => this.cancelOpen(actor, employeeId, reason),
     });
     // THE CASCADE: a lead that ends takes its open parts with it; an asker that ends withdraws its question.
@@ -597,11 +598,12 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     return this.runs.request({ orbitId: a.orbitId, assignmentId: a.id, missionId: a.data.missionId, employeeId: a.data.employeeId, fence, priority: a.data.priority, execution, purpose, wake });
   }
 
-  private async onHeld(actor: Actor, employeeId: string, work: (a: Assignment) => Promise<RaisedEvent[]>): Promise<void> {
+  private async onHeld(actor: Actor, employeeId: string, work: (a: Assignment) => Promise<RaisedEvent[] | null>): Promise<void> {
     const a = await this.assignments.heldBy(actor.command.orbitId, employeeId);
     if (a === null) return;
     const locked = (await this.assignments.get(actor.command.orbitId, a.id, true)) as Assignment;
     const events = await work(locked);
+    if (events === null) return;
     await this.assignments.save(locked);
     await this.outbox.append(actor.command, [...events, ...locked.pullEvents()]);
   }

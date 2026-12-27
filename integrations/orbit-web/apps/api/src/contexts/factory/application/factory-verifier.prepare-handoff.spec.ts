@@ -8,11 +8,25 @@ import type { AppConfig } from "../../../config/config.js";
 import type { OfficeGovernance } from "../../shared/application/commands.js";
 import type { Outbox } from "../../shared/infrastructure/outbox.js";
 import { buildFactoryDeliveryReview, FACTORY_HANDOFF_EVIDENCE_HEADING } from "../domain/delivery-review.js";
+import type { ProposedPullRequest } from "../domain/pull-request-standing.js";
 import type { FactoryRepository } from "../infrastructure/factory.repository.js";
 import { FactoryVerifierService } from "./factory-verifier.service.js";
 
-function sampleOrder(over: Partial<FactoryOrderView> = {}): FactoryOrderView {
-  const base: FactoryOrderView = {
+const proposed = (o: Partial<ProposedPullRequest> & { state?: ProposedPullRequest["proposal"]["state"]; why?: string } = {}): ProposedPullRequest => ({
+  proposal: { id: "p1", providerTarget: "acme/app", state: o.state ?? "approval_requested", approvalKey: "apr-77", automatic: false, endedReason: o.why ?? null, cancelledAt: null },
+  title: "Add phase 0",
+  headBranch: "feat/phase0",
+  headCommit: "6".repeat(40),
+  baseBranch: "main",
+  baseCommit: "1".repeat(40),
+  tree: o.tree ?? "3".repeat(40),
+  draft: false,
+  intent: o.intent ?? null,
+  pull: o.pull ?? null,
+});
+
+function sampleOrder(over: Partial<FactoryOrderView> = {}, pullRequests: ProposedPullRequest[] = []): FactoryOrderView {
+  const base: Omit<FactoryOrderView, "deliveryReview"> = {
     id: "ord-1",
     requirementId: "req-1",
     sourceRevisionId: "rev-1",
@@ -123,7 +137,8 @@ function sampleOrder(over: Partial<FactoryOrderView> = {}): FactoryOrderView {
       checkpoints: base.checkpoints,
       verificationReceipts: base.verificationReceipts ?? [],
       evidence: base.evidence ?? [],
-      actions: base.actions,
+      active: true,
+      proposed: pullRequests,
     }),
   };
 }
@@ -164,87 +179,37 @@ describe("FactoryVerifierService.prepareHandoff", () => {
     assert.ok(result.summary.includes("`npm test`"));
   });
 
+  const handIn = (order: FactoryOrderView, diagnosticOnly = false) => makeVerifier(order).prepareHandoff("acct-1", "asg-1", { summary: "Delivered phase 0.", missingNames: [], diagnosticOnly });
+
   test("allows PR_VERIFIED handoff once PR is opened and stamps clickable PR URL and test evidence", async () => {
-    const base = sampleOrder();
-    const opened = sampleOrder({
-      stage: "PR_AND_CI",
-      checkpoints: [
-        {
-          ...base.checkpoints[0]!,
-          id: "cp-pr",
-          stage: "PR_AND_CI",
-          completedStep: "Pull request opened: https://github.com/acme/app/pull/88 (feat/phase0 -> main) on acme/app",
-          externalOpRef: "https://github.com/acme/app/pull/88",
-        },
-        ...base.checkpoints,
-      ],
-      evidence: [
-        {
-          id: "ev-pr",
-          orderId: "ord-1",
-          criterionKey: null,
-          classification: "OBSERVED",
-          sourceKind: "factory.pull_request",
-          environment: "remote",
-          revision: "3".repeat(40),
-          observedAt: "2026-12-18T08:02:00.000Z",
-          freshnessSeconds: 86_400,
-          redactedRef: "https://github.com/acme/app/pull/88",
-          summary: "Opened PR: https://github.com/acme/app/pull/88 (feat/phase0 -> main) on acme/app — Add phase 0",
-          conflictWithId: null,
-          recordedBy: "system:factory-pr-gate",
-          createdAt: "2026-12-18T08:02:00.000Z",
-        },
-        ...(base.evidence ?? []),
-      ],
-    });
-    const verifier = makeVerifier(opened);
-    const result = await verifier.prepareHandoff("acct-1", "asg-1", {
-      summary: "Delivered phase 0.",
-      missingNames: [],
-      diagnosticOnly: false,
-    });
+    const pull = { number: 88, url: "https://github.com/acme/app/pull/88", state: "open", draft: false } as const;
+    const result = await handIn(sampleOrder({ stage: "PR_AND_CI" }, [proposed({ state: "completed", intent: { id: "i1", state: "completed", branchAt: null, dueAt: null, errorDetail: null }, pull })]));
     assert.ok(result !== null);
     assert.equal(result.prProblem, null);
-    assert.ok(result.summary.includes("[PR #88](https://github.com/acme/app/pull/88)"));
-    assert.ok(result.summary.includes("Add phase 0"));
-    assert.ok(result.summary.includes("15 passed / 0 failed / 0 skipped"));
+    for (const part of ["[PR #88](https://github.com/acme/app/pull/88)", "Add phase 0", "15 passed / 0 failed / 0 skipped"]) assert.ok(result.summary.includes(part), part);
     assert.match(result.decisionReason, /PR #88 ready for review: https:\/\/github\.com\/acme\/app\/pull\/88/);
   });
 
-  test("allows PR_VERIFIED handoff when PR is awaiting owner approval and allows LOCAL_VERIFIED without PR", async () => {
-    const base = sampleOrder();
-    const pendingApproval = sampleOrder({
-      stage: "PR_AND_CI",
-      state: "BLOCKED",
-      checkpoints: [
-        {
-          ...base.checkpoints[0]!,
-          id: "cp-apr",
-          stage: "PR_AND_CI",
-          completedStep: "PR approval requested (feat/phase0 -> main, approval apr-77)",
-          waitingReason: "Awaiting owner approval (apr-77)",
-          pendingDecisionKey: "apr-77",
-        },
-        ...base.checkpoints,
-      ],
-    });
-    const pendingRes = await makeVerifier(pendingApproval).prepareHandoff("acct-1", "asg-1", {
-      summary: "PR proposed.",
-      missingNames: [],
-      diagnosticOnly: false,
-    });
-    assert.equal(pendingRes?.prProblem, null);
-    assert.ok(pendingRes?.summary.includes("apr-77"));
+  test("the engineer's work is done once its pull request is the owner's to decide, or is being opened or read back", async () => {
+    const intent = { id: "i1", branchAt: null, dueAt: null, errorDetail: null } as const;
+    const waits = await handIn(sampleOrder({ stage: "PR_AND_CI", state: "BLOCKED" }, [proposed()]));
+    assert.equal(waits?.prProblem, null);
+    assert.ok(waits?.summary.includes("apr-77"));
+    for (const state of ["pending", "in_flight", "unknown", "needs_human_reconciliation"] as const) {
+      assert.equal((await handIn(sampleOrder({}, [proposed({ state: "reconciling", intent: { ...intent, state } })])))?.prProblem, null, state);
+    }
+    const local = await handIn(sampleOrder({ deliveryTarget: "LOCAL_VERIFIED" }));
+    assert.equal(local?.prProblem, null);
+    assert.ok(local?.summary.includes("LOCAL_VERIFIED"));
+    assert.ok(local?.summary.includes("`npm run build`"));
+  });
 
-    const localRes = await makeVerifier(sampleOrder({ deliveryTarget: "LOCAL_VERIFIED" })).prepareHandoff("acct-1", "asg-1", {
-      summary: "Verified locally.",
-      missingNames: [],
-      diagnosticOnly: false,
-    });
-    assert.equal(localRes?.prProblem, null);
-    assert.ok(localRes?.summary.includes("LOCAL_VERIFIED"));
-    assert.ok(localRes?.summary.includes("`npm run build`"));
+  test("one that was not opened, or is of an earlier candidate, holds the hand-in back unless it only reports", async () => {
+    const failed = sampleOrder({}, [proposed({ state: "failed", why: "octo/one does not let anybody push there" })]);
+    assert.match((await handIn(failed))?.prProblem ?? "", /was not opened \(octo\/one does not let anybody push there\)/);
+    assert.match((await handIn(sampleOrder({}, [proposed({ tree: "e".repeat(40) })])))?.prProblem ?? "", /does not stand for the work any more/);
+    const reported = await handIn(failed, true);
+    assert.match(reported?.decisionReason ?? "", /Missing required pull_request/, "a report says what it lacks");
   });
 
   test("persists HMAC receipt signing key under data.control so signed receipts survive restarts and upgrades", () => {

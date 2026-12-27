@@ -19,7 +19,7 @@ import type { AppConfig } from "../../config/config.js";
 import { APP_CONFIG, PROCESS_PORT } from "../../core/tokens.js";
 import { azureEnv } from "../process/env.js";
 import type { ProcessPort, RunResult } from "../process/process.port.js";
-import { bodyOf, ProviderError, refusedAnswer, RequestLanes, retryAfter, unanswered, type ProviderAnswer, type ProviderRequest, type ProviderTransport } from "./transport.js";
+import { bodyOf, changes, ProviderError, refusedAnswer, RequestLanes, retryAfter, unanswered, type ProviderAnswer, type ProviderRequest, type ProviderTransport } from "./transport.js";
 
 // The Azure DevOps resource a token is for (Microsoft Learn: "Issue Entra tokens with Azure CLI").
 export const AZURE_DEVOPS_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798";
@@ -95,7 +95,7 @@ export class AzTransport implements ProviderTransport {
     if (request.signal?.aborted === true) throw unanswered("azure_devops", request, "stopped", "Orbit Web stopped waiting for it");
     const parsed = parseAzAnswer(r.stderr);
     if (parsed === null) throw this.silent(request, r);
-    if (r.truncated) throw new ProviderError("azure_devops", "Azure DevOps's answer is larger than Orbit Web reads at once", { problem: "invalid_answer", status: parsed.status });
+    if (r.truncated) throw new ProviderError("azure_devops", "Azure DevOps's answer is larger than Orbit Web reads at once", { problem: "invalid_answer", status: parsed.status, mayHaveHappened: changes(request.method) });
     const { status, headers } = parsed;
     // An answer the CLI accepted is on its standard output; one it did not is only in the debug output.
     const text = status >= 200 && status < 300 ? r.stdout : parsed.text;

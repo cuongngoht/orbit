@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { boot } from "./lib/boot.mjs";
 import { chromium, openPage, signedInPage, THEMES, VIEWPORTS, visit } from "./lib/browser.mjs";
+import { seedFactories } from "./lib/factory.mjs";
 import { seedMicrosoft } from "./lib/microsoft.mjs";
 import { seedAcceptance } from "./lib/scenario.mjs";
 import { seedToday } from "./lib/today.mjs";
@@ -66,6 +67,18 @@ const toProposed = async (page) => {
   await proposed.getByRole("listitem").first().waitFor();
   await proposed.evaluate((el) => el.scrollIntoView({ block: "start" }));
 };
+// A project of the Factory's, being changed: nothing is changed by looking.
+const toProject = async (page) => {
+  const projects = page.getByRole("region", { name: "Project bindings" });
+  await projects.getByRole("listitem", { name: "Tools" }).waitFor();
+  if ((await page.getByRole("form", { name: "Change Tools" }).count()) === 0) await projects.getByRole("button", { name: "Change Tools" }).click();
+  await projects.evaluate((el) => el.scrollIntoView({ block: "start" }));
+};
+const toPullRequest = async (page) => {
+  const pull = page.getByRole("region", { name: "Pull request", exact: true }).first();
+  await pull.waitFor();
+  await pull.evaluate((el) => el.scrollIntoView({ block: "center" }));
+};
 const toItsApp = async (page) => {
   await teams(page).getByRole("button", { name: "Manage the Microsoft app" }).click();
   await toTeams(page);
@@ -74,7 +87,8 @@ const toItsApp = async (page) => {
 // Every screen of the release's acceptance, by the hash it opens (`since`: the release that first has it).
 //
 // `who`: whose page it is -- the acceptance organization's owner, who set this Orbit Web up (the default); Ann, whose own
-// day lib/today.mjs is; or nobody's, before anybody signed in.
+// day lib/today.mjs is; Kim or Lee, whose companies have a Software Factory at work (lib/factory.mjs); or nobody's, before
+// anybody signed in.
 // `when`: at which moment it is taken, at every size, before the next -- "certificate" (the Microsoft app is entered and
 // waits for its certificate), then most of them, then "opened" (opening it changes what Ann's list says: that was seen,
 // this was read).
@@ -134,6 +148,14 @@ const SCREENS = [
   { id: "automation-teams", hash: () => "#/office/automation/sources", since: "0.9.0", who: "ann", act: toTeamsSource },
   { id: "approval-teams", hash: (_, d, m) => `#/governance/approvals/${m.answering.approval}`, since: "0.9.0", who: "ann" },
   { id: "settings-teams-messages", hash: () => "#/?settings=connections", since: "0.9.0", who: "ann", act: toProposed },
+  // The Factory's pull requests (0.9.0): what a project lets its work do, one that waits for its owner and the approval that
+  // asks, one that is open, and one nobody can tell the fate of, with where it is asked about.
+  { id: "factory-projects", hash: () => "#/office/company/integrations", since: "0.9.0", who: "kim", act: toProject },
+  { id: "factory-waiting", hash: (_s, _d, _m, f) => `#/office/mission/${f.kim.waiting}/handoffs`, since: "0.9.0", who: "kim", act: toPullRequest },
+  { id: "factory-opened", hash: (_s, _d, _m, f) => `#/office/mission/${f.kim.opened}`, since: "0.9.0", who: "kim", act: toPullRequest },
+  { id: "approval-pull-request", hash: (_s, _d, _m, f) => `#/governance/approvals/${f.kim.approval}`, since: "0.9.0", who: "kim" },
+  { id: "factory-unsure", hash: (_s, _d, _m, f) => `#/office/mission/${f.lee.unsure}`, since: "0.9.0", who: "lee", act: toPullRequest },
+  { id: "needs-me-unsure", hash: () => "#/office/inbox", since: "0.9.0", who: "lee" },
   { id: "sign-in", hash: () => "#/", since: "0.9.0", who: "nobody" },
 ];
 const MOMENTS = ["certificate", undefined, "opened"];
@@ -256,7 +278,9 @@ let browser = null;
 try {
   const of = (who) => screens.filter((s) => (s.who ?? "owner") === who);
   const microsoft = screens.some((s) => /microsoft|teams|sign-in|connections|^today(-conversation)?$/.test(s.id));
-  // Ann's day first: her employees run before the acceptance organization's wait fills the host they share.
+  // The two Factories first: what happened there is over before Ann's day begins.
+  const factories = of("kim").length + of("lee").length === 0 ? null : await seedFactories(ctx);
+  // Ann's day then: her employees run before the acceptance organization's wait fills the host they share.
   const day = of("ann").length === 0 && !microsoft ? null : await seedToday(ctx);
   const its = microsoft ? await seedMicrosoft(ctx, day) : null;
   // And the acceptance organization last, once that first moment is over: Ann's company works on what was written to her.
@@ -265,9 +289,12 @@ try {
   browser = await chromium.launch();
   const axe = axeSource();
   const ann = day === null ? null : await ctx.h.account(day.username);
+  const [kim, lee] = factories === null ? [null, null] : await Promise.all([factories.kim, factories.lee].map((x) => ctx.h.account(x.username)));
   const people = [
     { open: (o) => signedInPage(browser, ctx.h, o), screens: of("owner") },
     { open: (o) => signedInPage(browser, ctx.h, { ...o, user: ann }), screens: of("ann") },
+    { open: (o) => signedInPage(browser, ctx.h, { ...o, user: kim }), screens: of("kim") },
+    { open: (o) => signedInPage(browser, ctx.h, { ...o, user: lee }), screens: of("lee") },
     { open: (o) => openPage(browser, o), screens: of("nobody") },
   ];
   // Each moment at every size and theme before the next one comes.
@@ -281,7 +308,7 @@ try {
     for (const s of theirs) {
       const name = `${s.id}-${vp}-${theme}`;
       const before = problems.length;
-      await visit(page, `${ctx.h.url}/${s.hash(seeded, day, written)}`);
+      await visit(page, `${ctx.h.url}/${s.hash(seeded, day, written, factories)}`);
       if (s.act) {
         await s.act(page);
         await page.waitForTimeout(400);
@@ -296,7 +323,7 @@ try {
     }
     await context.close();
   }
-  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs) and on a person's own day (tests/ui/lib/today.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Controls out of use | Regions wider than shown |", "|---|---|---|---|---|---|---|"];
+  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs) , on a person's own day (tests/ui/lib/today.mjs) and on two companies with a Software Factory (tests/ui/lib/factory.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Controls out of use | Regions wider than shown |", "|---|---|---|---|---|---|---|"];
   const cell = (items) => (items.length === 0 ? "0" : items.map((e) => e.replaceAll("|", "\\|").slice(0, 160)).join("<br>"));
   for (const r of rows) lines.push(`| ${r.screen} | ${r.viewport} | ${r.theme} | ${r.axe === null ? "not run" : r.axe.length === 0 ? "0" : r.axe.map((v) => `${v.id} (${v.nodes})`).join(", ")} | ${cell(r.errors)} | ${cell(r.header)} | ${cell(r.wider)} |`);
   writeFileSync(join(out, "REPORT.md"), `${lines.join("\n")}\n`);

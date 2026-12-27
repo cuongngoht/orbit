@@ -4,13 +4,13 @@
 // evidence: one that does not come to its end, or a page that threw, broke its own content policy or got a 5xx on the way,
 // ends this with 1 and leaves a picture of every page that was open.
 //
-//   node tests/ui/flows.mjs [--only=teams,messages,conversations,delegation,ceo-day,reviews] [--out=tests/ui/results/flows]
+//   node tests/ui/flows.mjs [--only=teams,messages,conversations,delegation,ceo-day,reviews,pull-requests] [--out=…]
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { boot } from "./lib/boot.mjs";
 import { chromium, openPage, signedInPage } from "./lib/browser.mjs";
 
-const FLOWS = ["teams", "messages", "conversations", "delegation", "ceo-day", "reviews"];
+const FLOWS = ["teams", "messages", "conversations", "delegation", "ceo-day", "reviews", "pull-requests"];
 
 const arg = (name, fallback) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
 const only = arg("only", FLOWS.join(",")).split(",");

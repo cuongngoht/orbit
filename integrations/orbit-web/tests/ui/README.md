@@ -14,8 +14,8 @@ export ORBIT_WEB_TEST_DATABASE_URL=…   # node scripts/test-db.mjs starts one i
 
 | Command | What it writes |
 |---|---|
-| `node tests/ui/capture.mjs --out=tests/ui/results/<label> [--release=<v>] [--screens=…] [--viewports=…] [--themes=…]` | every listed screen, as whom it names (`who`: Ann, nobody yet, or the acceptance organization's owner) and when (`when`), at 1440×900, 834×1112 and 390×844, light and dark (`screens/`), the browser's console errors, and axe-core's automated WCAG 2.x A/AA findings per screen (`axe/`, `REPORT.md`, `evidence.json`). axe is an evaluation aid: passing it is not conformance. |
-| `node tests/ui/flows.mjs [--only=teams,messages,conversations,delegation,ceo-day,reviews] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
+| `node tests/ui/capture.mjs --out=tests/ui/results/<label> [--release=<v>] [--screens=…] [--viewports=…] [--themes=…]` | every listed screen, as whom it names (`who`: Ann, Kim or Lee, nobody yet, or the acceptance organization's owner) and when (`when`), at 1440×900, 834×1112 and 390×844, light and dark (`screens/`), the browser's console errors, and axe-core's automated WCAG 2.x A/AA findings per screen (`axe/`, `REPORT.md`, `evidence.json`). axe is an evaluation aid: passing it is not conformance. |
+| `node tests/ui/flows.mjs [--only=teams,messages,conversations,delegation,ceo-day,reviews,pull-requests] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
 | `node tests/ui/floor-perf.mjs --out=… [--sizes=10,50,100,200] [--seconds=10]` | the Office overview's cost in a real Chromium at each office size: main-thread script/task/layout/style time per second (Chrome's own metrics), long tasks, frame times, DOM size (`FLOOR.md`, `floor.json`, a screenshot per size) |
 | `node tests/ui/upgrade-fixture.mjs --out=…` | the next release's upgrade fixture: a database as THIS release left it (run on the release's own tree) |
 
@@ -112,6 +112,20 @@ throughout.
 The repositories are real ones, in a folder of the moment that stands for GitHub (`boot().git`): no flow and no capture
 fetches from github.com. `minute()` lets a minute of the server's clock pass: what is done once a minute is done, and what
 that asked for has run.
+
+## A pull request of the Factory's (`flows/pull-requests.mjs`, `lib/factory.mjs`)
+
+Eight steps on a company with a Software Factory: a project is entered in the form, which says what its work may do; a
+verified change comes to its owner as the pull request it would be, and nothing of it is at GitHub; they read the
+description and the change, approve that, and it is there once; GitHub is gone the moment the next one's branch was sent,
+so the page says nobody knows, and a minute later that it is open; a push that never arrived is theirs to say, from Needs
+me; the base moved, so approving is refused with why; one is called off and asked for again; and once the installation and
+the project both let it, a verified one goes by itself, but never one that touches what is held apart.
+
+The kit of the API's own tests (`apps/api/src/testing/factory-office.ts`) does the engineer's part: it clones, commits,
+has the change verified and proposes it, all with real git in a real folder, on the server the flow looks at. `lib/factory.mjs`
+also makes the two companies the captures show: Kim's, on GitHub, with one open and one that waits, and Lee's, in Azure
+Repos, where nobody can tell what became of one.
 
 ## The floor organizations
 

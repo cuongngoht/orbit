@@ -6,7 +6,9 @@ import type {
   DeliveryTarget,
   FactoryEngineConsentRequest,
   FactoryEngineStatusView,
+  FactoryIntentDecision,
   FactoryOrderView,
+  FactoryPullRequestAnswer,
   FactoryProvisionResult,
   FactoryReadinessStatus,
   FactoryReadinessView,
@@ -19,8 +21,11 @@ import type {
   ProjectBindingView,
   ResourceStrategy,
   RuntimeKind,
+  UpdateProjectBindingRequest,
 } from "@orbit-web/contracts";
+import type { Resource } from "../../hooks/useResource";
 import { get, idempotent, ifMatch, send } from "../../services/api";
+import { useOfficeRead } from "./api";
 
 export interface FactoryMetricsView {
   asOf: string;
@@ -244,15 +249,9 @@ export const factoryApi = {
   suspend: (reason: string) => send<FactoryReadinessView>("POST", "/api/factory/suspend", { reason }),
   resume: (reason: string) => send<FactoryReadinessView>("POST", "/api/factory/resume", { reason }),
   disable: (reason = "") => send<FactoryReadinessView>("POST", "/api/factory/disable", reason ? { reason } : {}),
-  listBindingsOptional: async (signal?: AbortSignal): Promise<ProjectBindingView[]> => {
-    try {
-      const out = await get<ProjectBindingView[]>("/api/factory/bindings", signal);
-      return Array.isArray(out) ? out : [];
-    } catch {
-      return [];
-    }
-  },
+  bindings: (signal?: AbortSignal) => get<ProjectBindingView[]>("/api/factory/bindings", signal),
   createBinding: (body: CreateProjectBindingRequest) => send<ProjectBindingView>("POST", "/api/factory/bindings", body),
+  updateBinding: (b: Pick<ProjectBindingView, "id" | "version">, body: UpdateProjectBindingRequest) => send<ProjectBindingView>("PATCH", `/api/factory/bindings/${encodeURIComponent(b.id)}`, body, ifMatch(b.version)),
   listRequirementsOptional: async (signal?: AbortSignal): Promise<FactoryRequirementView[]> => {
     try {
       const out = await get<FactoryRequirementView[]>("/api/factory/requirements", signal);
@@ -291,8 +290,17 @@ export const factoryApi = {
       ...ifMatch(version),
       ...idempotent(key),
     }),
+  // The work order of a mission (null: it is none of the Software Factory's).
+  orderOf: async (missionId: string, signal?: AbortSignal): Promise<FactoryOrderView | null> => (await get<FactoryOrderView[]>(`/api/factory/orders?mission=${encodeURIComponent(missionId)}`, signal))[0] ?? null,
+  // What came of an operation done in one step, read again where it was done.
   reconcileIntent: (intentId: string) =>
-    send<{ action: string }>("POST", `/api/factory/intents/${encodeURIComponent(intentId)}/reconcile`, {}),
+    send<{ action: "confirmed" | "needs_human_reconciliation" | "unchanged" }>("POST", `/api/factory/intents/${encodeURIComponent(intentId)}/reconcile`, {}),
+  // What a person may do about a pull request (0.9.0): look there, say whether it goes on, call it off, put it before
+  // themselves again.
+  look: (intentId: string) => send<FactoryPullRequestAnswer>("POST", `/api/factory/intents/${encodeURIComponent(intentId)}/reconcile`, {}),
+  decide: (intentId: string, decision: FactoryIntentDecision) => send<FactoryPullRequestAnswer>("POST", `/api/factory/intents/${encodeURIComponent(intentId)}/decision`, { decision }),
+  callOff: (proposalId: string, reason: string) => send<FactoryPullRequestAnswer>("POST", `/api/factory/proposals/${encodeURIComponent(proposalId)}/cancel`, reason === "" ? {} : { reason }),
+  proposeAgain: (proposalId: string) => send<FactoryPullRequestAnswer>("POST", `/api/factory/proposals/${encodeURIComponent(proposalId)}/again`, {}),
   listCapabilitiesOptional: async (signal?: AbortSignal): Promise<FactoryCapabilityView[]> => {
     try {
       const out = await get<FactoryCapabilityView[]>("/api/factory/capabilities", signal);
@@ -326,3 +334,6 @@ export const factoryApi = {
   archiveDatabase: (id: string) => send<void>("DELETE", `/api/factory/databases/${encodeURIComponent(id)}`),
   attestDatabase: (id: string) => send<unknown>("POST", `/api/factory/databases/${encodeURIComponent(id)}/attest`, {}),
 };
+
+// The work order of a mission, read again as the mission moves: a pull request goes on by itself.
+export const useMissionOrder = (missionId: string): Resource<FactoryOrderView | null> => useOfficeRead<FactoryOrderView | null>((signal) => factoryApi.orderOf(missionId, signal), [missionId], [], missionId, { keepPrevious: false });

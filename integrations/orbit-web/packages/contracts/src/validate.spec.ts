@@ -22,7 +22,9 @@ test("a repository is owner/name and nothing that could be a path or an option",
 });
 
 test("a branch name follows git's rules and never starts like an option", () => {
-  for (const ok of ["main", "feature/x-1", "release-0.7.0", "v1.2"]) assert.equal(isBranchName(ok), true, ok);
+  for (const ok of ["main", "feature/x-1", "release-0.7.0", "v1.2", "a./b", "+x", "ünïcode/ß", "a.lock.b/c"]) assert.equal(isBranchName(ok), true, ok);
+  // (Each part between two slashes is held to the rules, not the whole name alone.)
+  for (const bad of ["feat/.x", "feat/x.lock/y", ".x/y", "a/./b", "a//b"]) assert.equal(isBranchName(bad), false, bad);
   for (const bad of ["", "-rf", "a..b", "a b", "a~1", "a^", "a:b", "x.lock", "x/", "/x", "@", "a@{1}", ".hidden", "a//b", "a\u0000"]) assert.equal(isBranchName(bad), false, bad);
 });
 

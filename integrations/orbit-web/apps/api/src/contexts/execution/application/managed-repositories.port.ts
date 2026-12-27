@@ -63,6 +63,10 @@ export interface ManagedRepositories {
   // Once the work tree is prepared: each clone made (one an earlier attempt made is kept), the employee its committer;
   // what the employee is told of each that could not be.
   cloneInto(at: AttemptAt, employeeName: string, prepared: PreparedRepositories): Promise<string[]>;
+  // (0.9.0) The copy of a repository an attempt under way works in, synced with its upstream once more: the branch it goes
+  // onto moved since the attempt was given it. Its clone is the attempt's own and is not touched: the attempt fetches what
+  // came (`git fetch managed`) and brings it into its work itself. Null: it works in no clone of it, or it could not be synced.
+  refresh(work: { orbitId: string; employeeId: string; assignmentId: string; runId: string }, repositoryId: string, branch: string): Promise<{ leaf: string; upstream: string } | null>;
   // An accepted assignment's committed work in its clones, promoted into its employee's copies -- before its workspace is
   // published and removed. Throws when the copies could not be asked (asked again); a refusal is an answer, settled.
   promoteAccepted(orbitId: string, employeeId: string, sandboxId: string, assignmentId: string): Promise<void>;

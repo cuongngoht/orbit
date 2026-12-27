@@ -75,9 +75,9 @@ describe("GitHub, through gh api", () => {
     assert.deepEqual([(await not("404 Not Found", '{"message":"Not Found","status":"404"}')).problem, (await not("401 Unauthorized", '{"message":"Bad credentials"}')).problem], ["not_found", "unauthorized"]);
     const sso = await not("403 Forbidden", '{"message":"Resource protected by organization SAML enforcement."}', "X-Github-Sso: required; url=https://github.com/orgs/x/sso\r\n");
     assert.deepEqual([sso.problem, sso.hint, sso.mayHaveHappened], ["forbidden", "sso_required", false]);
-    const invalid = await not("422 Unprocessable Entity", '{"message":"Validation Failed"}');
+    const invalid = await not("422 Unprocessable Entity", '{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for octo:fix."},{"field":"base","code":"invalid"}]}');
     assert.deepEqual([invalid.problem, invalid.mayHaveHappened], ["refused", false]);
-    assert.match(invalid.message, /Validation Failed/);
+    assert.match(invalid.message, /Validation Failed: A pull request already exists for octo:fix\.$/, "what GitHub says of each thing is said, not only that something is wrong");
   });
 
   test("a limit is a wait: Retry-After when it is said, the reset of a spent quota, a minute when only the words say it", async () => {
@@ -102,7 +102,9 @@ describe("GitHub, through gh api", () => {
 
   test("an answer cut short is refused, never half read", async () => {
     const e = await refusal(github({ stdout: gh("200 OK", '[{"id":1},{"id'), truncated: true }).t, { target: "user/repos" });
-    assert.equal(e.problem, "invalid_answer");
+    assert.deepEqual([e.problem, e.mayHaveHappened], ["invalid_answer", false]);
+    const made = await refusal(github({ stdout: gh("201 Created", '{"number":1,"ti'), truncated: true }).t, { method: "POST", target: "repos/octo/one/pulls", body: {} });
+    assert.deepEqual([made.problem, made.mayHaveHappened], ["invalid_answer", true], "a write whose answer is too long to read may well have been made");
     assert.equal(parseGhAnswer("gh: something else entirely"), null);
   });
 });
@@ -156,6 +158,8 @@ describe("Azure DevOps, through az rest", () => {
     assert.deepEqual([wait.problem, wait.retryAfterMs], ["rate_limited", 37_000]);
     const busy = await refusal(azure({ code: 1, stderr: az(503, ["'content-type': 'text/plain'"], "busy") }).t, { method: "POST", target: PROJECTS, body: {} });
     assert.deepEqual([busy.problem, busy.mayHaveHappened], ["unavailable", true]);
+    const long = await refusal(azure({ stdout: '{"pullRequestId":1,"ti', stderr: az(201, [], '{"pullRequestId":1,"ti'), truncated: true }).t, { method: "POST", target: PROJECTS, body: {} });
+    assert.deepEqual([long.problem, long.mayHaveHappened], ["invalid_answer", true]);
   });
 
   test("a page in the place of an answer asks for a sign-in", async () => {

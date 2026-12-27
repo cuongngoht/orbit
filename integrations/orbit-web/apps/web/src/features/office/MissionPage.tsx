@@ -2749,6 +2749,8 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
 
       {current === "overview" && (
         <div className={s.overviewStack}>
+          {/* A work order of the Software Factory's: where it stands, and what waits for its owner, before the whole of its text. */}
+          <FactoryOrderTimeline missionId={m.id} />
           <MissionBriefCard
             m={m}
             latestRootHandoff={latestRootHandoff}
@@ -2757,7 +2759,6 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
           />
           <MissionOrigin missionId={m.id} go={go} />
           {m.confined !== null && <ReviewDrafts of={{ mission: m.id }} go={go} />}
-          <FactoryOrderTimeline missionId={m.id} />
           <ResponsibleNowCard m={m} go={go} />
           {hasOpenQuestions && <Questions m={m} onDone={reload} onLoadLatest={reload} />}
           <section className={o.card} aria-label={t("office.mission.plan")}>

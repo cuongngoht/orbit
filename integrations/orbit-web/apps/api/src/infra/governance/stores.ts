@@ -704,10 +704,11 @@ export class ApprovalStore {
 
   // Moves an approval from `from` to `to` only if it is still `from`: true when this call moved it. Two callers racing
   // for one approval cannot both move it. A decision is a person's (`decidedByType` is held to "human" by the database).
-  async transition(accountId: string, id: string, from: ApprovalRecord["state"], to: ApprovalRecord["state"], fields: { decidedBy?: string; decidedByType?: "human"; decidedAt?: string; consumedAt?: string }): Promise<boolean> {
+  // `outcome`: why it ended, of one that is taken back (0.9.0).
+  async transition(accountId: string, id: string, from: ApprovalRecord["state"], to: ApprovalRecord["state"], fields: { decidedBy?: string; decidedByType?: "human"; decidedAt?: string; consumedAt?: string; outcome?: string }): Promise<boolean> {
     const n = await this.db.run(
-      "UPDATE approvals SET state = $3, decided_by = COALESCE($4, decided_by), decided_by_type = COALESCE($5, decided_by_type), decided_at = COALESCE($6, decided_at), consumed_at = COALESCE($7, consumed_at) WHERE account_id = $1 AND id = $2 AND state = $8",
-      [accountId, id, to, fields.decidedBy ?? null, fields.decidedByType ?? null, fields.decidedAt ?? null, fields.consumedAt ?? null, from],
+      "UPDATE approvals SET state = $3, decided_by = COALESCE($4, decided_by), decided_by_type = COALESCE($5, decided_by_type), decided_at = COALESCE($6, decided_at), consumed_at = COALESCE($7, consumed_at), outcome = COALESCE($9, outcome) WHERE account_id = $1 AND id = $2 AND state = $8",
+      [accountId, id, to, fields.decidedBy ?? null, fields.decidedByType ?? null, fields.decidedAt ?? null, fields.consumedAt ?? null, from, fields.outcome ?? null],
     );
     return n > 0;
   }

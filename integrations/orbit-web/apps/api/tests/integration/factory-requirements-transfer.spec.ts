@@ -139,6 +139,11 @@ describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollbac
     assert.equal(orderView.status, 200, JSON.stringify(orderView.body));
     assert.equal((orderView.body as FactoryOrderView).transferDigest, transferred.transferDigest);
 
+    // The page of a mission asks for its own: that one, or none of the Factory's.
+    const ofMission = async (mission: string) => ((await b.get(`/api/factory/orders?mission=${mission}`)).body as FactoryOrderView[]).map((o) => o.id);
+    assert.deepEqual(await ofMission(transferred.missionId), [transferred.order.id]);
+    assert.deepEqual([await ofMission(transferred.order.id), await ofMission("nothing")], [[], []]);
+
     // Q1: Expire idempotency rows and attempt transfer with a fresh key -> blocked by permanent uniqueness on source revision!
     await h.sql("DELETE FROM workforce.idempotency_keys WHERE account_id = $1", [accountId]);
     const afterExpiry = await b.send(
@@ -214,7 +219,7 @@ describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollbac
       name: "Core App",
       config: {
         allowedRepositoryIds: [],
-        allowedBranches: ["main"],
+        baseBranches: ["main"],
         environments: ["local"],
         dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: false },
       },

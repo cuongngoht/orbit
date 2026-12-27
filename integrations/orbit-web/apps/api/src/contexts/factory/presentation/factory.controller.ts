@@ -18,28 +18,42 @@
 //   POST   /api/factory/requirements/:id/transfer      Owner-authorized exactly-once transfer (Idempotency-Key + If-Match)
 //   GET    /api/factory/orders                         List Software Work Orders
 //   GET    /api/factory/orders/:id                     Account-scoped projection of one order
-import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Put, Req, Res } from "@nestjs/common";
+//   GET    /api/factory/orders/:id/proposals           What was proposed outside Orbit Web for it, and what became of it
+//   POST   /api/factory/orders/:id/proposals           Propose an effect of one step (never a pull request: its engineer does)
+//   POST   /api/factory/proposals/:id/cancel           Call one off
+//   POST   /api/factory/proposals/:id/again            (0.9.0) Propose a pull request that came to nothing again, as it was
+//   POST   /api/factory/intents/:id/dispatch           Carry a one-step effect out (Orbit Web opens pull requests by itself)
+//   POST   /api/factory/intents/:id/reconcile          Read back what is out there; it writes nothing out there
+//   POST   /api/factory/intents/:id/decision           (0.9.0) What becomes of a pull request only a person can settle
+import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Put, Query, Req, Res } from "@nestjs/common";
 import {
+  checkFactoryCancelProposal,
+  checkFactoryIntentDecision,
+  checkFactoryProposal,
   IDEMPOTENCY_HEADER,
+  type FactoryEffectView,
   type FactoryEngineStatusView,
   type FactoryEvidenceRecordView,
   type FactoryOrderView,
   type FactoryProvisionResult,
+  type FactoryPullRequestAnswer,
   type FactoryReadinessView,
   type FactoryRequirementView,
   type ProjectBindingView,
 } from "@orbit-web/contracts";
 import type { Request, Response } from "express";
+import { accepted } from "../../../common/errors.js";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
 import { CapabilityFactoryService, type CapabilityRecordView, type DraftCapabilityInput } from "../application/capability-factory.service.js";
 import { EngineToolsService } from "../application/engine-tools.service.js";
-import { ExternalEffectsService, type ProposeExternalEffectInput, type RecordCiReceiptInput } from "../application/external-effects.service.js";
+import { ExternalEffectsService, type RecordCiReceiptInput } from "../application/external-effects.service.js";
 import { FactoryMetricsService, type FactoryOperationalMetricsView } from "../application/factory-metrics.service.js";
 import { FactoryOrchestratorService } from "../application/factory-orchestrator.service.js";
 import { FactoryProvisioningService } from "../application/factory-provisioning.service.js";
 import { FactoryRequirementsService } from "../application/factory-requirements.service.js";
 import { FactoryVerifierService } from "../application/factory-verifier.service.js";
+import { PullRequestsService } from "../application/pull-requests.service.js";
 import {
   ReleasePipelineService,
   type ProposeReleaseInput,
@@ -48,6 +62,7 @@ import {
   type VerifyReleaseInput,
 } from "../application/release-pipeline.service.js";
 import { RuntimeSelectorService, type RuntimeSelectionView, type SelectNextAttemptRuntimeRequest } from "../application/runtime-selector.service.js";
+import { FactoryRepository } from "../infrastructure/factory.repository.js";
 
 @Controller("factory")
 export class FactoryController {
@@ -60,6 +75,8 @@ export class FactoryController {
     @Inject(CapabilityFactoryService) private readonly capabilities: CapabilityFactoryService,
     @Inject(RuntimeSelectorService) private readonly runtimeSelector: RuntimeSelectorService,
     @Inject(ExternalEffectsService) private readonly externalEffects: ExternalEffectsService,
+    @Inject(PullRequestsService) private readonly pullRequests: PullRequestsService,
+    @Inject(FactoryRepository) private readonly factory: FactoryRepository,
     @Inject(ReleasePipelineService) private readonly pipelines: ReleasePipelineService,
     @Inject(FactoryMetricsService) private readonly metrics: FactoryMetricsService,
   ) {}
@@ -167,8 +184,8 @@ export class FactoryController {
   // ---- work orders -------------------------------------------------------------------------------------------------
 
   @Get("orders")
-  listOrders(): Promise<FactoryOrderView[]> {
-    return this.requirements.listOrders(ownerActor().command.orbitId);
+  listOrders(@Query("mission") mission: unknown): Promise<FactoryOrderView[]> {
+    return this.requirements.listOrders(ownerActor().command.orbitId, mission);
   }
 
   @Get("orders/:id")
@@ -242,20 +259,29 @@ export class FactoryController {
   // ---- durable external-effect protocol, governed Git/PR & trusted CI/merge (ADR 0065 §§15, 16.1) -----------------
 
   @Get("orders/:id/proposals")
-  listOrderProposals(@Param("id") id: string) {
-    return this.externalEffects.listProposalsForOrder(ownerActor().command.orbitId, id);
+  async listOrderProposals(@Param("id") id: string): Promise<FactoryEffectView[]> {
+    const order = await this.requirements.getOrder(ownerActor().command.orbitId, id);
+    return this.factory.listOrderActions(ownerActor().command.orbitId, order.id);
   }
 
   @Post("orders/:id/proposals")
   @HttpCode(HttpStatus.CREATED)
-  proposeExternalEffect(@Param("id") id: string, @Body() body: ProposeExternalEffectInput) {
-    return this.externalEffects.propose(ownerActor(), id, body);
+  proposeExternalEffect(@Param("id") id: string, @Body() body: unknown) {
+    return this.externalEffects.propose(ownerActor(), id, accepted(checkFactoryProposal(body)));
   }
 
   @Post("proposals/:id/cancel")
   @HttpCode(HttpStatus.OK)
-  cancelProposal(@Param("id") id: string, @Body() body: { reason?: string }) {
-    return this.externalEffects.cancelProposal(ownerActor(), id, body?.reason ?? "Cancelled by owner");
+  async cancelProposal(@Param("id") id: string, @Body() body: unknown) {
+    const { reason } = accepted(checkFactoryCancelProposal(body));
+    const actor = ownerActor();
+    return (await this.pullRequests.isOne(actor.command.orbitId, { proposalId: id })) ? this.answered(await this.pullRequests.cancel(actor, id, reason)) : this.externalEffects.cancelProposal(actor, id, reason);
+  }
+
+  @Post("proposals/:id/again")
+  @HttpCode(HttpStatus.OK)
+  async proposeAgain(@Param("id") id: string): Promise<FactoryPullRequestAnswer> {
+    return this.answered(await this.pullRequests.again(ownerActor(), id));
   }
 
   @Post("intents/:id/dispatch")
@@ -266,8 +292,19 @@ export class FactoryController {
 
   @Post("intents/:id/reconcile")
   @HttpCode(HttpStatus.OK)
-  reconcileIntent(@Param("id") id: string) {
-    return this.externalEffects.reconcileUnknown(ownerActor(), id);
+  async reconcileIntent(@Param("id") id: string) {
+    const actor = ownerActor();
+    return (await this.pullRequests.isOne(actor.command.orbitId, { intentId: id })) ? this.answered(await this.pullRequests.look(actor, id)) : this.externalEffects.reconcileUnknown(actor, id);
+  }
+
+  @Post("intents/:id/decision")
+  @HttpCode(HttpStatus.OK)
+  async decideIntent(@Param("id") id: string, @Body() body: unknown): Promise<FactoryPullRequestAnswer> {
+    return this.answered(await this.pullRequests.decide(ownerActor(), id, accepted(checkFactoryIntentDecision(body)).decision));
+  }
+
+  private async answered(done: { orderId: string; said?: string }): Promise<FactoryPullRequestAnswer> {
+    return { order: await this.requirements.getOrder(ownerActor().command.orbitId, done.orderId), said: done.said ?? null };
   }
 
   @Get("orders/:id/ci-receipts")

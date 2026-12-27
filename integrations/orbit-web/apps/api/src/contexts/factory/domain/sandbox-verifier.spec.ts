@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { buildCleanArchiveScript, detectDisabledTestsInDiff, parseTestRunnerCounts, validateVerificationChecks } from "./sandbox-verifier.js";
+import { parseSandboxVerificationChecks } from "./delivery-review.js";
+import { buildCleanArchiveScript, detectDisabledTestsInDiff, parseTestRunnerCounts, validateVerificationChecks, verificationSummary, type CheckOutcome } from "./sandbox-verifier.js";
 
 describe("factory sandbox verifier domain rules", () => {
   test("requires at least one build/typecheck check and one automated test check", () => {
@@ -111,6 +112,20 @@ describe("factory sandbox verifier domain rules", () => {
     const silent = parseTestRunnerCounts("unit_test", "done\n", "", 0);
     assert.equal(silent.detected, false);
     assert.equal(silent.passed, 0);
+  });
+
+  test("what a verification came to fits where it is kept, and its checks are read out of it again", () => {
+    const check = (n: number, o: Partial<CheckOutcome> = {}): CheckOutcome => ({ name: `check-${n}`, kind: "unit_test", cwd: "apps/api", command: `npm  run test:${"x".repeat(120)}  \`a\``, ok: true, exitCode: 0, durationMs: 1200, passed: n, failed: 0, skipped: 0, outputDigest: "ab".repeat(32), ...o });
+    const few = verificationSummary("PASS on feat/a (tree abc)", [check(1), check(2, { ok: false, exitCode: 1, failed: 3 })], 2000);
+    assert.match(few, /^PASS on feat\/a \(tree abc\): check-1 \(unit_test\): PASS \[pass=1, fail=0, skip=0, exit=0, ms=1200, cwd=apps\/api, cmd=`npm run test:x+ 'a'`, digest=abababababab\] \| check-2/);
+    assert.deepEqual(parseSandboxVerificationChecks(few).map((c) => [c.name, c.verdict, c.passed, c.failed, c.cwd]), [["check-1", "PASS", 1, 0, "apps/api"], ["check-2", "FAIL", 2, 3, "apps/api"]]);
+    const many = Array.from({ length: 12 }, (_, i) => check(i + 1));
+    const all = verificationSummary("PASS on feat/a (tree abc)", many, 2000);
+    assert.ok(all.length <= 2000, String(all.length));
+    assert.deepEqual(parseSandboxVerificationChecks(all).map((c) => c.passed), many.map((c) => c.passed), "none is left out for its command's sake");
+    const wide = verificationSummary("PASS on feat/a (tree abc)", many.map((c, i) => ({ ...c, name: `${"n".repeat(70)}-${i}` })), 2000);
+    assert.ok(wide.length <= 2000 && / \| and \d+ more$/.test(wide), wide.slice(-80));
+    assert.ok(parseSandboxVerificationChecks(wide).length >= 8);
   });
 
   test("buildCleanArchiveScript prefers zero-copy hardlinks (cp -al) for node_modules so Turbopack builds stay inside archive root", () => {

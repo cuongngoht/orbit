@@ -11,7 +11,7 @@ import type { AppConfig } from "../../config/config.js";
 import { APP_CONFIG, PROCESS_PORT } from "../../core/tokens.js";
 import { ghEnv } from "../process/env.js";
 import type { ProcessPort, RunResult } from "../process/process.port.js";
-import { bodyOf, ProviderError, refusedAnswer, RequestLanes, retryAfter, unanswered, type ProviderAnswer, type ProviderRequest, type ProviderTransport } from "./transport.js";
+import { bodyOf, changes, ProviderError, refusedAnswer, RequestLanes, retryAfter, unanswered, type ProviderAnswer, type ProviderRequest, type ProviderTransport } from "./transport.js";
 
 // The version of the REST API every request names (GitHub supports each for at least 24 months after the next).
 export const GITHUB_API_VERSION = "2022-11-28";
@@ -58,7 +58,7 @@ export class GhTransport implements ProviderTransport {
     if (request.signal?.aborted === true) throw unanswered("github", request, "stopped", "Orbit Web stopped waiting for it");
     const parsed = parseGhAnswer(r.stdout);
     if (parsed === null) throw this.silent(request, r);
-    if (r.truncated) throw new ProviderError("github", "GitHub's answer is larger than Orbit Web reads at once", { problem: "invalid_answer", status: parsed.status });
+    if (r.truncated) throw new ProviderError("github", "GitHub's answer is larger than Orbit Web reads at once", { problem: "invalid_answer", status: parsed.status, mayHaveHappened: changes(request.method) });
     const { status, headers, text } = parsed;
     const answer: ProviderAnswer = { status, headers, body: status === 304 ? null : bodyOf("github", request, status, headers, text), retryAfterMs: retryAfter(headers.get("retry-after")) };
     if (status >= 400 || (status >= 300 && status !== 304)) throw refusedAnswer("github", request, answer);

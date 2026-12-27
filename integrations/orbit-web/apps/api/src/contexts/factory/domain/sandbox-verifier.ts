@@ -65,6 +65,45 @@ const BYPASS_PATTERNS: readonly { pattern: RegExp; why: string }[] = [
   { pattern: /`|\$\(/, why: "contains command substitution" },
 ];
 
+// A check as it was run.
+export interface CheckOutcome {
+  readonly name: string;
+  readonly kind: VerificationCheckKind;
+  readonly cwd: string;
+  readonly command: string;
+  readonly ok: boolean;
+  readonly exitCode: number | null;
+  readonly durationMs: number;
+  readonly passed: number;
+  readonly failed: number;
+  readonly skipped: number;
+  readonly outputDigest: string;
+}
+
+const COMMAND_SHOWN = 160;
+
+function checkLine(c: CheckOutcome, room: number): string {
+  const command = c.command.replace(/`/g, "'").replace(/\s+/g, " ").trim().slice(0, room);
+  const counts = [`pass=${c.passed}`, `fail=${c.failed}`, `skip=${c.skipped}`, ...(c.exitCode === null ? [] : [`exit=${c.exitCode}`]), `ms=${c.durationMs}`];
+  const ran = [...(c.cwd === "" || c.cwd === "." ? [] : [`cwd=${c.cwd}`]), ...(command === "" ? [] : [`cmd=\`${command}\``]), `digest=${c.outputDigest.slice(0, 12)}`];
+  return `${c.name} (${c.kind}): ${c.ok ? "PASS" : "FAIL"} [${[...counts, ...ran].join(", ")}]`;
+}
+
+// What a verification came to, as its evidence keeps it (delivery-review.ts reads the checks out of it again): every check
+// with what it counted, and as much of its command as there is room for. Of more than fit, how many are left out is said.
+export function verificationSummary(head: string, checks: readonly CheckOutcome[], max: number): string {
+  const said = (lines: readonly string[]): string => `${head}: ${lines.join(" | ")}`;
+  const bare = said(checks.map((c) => checkLine(c, 0)));
+  // (Each command stands in quotes of its own, with its name.)
+  const room = Math.min(COMMAND_SHOWN, Math.floor((max - bare.length) / Math.max(1, checks.length)) - "cmd=``, ".length);
+  if (room > 0) return said(checks.map((c) => checkLine(c, room)));
+  for (let n = checks.length; n > 0; n -= 1) {
+    const some = said([...checks.slice(0, n).map((c) => checkLine(c, 0)), ...(n === checks.length ? [] : [`and ${checks.length - n} more`])]);
+    if (some.length <= max) return some;
+  }
+  return head.slice(0, max);
+}
+
 export function validateVerificationChecks(
   raw: unknown,
   opts: { requireBuildAndTest?: boolean } = {},

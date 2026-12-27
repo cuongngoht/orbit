@@ -51,6 +51,7 @@ import {
 import { useMemo, useState } from "react";
 import { settingsHref } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
+import { useI18n } from "../../i18n";
 import { errorText } from "../../services/api";
 import { useConnections } from "../connections/AiConnectionsSection";
 import { useResourceSummary } from "../resources/ComputeStorageSection";
@@ -142,6 +143,7 @@ export interface FactorySetupDialogProps {
 }
 
 export function FactorySetupDialog({ open, readiness, onClose, onSaved }: FactorySetupDialogProps) {
+  const { t } = useI18n();
   const s = useStyles();
   const editing = readiness.employeeId !== null;
   const connections = useConnections();
@@ -581,9 +583,9 @@ export function FactorySetupDialog({ open, readiness, onClose, onSaved }: Factor
                         Pinned digest: {eng.digest.slice(0, 24)}… ({eng.cliScripts?.length ?? 0} CLIs · {eng.skills?.length ?? 0} skills · {eng.agents?.length ?? 0} agents)
                       </Text>
                     )}
-                    {eng?.defaults?.autoPushVerifiedFeaturePr && (
+                    {eng?.defaults && (
                       <Text size={100} style={{ color: tokens.colorNeutralForeground2 }}>
-                        Verified feature-branch PRs auto-push &amp; open after Control-Plane PASS (default/protected branches &amp; production stay protected; Chat &amp; other departments unchanged).
+                        {t(eng.defaults.automaticPullRequests ? "factory.automatic.on" : "factory.automatic.off")}. {t(eng.defaults.automaticPullRequests ? "factory.automatic.on.why" : "factory.automatic.off.why")}
                       </Text>
                     )}
                     <Checkbox

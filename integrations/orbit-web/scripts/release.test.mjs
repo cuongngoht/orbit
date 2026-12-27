@@ -123,6 +123,9 @@ const FROM_ENV = [
   "ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID",
   "ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET",
   "ORBIT_WEB_EMAIL_MICROSOFT_TENANT",
+  "ORBIT_WEB_FACTORY_AUTO_PR",
+  "ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN",
+  "ORBIT_WEB_FACTORY_FULL_PLUGIN",
 ];
 
 for (const file of ["compose.yaml", "compose.published.yaml", "compose.governed.yaml"]) {

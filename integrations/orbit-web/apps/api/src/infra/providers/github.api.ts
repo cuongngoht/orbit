@@ -245,6 +245,15 @@ export interface GitHubRepositoryName {
   name: string;
 }
 
+// A pull request to open, of a branch the repository has.
+export interface NewGitHubPullRequest {
+  title: string;
+  body: string;
+  head: string;
+  base: string;
+  draft: boolean;
+}
+
 @Injectable()
 export class GitHubApi {
   constructor(@Inject(GhTransport) readonly transport: GhTransport) {}
@@ -302,6 +311,22 @@ export class GitHubApi {
     const found = parseGitHubPullRequest(a.body);
     if (found === null) throw unreadable(`${r.owner}/${r.name}#${number}`);
     return found;
+  }
+
+  // The newest hundred pull requests of one branch of the repository's own, whatever became of them. (GitHub passes over a
+  // branch it cannot make out, and lists everybody's: each is looked at again.)
+  async pullRequestsFrom(profile: string, r: GitHubRepositoryName & { id: number }, branch: string, o: GitHubCall = {}): Promise<GitHubPullRequest[]> {
+    const target = `${repositoryPath(r.owner, r.name)}/pulls?state=all&head=${encodeURIComponent(`${r.owner}:${branch}`)}&sort=created&direction=desc&per_page=100`;
+    const a = await this.transport.send(profile, { target, ...o });
+    return pageOf(a, `the pull requests of ${r.owner}/${r.name} from ${branch}`, parseGitHubPullRequest).values.filter((p) => p.head.ref === branch && p.head.repositoryId === r.id);
+  }
+
+  // Opens one. (An answer that cannot be read says nothing of whether it was opened.)
+  async openPullRequest(profile: string, r: GitHubRepositoryName, p: NewGitHubPullRequest, o: GitHubCall = {}): Promise<GitHubPullRequest> {
+    const a = await this.transport.send(profile, { method: "POST", target: `${repositoryPath(r.owner, r.name)}/pulls`, body: { title: p.title, body: p.body, head: p.head, base: p.base, draft: p.draft }, ...o });
+    const opened = parseGitHubPullRequest(a.body);
+    if (opened === null) throw new ProviderError("github", `GitHub's answer about the pull request of ${p.head} could not be read`, { problem: "invalid_answer", mayHaveHappened: true });
+    return opened;
   }
 
   // The reviews given of a pull request, the oldest first.

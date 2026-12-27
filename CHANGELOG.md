@@ -123,8 +123,52 @@ at start and left exactly as it is, with how to back up and start afresh.
   Reading a granted Teams conversation (`teams.read`) is allowed by default, and sending a message there (`teams.send`)
   waits for a person.
 
+### Software Factory
+
+- **A verified change becomes a real pull request, once, at GitHub and in Azure Repos.** The engineer proposes it, and one
+  worker of the server makes its branch and opens it, with the sign-in the company's work uses. The commit is made from the
+  very tree that was verified before anybody is asked, so what is approved is what is there: this commit, on this branch,
+  onto this base. A branch is only ever made: none is written over, and never the default or a protected one. When the base
+  moves or the work has another candidate, the proposal is over and says so, and the change is verified again. The same
+  candidate never gets a second pull request, under whatever name.
+- **Nobody answered is a state of its own.** A push or a request whose answer was lost, or a server that stopped in the
+  middle, is read back: what is there is taken for it, the request that is still missing is opened after everything was asked
+  again, and what cannot be told is put before you, in Needs me and in Today. **Look there now** only reads. Two servers make
+  one branch and one pull request.
+- **It waits for you unless you said otherwise, three times.** It goes by itself only when the account's policy allows
+  `repository.pull_request`, the installation sets `ORBIT_WEB_FACTORY_AUTO_PR=1` and the project's binding lets it -- and
+  never when it touches what the project holds apart, or what decides how changes are built, checked and reviewed. **In
+  0.8.2 it opened at once**, under `connector.write`, also where the policy asked for an approval; the setting was on when
+  unset. The approval shows why you are asked, the files held apart, the description and the change itself.
+- **A project says what its work may do.** The form under **Company settings → Integrations** has the branches a change may
+  go onto, what a new branch begins with, the files held apart, the environments it may change and the two switches; each
+  change of it is kept as a revision. **The binding's contract changed**: `allowedBranches` is `baseBranches` and
+  `branchPrefix` now, and eight fields 0.8.2 kept without anything reading them are refused (`permittedApis`,
+  `mcpServerIds`, `observabilityResources`, `dependencySources`, `pipelineIds`, `deploymentTargets`,
+  `rollbackConstraints`, `maxDurationMinutes`).
+- **One place to deal with it.** The work order stands first on its mission's page and says where its pull request is, at
+  which commit, what it waits for, when Orbit Web goes on by itself and what you can do: approve it, look, go on, leave it,
+  call it off, have the same one put before you again (`POST /api/factory/proposals/:id/cancel` and `…/again`, `POST
+  /api/factory/intents/:id/reconcile` and `…/decision`, `GET /api/factory/orders?mission=`).
+- **The three `ORBIT_WEB_FACTORY_*` settings are passed on by the compose files.** Before, a value in `.env` did nothing.
+
 ### Fixed
 
+- **What a project protects is protected.** The files a change touches were read from the text of its patch, where git
+  writes a name with an accent or a quote in another way: such a file was missed. And `docker/**` or `.github/workflows/**`,
+  which the form itself offered, matched nothing. Both are read from git's own trees now, with `*` and `**`.
+- **"Allowed environments" of a project are held to.** They were kept and signed, and a deployment, a rollback or a database
+  write elsewhere went on.
+- **A verification with many checks finishes.** Its summary could be longer than the evidence takes; the receipts were
+  signed, and the work order never got its candidate.
+- **A verification that fails counts, also after one that passed.** On the very same tree the earlier pass went on being
+  what a pull request and a hand-in were let go by.
+- **A branch's name is held to git's rules in each of its parts**, wherever Orbit Web takes one: `feat/.x` and `a.lock/b` were
+  let through, and failed at git.
+- **The Factory, or any employee, can be suspended while their work is paused.** It was refused.
+- **Pages say what they could not read.** The approvals in Needs me and the work order on a mission's page were left out
+  without a word when they could not be read, and an approval asked for while the page was open did not show. A decision
+  about something whose outcome is unknown leads to where it is settled.
 - **An answer of the CEO ends when it should.** One that still waited for room when its AI connection was disconnected
   waited for ever; one a person stopped while it was starting ran on, unseen; and one that took long to start could be
   taken for lost, because its claim was only renewed once the AI ran.

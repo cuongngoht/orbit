@@ -312,23 +312,53 @@ There is no second mission engine, approval ledger, scheduler or audit log.
 
 ### F8a. One durable way to push a branch and open a pull request
 
-- A Factory order's pull request tool proposes to `ExternalEffectsService`, under `repository.pull_request`. Ordinary
-  connector pull requests keep their path and their action. A branch is pushed by one worker, never by a tool as well.
-- Real drivers replace the default for GitHub and Azure Repos. Where a capability is missing the unconfigured driver
-  still refuses, and says so.
-- `deny` stops. `require_approval` always waits for the approval of exactly that action. A pull request opens by itself
-  only when the policy allows it, `ORBIT_WEB_FACTORY_AUTO_PR` is set explicitly, the binding allows it, the target fits
-  and the independent verification passed.
-- The commit is computed before anything is sent, from pinned inputs, so the same intent always means the same SHA and a
-  readback can prove whose branch it is. The push creates a branch or fails: never a force, never an existing branch,
-  never the default or a protected one.
-- The approval is consumed and the intent stored in one transaction, with no network in it. The worker records its
-  attempt under a lease and a fence before it calls the provider. "Branch pushed" and "pull request opened" are recorded
-  apart.
-- A lost answer or an expired lease is `UNKNOWN`. Readback is read-only. It links the pull request that exists; finds the
-  right branch without one; or finds evidence that is missing or ambiguous, which goes to Needs me. Opening the missing
-  pull request is a separate, leased step that asks for permission and approval again. A refresh button never writes.
-- A cancelled order, a suspended Factory or a withdrawn write access starts nothing new, and reading back stays possible.
+- **One path, and one writer.** The pull request tool of a Factory order writes nothing: it proposes, under
+  `repository.pull_request`. What is let go is carried out by one worker of the server, with the sign-in the company's work
+  uses and never one a person made for Today. `ConnectorWrites` keeps the pull requests of everybody else as they were and
+  knows nothing of the Factory any more. The effects of one step -- a merge, a deployment, an external database write --
+  keep `ExternalEffectsService` and the same tables; no driver for them ships, and the unconfigured one says so.
+- **The commit is made before anybody decides.** A proposal pins the repository by its provider's stable id, the base commit,
+  the verified tree, the digest of the patch, both branches, the title, the description, the draft state, the files touched
+  and the project binding's revision. The server fetches that base into a repository of the moment, applies the patch to an
+  index, compares the tree with the verified one, and takes author, time and message from the proposal. So the same proposal
+  is the same SHA on every server and at every try, and a branch at that commit is there because of that proposal: no
+  address, title or word of a CLI has to be believed.
+- **What a change touches is read from git's two trees**, never from the text of a patch. Held apart are the paths the
+  project names and, always, what decides how changes are built, checked and reviewed. Such a change is refused, or put
+  before a person with those files named, as the project says. A symbolic link or a submodule is refused.
+- **The rules are the server's.** The provider says which branch is the default and which are protected. The binding says
+  which repositories, which base branches, what a branch begins with, what is held apart and whether a verified change may
+  go by itself. A proposal keeps the revision it was decided under; the current one governs. A field of the binding that
+  nothing reads would be a promise nobody keeps: eight of 0.8.2's are gone, and `environments` is held to.
+- **A branch's name is git's to judge, before anybody out there is asked.** It becomes a part of what git is told to do, where
+  a colon would make something else of it than a branch, and a star every branch there is.
+- **The newest verification of a candidate says what is known of it, whichever way it went.** One that fails takes the pass an
+  earlier one gave the very same tree, and a proposal that waits on that pass is over.
+- **`deny` stops, and no approval is made up.** A pull request goes without a person only when the policy allows it, the
+  installation sets `ORBIT_WEB_FACTORY_AUTO_PR`, the binding lets it, the target fits, the independent verification passed
+  and nothing held apart is touched. Everything else waits for the approval of exactly that commit on that branch.
+- **The approval is spent and the intent stored in one transaction**, and nothing is asked of the network in it. What has to
+  be looked at out there first -- the base moved, the branch is there -- is looked at before, with no transaction held.
+- **Two steps, each asked for again, each under a lease.** The branch, then the request. Before each: the order and its work
+  still stand, the Factory is not suspended, the policy, the engineer's access, the binding, the verified tree; then the
+  repository itself. Whoever wins the lease writes down the try, sends one thing, and may write what came of it only while
+  the lease is still theirs. A branch is only ever made, never moved, and never the default or a protected one. "The branch
+  is there" and "the request is open" are recorded apart.
+- **What nobody answered is read, and not sent again.** For four minutes "nothing is there" proves nothing: it may still be
+  under way. (A request that waits two minutes for its turn is given up unsent, so nothing of it sets out later.) After that, the request is there and is taken for it, whoever pressed the button; or the branch is, at that very
+  commit, and the request alone is opened once everything was asked again; or neither is, or something else is, and a person
+  is asked in Needs me. They look, which only reads, go on, leave it, or call it off.
+- **What it stood on is gone.** A base that moved and another candidate end a proposal, which says so, and the change is
+  verified again on the new base. Work that is called off, an access taken away and a rule that no longer allows it end it too.
+  While the Factory is suspended it waits. Reading back stays possible throughout, and nothing out there is ever removed: a
+  branch that was pushed stays, and is named.
+- **A candidate has one request, and a repaired change one of its own.** The same verified tree is not proposed a second time
+  in a repository, under whatever name and whatever was proposed in between. To write a repaired one over the earlier branch
+  would be to change what somebody may be reviewing: the earlier request is recorded as replaced and is left as it is.
+- **What is refused on a decision names one that can be looked up.** A refused command takes back everything it wrote; the
+  policy's decision that refused it is written again beside the refusal.
+- **There is one place where it is dealt with**: the work order on its mission's page, which says where it stands, when it goes
+  on by itself and what may be done. Needs me, Today and the approval lead there.
 
 ### F8b. CI counts only for the exact revision
 
@@ -528,6 +558,10 @@ Paths are under `integrations/orbit-web/apps/api/src/` unless they start with `p
 | The policy says `deny` | refused | refused |
 | The base branch moved | rebuilt on the old base and opened | the old decision is void; the candidate is verified again |
 | An answer lost after the push or after the request was made | an error; a retry is refused because the branch exists | `UNKNOWN`, read back, linked or finished under a new lease, or Needs me |
+| Work that names no project | opened at once | onto the default branch only, and always waits for a person |
+| A project's protected paths | read from the patch's text, so a name git quotes was missed; `docker/**` matched nothing | read from git's trees, with `*` and `**`; what decides builds, checks and reviews is held apart always |
+| "Allowed environments" of a project | kept and signed, and nothing read it | a deployment, a rollback or a database write elsewhere is refused |
+| Suspending the Factory while its work is paused | refused | done |
 | `trusted` on a CI receipt | the client says | the server decides; what a person enters is a note |
 | `requiredWorkflows` | the caller of `propose` says | on the versioned binding, the owner's |
 | Accepting `PR_VERIFIED` | verification receipts only | the tree, the pull request and required CI, green on the current head, asked again right before |
@@ -550,7 +584,7 @@ Every tier is reported by itself; a fake's PASS is never called live.
 | Pure domain | keys, ordering, rounds, periods over daylight saving, digests, CI matching | `*.spec.ts` beside the code; `packages/*` |
 | PostgreSQL | uniqueness, leases, two workers, restarts, retention, account isolation, refused databases | `apps/api/tests/integration`, on PostgreSQL 17 with pgvector |
 | Providers | paging, throttling, faults, a lost answer after a write | stateful fakes of GitHub and Azure DevOps behind the same `gh` and `az` commands |
-| Git | what a review's change is, however it was made; create-only push, foreign branches, a moved base | real temporary repositories |
+| Git | what a review's change is, however it was made; the commit of a proposal, a branch that is only ever made, foreign branches, a moved base | real temporary repositories; at both providers' stand-ins a pull request exists only for a branch that is really there |
 | Browser | the 08:00 journey, keyboard, deep links, sizes, accessibility; whole flows through the pages (`flows.mjs`) | `tests/ui`, Playwright and axe |
 | Sandbox | limits, inputs without credentials | `apps/api/tests/sandbox`, real containers |
 | Real CLIs | how the pinned `gh` and `az` answer | `gh api` and `az rest`, run for real |

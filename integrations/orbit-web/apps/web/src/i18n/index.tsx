@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, type ReactNode } from "r
 import chatEn from "./locales/en/chat.json";
 import commonEn from "./locales/en/common.json";
 import executiveEn from "./locales/en/executive.json";
+import factoryEn from "./locales/en/factory.json";
 import governanceEn from "./locales/en/governance.json";
 import objectivesEn from "./locales/en/objectives.json";
 import officeEn from "./locales/en/office.json";
@@ -37,6 +38,7 @@ export const EN_MESSAGES = {
   ...prefix("today", todayEn),
   ...prefix("reviews", reviewsEn),
   ...prefix("teams", teamsEn),
+  ...prefix("factory", factoryEn),
 };
 
 export type Locale = "en";

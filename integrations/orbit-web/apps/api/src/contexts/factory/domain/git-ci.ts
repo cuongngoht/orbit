@@ -1,131 +1,77 @@
-// PURE GIT PATCH FIDELITY, BRANCH PROTECTION & TRUSTED CI BINDING RULES (Factory domain; ADR 0065 §15):
-// Zero Node/framework imports (enforced by boundaries.spec.ts).
+// GIT PATCHES, BRANCHES & TRUSTED CI BINDING RULES (Factory domain, pure; ADR 0065 §15, ADR 0067 F8).
+import { isBranchName } from "@orbit-web/contracts";
 
 export interface PatchFidelityResult {
   readonly ok: boolean;
   readonly normalizedPatch: string;
-  readonly touchedPaths: string[];
-  readonly protectedPathsTouched: string[];
-  readonly sensitivePipelinePathsTouched: string[];
   readonly errors: string[];
 }
 
-const SENSITIVE_PIPELINE_PATTERNS = [
-  /^\.github\/workflows\//i,
-  /^azure-pipelines\.ya?ml$/i,
-  /^\.azure-pipelines\//i,
-  /^Jenkinsfile$/i,
-  /^docker\//i,
-  /^Dockerfile$/i,
-  /^infra\//i,
-  /^terraform\//i,
-];
+export const PATCH_BYTES = 512 * 1024;
 
-function matchesPathPrefix(filePath: string, pattern: string): boolean {
-  const clean = pattern.replace(/\/+$/, "");
-  return filePath === clean || filePath.startsWith(`${clean}/`);
-}
+const MODE = /^(?:new file mode|old mode|new mode|deleted file mode)\s+(\d+)/;
+const UNSUPPORTED: Record<string, string> = {
+  "120000": "Unsupported symlink mode (120000) in patch.",
+  "160000": "Unsupported git submodule/gitlink mode (160000) in patch.",
+};
 
-// Validates that a unified diff patch faithfully reproduces a candidate tree without unsupported binary, symlink,
-// submodule, or path-traversal artifacts, while flagging protected & sensitive pipeline/infra paths.
-export function validatePatchFidelity(
-  rawPatch: string,
-  protectedPaths: readonly string[] = [],
-  opts: { allowSensitiveChanges?: boolean; maxBytes?: number } = {},
-): PatchFidelityResult {
-  const errors: string[] = [];
-  const maxBytes = opts.maxBytes ?? 512 * 1024;
-  if (typeof rawPatch !== "string" || rawPatch.trim().length === 0) {
-    return { ok: false, normalizedPatch: "", touchedPaths: [], protectedPathsTouched: [], sensitivePipelinePathsTouched: [], errors: ["Patch must be non-empty."] };
-  }
+// Whether a patch is one that can be made again from its text: a unified diff of plain files, of a size a person reads.
+// Which files it touches is not read here: git says that of the two trees (touched.ts).
+export function validatePatchFidelity(rawPatch: string, maxBytes = PATCH_BYTES): PatchFidelityResult {
+  if (typeof rawPatch !== "string" || rawPatch.trim().length === 0) return { ok: false, normalizedPatch: "", errors: ["Patch must be non-empty."] };
+  const errors = new Set<string>();
   const normalizedPatch = rawPatch.endsWith("\n") ? rawPatch : `${rawPatch}\n`;
-  if (normalizedPatch.length > maxBytes) {
-    errors.push(`Patch exceeds maximum size of ${maxBytes} characters.`);
+  if (new TextEncoder().encode(normalizedPatch).length > maxBytes) errors.add(`Patch exceeds the maximum size of ${Math.round(maxBytes / 1024)} KiB.`);
+  if (normalizedPatch.includes("\0")) errors.add("Unsupported character (NUL) in patch: it cannot be kept as text.");
+  let files = 0;
+  for (const line of normalizedPatch.split("\n")) {
+    if (line.startsWith("diff --git ")) files += 1;
+    if (line.startsWith("GIT binary patch") || /^Binary files .+ differ$/.test(line)) errors.add("Unsupported binary diff in patch: exact patch reproduction cannot be verified.");
+    const mode = MODE.exec(line)?.[1];
+    if (mode !== undefined && mode !== "100644" && mode !== "100755") errors.add(UNSUPPORTED[mode] ?? `Unsupported file mode declaration: ${line}`);
   }
-
-  const lines = normalizedPatch.split("\n");
-  const touched = new Set<string>();
-  const protectedHit = new Set<string>();
-  const sensitiveHit = new Set<string>();
-
-  for (const line of lines) {
-    if (line.startsWith("GIT binary patch") || /^Binary files .+ differ$/.test(line)) {
-      errors.push("Unsupported binary diff in patch: exact patch reproduction cannot be verified.");
-    }
-    if (/^(new file mode|old mode|new mode|deleted file mode)\s+120000\b/.test(line)) {
-      errors.push("Unsupported symlink mode (120000) in patch.");
-    }
-    if (/^(new file mode|old mode|new mode|deleted file mode)\s+160000\b/.test(line)) {
-      errors.push("Unsupported git submodule/gitlink mode (160000) in patch.");
-    }
-    if (/^(new file mode|old mode|new mode)\s+(?!100644\b|100755\b)/.test(line)) {
-      errors.push(`Unsupported file mode declaration: ${line}`);
-    }
-    const diffMatch = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
-    if (diffMatch) {
-      for (const p of [diffMatch[1] as string, diffMatch[2] as string]) {
-        if (p.includes("..") || p.startsWith("/") || p.includes("\0")) {
-          errors.push(`Unsafe path in patch: "${p}".`);
-          continue;
-        }
-        touched.add(p);
-        if (protectedPaths.some((pp) => matchesPathPrefix(p, pp))) protectedHit.add(p);
-        if (SENSITIVE_PIPELINE_PATTERNS.some((rx) => rx.test(p))) sensitiveHit.add(p);
-      }
-    }
-  }
-
-  if (touched.size === 0) {
-    errors.push("Patch does not contain any valid `diff --git` file headers.");
-  }
-  if (protectedHit.size > 0 && opts.allowSensitiveChanges !== true) {
-    errors.push(`Patch touches protected path(s) requiring explicit sensitive review: ${[...protectedHit].join(", ")}.`);
-  }
-  if (sensitiveHit.size > 0 && opts.allowSensitiveChanges !== true) {
-    errors.push(`Patch modifies sensitive workflow/build/deployment file(s): ${[...sensitiveHit].join(", ")}.`);
-  }
-
-  return {
-    ok: errors.length === 0,
-    normalizedPatch,
-    touchedPaths: [...touched].sort(),
-    protectedPathsTouched: [...protectedHit].sort(),
-    sensitivePipelinePathsTouched: [...sensitiveHit].sort(),
-    errors,
-  };
+  if (files === 0) errors.add("Patch does not contain any valid `diff --git` file headers.");
+  return { ok: errors.size === 0, normalizedPatch, errors: [...errors] };
 }
 
-export function validateBranchTarget(input: {
-  headBranch: string;
-  baseBranch: string;
-  defaultBranch?: string | null;
-  allowedBranches?: readonly string[];
-  protectedBranches?: readonly string[];
-  force?: boolean;
-}): { ok: true } | { ok: false; code: string; message: string } {
-  if (input.force === true) {
-    return { ok: false, code: "force_push_forbidden", message: "Force-push is strictly forbidden in Software Factory." };
-  }
-  const head = input.headBranch.trim();
-  const base = input.baseBranch.trim();
-  if (!head || !base) return { ok: false, code: "invalid_branch", message: "Both headBranch and baseBranch are required." };
-  if (head === base) {
-    return { ok: false, code: "direct_push_to_base_forbidden", message: `Cannot push directly to base branch "${base}"; use a dedicated feature branch.` };
-  }
-  const protectedSet = new Set(["main", "master", "production", ...(input.protectedBranches ?? []), ...(input.defaultBranch ? [input.defaultBranch] : [])]);
-  if (protectedSet.has(head)) {
-    return { ok: false, code: "protected_branch_forbidden", message: `Cannot push directly to protected branch "${head}".` };
-  }
-  if (input.allowedBranches && input.allowedBranches.length > 0) {
-    const ok = input.allowedBranches.some((pat) => {
-      if (pat.endsWith("/*")) return head.startsWith(pat.slice(0, -1));
-      if (pat.endsWith("/**")) return head.startsWith(pat.slice(0, -2));
-      return head === pat;
-    });
-    if (!ok) {
-      return { ok: false, code: "branch_outside_binding", message: `Branch "${head}" is outside allowed project binding branch patterns (${input.allowedBranches.join(", ")}).` };
-    }
-  }
+// ---- which branches a proposal may name ------------------------------------------------------------------------------------
+
+export interface BranchRules {
+  readonly headBranch: string;
+  readonly baseBranch: string;
+  // As the repository says them.
+  readonly defaultBranch: string | null;
+  readonly protectedBranches: readonly string[];
+  // As the project's binding says them: the branches a change may go onto (none: the default one), and what the name of a
+  // branch of its own begins with (null: anything).
+  readonly baseBranches: readonly string[];
+  readonly branchPrefix: string | null;
+}
+
+// Names nobody's work branch has, whatever the repository says of them.
+const NEVER = ["main", "master", "production"];
+
+// Why one of the two is no name of a branch (null: both are; HEAD is git's own). It is asked before anybody out there is, and
+// again before anything is written: what is sent is told to git as <commit>:<branch>, where any other text could be read as
+// something else -- it is cut at its LAST colon, and a star stands for every branch there is.
+export function misnamed(b: Pick<BranchRules, "headBranch" | "baseBranch">): string | null {
+  const bad = [b.headBranch, b.baseBranch].find((name) => !isBranchName(name) || name.toUpperCase() === "HEAD");
+  if (bad === undefined) return null;
+  return bad.trim() === "" ? "Both headBranch and baseBranch are required." : `"${bad}" is no name git takes for a branch: choose another one.`;
+}
+
+export function validateBranchTarget(b: BranchRules): { ok: true } | { ok: false; code: string; message: string } {
+  const no = (code: string, message: string) => ({ ok: false as const, code, message });
+  const { headBranch: head, baseBranch: base } = b;
+  const bad = misnamed(b);
+  if (bad !== null) return no("invalid_branch", bad);
+  const allowed = b.baseBranches.length > 0 ? b.baseBranches : b.defaultBranch === null ? [] : [b.defaultBranch];
+  if (!allowed.includes(base)) return no("base_outside_binding", `A change of this work goes onto ${allowed.length === 0 ? "the repository's default branch, which it does not name" : allowed.map((x) => `"${x}"`).join(" or ")}, not onto "${base}".`);
+  // Two names that differ by case alone are one name on some systems: neither is taken for the other's.
+  const same = (x: string): boolean => x.toLowerCase() === head.toLowerCase();
+  if (same(base)) return no("direct_push_to_base_forbidden", `Cannot push directly to base branch "${base}"; use a dedicated feature branch.`);
+  if ([...NEVER, ...b.protectedBranches, ...(b.defaultBranch === null ? [] : [b.defaultBranch])].some(same)) return no("protected_branch_forbidden", `Cannot push directly to protected branch "${head}".`);
+  if (b.branchPrefix !== null && !head.startsWith(b.branchPrefix)) return no("branch_outside_binding", `A branch of this project's work begins with "${b.branchPrefix}": "${head}" does not.`);
   return { ok: true };
 }
 

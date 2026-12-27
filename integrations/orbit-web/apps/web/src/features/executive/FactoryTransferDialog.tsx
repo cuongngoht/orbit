@@ -34,6 +34,7 @@ import {
 import { CheckmarkCircle16Filled, LockClosed16Regular } from "@fluentui/react-icons";
 import type {
   DeliveryTarget,
+  FactoryEngineStatusView,
   FactoryReadinessView,
   FactoryRequirementRevisionView,
   FactoryRequirementView,
@@ -45,7 +46,7 @@ import { useState } from "react";
 import { officeHref } from "../../hooks/useHashRoute";
 import { useOnce } from "../../hooks/useOnce";
 import { useResource } from "../../hooks/useResource";
-import { useI18n } from "../../i18n";
+import { useI18n, type I18nContextValue } from "../../i18n";
 import { errorText } from "../../services/api";
 import {
   ALL_DELIVERY_TARGETS,
@@ -179,6 +180,15 @@ const saidIn = (r: FactoryRequirementRevisionView): Required<DraftFactoryRequire
   projectBindingId: r.projectBindingId,
 });
 
+// What of the work waits for its owner. (`installationLets`: whether this installation lets a project's verified pull request go
+// without them; null: not known.)
+function approvalsText(target: DeliveryTarget, project: ProjectBindingView | null, installationLets: boolean | null, t: I18nContextValue["t"]): string {
+  if (target === "LOCAL_VERIFIED") return t("factory.transfer.pulls.none");
+  const asked = project === null || !project.config.automaticPullRequests || installationLets === false;
+  const pulls = asked ? t("factory.transfer.pulls.asks") : t(installationLets === null ? "factory.transfer.pulls.unknown" : "factory.transfer.pulls.automatic", { project: project.name });
+  return target === "PR_VERIFIED" ? pulls : `${pulls} ${t("factory.transfer.pulls.releases")}`;
+}
+
 // The criteria as lines; one that says what it said before keeps its id.
 function criteriaOf(text: string, before: readonly { id: string; description: string }[]): { id: string; description: string }[] {
   const lines = linesOf(text);
@@ -225,7 +235,8 @@ export function FactoryTransferDialog({
   const [error, setError] = useState<string | null>(null);
 
   const readiness = useResource<FactoryReadinessView | null>(open ? (signal) => factoryApi.readinessOptional(signal) : null, [open]);
-  const bindings = useResource<ProjectBindingView[]>(open ? (signal) => factoryApi.listBindingsOptional(signal) : null, [open]);
+  const bindings = useResource<ProjectBindingView[]>(open ? (signal) => factoryApi.bindings(signal) : null, [open]);
+  const engine = useResource<FactoryEngineStatusView | null>(open ? (signal) => factoryApi.engineStatusOptional(signal) : null, [open]);
 
   const r = readiness.data;
   const supported = r?.supportedTargets ?? ["LOCAL_VERIFIED"];
@@ -408,7 +419,12 @@ export function FactoryTransferDialog({
                   <Field label="Risks (one per line)">
                     <Textarea value={risksText} onChange={(_, d) => setRisksText(d.value)} rows={2} />
                   </Field>
-                  <Field label="Project binding (optional)" hint="Attaches the bound repositories to the Software Factory workspace and enforces allowed branches, environments, and data-export rules.">
+                  <Field
+                    label="Project binding (optional)"
+                    hint="Attaches the bound repositories to the Software Factory workspace and enforces allowed branches, environments, and data-export rules."
+                    validationState={bindings.error === null ? "none" : "warning"}
+                    validationMessage={bindings.error === null ? undefined : tr("factory.transfer.unread", { error: bindings.error })}
+                  >
                     <Select
                       value={effectiveBindingId}
                       onChange={(_, d) => {
@@ -519,11 +535,7 @@ export function FactoryTransferDialog({
                     <Text size={200}>{r?.resourceStrategy ?? "MAX_AUTHORIZED"} (bounded by operator, account &amp; review holds)</Text>
 
                     <Text size={200} className={s.muted}>Approvals required</Text>
-                    <Text size={200}>
-                      {effectiveDeliveryTarget === "LOCAL_VERIFIED"
-                        ? "Owner acceptance only (zero external writes)"
-                        : "Verified feature-branch PRs open automatically unless restricted in Governance policies; production deploys still require owner approval"}
-                    </Text>
+                    <Text size={200}>{approvalsText(effectiveDeliveryTarget, selectedBinding, engine.data?.defaults?.automaticPullRequests ?? null, tr)}</Text>
 
                     <Text size={200} className={s.muted}>Status</Text>
                     <div>

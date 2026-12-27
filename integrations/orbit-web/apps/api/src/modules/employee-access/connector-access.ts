@@ -80,7 +80,7 @@ export function writeRefusal(map: AccessMap, w: WriteAsk): string | null {
   if (w.operation !== "pull_request") return null;
   const head = w.headBranch ?? "";
   if (!branchAllowed(r.access, head, true)) {
-    return r.access.protectedBranches.some((p) => branchAllowed({ mode: "READ_WRITE", branches: [[p]], protectedBranches: [] }, head)) ? `${head} of ${r.entry.fullName} is protected: nobody writes to it.` : `You may not write to ${head} of ${r.entry.fullName}${r.access.branches.length > 0 ? `: you may use ${branchesSaid(r)}` : ""}.`;
+    return r.access.protectedBranches.some((p) => branchAllowed({ mode: "READ_WRITE", branches: [[p]], protectedBranches: [] }, head)) ? `The branch ${head} of ${r.entry.fullName} is protected: nobody writes to it.` : `You may not write to ${head} of ${r.entry.fullName}${r.access.branches.length > 0 ? `: you may use ${branchesSaid(r)}` : ""}.`;
   }
   const base = w.baseBranch ?? r.entry.defaultBranch;
   if (base !== null && !branchAllowed(r.access, base)) return `You may not use ${base} of ${r.entry.fullName}${r.access.branches.length > 0 ? `: you may use ${branchesSaid(r)}` : ""}.`;

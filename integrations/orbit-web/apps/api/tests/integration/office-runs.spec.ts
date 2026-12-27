@@ -128,6 +128,28 @@ describe("the office's runs, interrupted, raced, recovered and scheduled", () =>
     assert.equal(Number(compute[0]?.n), 0, "no CPU or memory stays reserved");
   });
 
+  test("an employee is suspended whatever their work stands at: work that was paused already stays as it was paused", async () => {
+    const e = await hire("Dao");
+    const made = await give(e.id, "[slow] another long analysis");
+    const id = (made.body as MissionAccepted).missionId;
+    let m = await until(id, (x) => root(x).state === "RUNNING");
+    assert.equal((await b.send("POST", `/api/assignments/${root(m).id}/pause`, { reason: "waiting for the books" }, ifMatch(root(m).version))).status, 200);
+    const employment = async (body: Record<string, unknown>): Promise<void> => {
+      const now = (await b.get(`/api/employees/${e.id}`)).body as EmployeeDetail;
+      const r = await b.send("POST", `/api/employees/${e.id}/employment`, body, ifMatch(now.version));
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+    };
+    for (let i = 0; i < 2; i += 1) {
+      await employment({ command: "suspend", reason: "on leave", held: "keep_paused" });
+      m = await until(id, (x) => root(x).state === "PAUSED");
+      assert.equal(root(m).reason, "waiting for the books");
+      await employment({ command: "reinstate", reason: "back" });
+    }
+    await employment({ command: "suspend", reason: "gone", held: "cancel" });
+    m = await until(id, (x) => root(x).state === "CANCELLED");
+    assert.equal(m.state, "cancelled");
+  });
+
   test("a question blocks the work on information; the answer reaches a new attempt, which hands in", async () => {
     const e = await hire("Dung");
     const made = await give(e.id, "[ask] the quarterly report");

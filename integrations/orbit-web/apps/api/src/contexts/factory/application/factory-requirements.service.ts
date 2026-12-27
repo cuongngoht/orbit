@@ -28,6 +28,7 @@ import { Db } from "../../../infra/db/db.js";
 import { AccessStore } from "../../../modules/employee-access/access.store.js";
 import { EffectiveAccessService, readable } from "../../../modules/employee-access/effective-access.service.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
+import { idFilter } from "../../shared/application/paging.js";
 import { conflictWith, invalid, missing, refused, stale } from "../../shared/domain.js";
 import { Idempotency, type IdempotencyScope, type StoredAnswer } from "../../shared/infrastructure/idempotency.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
@@ -117,7 +118,7 @@ export class FactoryRequirementsService {
       await this.assertRepositoriesRegistered(orbitId, nextConfig.allowedRepositoryIds);
       const nextName = req.name ?? current.name;
       const digest = computeBindingDigest(nextConfig, sha256);
-      const updated = await this.repo.updateBinding(orbitId, id, nextName, digest, nextConfig, new Date().toISOString(), expectedVersion);
+      const updated = await this.repo.updateBinding(orbitId, id, nextName, digest, nextConfig, actor.command.actor, new Date().toISOString(), expectedVersion);
       await this.outbox.touched(orbitId, ["roster"]);
       await this.governance.recorded(actor, "factory.binding.update", "project_binding", id, updated.version, `${nextName} rev ${updated.revision} (${digest.slice(0, 12)})`);
       return updated;
@@ -333,7 +334,7 @@ export class FactoryRequirementsService {
           missionRepos.push({
             source: entry.entry.source,
             id: entry.entry.externalId,
-            branch: binding.config.allowedBranches.find((b) => !b.includes("*")) ?? entry.entry.defaultBranch,
+            branch: binding.config.baseBranches[0] ?? entry.entry.defaultBranch,
           });
         }
       }
@@ -378,8 +379,8 @@ export class FactoryRequirementsService {
         "4. VERIFICATION & BOUNDED REPAIR (Mandatory before PR/Handoff): Call `factory_verify_candidate` naming `repositoryLeaf`, `baseBranch`, `headBranch`, and real `checks` covering the repository's build/typecheck AND automated tests. Orbit Web executes every check on a clean `git archive` checkout and signs server-HMAC `PASS` receipts. If any check fails, repair the defect, commit cleanly, and re-run `factory_verify_candidate` until `verdict === 'PASS'` and stage advances to `CANDIDATE`.",
         ...(prTarget
           ? [
-              "5. VERIFIED PULL REQUEST (Hard Verification Gate + Auto Feature Push): ONLY AFTER `factory_verify_candidate` returns `PASS` on your final commit tree, call `github_create_pull_request` (or `azure_devops_create_pull_request`) using `repositoryLeaf` (preferred — Orbit Web extracts the exact clean unified diff from your verified workspace without streaming large JSON patches), `headBranch`, `baseBranch`, `title`, `body`, and `commitMessage`. Orbit Web verifies `reconstructedTree === verifiedCandidateTree` and branch protection (never `main` or protected branches); under Software Factory defaults, the verified feature branch is pushed and the PR is opened automatically, returning the live PR URL immediately.",
-              "6. VERIFIED DELIVERY WITH TEST EVIDENCE & PR FOR REVIEW: Write the required deliverables into `/output` and call `submit_handoff` with a clear structured summary covering: (a) **Test & Verification Evidence** — exact build/typecheck/test commands executed, pass/fail/skip counts, verified commit & candidate tree SHA, and AC-by-AC verification results; and (b) **Pull Request for Review** — clickable live PR URL, `headBranch -> baseBranch`, and key review notes (or approval ID if Governance requires approval). Orbit Web also attaches the signed control-plane test proof & PR link automatically (no `diagnostic_only` needed once verification passes and the PR is created/proposed).",
+              "5. PULL REQUEST (only after `factory_verify_candidate` returned `PASS` on your final commit): Call `github_create_pull_request` (or `azure_devops_create_pull_request`) once, with `repositoryLeaf`, `headBranch` (the name of a branch that is not there yet), `baseBranch`, `title`, `body`, and `commitMessage`. Orbit Web reads your committed change from the clone, checks that it makes exactly the tree that was verified on the very commit it was verified on, and pins it. It makes the branch and opens the pull request itself: at once where the account's policy and the project let it, otherwise when the owner approves. You never push, and you do not wait for the approval: `factory_order_status` says where the pull request stands. If the base branch moved, fetch it (`git fetch managed`), merge `upstream/<base>` into your branch, and run `factory_verify_candidate` again: what was verified on an older base cannot be proposed.",
+              "6. VERIFIED DELIVERY WITH TEST EVIDENCE: Write the required deliverables into `/output` and call `submit_handoff` with a clear structured summary covering: (a) **Test & Verification Evidence** — exact build/typecheck/test commands executed, pass/fail/skip counts, verified commit & candidate tree SHA, and AC-by-AC verification results; and (b) **For the reviewer** — `headBranch -> baseBranch` and what to look at first. Orbit Web attaches the signed verification and where the pull request stands (its address, or that it waits for the owner's approval) by itself; no `diagnostic_only` is needed once it was proposed.",
             ]
           : [
               "5. VERIFIED LOCAL DELIVERY WITH TEST EVIDENCE: Do NOT push or propose remote PRs (`LOCAL_VERIFIED`). Write the required deliverables into `/output` and call `submit_handoff` once `factory_verify_candidate` returns `PASS`, clearly documenting the exact test commands run, pass/fail/skip counts, verified branch/commit/candidate tree SHA, and AC-by-AC test proof.",
@@ -542,8 +543,10 @@ export class FactoryRequirementsService {
 
   // ---- orders ------------------------------------------------------------------------------------------------------
 
-  listOrders(orbitId: string): Promise<FactoryOrderView[]> {
-    return this.repo.listOrders(orbitId);
+  // `mission`: the page of a mission asks whether it is a work order's, and is answered with that one or none.
+  async listOrders(orbitId: string, mission?: unknown): Promise<FactoryOrderView[]> {
+    const missionId = idFilter(mission);
+    return missionId === false ? [] : this.repo.listOrders(orbitId, missionId);
   }
 
   async getOrder(orbitId: string, orderId: string): Promise<FactoryOrderView> {

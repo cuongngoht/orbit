@@ -3,7 +3,8 @@
 // answered as GitHub answers at version 2022-11-28, its clock to the second:
 //   - a repository's issues include its pull requests;
 //   - whoever reviews is dropped from the request, and only the review says so;
-//   - an issue that was transferred answers as the one it became, and one that was deleted with 410.
+//   - an issue that was transferred answers as the one it became, and one that was deleted with 410;
+//   - a pull request is opened of a branch that is there, onto one that is there, and one alone of each such two.
 import { randomBytes } from "node:crypto";
 import type { FakeGitHub, GitHubPerson, GitHubRepo, Route } from "./fake-github.js";
 import type { Asked, Told } from "./fake-provider.js";
@@ -29,6 +30,8 @@ export interface GitHubThread {
   repository: GitHubRepo;
   number: number;
   title: string;
+  // What it says (null: nothing).
+  text: string | null;
   by: GitHubPerson;
   open: boolean;
   assignees: Set<GitHubPerson>;
@@ -68,11 +71,21 @@ const NOT_FOUND: Told = { status: 404, body: { message: "Not Found", documentati
 const user = (p: GitHubPerson): Record<string, unknown> => ({ login: p.login, id: p.id, node_id: `U_${p.id}`, type: "User", site_admin: false });
 const commit = (): string => randomBytes(20).toString("hex");
 const isPull = (t: GitHubThread): t is GitHubPullThread => "pull" in t;
+const invalid = (error: Record<string, unknown>): Told => ({ status: 422, body: { message: "Validation Failed", errors: [{ resource: "PullRequest", ...error }], documentation_url: "https://docs.github.com/rest/pulls/pulls#create-a-pull-request", status: "422" } });
+
+// Whether a pull request is from the branch a list asks for (owner:branch; one GitHub does not understand asks for all).
+function fromHead(a: Asked, t: GitHubPullThread): boolean {
+  const [owner, ...branch] = (a.url.searchParams.get("head") ?? "").split(":");
+  const { ref, repository } = t.pull.head;
+  return branch.length === 0 || (repository?.owner === owner && ref === branch.join(":"));
+}
 
 export class GitHubWork {
   private readonly threads: GitHubThread[] = [];
   // Repositories whose issues are turned off.
   readonly issuesOff = new Set<GitHubRepo>();
+  // Where a branch of a repository stands: a test whose repositories are real ones says (null: there is no such branch).
+  tipOf: (r: GitHubRepo, branch: string) => string | null = () => null;
 
   constructor(private readonly at: FakeGitHub) {}
 
@@ -80,7 +93,8 @@ export class GitHubWork {
     ["GET", /^\/repos\/([^/]+)\/([^/]+)\/issues$/, (a, m, me) => this.at.inRepository(m, me, (r) => this.issues(a, r))],
     ["GET", /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)$/, (_a, m, me) => this.one(m, me, (t) => ({ status: 200, body: this.issueBody(t) }))],
     ["GET", /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/events$/, (a, m, me) => this.one(m, me, (t) => this.at.paged(a, t.events))],
-    ["GET", /^\/repos\/([^/]+)\/([^/]+)\/pulls$/, (a, m, me) => this.at.inRepository(m, me, (r) => this.at.paged(a, this.listed(a, r).filter(isPull).map((t) => this.pullBody(t))))],
+    ["GET", /^\/repos\/([^/]+)\/([^/]+)\/pulls$/, (a, m, me) => this.at.inRepository(m, me, (r) => this.at.paged(a, this.listed(a, r).filter(isPull).filter((t) => fromHead(a, t)).map((t) => this.pullBody(t))))],
+    ["POST", /^\/repos\/([^/]+)\/([^/]+)\/pulls$/, (a, m, me) => this.at.inRepository(m, me, (r) => this.opened(a, r, me))],
     ["GET", /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)$/, (_a, m, me) => this.one(m, me, (t) => (isPull(t) ? { status: 200, body: { ...this.pullBody(t), merged: t.pull.mergedAt !== null, mergeable: null } } : NOT_FOUND))],
     ["GET", /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/reviews$/, (a, m, me) => this.one(m, me, (t) => (isPull(t) ? this.at.paged(a, t.pull.reviews) : NOT_FOUND))],
   ];
@@ -89,7 +103,7 @@ export class GitHubWork {
 
   issue(repository: GitHubRepo, title: string, o: NewThread = {}): GitHubThread {
     const now = this.now();
-    const t: GitHubThread = { repository, number: this.numberIn(repository), title, by: o.by ?? this.somebody(), open: true, assignees: new Set(o.assignees), milestone: o.milestone ?? null, type: o.type ?? null, createdAt: now, updatedAt: now, events: [], gone: null };
+    const t: GitHubThread = { repository, number: this.numberIn(repository), title, text: null, by: o.by ?? this.somebody(), open: true, assignees: new Set(o.assignees), milestone: o.milestone ?? null, type: o.type ?? null, createdAt: now, updatedAt: now, events: [], gone: null };
     this.threads.push(t);
     for (const p of t.assignees) this.happened(t, "assigned", t.by, { assignee: user(p) });
     return t;
@@ -173,7 +187,26 @@ export class GitHubWork {
     t.gone = "deleted";
   }
 
+  // The pull requests of one repository, in the order they were opened.
+  pullsOf(repository: GitHubRepo): GitHubPullThread[] {
+    return this.threads.filter(isPull).filter((t) => t.repository === repository);
+  }
+
   // ---- how GitHub answers ----------------------------------------------------------------------------------------------
+
+  private opened(a: Asked, r: GitHubRepo, me: GitHubPerson): Told {
+    const { title, body, head, base, draft } = a.body as { title: string; body?: string; head: string; base: string; draft?: boolean };
+    const [headAt, baseAt] = [this.tipOf(r, head), this.tipOf(r, base)];
+    if (headAt === null) return invalid({ field: "head", code: "invalid" });
+    if (baseAt === null) return invalid({ field: "base", code: "invalid" });
+    if (headAt === baseAt) return invalid({ code: "custom", message: `No commits between ${base} and ${head}` });
+    if (this.pullsOf(r).some((t) => t.open && t.pull.head.ref === head && t.pull.base.ref === base)) return invalid({ code: "custom", message: `A pull request already exists for ${r.owner}:${head}.` });
+    const t = this.pullRequest(r, title, { by: me, draft: draft === true, base, head: headAt });
+    t.text = body ?? null;
+    t.pull.head.ref = head;
+    t.pull.base.sha = baseAt;
+    return { status: 201, body: this.pullBody(t) };
+  }
 
   private now = (): string => this.at.now().toISOString().replace(/\.\d{3}Z$/, "Z");
 
@@ -224,7 +257,7 @@ export class GitHubWork {
 
   private common(t: GitHubThread, kind: "issues" | "pull"): Record<string, unknown> {
     const { owner, name } = t.repository;
-    return { id: t.repository.id * 10_000 + t.number, number: t.number, state: t.open ? "open" : "closed", title: t.title, body: null, user: user(t.by), assignees: [...t.assignees].map(user), milestone: this.milestoneBody(t.milestone), created_at: t.createdAt, updated_at: t.updatedAt, html_url: `https://github.com/${owner}/${name}/${kind}/${t.number}` };
+    return { id: t.repository.id * 10_000 + t.number, number: t.number, state: t.open ? "open" : "closed", title: t.title, body: t.text, user: user(t.by), assignees: [...t.assignees].map(user), milestone: this.milestoneBody(t.milestone), created_at: t.createdAt, updated_at: t.updatedAt, html_url: `https://github.com/${owner}/${name}/${kind}/${t.number}` };
   }
 
   private issueBody(t: GitHubThread): Record<string, unknown> {

@@ -25,6 +25,9 @@ import { RESOURCE_BOUNDS, type RunCeiling } from "./resources.js";
 import { isBranchName, type Checked } from "./validate.js";
 import { checkTemplateInput, isWorkforceId, TEMPLATE_LIMITS, utf8Length, type MissionTarget, type TemplateInput, type TemplateInputSchema } from "./workforce.js";
 import { isMailFolderId, type EmailConnectionState, type EmailProviderKind } from "./email.js";
+import { TEAMS_EVENT_TYPES, teamsConversationKind, type TeamsConversation } from "./teams.js";
+import type { TodayHearing } from "./today-sources.js";
+import type { TodayConnectionState } from "./today.js";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 // eslint-disable-next-line no-control-regex -- control characters are what is refused
@@ -111,8 +114,10 @@ export const AUTOMATION_LIMITS = {
 // is the source's secret -- the event's own id and type are read from what it sends. `internal`: Orbit Web's own facts,
 // of an account's own work. `email`: the mail that arrives in one folder (Microsoft) or label (Gmail) of a mailbox the
 // account connected, read by Orbit Web's own sync as the mailbox's own sign-in -- what each mail is (who sent it, to
-// whom, its subject, when), never what it says. Neither of the last two has an address or a secret.
-export const EVENT_SOURCE_KINDS = ["generic_webhook", "github", "azure_devops", "internal", "email"] as const;
+// whom, its subject, when), never what it says. `microsoft_teams` (0.9.0): what somebody else writes in ONE conversation of
+// a Teams account a person connected, a chat or a channel -- who, where and when, never what. None of the last three has an
+// address or a secret.
+export const EVENT_SOURCE_KINDS = ["generic_webhook", "github", "azure_devops", "internal", "email", "microsoft_teams"] as const;
 export type EventSourceKind = (typeof EVENT_SOURCE_KINDS)[number];
 export const WEBHOOK_SOURCE_KINDS: readonly EventSourceKind[] = ["generic_webhook", "github", "azure_devops"];
 export const isWebhookKind = (k: EventSourceKind): boolean => WEBHOOK_SOURCE_KINDS.includes(k);
@@ -126,7 +131,7 @@ export type InternalEventType = (typeof INTERNAL_EVENT_TYPES)[number];
 export const EMAIL_EVENT_TYPES = ["MailReceived"] as const;
 export type EmailEventType = (typeof EMAIL_EVENT_TYPES)[number];
 // The event types a source that is not a webhook takes, by its kind (a webhook's rules choose its own).
-export const OWN_EVENT_TYPES: Partial<Record<EventSourceKind, readonly string[]>> = { internal: INTERNAL_EVENT_TYPES, email: EMAIL_EVENT_TYPES };
+export const OWN_EVENT_TYPES: Partial<Record<EventSourceKind, readonly string[]>> = { internal: INTERNAL_EVENT_TYPES, email: EMAIL_EVENT_TYPES, microsoft_teams: TEAMS_EVENT_TYPES };
 
 // What a webhook's address is, under the Enterprise API's door: this prefix and the source's id.
 export const HOOK_PATH_PREFIX = "/api/v1/hooks/";
@@ -138,7 +143,7 @@ export interface EventSourceSettings {
   toleranceSeconds: number;
   // How many rules one event of it may start work through (a rule beyond, matched too, is skipped and says so).
   matchesPerEvent: number;
-  // An internal or an email source's: the event types it takes, of OWN_EVENT_TYPES (empty for a webhook).
+  // An internal, an email or a Teams source's: the event types it takes, of OWN_EVENT_TYPES (empty for a webhook).
   eventTypes: string[];
 }
 
@@ -158,6 +163,8 @@ export interface EventSourceView {
   hookPath: string | null;
   // An email source's mailbox folder, and how Orbit Web's sync of it stands (null: not an email source).
   mailbox: SourceMailboxView | null;
+  // A Teams source's conversation, and how it is listened to (null: not a Teams source).
+  conversation: SourceConversationView | null;
   // When its signing secret was made, and until when the one it replaced still verifies (null: none does).
   secretSetAt: string | null;
   previousSecretUntil: string | null;
@@ -197,6 +204,21 @@ export interface SourceMailboxView {
   lastPassedOver: string | null;
 }
 
+// The conversation a Teams source listens to, fixed when it was made.
+export interface SourceConversationView extends TeamsConversation {
+  connectionId: string;
+  // The address of the account it is read with, and the state of its connection: nothing is heard while the account's sign-in
+  // does not work, and never again once the account was removed (added again it is a new connection, and a new source).
+  account: string;
+  connectionState: TodayConnectionState;
+  // How Orbit Web learns that something was written in that account: at once when Microsoft says so, and once a day in any
+  // case. `off`: the person paused what is read of the account in Settings › Connections, and nothing is heard.
+  hearing: TodayHearing;
+  // When Orbit Web last looked there for the source (null: not yet), and why it could not since.
+  lookedAt: string | null;
+  lastError: string | null;
+}
+
 export interface EventSourceRevisionView {
   revision: number;
   settings: EventSourceSettings;
@@ -212,11 +234,19 @@ export interface CreateEventSourceRequest {
   // An email source's (and only its): the connection and the folder (Microsoft) or label (Gmail) it watches, by the
   // provider's id as GET /api/email/connections/:id/folders lists them -- never junk or trash. Fixed for ever.
   mailbox?: SourceMailboxRequest | null;
+  // A Teams source's (and only its): the account and the one conversation of it that is listened to, by the key
+  // GET /api/teams/connections/:id/conversations names it by. Fixed for ever.
+  conversation?: SourceConversationRequest | null;
 }
 
 export interface SourceMailboxRequest {
   connectionId: string;
   folderId: string;
+}
+
+export interface SourceConversationRequest {
+  connectionId: string;
+  key: string;
 }
 
 // PATCH /api/automation/sources/:id (If-Match): a new name or description, paused, active again or retired (for ever),
@@ -234,7 +264,7 @@ export interface RotateSourceSecretRequest {
   keepPreviousHours: number;
 }
 
-// The one answer that holds a source's secret: shown once, never again (null: an internal or an email source has none).
+// The one answer that holds a source's secret: shown once, never again (null: only a webhook has one).
 export interface EventSourceWithSecret {
   source: EventSourceView;
   secret: string | null;
@@ -588,7 +618,7 @@ export function checkSourceSettings(kind: EventSourceKind, v: unknown): Checked<
   const own = OWN_EVENT_TYPES[kind];
   if (own !== undefined) {
     if (!Array.isArray(types) || types.length === 0 || !types.every((t) => own.includes(t as string))) errors.push(`settings.eventTypes must be one or more of ${own.join(", ")}`);
-  } else if (!Array.isArray(types) || types.length > 0) errors.push("settings.eventTypes is for an internal or an email source: a webhook's rules choose its event types");
+  } else if (!Array.isArray(types) || types.length > 0) errors.push("settings.eventTypes is not a webhook source's: its rules choose its event types");
   return checked(errors, () => ({
     maxBodyBytes: (v.maxBodyBytes as number | undefined) ?? d.maxBodyBytes,
     toleranceSeconds: (v.toleranceSeconds as number | undefined) ?? d.toleranceSeconds,
@@ -613,6 +643,21 @@ function checkSourceMailbox(kind: EventSourceKind, v: unknown, errors: string[])
   return { connectionId: String(v.connectionId), folderId: String(v.folderId) };
 }
 
+function checkSourceConversation(kind: EventSourceKind, v: unknown, errors: string[]): SourceConversationRequest | null {
+  if (kind !== "microsoft_teams") {
+    if (v !== undefined && v !== null) errors.push("conversation is a Teams source's: the one it listens to");
+    return null;
+  }
+  if (!isRecord(v)) {
+    errors.push("conversation must say which Teams account, and which of its conversations, the source listens to");
+    return null;
+  }
+  errors.push(...unknownFields(v, ["connectionId", "key"]).map((e) => `conversation: ${e}`));
+  if (!isWorkforceId(v.connectionId)) errors.push("conversation.connectionId must be a Teams account's connection");
+  if (teamsConversationKind(v.key) === null) errors.push("conversation.key must be a chat's or a channel's key, as the account's conversations list it");
+  return { connectionId: String(v.connectionId), key: String(v.key) };
+}
+
 function nameAndDescription(body: Record<string, unknown>, errors: string[], required: boolean): { name: string | undefined; description: string | undefined } {
   const L = AUTOMATION_LIMITS;
   const name = body.name === undefined && !required ? undefined : line(body.name, L.nameLength);
@@ -624,13 +669,15 @@ function nameAndDescription(body: Record<string, unknown>, errors: string[], req
 
 export function checkCreateEventSource(body: unknown): Checked<CreateEventSourceRequest> {
   if (!isRecord(body)) return NOT_OBJECT;
-  const errors = unknownFields(body, ["name", "description", "kind", "settings", "mailbox"]);
+  const errors = unknownFields(body, ["name", "description", "kind", "settings", "mailbox", "conversation"]);
   const { name, description } = nameAndDescription(body, errors, true);
   if (!isEventSourceKind(body.kind)) return { ok: false, errors: [...errors, `kind must be one of ${EVENT_SOURCE_KINDS.join(", ")}`] };
   const settings = checkSourceSettings(body.kind, body.settings);
   if (!settings.ok) errors.push(...settings.errors);
   const mailbox = checkSourceMailbox(body.kind, body.mailbox, errors);
-  return checked(errors, () => ({ name: name as string, description: description as string, kind: body.kind as EventSourceKind, settings: (settings as { ok: true; value: EventSourceSettings }).value, ...(mailbox === null ? {} : { mailbox }) }));
+  const conversation = checkSourceConversation(body.kind, body.conversation, errors);
+  const watched = { ...(mailbox === null ? {} : { mailbox }), ...(conversation === null ? {} : { conversation }) };
+  return checked(errors, () => ({ name: name as string, description: description as string, kind: body.kind as EventSourceKind, settings: (settings as { ok: true; value: EventSourceSettings }).value, ...watched }));
 }
 
 // A source's kind never changes, so its settings are checked against the kind the server keeps (`kind`).

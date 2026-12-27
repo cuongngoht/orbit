@@ -22,9 +22,9 @@ Codex, Google Antigravity -- each with a login or an API key of its own: never t
   sandbox with limits of its own -- give them work, and review what they hand in. Every attempt runs in two containers of
   its own; you request a revision or accept, and the employee takes its next work. Work may pin research sources, be
   split across a team, recur on a schedule, arrive through the **Enterprise API** or **event-driven automation** (signed
-  webhooks, internal completions, and watched Microsoft/Google mailboxes), deliver accepted results to **external
-  destinations**, capture and recall **employee intelligence** notes on each desk, and track live **employee and
-  department performance**.
+  webhooks, internal completions, watched Microsoft/Google mailboxes and [Teams
+  conversations](#employees-and-your-teams-conversations)), deliver accepted results to **external destinations**, capture
+  and recall **employee intelligence** notes on each desk, and track live **employee and department performance**.
 - **Objectives (`#/objectives`)**: company and department OKRs with manual or live-performance key results, scheduled
   and on-demand evaluations, and governed work proposals that create missions on acceptance.
 - **[CEO Chat](#ceo-chat)**: once your company exists, talk to its AI CEO -- ask about the company and its accepted
@@ -858,27 +858,28 @@ from its first attempt, and a change reaches every member at its next ask:
 
 - **Company settings** (*Office → Overview → Company settings*, `#/office/company`): the **repositories** the company
   registers from what its GitHub and Azure DevOps sign-ins list (**registering one grants nobody anything**; archiving
-  one takes it from everybody), and for each repository, MCP server and mailbox what everybody holds unless something
-  below says otherwise (its *default*; none set: nothing), the most anybody may be given (its *ceiling* -- *No access*
-  is a **mandatory restriction** nothing below overrides) and, for a repository, its **protected branches**, which
-  nobody writes to. An MCP server is at most *Read only*; a mailbox is limited there (a ceiling), never given. Its
-  other sections show, as the API says them now: its **integrations** (each AI connection, repository connector, MCP
-  server and mailbox, with where each is managed -- connecting one grants nobody anything), its **execution defaults**
-  (changed in the workforce page's own dialog, at the version read), its **resources and budgets** (Compute & storage)
-  and the **policies** it is held to (the revision in effect and what waits on it, kept in Governance).
+  one takes it from everybody), and for each repository, MCP server, mailbox and Teams account what everybody holds unless
+  something below says otherwise (its *default*; none set: nothing), the most anybody may be given (its *ceiling* -- *No
+  access* is a **mandatory restriction** nothing below overrides) and, for a repository, its **protected branches**, which
+  nobody writes to. An MCP server is at most *Read only*; a mailbox and a Teams account are limited there (a ceiling), never
+  given. Its other sections show, as the API says them now: its **integrations** (each AI connection, repository connector,
+  MCP server, mailbox and Teams account, with where each is managed -- connecting one grants nobody anything), its
+  **execution defaults** (changed in the workforce page's own dialog, at the version read), its **resources and budgets**
+  (Compute & storage) and the **policies** it is held to (the revision in effect and what waits on it, kept in Governance).
 - **Department settings** (a department's menu → *Department settings*, `#/office/department/<id>`): its
   responsibilities, its members, its access to each resource -- *Inherit* (the company's default), *No access*, *Read
-  only*, *Read & write*, and for a repository the branches it may use -- capped by the company's ceiling, and its
-  **mailbox grants** (the folders, and whether replying or sending is allowed), which every member reads through. Its
-  **execution defaults** (what it leaves unset is the company's), the **resources** it draws on (the company's budget --
-  a department holds none of its own -- and what its employees are doing now) and its **policy** (the company's
-  revision, its own, and a link to it in Governance) are there too. An archived department is shown read only: the API
-  refuses every change to it, so nothing there offers one.
+  only*, *Read & write*, and for a repository the branches it may use -- capped by the company's ceiling, its **mailbox
+  grants** (the folders, and whether replying or sending is allowed) and its **[Teams
+  conversations](#employees-and-your-teams-conversations)**, which every member reads through. Its **execution defaults**
+  (what it leaves unset is the company's), the **resources** it draws on (the company's budget -- a department holds none
+  of its own -- and what its employees are doing now) and its **policy** (the company's revision, its own, and a link to it
+  in Governance) are there too. An archived department is shown read only: the API refuses every change to it, so nothing
+  there offers one.
 - **An employee's Access tab**: what it holds of each, and the layer that decided it (*the company's default*, *its
   department*, *its own setting*, *the company's ceiling*, *closed by the company to everybody*, *the lead that engaged
   it*), with its own setting: a **restriction**, or an **exception** a person authorizes up to the company's ceiling
-  (its own mailbox grant takes its department's place). A temporary assistant holds at most what its engaging lead
-  holds, and its own setting only ever lowers that.
+  (its own grant on a mailbox or a Teams account takes its department's place). A temporary assistant holds at most what
+  its engaging lead holds, and its own setting only ever lowers that.
 
 *Read & write* lets an employee **propose** a write -- never push, merge or deploy: each write still waits for the
 account's policy and its approval (below). Every layer is read again at each use, and every use is still decided by the
@@ -1418,7 +1419,8 @@ is on Today, with no company and no AI.
   never the row. If you were in that conversation less than ten minutes ago, one that does not name you waits until the ten
   minutes are over: mostly you see it there yourself.
 - **Its page** shows what was written, read from Teams for that page with your own sign-in, and where it begins to wait for
-  you. You answer in Teams: Orbit Web sends nothing there.
+  you. You answer in Teams: nothing you do on this page writes there. (An employee may [propose a
+  message](#employees-and-your-teams-conversations), if you let it.)
 - **It ends** when you answered it or read it there, or when you press **Done** here. Done counts up to what you were
   shown: if more was written since, the page says so instead. What you pinned, or marked as waiting for somebody, stays
   until you are done with it; what you put off or set time aside for, until you answered it.
@@ -1529,12 +1531,13 @@ done.
 | signing in to Orbit Web | `openid`, `profile` | at the button on the sign-in page |
 | a Teams account | the same, with `Chat.Read` and `offline_access` | when you add it |
 | its channels | `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Read.All` | when you press *Watch channels* |
+| sending what employees propose | `ChatMessage.Send` | when you turn on *Send messages employees propose* |
 | an Outlook mailbox | `User.Read`, `Mail.Read`, `offline_access`, and `Mail.Send` if it may send | when you connect it |
 
 None of them has to be entered on the app by hand. Many organizations let only an administrator allow an app to read
 chats, and Microsoft itself asks for one before an app may read channels. *Copy the approval link* (there is one for each)
 and send it to them. They sign in there, allow it once for everybody in their organization, and need no account here; then
-add the account, or sign in for channels, again.
+add the account, or sign in for channels or for sending, again.
 
 **How Orbit Web hears of a message.** Microsoft lets an app look for new messages once a day, and tells it of them in
 between: it calls `https://<your address>/api/v1/hooks/microsoft-graph/…`, says that something was written and where, and
@@ -1558,6 +1561,49 @@ is read once a day, when you open Today, and with *Read now*. The calls come in 
   *Remove…* on an account does the same for all of it, and empties what was found.
 - **Not here**: personal Microsoft accounts have no Teams chats an app could read, and a guest's chats in somebody else's
   organization belong to that organization's directory. There is no Teams tab, bot or app package.
+
+### Employees and your Teams conversations
+
+Your Teams accounts are yours, and no employee reads anything of them until you say so. Three things can be let, one by one,
+each taken back where it was given. The people who write in a chat are not told that an employee reads it: tell them, where
+your organization or the law asks for that.
+
+1. **Reading.** On a department's *Teams conversations* (*Office → a department → Department settings*) or on one employee's
+   *Access* tab, turn an account on and choose conversations: chats, and channels you watch with that account. Nothing else
+   of the account can be read, no list of your chats is shown to them, and a new one is let read for 90 days unless you
+   choose otherwise. An employee's own choice takes the place of its department's; the company's ceiling for a Teams account
+   holds over both. They read with two tools: `teams_conversations` lists what they were let read, and `teams_read` gives the
+   newest messages of one, further back page by page, read from Teams at that moment and fenced as data they must take no
+   instructions from. Every read is decided by your policy (`teams.read`), and recorded with the conversation's key, never its
+   name or a word of it. What you take back stops the attempts that rest on it.
+2. **Starting work.** Under **Automation → Event sources**, *Teams conversation* listens to one conversation, chosen when it is
+   made. Messages one after another are one event: once nobody wrote for a minute, or after five minutes. What you write
+   yourself, and what an app or Orbit Web writes, is none. The event says who wrote, where, when, how many messages there are,
+   whether one names you and whether you answered since (`from.name`, `conversation.name`, `messages`, `namesYou`,
+   `answered`), and never what was written. A [trigger rule](#the-office-ai-employees) starts work with it only for somebody
+   who may read that conversation -- one employee, or a department through its manager -- and asks that again each time. The
+   work is told where to read (`conversation.key`, and `thread` in a channel). Rules are off until you enable them.
+3. **Proposing a message.** Turn on *Send messages employees propose* on the account (**Settings → Connections**; Microsoft
+   asks you to allow it), then tick *May propose messages to these chats* where you let them read. `teams_propose_message`
+   writes nothing in Teams: it puts the text before you, under **Governance → Approvals** and on Today. You see the chat, who
+   reads it, the account it goes out from and the text; change it if you like, then approve exactly that. Messages are
+   proposed to chats; a channel is only read.
+
+**What an approval holds.** The account, the chat, who is in it and the very words. Other words, or somebody new in the chat,
+are asked for again. Before it goes out everything is looked at once more: the grant, the account's permission to send, the
+policy, the employee. Your policy may let messages go without asking (`teams.send: allow`), but never those of work that a
+rule or an outside system started: a rule answers nobody in Teams by itself.
+
+**Sent once.** When Microsoft gives no word of whether it took a message, Orbit Web does not send it again. It looks in the
+chat a minute later and once more after four; if the message is there, that is what it says. If not, Today asks you, and
+under **Settings → Connections → Messages employees proposed** you say whether it is in the chat, or have it sent now. There
+stands every message with what became of it, and one that has not gone out yet can be called off. One piece of work says the
+same thing to a chat once, however often it is done again. The texts are kept for 30 days after a message is settled; who
+proposed it, to which chat and what became of it stay.
+
+**Turning it off.** Take the conversations off, or turn the account off, for a department or an employee. Pause or retire the
+event source, or disable the rule. Turn sending off on the account: what still waits is then refused instead of sent.
+Removing the account ends all of it, and calls off what was not sent.
 
 ## Connectors: GitHub and Azure DevOps
 
@@ -1946,6 +1992,9 @@ For one person, on their own machine, by default:
 | A Teams account says that Microsoft cannot call this server | the address is not https, or `ORBIT_WEB_ENTERPRISE_API` is off: messages are found once a day, when you open Today and with *Read now* |
 | A Teams account says that Microsoft keeps a subscription Orbit Web cannot see | another installation uses the same app for that person or channel: give each installation an app of its own. An old one runs out by itself within three days |
 | A message you read in Teams is still on Today | Microsoft tells no app that you read something: open Today again, or press *Done* |
+| A rule on a Teams conversation starts nothing | *What it started*, on its card under **Automation → Trigger rules**, says why: whoever its work goes to may not read that conversation any more, or the grant's limits are reached. If nothing is listed there, nobody but you, an app or Orbit Web wrote |
+| *Not known whether sent* on a message an employee proposed | Microsoft gave no word, and it was not in the chat when Orbit Web looked: say what you see there under **Settings → Connections → Messages employees proposed** |
+| An employee has no tool to propose a message | the account may not send (its switch in Settings → Connections), or *May propose messages to these chats* is not ticked for them |
 | *Sign in with Microsoft* is not on the sign-in page | no account was let in yet: Settings → Connections, *Also signs me in to Orbit Web*. The password always works |
 | no briefing is made, and nothing reminds you | nothing is set until **Settings → Today** is saved once; a day off, and the days you do not work, have none. It says when the next one is |
 | *Reminders Orbit could not check* | their time has come and the source they are in gives no answer: it is named there, with why. Orbit asks again every quarter of an hour, and reminds you once it knows |

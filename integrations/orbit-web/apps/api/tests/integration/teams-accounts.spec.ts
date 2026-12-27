@@ -164,6 +164,39 @@ describe("a person's Teams accounts", () => {
     assert.equal((await bob.send("POST", "/api/today/microsoft/sign-in", { connectionId: first.id })).status, 404, "somebody else's");
   });
 
+  test("an account sends nothing until its person lets it, in a sign-in for that, and until they take that back", async () => {
+    const [c] = (await teams()).map((t) => t.connection) as [TodayConnectionView];
+    const scopeOf = async (body: unknown): Promise<string | null> => new URL(await away(body)).searchParams.get("scope");
+    assert.equal((await ann.send("POST", "/api/today/microsoft/sign-in", { sending: true })).status, 400, "of an account that is here already");
+    const url = await away({ connectionId: c.id, sending: true });
+    assert.equal(new URL(url).searchParams.get("scope"), "openid profile offline_access Chat.Read ChatMessage.Send");
+    // Declined, or allowed for its chats alone: it reads as before, and sends nothing.
+    const no = await kit.finishTeams(ann, microsoft.signIn(url, lan, { decline: true }));
+    assert.equal(codeOf(no), "sign_in_declined");
+    assert.match(JSON.stringify(no.body), /allow Orbit Web to send/);
+    const less = ok<TodayConnectionView>(await kit.finishTeams(ann, microsoft.signIn(await away({ connectionId: c.id, sending: true }), lan, { grants: ["openid", "profile", "offline_access", "Chat.Read"] })));
+    assert.deepEqual([less.state, less.canWrite], ["connected", false]);
+
+    const sends = await kit.teams(ann, lan, c.id, false, true);
+    assert.deepEqual([sends.id, sends.canWrite, (await teams()).map((t) => t.connection.canWrite)], [c.id, true, [true, false]], "that one alone");
+    // A check, a sign-in again and one that did not say whose it was leave it so.
+    ok(await recheck(c));
+    assert.equal(await scopeOf({ connectionId: c.id }), "openid profile offline_access Chat.Read ChatMessage.Send");
+    assert.deepEqual([(await kit.teams(ann, lan, c.id)).canWrite, (await kit.teams(ann, lan)).canWrite, (await one(c.id)).canWrite], [true, true, true]);
+
+    const stop = async (id: string, version: number, b = ann) => b.send("POST", `/api/today/connections/${id}/stop-sending`, undefined, ifMatch(version));
+    const { version } = await one(c.id);
+    assert.deepEqual([(await stop(c.id, version, bob)).status, (await ann.send("POST", `/api/today/connections/${c.id}/stop-sending`)).status, codeOf(await stop(c.id, version - 1))], [404, 428, "stale_version"]);
+    const asked = microsoft.exchanges.length;
+    const stopped = ok<TodayConnectionView>(await stop(c.id, version));
+    assert.deepEqual([stopped.canWrite, stopped.state, microsoft.exchanges.length], [false, "connected", asked], "at once, and without Microsoft");
+    // Its token still would: it is not used for that, and not asked for again.
+    ok(await recheck(c));
+    assert.deepEqual([(await one(c.id)).canWrite, await scopeOf({ connectionId: c.id }), (await kit.teams(ann, lan)).canWrite], [false, "openid profile offline_access Chat.Read", false]);
+    assert.equal(ok<TodayConnectionView>(await stop(c.id, (await one(c.id)).version)).canWrite, false, "and again it is as it was");
+    await settled();
+  });
+
   test("a check asks Microsoft now, once however many ask at once, and the token it gives next is the one kept", async () => {
     const [c] = (await teams()).map((t) => t.connection) as [TodayConnectionView];
     const before = [await sealed(c.id), microsoft.renewed.length] as const;
@@ -307,6 +340,6 @@ describe("a person's Teams accounts", () => {
     assert.ok(microsoft.secrets.length > 60);
     await leaks.assertNowhere(h, microsoft.secrets);
     const audited = (await h.sql("SELECT DISTINCT data->>'command' AS c FROM governance.audit_events WHERE account_id = $1 AND data->>'command' LIKE 'today.%' ORDER BY 1", [ann.accountId])).map((r) => r.c);
-    assert.deepEqual(audited, ["today.connection.end", "today.connection.keep", "today.sign_in.start"]);
+    assert.deepEqual(audited, ["today.connection.end", "today.connection.keep", "today.connection.stop_sending", "today.sign_in.start"]);
   });
 });

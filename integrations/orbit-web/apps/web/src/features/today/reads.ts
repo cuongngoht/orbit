@@ -1,5 +1,5 @@
 // HOW ORBIT TODAY'S PAGES READ (0.9.0). What waits for a person comes from their providers, Needs me, Governance, their
-// missions and their mail: a change of any of them is read again, and so is a change of the policy that lets them read.
+// missions, their mail and the messages employees proposed: a change of any of them is read again, and so is a change of the policy that lets them read.
 // What may not be read any more is not shown any more, whatever was read of it before.
 import type { OfficeArea } from "@orbit-web/contracts";
 import { useEffect, useState } from "react";
@@ -7,7 +7,7 @@ import type { Loader, Resource } from "../../hooks/useResource";
 import { useAppEvent } from "../../services/events/AppEvents";
 import { useOfficeRead } from "../office/api";
 
-const AREAS: readonly OfficeArea[] = ["today", "inbox", "missions", "email", "roster"];
+const AREAS: readonly OfficeArea[] = ["today", "inbox", "missions", "email", "teams", "roster"];
 
 export interface TodayRead<T> extends Resource<T> {
   // The policy no longer lets the person read this; what was asked for is not theirs to see any more.

@@ -9,8 +9,9 @@
 //   ANOTHER ACCOUNT is added beside the ones there are: each has its own sign-in, its own reads and its own end.
 //   ONLY WHAT READS IS KEPT. A sign-in that does not last, or that was not allowed to read chats, is refused.
 //   ITS CHATS ARE READ FROM THEN ON: what an account is added for is what is sent to it, so its chats are watched with it.
-//   CHANNELS ARE ASKED FOR ONLY WHEN THE PERSON WANTS THEM: many organizations let nobody but an administrator allow
-//   that, and nobody's chats wait for one. An account that watches some asks for them each time it is signed in to again.
+//   CHANNELS, AND SENDING, ARE ASKED FOR ONLY WHEN THE PERSON WANTS THEM: many organizations let nobody but an administrator
+//   allow either, and nobody's chats wait for one. An account that watches channels, or that may send, asks for it each
+//   time it is signed in to again.
 //
 // Only a person does this, decided by the account's policy when the sign-in starts AND again when it is kept. Microsoft is
 // asked outside any transaction.
@@ -22,7 +23,7 @@ import { PUBLIC_HTTPS } from "../../../core/tokens.js";
 import type { HttpPort } from "../../../infra/egress/https.js";
 import { MicrosoftApps, type MicrosoftAppInUse } from "../../../infra/microsoft/app-in-use.js";
 import { finishSignIn, microsoftKeyOf, nonceOf, signInUrl, type MicrosoftIdentity } from "../../../infra/microsoft/platform.js";
-import { CHANNEL_SCOPES, CHAT_READ, isGranted, mayReadChannels, TEAMS_ACCOUNT_SCOPES } from "../../../infra/microsoft/scopes.js";
+import { CHANNEL_SCOPES, CHAT_READ, CHAT_SEND, isGranted, mayReadChannels, maySend, TEAMS_ACCOUNT_SCOPES } from "../../../infra/microsoft/scopes.js";
 import { OAuthError, pkce, type OAuthTokens } from "../../../infra/oauth/oauth.js";
 import { SecretBox, SecretBoxError } from "../../../infra/security/secret-box.js";
 import type { Owner } from "../../../modules/auth/principal.js";
@@ -49,11 +50,17 @@ const who = (i: ProviderIdentity): string => (i.displayName === null || i.displa
 const identityOf = (i: MicrosoftIdentity): ProviderIdentity => ({ key: microsoftKeyOf(i), login: i.username, displayName: i.displayName, tenant: i.tenant, canWrite: false });
 const tooMany = (): DomainError => conflictWith("account_limit", `Orbit Web keeps at most ${MICROSOFT_LIMITS.accounts} Teams accounts for you: remove one you no longer need first.`);
 
-// What a sign-in that was not allowed asks of its person: only when its channels were asked for can it do with less.
-const declined = (s: TeamsSignIn): string =>
-  s.channels
-    ? "it was declined, or your organization wants an administrator to allow Orbit Web to read channels first. Send them the approval link for channels, then sign in again; or remove this account's channels here, and sign in for its chats alone"
-    : "it was declined, or your organization wants an administrator to allow Orbit Web first. Send them the approval link, then add the account again";
+// What a sign-in that was not allowed asks of its person: only when more than its chats was asked for can it do with less.
+const MORE = {
+  channels: { what: "read channels", link: "the approval link for channels", less: "remove this account's channels here" },
+  sending: { what: "send your messages", link: "the approval link for sending", less: "stop its sending here" },
+} as const;
+function declined(s: TeamsSignIn): string {
+  const more = (["channels", "sending"] as const).flatMap((m) => (s[m] ? [MORE[m]] : []));
+  if (more.length === 0) return "it was declined, or your organization wants an administrator to allow Orbit Web first. Send them the approval link, then add the account again";
+  const all = (of: "what" | "link" | "less"): string => more.map((m) => m[of]).join(" and ");
+  return `it was declined, or your organization wants an administrator to allow Orbit Web to ${all("what")} first. Send them ${all("link")}, then sign in again; or ${all("less")}, and sign in for its chats alone`;
+}
 
 // Microsoft's refusal while a sign-in finishes, as the person who signs in is told it.
 function refusalOf(err: unknown): unknown {
@@ -61,6 +68,13 @@ function refusalOf(err: unknown): unknown {
   if (err.problem === "throttled") return limited("provider_throttled", `${err.message}: try again in a moment.`, err.retryAfterMs === null ? null : Math.max(1, Math.ceil(err.retryAfterMs / 1000)));
   if (err.problem === "registration" || err.problem === "unavailable" || err.problem === "unknown") return new DomainError("unavailable", "provider_unavailable", `${err.message}. ${NOTHING}`);
   return conflictWith("sign_in_refused", `${err.message}. ${NOTHING}`);
+}
+
+// Whoever signed in, as Microsoft says it, and the lasting sign-in they gave.
+interface SignedIn {
+  identity: ProviderIdentity;
+  tokens: OAuthTokens;
+  refresh: string;
 }
 
 @Injectable()
@@ -92,7 +106,7 @@ export class TeamsSignInService {
     const { verifier, challenge } = await pkce();
     const createdAt = new Date().toISOString();
     const expiresAt = new Date(Date.parse(createdAt) + MICROSOFT_LIMITS.signInMinutes * 60_000).toISOString();
-    const { loginHint, channels } = await this.governance.command(actor, "today.sign_in.start", id, async () => {
+    const { loginHint, channels, sending } = await this.governance.command(actor, "today.sign_in.start", id, async () => {
       await this.governance.holdChain(actor);
       await this.governance.authorize(actor, "today.source.manage", RESOURCE, { target: TEAMS });
       const again = req.connectionId === null ? null : await this.theirs(orbitId, req.connectionId);
@@ -100,13 +114,15 @@ export class TeamsSignInService {
       if ((await this.signIns.open(orbitId, createdAt)) >= MICROSOFT_LIMITS.openSignIns) {
         throw limited("sign_in_limit", `At most ${MICROSOFT_LIMITS.openSignIns} sign-ins at Microsoft may be under way at once: finish one, or wait until one runs out.`, MICROSOFT_LIMITS.signInMinutes * 60);
       }
-      const wanted = again !== null && (req.channels || (await this.sources.of(orbitId, again.view.id)).some((s) => s.view.kind === "teams_channel"));
+      const had = await this.mayAlready(again);
+      const channels = again !== null && (req.channels || had.channels);
+      const sending = again !== null && (req.sending || had.sending);
       const verifierSealed = this.box.seal(verifier, verifierBinding(orbitId, id));
-      await this.signIns.insert(orbitId, { id, connectionId: req.connectionId, channels: wanted, sessionId: (actor.owner as Owner).sessionId, stateDigest: stateDigestOf(state), verifierSealed, createdBy: actor.command.actor, createdAt, expiresAt });
-      await this.governance.recorded(actor, "today.sign_in.start", "today_sign_in", id, 1, `${TEAMS}${again === null ? "" : `, again as ${again.view.login}`}${wanted ? ", with its channels" : ""}`);
-      return { loginHint: again?.view.login ?? req.loginHint, channels: wanted };
+      await this.signIns.insert(orbitId, { id, connectionId: req.connectionId, channels, sending, sessionId: (actor.owner as Owner).sessionId, stateDigest: stateDigestOf(state), verifierSealed, createdBy: actor.command.actor, createdAt, expiresAt });
+      await this.governance.recorded(actor, "today.sign_in.start", "today_sign_in", id, 1, `${TEAMS}${again === null ? "" : `, again as ${again.view.login}`}${channels ? ", with its channels" : ""}${sending ? ", to send too" : ""}`);
+      return { loginHint: again?.view.login ?? req.loginHint, channels, sending };
     });
-    const scopes = channels ? [...TEAMS_ACCOUNT_SCOPES, ...CHANNEL_SCOPES] : TEAMS_ACCOUNT_SCOPES;
+    const scopes = [...TEAMS_ACCOUNT_SCOPES, ...(channels ? CHANNEL_SCOPES : []), ...(sending ? [CHAT_SEND] : [])];
     const authorizationUrl = signInUrl(app.authority, app.clientId, { state, codeChallenge: challenge, nonce: nonceOf(verifier), redirectUri: app.redirectUri, scopes, loginHint });
     return { authorizationUrl, expiresAt };
   }
@@ -121,13 +137,11 @@ export class TeamsSignInService {
     if (Date.parse(signIn.expiresAt) <= Date.now()) throw conflictWith("sign_in_expired", `This sign-in ran out (one lasts ${MICROSOFT_LIMITS.signInMinutes} minutes): start again.`);
     if (req.code === null) throw conflictWith("sign_in_declined", `Microsoft did not finish the sign-in (${req.error}): ${req.error === "access_denied" ? declined(signIn) : "start again"}. Nothing was changed.`, { providerError: req.error });
     const app = await this.app();
-    const { identity, tokens, refresh } = await this.signedIn(app, { code: req.code, state: req.state, verifier: this.verifierOf(orbitId, signIn), redirectUri: app.redirectUri });
+    const signed = await this.signedIn(app, { code: req.code, state: req.state, verifier: this.verifierOf(orbitId, signIn), redirectUri: app.redirectUri });
     const profile = randomUUID();
-    // What it may do is what it was asked for here: a token names whatever its person ever allowed the app.
-    const scopes = [CHAT_READ, ...(signIn.channels && (tokens.scopes === null || mayReadChannels(tokens.scopes)) ? CHANNEL_SCOPES : [])];
-    const { id, replaced } = await this.keep(actor, signIn.connectionId, identity, (connectionId) => ({ profile, sealed: { client: app.clientId, scopes, refresh: this.box.seal(refresh, refreshTokenBinding(orbitId, connectionId)) } }));
+    const { id, replaced } = await this.keep(actor, signIn, signed, (connectionId, scopes) => ({ profile, sealed: { client: app.clientId, scopes, refresh: this.box.seal(signed.refresh, refreshTokenBinding(orbitId, connectionId)) } }));
     if (replaced !== null) this.access.forget(TEAMS, orbitId, replaced);
-    this.teams.remember(profile, tokens);
+    this.teams.remember(profile, signed.tokens);
     await this.begin(actor, id);
     return ((await this.connections.get(orbitId, id)) as TodayConnection).view;
   }
@@ -160,7 +174,7 @@ export class TeamsSignInService {
   }
 
   // Who signed in, and the lasting sign-in they gave: one that reads what they are sent.
-  private async signedIn(app: MicrosoftAppInUse, o: { code: string; state: string; verifier: string; redirectUri: string }): Promise<{ identity: ProviderIdentity; tokens: OAuthTokens; refresh: string }> {
+  private async signedIn(app: MicrosoftAppInUse, o: { code: string; state: string; verifier: string; redirectUri: string }): Promise<SignedIn> {
     const { identity, tokens } = await finishSignIn(this.http, app.app, app.authority, o).catch((err: unknown) => {
       throw refusalOf(err);
     });
@@ -169,8 +183,24 @@ export class TeamsSignInService {
     return { identity: identityOf(identity), tokens, refresh: tokens.refreshToken };
   }
 
-  private async keep(actor: Actor, again: string | null, identity: ProviderIdentity, signInOf: (connectionId: string) => NewSignIn): Promise<{ id: string; replaced: string | null }> {
+  // What an account that is here already does beside reading its chats: a sign-in to it, however it was begun, takes none of
+  // that away.
+  private async mayAlready(c: TodayConnection | null): Promise<{ channels: boolean; sending: boolean }> {
+    if (c === null) return { channels: false, sending: false };
+    return { channels: (await this.sources.of(c.orbitId, c.view.id)).some((s) => s.view.kind === "teams_channel"), sending: c.view.canWrite === true };
+  }
+
+  // What a sign-in is used for: what it was asked for here, and what the account may already. A token names whatever its person
+  // ever allowed the app, so of that it says what they allow, and never that anything more is to be done with it.
+  private async usesOf(signIn: TeamsSignIn, given: readonly string[] | null, live: TodayConnection | null): Promise<string[]> {
+    const had = await this.mayAlready(live);
+    const allowed = (asked: boolean, before: boolean, by: (granted: readonly string[]) => boolean): boolean => (given === null ? asked : (asked || before) && by(given));
+    return [CHAT_READ, ...(allowed(signIn.channels, had.channels, mayReadChannels) ? CHANNEL_SCOPES : []), ...(allowed(signIn.sending, had.sending, maySend) ? [CHAT_SEND] : [])];
+  }
+
+  private async keep(actor: Actor, signIn: TeamsSignIn, { identity, tokens }: SignedIn, signInOf: (connectionId: string, scopes: string[]) => NewSignIn): Promise<{ id: string; replaced: string | null }> {
     const { orbitId, actor: by } = actor.command;
+    const again = signIn.connectionId;
     const fresh = randomUUID();
     return this.governance.command(actor, "today.connection.keep", again ?? fresh, async () => {
       // The account's chain first: two sign-ins that end at once are kept one after the other.
@@ -185,10 +215,12 @@ export class TeamsSignInService {
       if (live === null && accounts.length >= MICROSOFT_LIMITS.accounts) throw tooMany();
       const at = new Date().toISOString();
       const id = live?.view.id ?? fresh;
-      if (live === null) await this.connections.insert(orbitId, id, TEAMS, identity, signInOf(id), by, at);
+      const scopes = await this.usesOf(signIn, tokens.scopes, live);
+      const proven = { ...identity, canWrite: maySend(scopes) };
+      if (live === null) await this.connections.insert(orbitId, id, TEAMS, proven, signInOf(id, scopes), by, at);
       else {
         await this.connections.get(orbitId, id, "update");
-        await this.connections.signedInAgain(orbitId, id, identity, signInOf(id), by, at);
+        await this.connections.signedInAgain(orbitId, id, proven, signInOf(id, scopes), by, at);
       }
       await this.chats(orbitId, id, identity, by);
       await this.outbox.touched(orbitId, ["today"]);

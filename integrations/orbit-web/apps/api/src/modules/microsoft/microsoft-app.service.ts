@@ -29,7 +29,7 @@ import type { HttpPort } from "../../infra/egress/https.js";
 import { authorityOf, MicrosoftApps, microsoftRedirectOf, microsoftUnavailable } from "../../infra/microsoft/app-in-use.js";
 import { makeCertificate } from "../../infra/microsoft/certificate.js";
 import { appRefusalOf, approvalUrl, proveApp, type AppRefusal } from "../../infra/microsoft/platform.js";
-import { approvedScopes, CHANNEL_SCOPES, TEAMS_ACCOUNT_SCOPES } from "../../infra/microsoft/scopes.js";
+import { approvedScopes, CHANNEL_SCOPES, CHAT_SEND, TEAMS_ACCOUNT_SCOPES } from "../../infra/microsoft/scopes.js";
 import { certificateKeyBinding, MicrosoftAppStore, type MicrosoftAppIds, type MicrosoftAppRecord, type MicrosoftCertificateRecord, type NewMicrosoftCertificate } from "../../infra/microsoft/stores.js";
 import { OAuthError } from "../../infra/oauth/oauth.js";
 import { SecretBox } from "../../infra/security/secret-box.js";
@@ -104,6 +104,7 @@ export class MicrosoftAppService {
       runsOutAt: theirs === null ? null : await this.apps.runsOutAt(),
       approvalUrl: link(TEAMS_ACCOUNT_SCOPES),
       channelsApprovalUrl: link([...TEAMS_ACCOUNT_SCOPES, ...CHANNEL_SCOPES]),
+      sendingApprovalUrl: link([...TEAMS_ACCOUNT_SCOPES, CHAT_SEND]),
       version: record.version,
     };
   }

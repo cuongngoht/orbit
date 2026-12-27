@@ -6,7 +6,8 @@ import { ProblemBar, type Problem } from "../office/parts";
 
 const useStyles = makeStyles({ content: { display: "flex", flexDirection: "column", gap: "12px" } });
 
-export function AskAgain({ title, what, go, busy, problem, onGo, onKeep, children }: { title: string; what: string; go: string; busy: boolean; problem: Problem | null; onGo: () => void; onKeep: () => void; children?: ReactNode }) {
+// `keep`: what leaving it as it is is called, where "Keep it" says something else.
+export function AskAgain({ title, what, go, keep, busy, problem, onGo, onKeep, children }: { title: string; what: string; go: string; keep?: string; busy: boolean; problem: Problem | null; onGo: () => void; onKeep: () => void; children?: ReactNode }) {
   const { t } = useI18n();
   const s = useStyles();
   return (
@@ -24,7 +25,7 @@ export function AskAgain({ title, what, go, busy, problem, onGo, onKeep, childre
               {go}
             </Button>
             <Button disabledFocusable={busy} onClick={onKeep}>
-              {t("today.connections.keep")}
+              {keep ?? t("today.connections.keep")}
             </Button>
           </DialogActions>
         </DialogBody>

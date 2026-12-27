@@ -9,10 +9,13 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import {
+  ACCESS_RESOURCE_KINDS,
   CEO_DAY_LIMITS,
   CEO_PLAN_ENDINGS,
   CONVERSATION_PURPOSES,
+  EVENT_SOURCE_KINDS,
   RUNTIME_KINDS,
+  TEAMS_OUTBOUND_STATES,
   TODAY_CONNECTION_ENDINGS,
   TODAY_CONNECTION_STATES,
   TODAY_EVENT_TYPES,
@@ -31,6 +34,7 @@ import {
   TODAY_STREAMS,
   TODAY_SYNC_REASONS,
   TODAY_SYNC_STATES,
+  TODAY_TALK_TYPES,
   type PolicyOverview,
   type RevisionView,
   type TodayPreferences,
@@ -122,6 +126,11 @@ describe("Orbit Today: its data, its permissions, and how a person's day runs", 
       ["executive.day_settings", "providers", TODAY_PROVIDERS],
       ["executive.day_settings", "receiver_runtime", RUNTIME_KINDS],
       ["executive.day_plans", "settled", CEO_PLAN_ENDINGS],
+      ["workforce.access_rules", "resource_kind", ACCESS_RESOURCE_KINDS],
+      ["automation.event_sources", "kind", EVENT_SOURCE_KINDS],
+      ["teams.watches", "conversation_type", TODAY_TALK_TYPES],
+      ["teams.outbound", "conversation_type", TODAY_TALK_TYPES.filter((t) => t !== "channel")],
+      ["teams.outbound", "state", TEAMS_OUTBOUND_STATES],
     ];
     const checksOf = async (table: string, column: string): Promise<string[]> =>
       (

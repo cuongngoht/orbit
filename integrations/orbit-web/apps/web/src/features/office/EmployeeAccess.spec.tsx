@@ -1,4 +1,4 @@
-// ONE EMPLOYEE'S ACCESS (0.8.2): what it holds of each of the company's repositories, MCP servers and mailboxes, and
+// ONE EMPLOYEE'S ACCESS (0.8.2): what it holds of each of the company's repositories, MCP servers, mailboxes and Teams accounts, and
 // which layer decided it -- read live from the company's and its department's settings -- with its OWN setting beside
 // each: a restriction, or an exception a person authorizes up to the company's ceiling, saved against the version read.
 // A temporary assistant is offered restrictions only, and reads a mailbox only through its lead's grant.
@@ -19,6 +19,7 @@ afterEach(() => rememberSession(null));
 const REPO = "7c000000-0000-4000-8000-000000000001";
 const KB = "0b5e2a7c-4d1f-4b8e-9c3a-6f7d8e9a0b1c";
 const MAILBOX = "6d000000-0000-4000-8000-000000000001";
+const TEAMS = "c0000000-0000-4000-8000-000000000003";
 const ACCESS = `/api/employees/${EMP_ANA}/access`;
 
 const holds = (over: Partial<EffectiveAccessView> & Pick<EffectiveAccessView, "kind" | "resourceId" | "name">): EffectiveAccessView => ({ mode: "NO_ACCESS", decidedBy: "company_default", branches: [], protectedBranches: [], ...over });
@@ -26,8 +27,9 @@ const effective = (repo: Partial<EffectiveAccessView> = {}): EffectiveAccessView
   holds({ kind: "repository", resourceId: REPO, name: "octo/app", mode: "READ_ONLY", decidedBy: "department", branches: [["main", "release/*"]], ...repo }),
   holds({ kind: "mcp_server", resourceId: KB, name: "Team KB" }),
   holds({ kind: "mailbox", resourceId: MAILBOX, name: "support@contoso.example" }),
+  holds({ kind: "teams_account", resourceId: TEAMS, name: "ann@contoso.example" }),
 ];
-const off: EmployeeAccess = { employeeId: EMP_ANA, departmentId: DEPT_ACCOUNTING, assistantOf: null, rules: [], effective: effective(), mailboxes: [] };
+const off: EmployeeAccess = { employeeId: EMP_ANA, departmentId: DEPT_ACCOUNTING, assistantOf: null, rules: [], effective: effective(), mailboxes: [], conversations: [] };
 
 const open = () => renderLive(<OfficeView page="employee" item={EMP_ANA} tab="access" go={vi.fn()} account={authAccount()} />);
 const optionsOf = (select: HTMLElement): (string | null)[] => within(select).getAllByRole("option").map((o) => o.textContent);
@@ -56,8 +58,11 @@ describe("one employee's access to the company's resources", () => {
     // A mailbox rule only ever restricts what a grant lets.
     const mailbox = within(within(card).getByRole("region", { name: "Mailbox limits" })).getByRole("group", { name: "support@contoso.example" });
     expect(optionsOf(within(mailbox).getByRole("combobox", { name: "Its own setting" }))).toEqual(["Inherit", "No access", "Read only"]);
-    // Its own mailbox grants are their own card.
+    const teams = within(within(card).getByRole("region", { name: "Teams account limits" })).getByRole("group", { name: "ann@contoso.example" });
+    expect(optionsOf(within(teams).getByRole("combobox", { name: "Its own setting" }))).toEqual(["Inherit", "No access", "Read only"]);
+    // Its own grants on mailboxes and on Teams conversations are cards of their own.
     expect(screen.getByRole("region", { name: "Mailboxes" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Teams conversations" })).toBeInTheDocument();
   });
 
   test("a restriction is saved against the version read, and what it then holds is read again", async () => {

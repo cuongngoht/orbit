@@ -2,9 +2,9 @@
 // (`dependencies`: what its run was handed or asked under a grant) and stands only while its employee may still use each:
 // held, every time, to the access resolver -- the company's rules, its department's, its own, its lead's -- never to a
 // copy. A connector (`connector:<source>`) stands while the employee may read one of the company's repositories on it; a
-// repository (`repository:<catalog entry>`) while it may read that repository; a knowledge base (`knowledge:<server>`) and
-// a mailbox (`mailbox:<connection>`) while it may read them; a share of its mission's data (`share:<id>`) while it is not
-// revoked. Anything else rests on nothing it can show, and does not stand.
+// repository (`repository:<catalog entry>`) while it may read that repository; a knowledge base (`knowledge:<server>`), a
+// mailbox (`mailbox:<connection>`) and a Teams account (`teams:<connection>`) while it may read them; a share of its
+// mission's data (`share:<id>`) while it is not revoked. Anything else rests on nothing it can show, and does not stand.
 import { Inject, Injectable } from "@nestjs/common";
 import { EffectiveAccessService, readable, type AccessMap } from "../../../modules/employee-access/effective-access.service.js";
 import { ExperienceRepository } from "../infrastructure/experiences.repository.js";
@@ -13,6 +13,7 @@ const CONNECTOR = /^connector:(github|azure)$/;
 const REPOSITORY = /^repository:([0-9a-f-]{36})$/;
 const KNOWLEDGE = /^knowledge:([0-9a-f-]{36})$/;
 const MAILBOX = /^mailbox:([0-9a-f-]{36})$/;
+const TEAMS = /^teams:([0-9a-f-]{36})$/;
 const SHARE = /^share:[0-9a-f-]{36}$/;
 
 // Whether the employee's access now still holds one dependency (a share is decided by the store).
@@ -25,7 +26,9 @@ function holds(map: AccessMap | null, d: string): boolean {
   const k = KNOWLEDGE.exec(d);
   if (k !== null) return map.mcpServers.some((x) => x.server.id === k[1] && readable(x.access));
   const m = MAILBOX.exec(d);
-  return m !== null && map.mailboxes.some((x) => x.connection.id === m[1] && readable(x.access));
+  if (m !== null) return map.mailboxes.some((x) => x.connection.id === m[1] && readable(x.access));
+  const t = TEAMS.exec(d);
+  return t !== null && map.teams.some((x) => x.connection.id === t[1] && readable(x.access));
 }
 
 @Injectable()

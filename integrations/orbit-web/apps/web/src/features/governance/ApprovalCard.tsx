@@ -4,13 +4,16 @@
 // fingerprint shown here; for a push, Orbit Web then pushes at once; for an external system's request or a trigger
 // rule's match (0.8.2), its mission is made at once; for a mail an employee proposed (0.8.2), the card shows the mail
 // itself, and Orbit Web hands it to its mailbox's provider once -- which never says it was delivered; for an accepted
-// result delivered outside the office (0.8.2), the card shows exactly what is sent where, and Orbit Web sends it once.
+// result delivered outside the office (0.8.2), the card shows exactly what is sent where, and Orbit Web sends it once; for
+// a message an employee proposed to a Teams chat (0.9.0), the card shows the message, which the owner may first write in
+// their own words, and Orbit Web sends it once.
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Link, MessageBar, MessageBarBody, MessageBarTitle, Text, tokens } from "@fluentui/react-components";
 import type { ApprovalView } from "@orbit-web/contracts";
 import { useState } from "react";
 import { officeHref } from "../../hooks/useHashRoute";
 import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, send } from "../../services/api";
+import { TeamsSendDetail } from "../teams/TeamsSendDetail";
 import { DeliverySendDetail } from "./DeliverySendDetail";
 import { EmailSendDetail } from "./EmailSendDetail";
 import { Card, ErrorBar, Word, byWhom, useParts, when } from "./parts";
@@ -27,6 +30,7 @@ const INTAKE = "enterprise.mission.create";
 const AUTOMATION = "automation.execute";
 const EMAIL_SEND = "email.send";
 const DELIVERY_SEND = "delivery.send";
+const TEAMS_SEND = "teams.send";
 const FACTORY_EXTERNAL_ACTIONS = new Set([
   "repository.pull_request",
   "repository.merge",
@@ -60,6 +64,15 @@ const PARAM_LABELS: Readonly<Record<string, MessageKey>> = {
   artifactDigest: "governance.approval.param.artifactDigest",
   payloadDigest: "governance.approval.param.payloadDigest",
 };
+// What a message to a Teams chat calls the same parameters.
+const TEAMS_PARAM_LABELS: Readonly<Record<string, MessageKey>> = {
+  outboundId: "governance.approval.param.message",
+  connection: "governance.approval.param.teamsAccount",
+  conversation: "governance.approval.param.conversation",
+  people: "governance.approval.param.people",
+  textDigest: "governance.approval.param.textDigest",
+};
+const paramLabel = (action: string, key: string): MessageKey | undefined => (action === TEAMS_SEND ? TEAMS_PARAM_LABELS[key] : PARAM_LABELS[key]);
 // What a parameter that holds nothing means, by its key: a mail that answers none (a push's parameter that holds nothing
 // is a branch the remote does not have yet).
 const NONE_WORDS: Readonly<Record<string, MessageKey>> = {
@@ -115,6 +128,8 @@ export function ApprovalCard({
   const [confirmReject, setConfirmReject] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The owner is writing what is to be approved in their own words: nothing is approved before that is saved or dropped.
+  const [changing, setChanging] = useState(false);
   const act = (path: string, body?: unknown) => {
     setBusy(true);
     setError(null);
@@ -166,7 +181,7 @@ export function ApprovalCard({
         <table aria-label={t("governance.approval.paramsAria")} style={{ width: "100%", borderCollapse: "collapse" }}>
           <tbody>
             {params.map(([k, v]) => {
-              const label = PARAM_LABELS[k];
+              const label = paramLabel(approval.action, k);
               const labelKey = label !== undefined ? t(label) : (EMPLOYEE_PARAM_KEYS[k] ?? k);
               const resolvedName = typeof v === "string" ? nameOf(k, v, names, employeeNames) : undefined;
               return (
@@ -251,6 +266,7 @@ export function ApprovalCard({
       )}
       {approval.action === EMAIL_SEND && typeof p.outboundId === "string" && <EmailSendDetail outboundId={p.outboundId} />}
       {approval.action === DELIVERY_SEND && typeof p.deliveryId === "string" && <DeliverySendDetail approval={approval} />}
+      {approval.action === TEAMS_SEND && typeof p.outboundId === "string" && <TeamsSendDetail approval={approval} messageId={p.outboundId} onChanging={setChanging} />}
       {FACTORY_EXTERNAL_ACTIONS.has(approval.action) && (
         <Text size={200} className={s.muted}>
           Software Factory protected operation: approving atomically records a durable dispatch intent (separate from remote execution and readback reconciliation). If the candidate, target or policy moved, this stale proposal cannot be approved and requires a fresh replacement.
@@ -267,7 +283,7 @@ export function ApprovalCard({
       <ErrorBar text={error} />
       {approval.state === "pending" && (
         <div className={s.row}>
-          <Button appearance="primary" disabled={busy} onClick={() => (inline ? act("grant", { fingerprint: approval.fingerprint }) : setConfirm(true))}>
+          <Button appearance="primary" disabled={busy || changing} onClick={() => (inline ? act("grant", { fingerprint: approval.fingerprint }) : setConfirm(true))}>
             {inline
               ? approval.action === "repository.push"
                 ? busy
@@ -279,6 +295,11 @@ export function ApprovalCard({
           <Button disabled={busy} onClick={() => setConfirmReject(true)}>
             {t("governance.approval.reject")}
           </Button>
+          {changing && (
+            <Text size={200} className={s.muted}>
+              {t("teams.approval.unsaved")}
+            </Text>
+          )}
         </div>
       )}
       {approval.state === "granted" && (
@@ -307,13 +328,15 @@ export function ApprovalCard({
                         ? t("governance.approval.confirmEmail")
                         : approval.action === DELIVERY_SEND
                           ? t("governance.approval.confirmDelivery")
-                          : t("governance.approval.confirmGeneric")}
+                          : approval.action === TEAMS_SEND
+                            ? t("governance.approval.confirmTeams")
+                            : t("governance.approval.confirmGeneric")}
               </Text>
             </DialogContent>
             <DialogActions>
               <Button onClick={() => setConfirm(false)}>{t("governance.approval.cancel")}</Button>
               <Button appearance="primary" disabled={busy} onClick={() => act("grant", { fingerprint: approval.fingerprint })}>
-                {approval.action === "repository.push" ? t("governance.approval.approveAndPush") : t("governance.approval.approve")}
+                {approval.action === "repository.push" ? t("governance.approval.approveAndPush") : approval.action === TEAMS_SEND ? t("governance.approval.approveAndSend") : t("governance.approval.approve")}
               </Button>
             </DialogActions>
           </DialogBody>

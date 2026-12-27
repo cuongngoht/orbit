@@ -27,6 +27,7 @@ import { teamsChannelOf, teamsChatKey, teamsThreadKey } from "../domain/scopes.j
 import { TeamsSubscriptionRepository, type TeamsSubscription } from "../infrastructure/teams-subscriptions.repository.js";
 import { TODAY_ACTOR } from "./source-reading.js";
 import { TodaySyncRunner } from "./sync-runner.js";
+import { TEAMS_COMPANY, type TeamsCompany } from "./teams-company.port.js";
 import { secretDigestOf, TeamsSubscriptionsService } from "./teams-subscriptions.service.js";
 
 // Microsoft sends a few entries at a time, each of a few hundred bytes.
@@ -64,6 +65,7 @@ export class TeamsNotificationsService {
     @Inject(TeamsSubscriptionRepository) private readonly kept: TeamsSubscriptionRepository,
     @Inject(TeamsSubscriptionsService) private readonly subscriptions: TeamsSubscriptionsService,
     @Inject(TodaySyncRunner) private readonly runner: TodaySyncRunner,
+    @Inject(TEAMS_COMPANY) private readonly company: TeamsCompany,
     @Inject(HookRefusals) private readonly refusals: HookRefusals,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -107,5 +109,6 @@ export class TeamsNotificationsService {
     for (const { orbitId, connectionId, sourceId } of await this.kept.watching(t.scopeKey)) {
       await this.runner.wake({ orbitId, connectionId, sourceId, objectKeys, reason: "webhook", by: TODAY_ACTOR, correlationId: `today:teams:${randomUUID()}` });
     }
+    await this.company.written(t.scopeKey, objectKeys);
   }
 }

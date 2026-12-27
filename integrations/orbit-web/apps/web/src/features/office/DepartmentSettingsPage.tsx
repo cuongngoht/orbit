@@ -2,7 +2,7 @@
 // person's words: what the CEO routes work by), who is in it (its manager and members), what its employees may use of the
 // company's repositories and MCP servers (INHERIT: the company's default; a mode of its own: every member holds it at
 // once, read live -- never copied into the employees, so a new member holds it and a transferred one loses it), and the
-// mailboxes its members read (unless an employee's own grant says otherwise). For the built-in SOFTWARE_FACTORY system
+// mailboxes and (0.9.0) Teams conversations its members read (unless an employee's own grant says otherwise). For the built-in SOFTWARE_FACTORY system
 // department, surfaces routing-isolation guarantees and direct owner setup/configure/bindings controls.
 import { Badge, Button, Field, Link, MessageBar, MessageBarActions, MessageBarBody, Spinner, Tab, TabList, Text, Textarea, makeStyles } from "@fluentui/react-components";
 import { Archive16Regular, DismissCircle16Regular, Settings16Regular, ShieldLock16Regular, Wrench16Regular } from "@fluentui/react-icons";
@@ -11,6 +11,7 @@ import { useState } from "react";
 import { officeHref, type OfficeGo } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n, type MessageKey } from "../../i18n";
+import { ConversationGrants } from "../teams/ConversationGrants";
 import { AccessRules, resourcesOf } from "./AccessRules";
 import { office, wholeRoster } from "./api";
 import { MailboxGrants } from "./EmployeeMailboxes";
@@ -19,12 +20,13 @@ import { FactorySetupDialog } from "./FactorySetupDialog";
 import { Callout, ProblemBar, useAction, useOfficeStyles } from "./parts";
 import { DepartmentPolicySection, DepartmentResourcesSection, ExecutionDefaultsSection } from "./SettingsSections";
 
-export const DEPARTMENT_SECTIONS = ["overview", "access", "mailboxes", "execution", "resources", "policy"] as const;
+export const DEPARTMENT_SECTIONS = ["overview", "access", "mailboxes", "conversations", "execution", "resources", "policy"] as const;
 type DepartmentSection = (typeof DEPARTMENT_SECTIONS)[number];
 const SECTION_KEYS: Record<DepartmentSection, MessageKey> = {
   overview: "office.department.section.overview",
   access: "office.department.section.access",
   mailboxes: "office.department.section.mailboxes",
+  conversations: "office.department.section.conversations",
   execution: "office.department.section.execution",
   resources: "office.department.section.resources",
   policy: "office.department.section.policy",
@@ -244,6 +246,7 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
         </section>
       )}
       {current === "mailboxes" && <MailboxGrants key={access.loadedAt ?? ""} holder={{ kind: "department", id, name: department.name }} start={access.data.mailboxes} readOnly={department.archived} />}
+      {current === "conversations" && <ConversationGrants key={access.loadedAt ?? ""} holder={{ kind: "department", id, name: department.name }} start={access.data.conversations} readOnly={department.archived} />}
       {current === "execution" && <ExecutionDefaultsSection key={department.version} target={{ kind: "department", department, company: roster.data?.office?.defaults ?? {} }} onSaved={() => void roster.reload()} />}
       {current === "resources" && <DepartmentResourcesSection department={department} members={members} />}
       {current === "policy" && <DepartmentPolicySection department={department} />}

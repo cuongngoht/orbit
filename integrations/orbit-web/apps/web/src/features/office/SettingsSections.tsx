@@ -240,7 +240,7 @@ function Connectors({ status }: { status: SourcesStatus }) {
   );
 }
 
-function AccessResources({ access, kind, none }: { access: CompanyAccess; kind: "mcp_server" | "mailbox"; none: MessageKey }) {
+function AccessResources({ access, kind, none }: { access: CompanyAccess; kind: "mcp_server" | "mailbox" | "teams_account"; none: MessageKey }) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
@@ -311,6 +311,9 @@ export function CompanyIntegrationsSection({ access }: { access: CompanyAccess }
       </IntegrationBlock>
       <IntegrationBlock title={t("office.settings.integrations.mailboxesTitle")} manage={t("office.settings.integrations.manageMailboxes")} href={officeHref("automation", "sources")}>
         <AccessResources access={access} kind="mailbox" none="office.settings.integrations.mailboxesNone" />
+      </IntegrationBlock>
+      <IntegrationBlock title={t("office.settings.integrations.teamsTitle")} manage={t("office.settings.integrations.manageTeams")} href={settingsHref("connections")}>
+        <AccessResources access={access} kind="teams_account" none="office.settings.integrations.teamsNone" />
       </IntegrationBlock>
     </>
   );

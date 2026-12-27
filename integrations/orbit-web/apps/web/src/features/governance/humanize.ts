@@ -64,6 +64,7 @@ const EVENT_TITLES: Record<string, string> = {
   "dispatch.requeued": "Event delivery retried",
   "delivery.settled": "Result delivery settled",
   "email.outbound.settled": "Outbound email settled",
+  "teams.outbound.settled": "Outbound Teams message settled",
   "maintenance.retention": "Scheduled cleanup",
   "runtime_security.protection.verified": "Runtime protection verified",
   "runtime_security.protection.lost": "Runtime protection lost",

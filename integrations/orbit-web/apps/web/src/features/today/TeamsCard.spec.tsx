@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { MICROSOFT_ANSWER_KEYS, type MicrosoftAppView, type TodayConnectionView, type TodaySourceView, type TodayTeamsAccount } from "@orbit-web/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
+import { pushApp } from "../../testing/events";
 import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { authSession } from "../../testing/fixtures";
 import { renderLive } from "../../testing/render";
@@ -185,7 +186,7 @@ describe("a person's Teams accounts", () => {
     await user.clear(within(teams).getByRole("textbox", { name: "E-mail (optional)" }));
     await user.click(within(teams).getByRole("button", { name: "Add account at Microsoft" }));
     await waitFor(() => expect(go).toHaveBeenCalledTimes(2));
-    expect(sent(api).map((c) => c.body)).toEqual(["ann@contoso.example", "ann@contoso.example", null].map((loginHint) => ({ loginHint, connectionId: null, channels: false })));
+    expect(sent(api).map((c) => c.body)).toEqual(["ann@contoso.example", "ann@contoso.example", null].map((loginHint) => ({ loginHint, connectionId: null, channels: false, sending: false })));
     await user.click(within(teams).getByRole("button", { name: "Copy the approval link" }));
     expect(written).toEqual([readyApp().approvalUrl]);
   });
@@ -238,7 +239,7 @@ describe("a person's Teams accounts", () => {
     expect(within(stopped).queryByRole("switch")).toBeNull();
     await userEvent.click(within(stopped).getByRole("button", { name: "Sign in again" }));
     await waitFor(() => expect(go).toHaveBeenCalledWith("https://login.example/again"));
-    expect(sent(api).map((c) => c.body)).toEqual([{ loginHint: null, connectionId: CONN_TEAMS_TWO, channels: false }]);
+    expect(sent(api).map((c) => c.body)).toEqual([{ loginHint: null, connectionId: CONN_TEAMS_TWO, channels: false, sending: false }]);
   });
 
   test("a check says what Microsoft said; one is removed only when asked for twice, against the version read, and the keyboard comes back", async () => {
@@ -374,7 +375,55 @@ describe("what is written to an account", () => {
     await user.click(channels());
     await user.click(within(row("ann@contoso.example")).getByRole("button", { name: "Sign in for channels" }));
     await waitFor(() => expect(go).toHaveBeenCalledWith("https://login.example/channels"));
-    expect(sent(api).map((c) => c.body)).toEqual([{ loginHint: null, connectionId: CONN_TEAMS, channels: true }]);
+    expect(sent(api).map((c) => c.body)).toEqual([{ loginHint: null, connectionId: CONN_TEAMS, channels: true, sending: false }]);
+  });
+
+  test("an account sends what employees propose once its person let it at Microsoft: what that means is said first, and it stops here", async () => {
+    const go = vi.fn();
+    const { api, s } = server(readyApp(), [teamsAccount()]);
+    api.on("POST", "/api/today/microsoft/sign-in", () => ({ authorizationUrl: "https://login.example/sending", expiresAt: "2026-11-20T09:40:00.000Z" }));
+    open(go);
+    await card();
+    const user = userEvent.setup();
+    const copied = vi.spyOn(navigator.clipboard, "writeText");
+    const sends = () => within(row("ann@contoso.example")).getByRole("switch", { name: "Send messages employees propose: ann@contoso.example" });
+    await screen.findByRole("list", { name: "Your Teams accounts" });
+    expect(sends()).not.toBeChecked();
+    await user.click(sends());
+    const ask = within(row("ann@contoso.example")).getByRole("group", { name: "Send messages employees propose" });
+    expect(ask).toHaveFocus();
+    expect(text(ask)).toContain("once you approved its exact words");
+    await user.click(within(ask).getByRole("button", { name: "Copy the approval link for sending" }));
+    expect(copied).toHaveBeenCalledWith(readyApp().sendingApprovalUrl);
+    await user.click(within(ask).getByRole("button", { name: "Not now" }));
+    await waitFor(() => expect(sends()).toHaveFocus());
+    expect(sends()).not.toBeChecked();
+    expect(sent(api)).toEqual([]);
+    await user.click(sends());
+    await user.click(within(row("ann@contoso.example")).getByRole("button", { name: "Sign in to allow it" }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith("https://login.example/sending"));
+    expect(sent(api).map((c) => c.body)).toEqual([{ loginHint: null, connectionId: CONN_TEAMS, channels: false, sending: true }]);
+
+    // Back from Microsoft it may: it is stopped with one press, against what the page showed.
+    s.teams = [teamsAccount({ canWrite: true, version: 4 })];
+    pushApp("office.changed", { areas: ["today"], missionId: null, version: 9 });
+    await waitFor(() => expect(sends()).toBeChecked());
+    api.on("POST", `/api/today/connections/${CONN_TEAMS}/stop-sending`, () => {
+      s.teams = [teamsAccount({ canWrite: false, version: 5 })];
+      return s.teams[0]!.connection;
+    });
+    await user.click(sends());
+    await waitFor(() => expect(sends()).not.toBeChecked());
+    expect(sent(api).at(-1)).toMatchObject({ path: `/api/today/connections/${CONN_TEAMS}/stop-sending`, ifMatch: '"4"' });
+  });
+
+  test("an account whose sign-in does not work may still be stopped, and lets nobody be let", async () => {
+    server(readyApp(), [teamsAccount({ state: "reauth_required", canWrite: true }), teamsAccount({ id: CONN_TEAMS_TWO, login: "ann@fabrikam.example", state: "reauth_required", canWrite: false })]);
+    open();
+    await card();
+    await screen.findByRole("list", { name: "Your Teams accounts" });
+    expect(within(row("ann@contoso.example")).getByRole("switch", { name: "Send messages employees propose: ann@contoso.example" })).toBeChecked();
+    expect(within(row("ann@fabrikam.example")).queryByRole("switch")).toBeNull();
   });
 
   test("once they may be read, a channel is chosen in its team; two teams of one name are two; nothing written there is shown before", async () => {

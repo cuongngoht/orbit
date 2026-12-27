@@ -6,7 +6,7 @@ import { hearingOf, secretDigestOf } from "./teams-subscriptions.service.js";
 
 const T = "11111111-2222-3333-4444-555555555555";
 const TEAM = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-const source = (o: Partial<HearingSource> = {}): HearingSource => ({ connectionId: "c", wanted: true, told: true, toldAt: null, trouble: null, ...o });
+const source = (o: Partial<HearingSource> = {}): HearingSource => ({ connectionId: "c", scopeKey: "teams:chats:x", wanted: true, told: true, toldAt: null, trouble: null, ...o });
 const trouble = { code: "not_reached", message: "Microsoft called and got no answer" };
 
 test("how an account hears: what fails for one of its places is said of it, and what nobody wants is not", () => {

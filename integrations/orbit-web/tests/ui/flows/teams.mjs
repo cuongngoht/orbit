@@ -87,12 +87,12 @@ export default async function teams({ ctx, open, step }) {
   });
 
   await step("one account is let in to Orbit Web, with the password", async () => {
-    await row("ann@contoso.example").getByRole("switch").click();
+    await row("ann@contoso.example").getByRole("switch", { name: "Also signs me in to Orbit Web: ann@contoso.example" }).click();
     const ask = page.getByRole("dialog", { name: /sign you in to Orbit Web/ });
     await ask.getByLabel("Your Orbit Web password").fill(h.user.password);
     await button("Let it sign me in", ask).click();
     await ask.waitFor({ state: "detached" });
-    await row("ann@contoso.example").getByRole("switch", { checked: true }).waitFor();
+    await row("ann@contoso.example").getByRole("switch", { name: "Also signs me in to Orbit Web: ann@contoso.example", checked: true }).waitFor();
   });
 
   const signOut = async () => {

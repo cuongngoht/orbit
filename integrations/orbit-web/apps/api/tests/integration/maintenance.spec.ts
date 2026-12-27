@@ -175,6 +175,15 @@ describe("maintenance", () => {
         [accountId, digit, ranOut],
       );
     }
+    // How far a Teams conversation was heard (0.9.0): forgotten once nothing written since could be new, unless somebody is
+    // still to look there. (The texts of messages: teams-outbound.spec.ts.)
+    const [account, talk] = [randomUUID(), randomUUID()];
+    await h.sql("INSERT INTO today.connections (id, account_id, provider, generation, identity_key, login, state, profile, refresh_sealed, client, scopes, connected_at, connected_by, created_at, updated_at) VALUES ($1, $2, 'microsoft_teams', 1, 'entra:t:o', 'a@example.com', 'connected', gen_random_uuid(), 'sealed', gen_random_uuid(), '{Chat.Read}', now(), 'test', now(), now())", [account, accountId]);
+    await h.sql("INSERT INTO automation.event_sources (id, account_id, name, kind, state, revision, created_by, created_at, updated_at) VALUES ($1, $2, 'A chat', 'microsoft_teams', 'active', 1, 'test', now(), now())", [talk, accountId]);
+    await h.sql("INSERT INTO teams.watches (account_id, source_id, connection_id, conversation_key, conversation_type, conversation_name, scope_key, began_at, whole_at, created_at) VALUES ($1, $2, $3, 'teams:channel:t:g:c', 'channel', 'General', 'teams:channel:t:g:c', now(), now(), now())", [accountId, talk, account]);
+    for (const [thread, daysAgo, due] of [["quiet", 16, false], ["lately", 14, false], ["asked", 16, true]] as const) {
+      await h.sql("INSERT INTO teams.heard (account_id, source_id, object_key, asks, asked_at, due_at, updated_at) VALUES ($1, $2, $3, 1, CASE WHEN $5 THEN now() END, CASE WHEN $5 THEN now() END, now() - make_interval(days => $4))", [accountId, talk, `teams:thread:t:g:c:${thread}`, daysAgo, due]);
+    }
     // Orbit Today (0.9.0): a reading that ended long ago goes, and what changed of what was found; what was handled long
     // ago keeps its row and loses its text. What still waits, however old, keeps both. Of the briefings the newest stays,
     // whatever its age; of the reminders those not told yet; of the plans those that hold.
@@ -223,7 +232,7 @@ describe("maintenance", () => {
     }
     const eventsBefore = Number((await h.sql("SELECT count(*) AS n FROM workforce.events"))[0]?.n);
 
-    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2, rateWindows: 1, eventFields: 1, events: 1, signIns: 2, outboundDrafts: 0, outboundTexts: 0, grantUses: 0, todayRuns: 1, todayEvents: 3, todayItems: 2, todayBriefings: 2, todayReminders: 2, todayPlans: 1, ceoPlans: 1 });
+    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2, rateWindows: 1, eventFields: 1, events: 1, signIns: 2, outboundDrafts: 0, outboundTexts: 0, teamsTexts: 0, teamsHeard: 1, grantUses: 0, todayRuns: 1, todayEvents: 3, todayItems: 2, todayBriefings: 2, todayReminders: 2, todayPlans: 1, ceoPlans: 1 });
     assert.deepEqual((await h.sql("SELECT period FROM executive.day_plans ORDER BY period")).map((r) => r.period), ["2026-01-03", "2026-02-02"]);
     assert.equal(Number((await h.sql("SELECT count(*) AS n FROM executive.messages"))[0]?.n), 2, "an answer outlives its plan");
     assert.deepEqual((await h.sql("SELECT account_id = $1 AS own, period FROM today.briefings ORDER BY own DESC, period", [accountId])).map((r) => [r.own, r.period]), [[true, "2026-01-03"], [false, "2026-01-01"]], "an account's newest is what its next one is counted from");
@@ -234,6 +243,7 @@ describe("maintenance", () => {
       (await h.sql("SELECT object_key, title FROM today.items WHERE account_id = $1 ORDER BY object_key", [accountId])).map((r) => [r.object_key, r.title]),
       [["handled-lately", "handled-lately"], ["handled-old", ""], ["not-seen", ""], ["waits-long", "waits-long"]],
     );
+    assert.deepEqual((await h.sql("SELECT object_key FROM teams.heard ORDER BY object_key")).map((r) => r.object_key), ["teams:thread:t:g:c:asked", "teams:thread:t:g:c:lately"]);
     assert.deepEqual((await h.sql("SELECT state_digest FROM email.sign_ins WHERE account_id = $1", [accountId])).map((r) => String(r.state_digest)[0]), ["b"], "a sign-in still under way is kept");
     assert.deepEqual((await h.sql("SELECT state_digest FROM today.sign_ins WHERE account_id = $1", [accountId])).map((r) => String(r.state_digest)[0]), ["d"]);
     const incoming = await h.sql("SELECT external_event_id, projection IS NOT NULL AS said, projection_cleared_at IS NOT NULL AS cleared FROM automation.incoming_events WHERE source_id = $1 ORDER BY external_event_id", [source]);
@@ -261,7 +271,7 @@ describe("maintenance", () => {
     assert.deepEqual([data.inbox, data.idempotencyKeys, data.jobs, data.rateWindows, data.eventFields, data.events, data.signIns, data.grantUses, data.todayRuns, data.todayEvents, data.todayItems, data.todayBriefings, data.todayReminders, data.todayPlans, data.ceoPlans], [2, 1, 2, 1, 1, 1, 2, 0, 1, 3, 2, 2, 2, 1, 1]);
     assert.equal(typeof data.inboxBefore, "string");
 
-    assert.deepEqual(await maintenance.retention(), { inbox: 0, idempotencyKeys: 0, jobs: 0, rateWindows: 0, eventFields: 0, events: 0, signIns: 0, outboundDrafts: 0, outboundTexts: 0, grantUses: 0, todayRuns: 0, todayEvents: 0, todayItems: 0, todayBriefings: 0, todayReminders: 0, todayPlans: 0, ceoPlans: 0 });
+    assert.deepEqual(await maintenance.retention(), { inbox: 0, idempotencyKeys: 0, jobs: 0, rateWindows: 0, eventFields: 0, events: 0, signIns: 0, outboundDrafts: 0, outboundTexts: 0, teamsTexts: 0, teamsHeard: 0, grantUses: 0, todayRuns: 0, todayEvents: 0, todayItems: 0, todayBriefings: 0, todayReminders: 0, todayPlans: 0, ceoPlans: 0 });
     assert.equal((await h.sql("SELECT count(*) AS n FROM governance.audit_events WHERE event_type = 'maintenance.retention'"))[0]?.n, 1, "a run that removes nothing says nothing");
   });
 

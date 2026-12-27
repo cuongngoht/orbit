@@ -73,7 +73,7 @@ const GROUP: Record<TodayGroup, string | null> = {
   delegated: "handed over already",
   done: "over",
 };
-const ORBIT_KIND: Record<TodayOrbitKind, string> = { decision: "a decision in Needs me", approval: "an approval in Governance", review: "a result its team lead reviews", email: "a mail whose fate nobody knows" };
+const ORBIT_KIND: Record<TodayOrbitKind, string> = { decision: "a decision in Needs me", approval: "an approval in Governance", review: "a result its team lead reviews", email: "a mail whose fate nobody knows", message: "a Teams message whose fate nobody knows" };
 const PROVIDER_KIND: Record<string, string> = { issue: "issue", pull_request: "pull request", work_item: "work item", conversation: "conversation" };
 const STANDING: Record<TodaySourceStanding, string> = {
   updated: "up to date",

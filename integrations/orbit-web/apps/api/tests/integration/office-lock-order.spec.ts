@@ -8,10 +8,14 @@
 // Each case below makes that meeting happen on purpose, with two side connections: one holds the office's version while
 // the command starts; a second takes the chain, then asks for the version; the first lets go. A command that holds the
 // chain FIRST waits for the second in turn, never each for the other.
+//
+// (0.9.0) And who is only NAMED is never waited for: a command that changes an employee or a department takes that row
+// first and others after it, and whoever holds one of those others may be writing a row that names the employee. Found in
+// the e-mail tools' spec: an employee archived while their accepted work was being put on their desk.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import pg from "pg";
-import type { ObjectiveDetail } from "@orbit-web/contracts";
+import { DEFAULT_PRESETS, type Department, type EmployeeDetail, type ObjectiveDetail, type RuntimeConnection } from "@orbit-web/contracts";
 import { eventually, startHarness, type Browser, type Harness, type Reply } from "../../src/testing/harness.js";
 
 const ifMatch = (v: number) => ({ "if-match": `"${v}"` });
@@ -92,5 +96,61 @@ describe("the audit chain first, then the office's version: a person's command n
     const evaluated = await meet(() => b.send("POST", `/api/objectives/${obj.objective.id}/evaluate`, {}));
     assert.ok(evaluated.reply.status === 200 || evaluated.reply.status === 201, JSON.stringify(evaluated.reply.body));
     assert.equal(evaluated.other, "committed");
+  });
+
+  // A side connection holds what the command takes second; once the command waits for it, the side connection asks for
+  // the row the command took first, the way the database does for a row that names it (a foreign key: FOR KEY SHARE).
+  // Answers what the command answered, and what the side connection's own work came to.
+  async function named(holds: string, names: string, act: () => Promise<Reply>): Promise<{ reply: Reply; other: string }> {
+    const side = await connect();
+    try {
+      await side.c.query("BEGIN");
+      assert.equal((await side.c.query(holds)).rowCount, 1);
+      const reply = act();
+      await eventually(() => blocked(side.pid), (r) => Number(r[0]?.n) > 0, 10_000);
+      const other = await side.c.query(names).then(
+        async (r) => {
+          await side.c.query("COMMIT");
+          return `read ${r.rowCount}`;
+        },
+        async (err: unknown) => {
+          await side.c.query("ROLLBACK");
+          return `refused: ${err instanceof Error ? err.message : String(err)}`;
+        },
+      );
+      return { reply: await reply, other };
+    } finally {
+      await side.c.end();
+    }
+  }
+
+  test("an employee archived while something that names them is written, and a department while work names it: neither waits for the other", async () => {
+    const dept = (await b.send("POST", "/api/office/departments", { name: "Reports" })).body as Department;
+    const connection = ((await b.get("/api/connections")).body as { connections: RuntimeConnection[] }).connections[0] as RuntimeConnection;
+    const model = connection.catalog.models[0];
+    assert.ok(model !== undefined);
+    const hire = async (name: string): Promise<EmployeeDetail> => {
+      const r = await b.send("POST", "/api/employees", {
+        name,
+        departmentId: dept.id,
+        profile: { title: "Analyst", duties: "Reports.", instructions: "", skills: [], languages: ["en"], knowledge: [], execution: { runtime: "claude", connectionId: connection.id, model: model.id, effort: model.efforts[0] ?? null, webSearch: false, orbitPlugin: false }, handoffStandard: "", reportingRule: "", canDelegate: false, maxAssistants: 0, canHirePermanent: false },
+        resources: DEFAULT_PRESETS[0]?.profile,
+        skipProbation: true,
+        skipReason: "a test employee",
+      });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      return r.body as EmployeeDetail;
+    };
+    const lan = await hire("Lan");
+    const binh = await hire("Binh");
+    const employee = (id: string) => `workforce.employees WHERE account_id = '${accountId}' AND id = '${id}'`;
+
+    // As the desk's publisher: it holds the sandbox, and its publication names the employee.
+    const archived = await named(`SELECT 1 FROM workforce.sandboxes WHERE account_id = '${accountId}' AND employee_id = '${lan.id}' FOR UPDATE`, `SELECT 1 FROM ${employee(lan.id)} FOR KEY SHARE`, () => b.send("POST", `/api/employees/${lan.id}/employment`, { command: "archive", reason: "left the company" }, ifMatch(lan.version)));
+    assert.deepEqual([archived.other, archived.reply.status], ["read 1", 200], JSON.stringify(archived.reply.body));
+
+    // As a claim of the department's other member: it holds the employee, and the assignment it writes names the department.
+    const closed = await named(`SELECT 1 FROM ${employee(binh.id)} FOR NO KEY UPDATE`, `SELECT 1 FROM workforce.departments WHERE account_id = '${accountId}' AND id = '${dept.id}' FOR KEY SHARE`, () => b.send("POST", `/api/office/departments/${dept.id}/archive`, { moveTo: null }, ifMatch(dept.version)));
+    assert.deepEqual([closed.other, closed.reply.status], ["read 1", 200], JSON.stringify(closed.reply.body));
   });
 });

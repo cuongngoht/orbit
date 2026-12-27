@@ -4,26 +4,18 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { branchAllowed, type MissionTarget, type RepositoryCatalogEntry, type ReviewTerms } from "@orbit-web/contracts";
 import { AccessStore } from "../../../modules/employee-access/access.store.js";
-import { EffectiveAccessService, readable, type AccessMap } from "../../../modules/employee-access/effective-access.service.js";
-import { resolveMissionTarget } from "../../work/domain/target.js";
-import { OrgReader } from "../../work/infrastructure/org.reader.js";
+import { readable } from "../../../modules/employee-access/effective-access.service.js";
+import { ReceiverAccess, type Receiver } from "../../work/application/receiver-access.js";
 import type { Review, Why } from "../domain/review.js";
 
 const NAMED = 5;
 const listed = (names: readonly string[]): string => `${names.slice(0, NAMED).join(", ")}${names.length > NAMED ? ` and ${names.length - NAMED} more` : ""}`;
 
-// Somebody, or a department, and what they hold of the company's.
-interface Holder {
-  name: string;
-  map: AccessMap;
-}
-
 @Injectable()
 export class ReviewAccess {
   constructor(
-    @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService,
     @Inject(AccessStore) private readonly store: AccessStore,
-    @Inject(OrgReader) private readonly org: OrgReader,
+    @Inject(ReceiverAccess) private readonly receivers: ReceiverAccess,
   ) {}
 
   // The company's repositories, those it put away too.
@@ -34,18 +26,18 @@ export class ReviewAccess {
   // Why whoever would be given the work may not read what it is about (null: they may), in words that go on a sentence.
   async gap(orbitId: string, about: Pick<ReviewTerms, "repositoryIds" | "baseBranches">, target: MissionTarget): Promise<Why | null> {
     if (target.kind === "ceo") return { code: "review_target_ceo", words: "its work goes to the CEO, and a review is prepared by a department or by one of its people" };
-    const to = await this.receiving(orbitId, target);
+    const to = await this.receivers.of(orbitId, target);
     return to === null ? { code: "review_target_gone", words: "whoever its work goes to is not here any more" } : this.gapOf(orbitId, about, to);
   }
 
   // The same of who works on one now, as a sentence.
   async barred(orbitId: string, employeeId: string, r: Pick<Review, "repositoryId" | "baseRef">): Promise<string | null> {
-    const held = await this.access.ofEmployee(orbitId, employeeId);
-    const gap = held === null ? { words: "whoever works on it is not here any more" } : await this.gapOf(orbitId, { repositoryIds: [r.repositoryId], baseBranches: [r.baseRef] }, { name: held.holder.name, map: held.map });
+    const to = await this.receivers.employee(orbitId, employeeId);
+    const gap = to === null ? { words: "whoever works on it is not here any more" } : await this.gapOf(orbitId, { repositoryIds: [r.repositoryId], baseBranches: [r.baseRef] }, to);
     return gap === null ? null : `${gap.words.charAt(0).toUpperCase()}${gap.words.slice(1)}.`;
   }
 
-  private async gapOf(orbitId: string, about: Pick<ReviewTerms, "repositoryIds" | "baseBranches">, to: Holder): Promise<Why | null> {
+  private async gapOf(orbitId: string, about: Pick<ReviewTerms, "repositoryIds" | "baseBranches">, to: Receiver): Promise<Why | null> {
     const held = new Map(to.map.repositories.map((r) => [r.entry.id, r]));
     const closed = about.repositoryIds.filter((id) => {
       const r = held.get(id);
@@ -61,19 +53,5 @@ export class ReviewAccess {
       return r === undefined ? [] : about.baseBranches.filter((b) => !branchAllowed(r.access, b)).map((b) => `${b} of ${r.entry.fullName}`);
     });
     return branches.length === 0 ? null : { code: "repository_not_readable", words: `${to.name} may not read ${listed(branches)}` };
-  }
-
-  // Who receives the work of a target now, as giving it finds out: a department's manager, or -- while nobody can -- the
-  // department itself.
-  private async receiving(orbitId: string, target: Exclude<MissionTarget, { kind: "ceo" }>): Promise<Holder | null> {
-    const slot = target.kind === "employee" ? null : await this.org.slot(orbitId, target, false);
-    const to = slot === null ? null : resolveMissionTarget(target, slot);
-    const employeeId = target.kind === "employee" ? target.employeeId : to !== null && !("code" in to) ? to.employeeId : null;
-    if (employeeId !== null) {
-      const held = await this.access.ofEmployee(orbitId, employeeId);
-      return held === null ? null : { name: held.holder.name, map: held.map };
-    }
-    const map = target.kind === "department" ? await this.access.ofDepartment(orbitId, target.departmentId) : null;
-    return map === null ? null : { name: slot?.departmentName ?? "The department", map };
   }
 }

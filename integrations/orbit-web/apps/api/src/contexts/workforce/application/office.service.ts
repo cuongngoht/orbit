@@ -6,7 +6,7 @@
 // one AI connection of the account usable for a function Orbit Web supports, and the resource budget; once active, a
 // company stays active whatever happens to its connections (readiness changes, never the company). A department is archived only
 // once its members moved -- to another department or to "Unassigned" -- and the move and the archive cannot race: the
-// archive holds the department's row FOR UPDATE, a move into it FOR SHARE, so one waits for the other and the second
+// archive holds the department's row to change it, a move into it FOR SHARE, so one waits for the other and the second
 // sees what the first did. History keeps the department an assignment was claimed under (its pin), whatever happens
 // to the department later.
 import { Inject, Injectable } from "@nestjs/common";
@@ -259,7 +259,7 @@ export class OfficeService {
   }
 
   // Archive: refused while members remain, unless they are moved first (to another department, or Unassigned) in the
-  // same transaction. Holding the row FOR UPDATE serializes it with every move into this department.
+  // same transaction. Holding the row serializes it with every move into this department.
   async archiveDepartment(actor: Actor, id: string, body: unknown, expectedVersion: number): Promise<Department> {
     const req: ArchiveDepartmentRequest = accepted(checkArchiveDepartment(body));
     return this.governance.command(actor, "department.archive", id, async () => {

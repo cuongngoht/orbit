@@ -2,6 +2,7 @@
 // installation's app put to work as its owner does it. Microsoft is the tests' own (`boot().microsoft`), which holds Orbit
 // Web to what Microsoft does: it checks each request with the very certificate file that was downloaded and uploaded.
 import assert from "node:assert/strict";
+import { seedConversations, writes } from "./conversations.mjs";
 import { ok } from "./org.mjs";
 
 const APP = "/api/microsoft/app";
@@ -42,9 +43,11 @@ export class Installation {
   }
 }
 
-// A person adds an account of theirs, through the pages' own routes; or signs in to one they have again, for its channels.
-export async function addAccount(ctx, b, person, forChannelsOf = null) {
-  const asked = forChannelsOf === null ? { loginHint: person.username, connectionId: null, channels: false } : { loginHint: null, connectionId: forChannelsOf, channels: true };
+// A person adds an account of theirs, through the pages' own routes; or signs in again to the one `again` names, for its
+// channels, or to let it send what employees propose.
+export async function addAccount(ctx, b, person, again = null) {
+  const { id = null, channels = false, sending = false } = again ?? {};
+  const asked = { loginHint: id === null ? person.username : null, connectionId: id, channels, sending };
   const { authorizationUrl } = ok(await b.send("POST", ACCOUNTS, asked), "sign in at Microsoft");
   return ok(await b.send("POST", `${ACCOUNTS}/finish`, ctx.microsoft.signIn(authorizationUrl, person)), "finish the sign-in at Microsoft");
 }
@@ -65,14 +68,15 @@ function seedWritten(microsoft, { ann, binh, cuong, incidents }) {
   microsoft.post(incidents, cuong, "the warehouse feed is late again. Who tells the customer?", { subject: "Warehouse feed", mentions: [ann] });
   microsoft.atOnce = true;
   void microsoft.deliver();
-  return { topic };
+  return { topic, group };
 }
 
-// For the evidence: the app is entered and waits for its certificate. Then (`works`, done once) it has it, and `username`
-// has two accounts of theirs: one that signs them in to Orbit Web too and watches a channel beside its chats, and one whose
-// organization ended the sign-in. Three people wrote to the first: alone, in a group where one names her, and in the
-// channel. Returns what they wrote in the group, as it stands on her list.
-export async function seedMicrosoft(ctx, username) {
+// For the evidence: the app is entered and waits for its certificate. Then (`works`, done once) it has it, and the person
+// whose `day` it is has two accounts of theirs: one that signs them in to Orbit Web too, watches a channel beside its chats
+// and sends what employees propose, and one whose organization ended the sign-in. Three people wrote to the first: alone, in
+// a group where one names her, and in the channel. Her company works on two of its chats (lib/conversations.mjs). Returns
+// what they wrote in the group, as it stands on her list, and where that work is.
+export async function seedMicrosoft(ctx, { username, org }) {
   const { microsoft } = ctx;
   const its = new Installation(ctx);
   const theirs = microsoft.directory("Kite Commerce");
@@ -86,10 +90,12 @@ export async function seedMicrosoft(ctx, username) {
     const ann = microsoft.person(theirs, "ann@kite-commerce.example", "Ann Nguyen");
     const [binh, cuong] = [microsoft.person(theirs, "binh@kite-commerce.example", "Binh Tran"), microsoft.person(theirs, "cuong@kite-commerce.example", "Cuong Le")];
     const store = microsoft.team(theirs, "Storefront", [ann, binh, cuong]);
+    const withCuong = microsoft.chat("oneOnOne", [ann, cuong]);
+    microsoft.say(withCuong, ann, "Thank you for the retry. I read it this morning.");
     const [, incidents] = ["General", "Incidents", "Releases"].map((name) => microsoft.channel(store, name));
     const first = await addAccount(ctx, b, ann);
     ok(await b.send("POST", `${at(first)}/orbit-sign-in`, { on: true, password }), "let it sign her in");
-    await addAccount(ctx, b, ann, first.id);
+    await addAccount(ctx, b, ann, { id: first.id, channels: true, sending: true });
     const { scopes } = ok(await b.get(`${at(first)}/scopes?organization=${store.id}`), "the team's channels");
     const { kind, organization, project, name, scopeKey } = scopes.find((x) => x.name === incidents.name);
     ok(await b.send("POST", "/api/today/sources", { connectionId: first.id, scopes: [{ kind, organization, project, name, scopeKey }] }), "watch the channel");
@@ -100,6 +106,8 @@ export async function seedMicrosoft(ctx, username) {
     const waits = await ctx.eventually(board, (all) => all.length === 3 && all.every((i) => i.talk.messages > 0), 30_000);
     const group = waits.find((i) => i.title === written.topic);
     assert.equal(group.talk.mention, true, "she is named in the group");
+    const ask = () => writes(ctx, written.group, binh, "And who tells the shops about the freeze?");
+    const work = await seedConversations(ctx, org, { account: first, group: written.topic, cuong: cuong.name, ask });
     const there = microsoft.person(microsoft.directory("Harbour Logistics"), "ann.nguyen@harbour-logistics.example", "Ann Nguyen");
     const second = await addAccount(ctx, b, there);
     microsoft.revoke(there);
@@ -109,7 +117,7 @@ export async function seedMicrosoft(ctx, username) {
     ctx.clock.ahead -= 3_600_000;
     const { teams } = ok(await b.get("/api/today/connections"), "her connections");
     assert.deepEqual(teams.map((a) => [a.connection.state, a.signsIn, a.channels]), [["connected", true, true], ["reauth_required", false, false]], "one of her accounts works and the other waits for her");
-    return { conversation: group.key };
+    return { conversation: group.key, ...work };
   };
   return { works: () => (done ??= works()) };
 }

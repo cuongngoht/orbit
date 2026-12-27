@@ -1,6 +1,7 @@
 // WHAT OF ORBIT'S OWN WAITS FOR SOMEBODY, as Orbit Today speaks of it: a decision a person owes, an approval asked of them,
-// a result a lead reviews, a mail nobody knows the fate of. Each stays where it is decided -- Needs me, Governance, the
-// mission, the mailbox -- and is read there every time; what is here is only how it is called and what is said of it.
+// a result a lead reviews, a mail or a Teams message nobody knows the fate of. Each stays where it is decided -- Needs me,
+// Governance, the mission, the mailbox, the Teams account -- and is read there every time; what is here is only how it is
+// called and what is said of it.
 import { TODAY_ORBIT_KINDS, type MissionState, type TodayOrbitKind } from "@orbit-web/contracts";
 
 export interface EmployeeNamed {
@@ -19,7 +20,7 @@ export interface OrbitWork {
   key: string;
   kind: TodayOrbitKind;
   // Which one of its kind, in its owner's own word: a Needs me item's kind, the action an approval is for, where a lead's
-  // review stands, what became of a mail.
+  // review stands, what became of a mail or a message.
   type: string;
   title: string;
   // Why it waits, in its owner's own words (null: what it is says so).

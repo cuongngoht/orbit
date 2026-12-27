@@ -419,10 +419,50 @@ further than Orbit Web, and respects the quiet hours: the notice waits, the item
   showed: if more was written since, it is refused and the page shows it.
 - **What is kept is who, where and when, and the first 200 characters of the one message that says why, while it waits.** The
   conversation is read live when it is opened. Its text is never in an event, a log, a job or the page's stream.
-- A rule may start work on a message, inside the owner's grant and off by default; its event carries facts, never the
-  text. An employee reads only a conversation it was granted, and may only propose a message. `teams.send` waits for a
-  person's approval of exactly that text to exactly that conversation; what a rule started waits for one even where the
-  policy would allow it; and a message whose fate is unknown is never sent again.
+
+**An employee reads a conversation it was let, and no account.** A person lets a department or an employee read conversations
+of one of their accounts, by name and for a time; nothing is let by default, and a person's words are not a company's
+because the person works there. The grant goes through the one resolver of access (company, department, employee, the lead
+that engaged an assistant), as a mailbox's does: an employee's own takes the place of its department's, and the company's
+ceiling holds over both. Two tools read, live and with the person's sign-in, one conversation at a time. Each read is
+decided by the policy (`teams.read`) and recorded by the conversation's key. What was read is fenced as data, and is what an
+experience note may rest on, so a note goes when the right to read goes.
+
+- **The people who write there are not told that an employee reads it.** Teams has no way to say so for an app that reads
+  with a person's own sign-in. The page where a conversation is let says it, and so does the guide.
+
+**What is written may start work.** A source of events listens to one conversation, for good.
+
+- **One event for what was said in one go.** Somebody writes three messages where one was meant. An event is kept once
+  nobody wrote for a minute, or five minutes after the first, by a sweep that goes by the clock; so ten messages are one
+  piece of work, and one message is one within two minutes.
+- **It carries facts, never the text:** who wrote, where, when, how many, whether it names the person and whether they
+  answered since. A rule cannot match on words, and no words of a stranger are ever in a mission, a job or an event. The
+  work is told where to read, and reads as it was let.
+- **It rests on the right to read.** Whoever the work goes to must be let read that conversation when the rule is written,
+  when it is tried, and again when it starts. The CEO, who has no tools, can be given none of it.
+- What the person writes, what an app writes and what Orbit Web writes for them is no event. So the depth of a chain of
+  causes is always nothing here: everything automated work would write to a chat waits for a person first.
+
+**An employee may propose a message, and Orbit Web sends it once.** It is an e-mail's protocol (0.8.2), with what a chat adds.
+
+- **An approval is of the account, the chat, who is in it and the very words.** A chat's name says little of who reads it, so
+  its people are read before the person is asked and again before it goes: somebody new sends it back to them. The person
+  may put it in their own words, which is another request in the place of the first.
+- **What let it be proposed is asked again each time it comes nearer:** the grant, the account's permission at Microsoft
+  (`ChatMessage.Send`, asked for only when its person lets that account send), the policy, the employee. `teams.send` waits
+  for a person by default. A policy may let messages go by themselves, but never those of work that a rule or an outside
+  system started: Orbit Web answers nobody by itself.
+- **Three outcomes.** Only a refusal Microsoft states is a message not sent. No word, a word nobody can read, or a server
+  that stopped in between is *unknown*, and unknown is looked for in the chat -- a minute later, and four minutes after
+  that -- and never sent again. Found, it was sent. Not found, a person says; Today asks them, once nobody else can know.
+- **The key that stops a duplicate lives as long as what it protects.** One piece of work says the same words to a chat once,
+  held by the table and not by a job that is cleaned up after two weeks.
+- The text and the names of the people are kept for thirty days after a message is settled. The record of what was approved
+  names the chat by its key, and its text and people by digests.
+
+Messages are proposed to chats only. Sending to a channel is another permission, and a channel's readers cannot be listed as a
+chat's can.
 
 There is no Teams app package, tab or bot, and a personal Microsoft account has no chats Orbit Web could read.
 
@@ -432,17 +472,17 @@ There is no Teams app package, tab or bot, and a personal Microsoft account has 
 |---|---|---|---|---|---|---|
 | The account's owner, in a browser session | yes | yes; of the first account set up here, the installation's Microsoft app too | asks for it | yes | confirms one | approves one exact action |
 | A background job of Orbit Web (a service principal, named) | no | no | yes, while the source, its connection and `today.sync` allow it | fires reminders that are due | no | runs a stored intent, under a lease |
-| A trigger rule, under the owner's grant | no | no | no | no | one review draft per claim, inside the grant | no |
+| A trigger rule, under the owner's grant | no | no | no | no | one review draft per claim; one per event of a Teams conversation; inside the grant | no |
 | The CEO's model | only the labels it was handed | no | no | proposes | no | no |
-| An employee (a department's AI) | no | no | no | no | only as its work already allows | no |
+| An employee (a department's AI) | no; a Teams conversation it was let read, live | no | no | no | only as its work already allows | no; may propose a message to a Teams chat |
 | The Factory engineer | no | no | no | no | no | proposes one, for its own order |
 | An Enterprise API client | no | no | no | no | as in 0.8.2, never through Today | no |
 | A webhook's sender | no | no | wakes a read | no | as in 0.8.2, through its own rules | no |
 
-New policy actions. Every one is refused to agents and to external systems. A policy allows or denies them; none can be
-sent to an approval, and none grants what another action guards. Reading Today is decided on every request and recorded
-only when it is refused: the page is read many times a day, and a line for each would bury the record. Everything that
-changes something is recorded either way.
+New policy actions. Every one is refused to external systems, and all but the last two to agents. A policy allows or denies
+them; none but `teams.send` can be sent to an approval, and none grants what another action guards. Reading Today is decided on every
+request and recorded only when it is refused: the page is read many times a day, and a line for each would bury the record.
+Everything that changes something is recorded either way.
 
 | Action | Who, at most | Guards |
 |---|---|---|
@@ -454,6 +494,8 @@ changes something is recorded either way.
 | `executive.today.read` | people and services | giving what waits for a person to the AI their CEO runs on, which is its resource |
 | `executive.plan.prepare` | people and services | the CEO's daily plan |
 | `review.prepare` | people and services | preparing a review draft |
+| `teams.read` | people, services and employees | an employee's reading of a Teams conversation it was let read, which is its resource |
+| `teams.send` | people, services and employees | a message to a Teams chat; a person approves it, unless the owner's policy says otherwise |
 
 Lock order is ADR 0064's: capacity, then an account's audit chain, then its rows. No transaction is held across a network
 or a model call. A long job holds a lease with its own id, and what it writes back is written only while it still holds

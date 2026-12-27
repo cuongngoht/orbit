@@ -45,6 +45,7 @@ import { useI18n, type MessageKey } from "../../i18n";
 import { isStale } from "../../services/api";
 import { TryReviewRule } from "../reviews/ReviewOutlook";
 import { ReviewRuleForm, ReviewTermsFacts } from "../reviews/ReviewRule";
+import { TeamsRuleNote } from "../teams/Listening";
 import { useOpener, useStepped } from "../today/keyboard";
 import { office, useOfficeRead } from "./api";
 import { automation } from "./automationApi";
@@ -79,6 +80,7 @@ const TYPES_HINT_KEYS: Record<EventSourceKind, MessageKey> = {
   azure_devops: "office.rule.form.typesHint.azure_devops",
   internal: "office.rule.form.typesHint.internal",
   email: "office.rule.form.typesHint.email",
+  microsoft_teams: "office.rule.form.typesHint.microsoft_teams",
 };
 
 const useStyles = makeStyles({
@@ -1178,6 +1180,7 @@ function RuleForm({ initial, lists, onSaved, onCancel }: { initial: TriggerRuleV
             <InputEditor schema={schema} input={d.input} onChange={(name, x) => set({ input: { ...d.input, [name]: x } })} />
           ))}
         {kind === "email" && source !== null && source.mailbox !== null && <EmailRuleNote folder={source.mailbox.folderName} mailbox={source.mailbox.mailbox} target={target} />}
+        {kind === "microsoft_teams" && source !== null && source.conversation !== null && <TeamsRuleNote c={source.conversation} target={target} />}
         <div className={o.formGrid}>
           <Field label={t("office.rule.form.grant")} required hint={t("office.rule.form.grantHint")}>
             <Select value={d.grantId} onChange={(_, v) => set({ grantId: v.value })}>

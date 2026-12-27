@@ -47,12 +47,13 @@ export class TeamsTodayAdapter implements TodayProviderPort {
   }
 
   // Asked of Microsoft now, unless a short while ago will do: a token it gave stands for its person until it runs out. A
-  // renewal that says nothing of the person is still theirs: a refresh token is one person's.
+  // renewal that says nothing of the person is still theirs: a refresh token is one person's. What the sign-in may do beside
+  // reading is what its person let it, which is kept with it and which nothing Microsoft says here changes.
   async identify(handle: string, o: OpenOptions = {}): Promise<ProviderIdentity> {
     const { identity: said, connection } = await this.access.token(handle, { fresh: o.brief !== true });
-    const { login, displayName, tenant, canWrite } = connection.view;
-    if (said === null) return { key: connection.identityKey, login, displayName, tenant, canWrite };
-    return { key: microsoftKeyOf(said), login: said.username, displayName: said.displayName, tenant: said.tenant, canWrite };
+    const { login, displayName, tenant } = connection.view;
+    if (said === null) return { key: connection.identityKey, login, displayName, tenant, canWrite: null };
+    return { key: microsoftKeyOf(said), login: said.username, displayName: said.displayName, tenant: said.tenant, canWrite: null };
   }
 
   // The teams the person is in; or, of one of them, its channels.
@@ -80,7 +81,7 @@ export class TeamsTodayAdapter implements TodayProviderPort {
     const { signal, meter, brief } = o;
     const ask: TeamsCall = { signal, meter };
     const connection = await this.access.connection(handle);
-    const mine = await this.mine(connection.orbitId);
+    const mine = await this.connections.teamsPeople(connection.orbitId);
     const at = { api: this.api, conversations: this.conversations, handle, mine, from: this.clock.now().getTime() - TODAY_TALK_LIMITS.days * DAY_MS, ask };
     const channel = teamsChannelOf(scope.scopeKey);
     if (channel === null) return new TeamsChatsReader({ ...at, scope: chatsOf(who) }, microsoftUserOf(who.key).tenant);
@@ -88,17 +89,12 @@ export class TeamsTodayAdapter implements TodayProviderPort {
     return new TeamsChannelReader({ ...at, scope: brief === true ? { ...scope, archived: false } : await this.now(handle, connection, scope, ask) }, channel);
   }
 
-  // The ids of all the accounts of a person there: what any of them wrote is theirs.
-  private async mine(orbitId: string): Promise<ReadonlySet<string>> {
-    return new Set((await this.connections.live(orbitId)).flatMap((c) => (c.view.provider === TEAMS ? [microsoftUserOf(c.identityKey).objectId] : [])));
-  }
-
   // One conversation as it is there now, for its person to read: the same look Today concludes from.
   async conversation(handle: string, objectKey: string, o: AskOptions = {}): Promise<{ read: TeamsConversation; mine: ReadonlySet<string> }> {
     const ref = teamsConversationOf(objectKey);
     if (ref === null) throw nothingThere();
     const { orbitId } = ref.chat === null ? await this.forChannels(handle) : await this.access.connection(handle);
-    const mine = await this.mine(orbitId);
+    const mine = await this.connections.teamsPeople(orbitId);
     return { read: await this.conversations.read(handle, ref, mine, o), mine };
   }
 

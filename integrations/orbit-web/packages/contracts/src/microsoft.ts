@@ -120,8 +120,10 @@ export interface MicrosoftAppView {
   // Where an administrator of an organization allows, once and for everybody in it, what adding a Teams account asks for.
   // Anybody's to pass on: whoever opens it signs in at Microsoft and needs nothing of Orbit Web. Null: the app is not ready.
   approvalUrl: string | null;
-  // The same for reading channels, which every organization leaves to its administrator.
+  // The same for reading channels, which every organization leaves to its administrator; and for sending what a person
+  // approved.
   channelsApprovalUrl: string | null;
+  sendingApprovalUrl: string | null;
   // 0: there is no app.
   version: number;
 }
@@ -153,8 +155,10 @@ export interface StartMicrosoftSignIn {
   loginHint: string | null;
   // Sign in to this connection again: it must be the same person. Null: another account.
   connectionId: string | null;
-  // Ask that channels may be read too, for an account that is there already. Whoever adds one is asked for its chats alone.
+  // Ask that channels may be read too, or that it may send the messages a person approved, for an account that is there
+  // already: whoever adds one is asked for its chats alone. What an account may already is asked for again by itself.
   channels: boolean;
+  sending: boolean;
 }
 
 export interface StartedMicrosoftSignIn {
@@ -169,14 +173,16 @@ const HINT = /^[^\s\u0000-\u001f\u007f@]{1,200}@[^\s\u0000-\u001f\u007f@]{1,119}
 export function checkStartMicrosoftSignIn(body: unknown): Checked<StartMicrosoftSignIn> {
   const b = body ?? {};
   if (!isRecord(b)) return NOT_OBJECT;
-  const errors = unknownFields(b, ["loginHint", "connectionId", "channels"]);
+  const errors = unknownFields(b, ["loginHint", "connectionId", "channels", "sending"]);
   const hint = typeof b.loginHint === "string" ? b.loginHint.trim() : (b.loginHint ?? null);
   if (hint !== null && hint !== "" && (typeof hint !== "string" || !HINT.test(hint))) errors.push("loginHint must be the e-mail address the person signs in to Microsoft with");
   const connectionId = b.connectionId ?? null;
   if (connectionId !== null && !isWorkforceId(connectionId)) errors.push("connectionId must be a connection's id");
-  if (b.channels !== undefined && typeof b.channels !== "boolean") errors.push("channels must be true or false");
-  if (b.channels === true && connectionId === null) errors.push("channels are asked for with an account that is there already: name its connectionId");
-  return checked(errors, () => ({ loginHint: hint === "" ? null : (hint as string | null), connectionId: connectionId as string | null, channels: b.channels === true }));
+  for (const more of ["channels", "sending"] as const) {
+    if (b[more] !== undefined && typeof b[more] !== "boolean") errors.push(`${more} must be true or false`);
+    if (b[more] === true && connectionId === null) errors.push(`${more} is asked for with an account that is there already: name its connectionId`);
+  }
+  return checked(errors, () => ({ loginHint: hint === "" ? null : (hint as string | null), connectionId: connectionId as string | null, channels: b.channels === true, sending: b.sending === true }));
 }
 
 export type FinishMicrosoftSignIn = SignInAnswer;

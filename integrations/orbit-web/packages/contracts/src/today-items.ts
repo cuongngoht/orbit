@@ -44,9 +44,9 @@ export const TODAY_NEEDS_YOU: readonly TodayGroup[] = ["decide", "today"];
 export const TODAY_TIERS = ["blocking", "overdue", "due_today", "review", "message", "new", "follow_up"] as const;
 export type TodayTier = (typeof TODAY_TIERS)[number];
 
-// What waits inside Orbit: a decision in Needs me, an approval in Governance, a result its lead reviews, a mail nobody
-// knows the fate of.
-export const TODAY_ORBIT_KINDS = ["decision", "approval", "review", "email"] as const;
+// What waits inside Orbit: a decision in Needs me, an approval in Governance, a result its lead reviews, a mail or a Teams
+// message nobody knows the fate of.
+export const TODAY_ORBIT_KINDS = ["decision", "approval", "review", "email", "message"] as const;
 export type TodayOrbitKind = (typeof TODAY_ORBIT_KINDS)[number];
 
 // Where a thing is kept: at a provider, or in Orbit itself.

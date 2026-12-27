@@ -109,6 +109,10 @@ export function teamsConversationUrl(r: TeamsConversationRef): string {
   return `https://teams.microsoft.com/l/message/${encodeURIComponent(channelId)}/${r.root}?tenantId=${tenant}&groupId=${teamId}&parentMessageId=${r.root}`;
 }
 
+// The same for one message of a chat.
+export const teamsMessageUrl = (chat: { chat: string; tenant: string }, messageId: string): string =>
+  `https://teams.microsoft.com/l/message/${encodeURIComponent(chat.chat)}/${encodeURIComponent(messageId)}?tenantId=${chat.tenant}&context=${encodeURIComponent('{"contextType":"chat"}')}`;
+
 // ---- why an object is the person's -------------------------------------------------------------------------------------------
 
 const REASON: Record<TodayStream, TodayReason> = { issues: "assigned", work_items: "assigned", reviews: "review_requested", messages: "messaged" };

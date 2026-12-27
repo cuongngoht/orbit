@@ -92,13 +92,15 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
       "intelligence.experience_history.decision_id",
       "objectives.evaluations.decision_id",
       "objectives.proposals.decision_id",
+      "teams.outbound.decision_id",
+      "teams.outbound.remote_id",
       "today.sign_ins.session_id",
       "today.sync_runs.correlation_id",
     ]);
     const columns = await db.query(
       `SELECT c.table_schema AS s, c.table_name AS t, c.column_name AS col FROM information_schema.columns c
          JOIN information_schema.tables x ON x.table_schema = c.table_schema AND x.table_name = c.table_name AND x.table_type = 'BASE TABLE'
-        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery', 'intelligence', 'objectives', 'records', 'factory', 'db_intelligence', 'today', 'pull_reviews') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
+        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery', 'intelligence', 'objectives', 'records', 'factory', 'db_intelligence', 'today', 'pull_reviews', 'teams') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
         ORDER BY 1, 2, 3`,
     );
     assert.ok(columns.length > 10, String(columns.length));
@@ -143,11 +145,13 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
   });
 
   // 0.9.0 IS A FRESH INSTALL. The database below is 0.8.2's own: made by running the migrations 0.8.2 shipped, whose
-  // initial one is this build's without its first line (its checksum, as 0.8.2 recorded it, is held here).
+  // initial one is this build's without its first line. Their checksums, as 0.8.2 recorded them, are held here: a change to
+  // a table it shipped is a migration of its own, or a database it made would not be known for what it is.
   test("a database Orbit Web 0.8.2 made is refused at start and left exactly as it is", async () => {
-    const V082_INITIAL = "92229cbf8a405de6accd43f9f069e9fdcd668546e5c290b6c9c86cb65a46b30c";
+    const V082 = "b9a8b51cd37f97abc5877ff448efbfbf875bfeb929832fdf98b5e86dfdd7c26e";
     const shipped = MIGRATIONS.filter((m) => m.version <= 22).map((m) => (m.version === 1 ? { ...m, sql: m.sql.replace(/^-- Orbit Web 0\.9\.0 starts from an empty database[^\n]*\n/m, "") } : m));
-    assert.equal(createHash("sha256").update(shipped[0]?.sql ?? "").digest("hex"), V082_INITIAL, "0.8.2's initial migration, to the byte");
+    const sums = shipped.map((m) => createHash("sha256").update(m.sql).digest("hex"));
+    assert.equal(createHash("sha256").update(sums.join("\n")).digest("hex"), V082, "0.8.2's migrations, to the byte");
     const old = await createTestDatabase();
     const at = open(old.url);
     try {

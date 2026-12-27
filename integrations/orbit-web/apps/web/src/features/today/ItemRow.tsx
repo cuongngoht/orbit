@@ -85,6 +85,7 @@ export function deedOf(i: TodayItemView): Deed | null {
   if (i.done !== null) return i.mission === null ? null : inOffice("today.do.mission", "mission", i.mission.id);
   if (i.kind === "review") return inOffice("today.do.reviews", "work", "reviews");
   if (i.kind === "email") return { key: "today.do.email", href: settingsHref("connectors"), outside: false };
+  if (i.kind === "message") return { key: "today.do.message", href: settingsHref("connections"), outside: false };
   return decisionDeed(i);
 }
 

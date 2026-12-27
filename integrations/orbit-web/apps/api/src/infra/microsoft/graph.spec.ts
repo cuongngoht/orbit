@@ -152,17 +152,51 @@ describe("what Microsoft Teams answers", () => {
     const { port, asked } = routedHttp([
       [`${GRAPH}me/joinedTeams?$select=id,displayName`, json(200, { value: [{ id: T.toUpperCase(), displayName: "Platform" }] })],
       [`${GRAPH}teams/${T}/channels`, json(200, { value: [{ id: CHANNEL, displayName: "Support", isArchived: true }] })],
-      [/\/members$/, json(200, { value: [{ displayName: "Lan", userId: LAN }, { displayName: "Guest", userId: null }] })],
+      [/\/members$/, json(200, { value: [{ id: "a", displayName: "Lan", userId: LAN.toUpperCase() }], "@odata.nextLink": `${GRAPH}chats/x/members?$skiptoken=2` })],
+      [`${GRAPH}chats/x/members?$skiptoken=2`, json(200, { value: [{ id: "b", displayName: "Guest", userId: null }] })],
       [/expand=replies/, json(200, { value: [{ ...message(), replies: [message({ id: "2" })] }] })],
       [`${GRAPH}${at}/messages/1/replies?$top=50`, json(200, { value: [message({ id: "3" })] })],
     ]);
     const api = new TeamsApi(graphOver(port).graph);
     assert.deepEqual(await api.teams("h"), [{ id: T, name: "Platform" }]);
     assert.deepEqual(await api.channels("h", T), [{ id: CHANNEL, name: "Support", archived: true }]);
-    assert.deepEqual(await api.chatMembers("h", "19:x@thread.v2"), [{ id: LAN, name: "Lan" }, { id: "", name: "Guest" }]);
+    // Everybody, over every page; and somebody Microsoft Entra does not know by their place in the chat.
+    assert.deepEqual(await api.chatMembers("h", "19:x@thread.v2"), [{ id: LAN, name: "Lan" }, { id: "member:b", name: "Guest" }]);
     assert.deepEqual((await api.threads("h", T, CHANNEL, null)).values.map((t) => [t.root.id, t.replies.map((r) => r.id)]), [["1700000000001", ["2"]]]);
     assert.deepEqual((await api.replies("h", T, CHANNEL, "1", null)).values.map((r) => r.id), ["3"]);
     assert.ok(asked.every((r) => r.method === "GET"));
+  });
+
+  it("a chat comes with who is in it only where that was asked for, and nobody in it is left unnamed", async () => {
+    const chat = (o = {}) => ({ id: "19:x@thread.v2", chatType: "group", topic: null, lastMessagePreview: null, members: [{ id: "a", displayName: "Lan", userId: LAN }], ...o });
+    const http = scriptedHttp(json(200, { value: [chat()] }), json(200, chat()), json(200, chat({ members: undefined })), json(200, chat({ members: [{ displayName: "?" }] })));
+    const api = new TeamsApi(graphOver(http.port).graph);
+    assert.deepEqual((await api.peopledChats("h", null)).values.map((c) => [c.id, c.people]), [["19:x@thread.v2", [{ id: LAN, name: "Lan" }]]]);
+    assert.deepEqual((await api.peopledChat("h", "19:x@thread.v2")).people.length, 1);
+    // Who is in it is what a person's word about it rests on: an answer without it is no answer.
+    for (const _ of [1, 2]) assert.equal((await failure(api.peopledChat("h", "19:x@thread.v2"))).problem, "invalid_answer");
+    const at = `${GRAPH}chats/${encodeURIComponent("19:x@thread.v2")}?$expand=members`;
+    assert.deepEqual(http.asked.map((r) => r.url), [`${GRAPH}me/chats?$expand=members%2ClastMessagePreview&$orderby=lastMessagePreview%2FcreatedDateTime%20desc&$top=25`, at, at, at]);
+  });
+
+  it("what was written before a moment is asked for in the one order Graph takes that in", async () => {
+    const http = scriptedHttp(json(200, { value: [message()] }), json(200, { value: [] }));
+    const api = new TeamsApi(graphOver(http.port).graph);
+    await api.chatMessages("h", "19:x@thread.v2");
+    await api.chatMessages("h", "19:x@thread.v2", {}, "2026-11-20T09:00:00.123Z");
+    const asked = http.asked.map((r) => new URL(r.url).searchParams);
+    assert.deepEqual(asked.map((q) => [q.get("$orderby"), q.get("$filter"), q.get("$top")]), [["createdDateTime desc", null, "50"], ["createdDateTime desc", "createdDateTime lt 2026-11-20T09:00:00.123Z", "50"]]);
+  });
+
+  it("a message is written once, as plain text, and an answer that is none leaves open whether it is there", async () => {
+    const said = "Hi <b>Lan</b>\nsee you";
+    const http = scriptedHttp(json(201, message({ body: { contentType: "text", content: said } })));
+    const written = await new TeamsApi(graphOver(http.port).graph).say("h", "19:x@thread.v2", said);
+    assert.deepEqual([written.id, written.text, written.by?.id], ["1700000000001", said, LAN]);
+    assert.deepEqual(http.asked.map((r) => [r.method, r.url.slice(GRAPH.length), JSON.parse(String(r.body))]), [["POST", "chats/19%3Ax%40thread.v2/messages", { body: { contentType: "text", content: said } }]]);
+    const lost = scriptedHttp(new EgressError("cut_off", "gone", true, where));
+    assert.equal((await failure(new TeamsApi(graphOver(lost.port).graph).say("h", "19:x@thread.v2", said))).mayHaveHappened, true);
+    assert.equal(lost.asked.length, 1, "asked once, whatever became of it");
   });
 
   it("a subscription is asked for without what is written, with an end, a secret and one address for everything", async () => {

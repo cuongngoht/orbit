@@ -85,6 +85,7 @@ describe("Orbit Today", () => {
         decision(3, { type: "blocked", title: "A blocked part" }),
         orbitItem({ key: "orbit:approval:a1", kind: "approval", type: "connector.write", title: "Comment as Orbit", mission: null, due: { day: "2026-11-21", at: "2026-11-21T09:30:00.000Z", from: null } }),
         orbitItem({ key: "orbit:email:m1", kind: "email", type: null, title: "Offer to Contoso", mission: null }),
+        orbitItem({ key: "orbit:message:m2", kind: "message", type: "unknown", title: "Release 4", reason: null, said: "Orbit Web looked in the chat twice, and it was not there.", waiting: { name: "Mai", employeeId: "e1000000-0000-4000-8000-000000000063" }, mission: null }),
         decision(4, { group: "today", tier: "follow_up", type: "report", title: "Weekly summary", notice: true, waiting: null }),
         todayItem(),
         WORK_ITEM,
@@ -93,13 +94,17 @@ describe("Orbit Today", () => {
       ]),
     );
     const { go } = open();
-    await screen.findByRole("heading", { name: "8 things need you" });
+    await screen.findByRole("heading", { name: "9 things need you" });
     const goes = (name: string) => screen.getByRole("link", { name }).getAttribute("href");
     expect(goes("Answer: Which market comes first?")).toBe("#/office/inbox?category=clarifications");
     expect(goes("Review the result: Review revision 2")).toBe(`#/office/mission/${TODAY_MISSION}/handoffs`);
     expect(goes("Decide: A blocked part")).toBe("#/office/inbox?category=other");
     expect(goes("Decide: Comment as Orbit")).toBe("#/governance/approvals");
     expect(goes("Say what became of it: Offer to Contoso")).toBe("#/?settings=connectors");
+    // A message to a Teams chat nobody knows the fate of: what Orbit Web saw, and where the person says what they saw.
+    expect(goes("Say whether it was sent: Release 4")).toBe("#/?settings=connections");
+    expect(row("Release 4")).toHaveTextContent("Teams message");
+    expect(row("Release 4")).toHaveTextContent("Orbit Web looked in the chat twice, and it was not there.");
     expect(goes("Read it: Weekly summary")).toBe("#/office/inbox?category=notices");
     expect(goes("See the review: Market draft")).toBe("#/office/work/reviews");
     // An approval nobody gives in time is no longer asked: that is its date.

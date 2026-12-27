@@ -9,6 +9,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { TODAY_SOURCE_LIMITS, type TodayCliProvider, type TodayConnectionEnding, type TodayConnectionState, type TodayConnectionView, type TodayProvider, type TodayTrouble } from "@orbit-web/contracts";
 import { Db, type Row } from "../../../infra/db/db.js";
 import type { ProviderIdentity } from "../application/provider.port.js";
+import { microsoftUserOf } from "../domain/scopes.js";
 
 const maybe = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
 
@@ -116,12 +117,18 @@ export class TodayConnectionRepository {
     );
   }
 
+  // Its person takes back that it may write: the scope goes from what its sign-in is used for, and is not asked for again.
+  async writesNoMore(orbitId: string, id: string, scope: string, at: string): Promise<void> {
+    await this.db.run("UPDATE today.connections SET can_write = false, scopes = array_remove(scopes, $3), updated_at = $4, version = version + 1 WHERE account_id = $1 AND id = $2", [orbitId, id, scope, at]);
+  }
+
   // ---- what using a sign-in learns ------------------------------------------------------------------------------------
 
-  // The provider answered as who it is; what it said is refreshed and a passing trouble is over.
+  // The provider answered as who it is; what it said is refreshed -- what it said nothing of stays as it was -- and a passing
+  // trouble is over.
   async verified(orbitId: string, id: string, used: string, who: ProviderIdentity, at: string): Promise<boolean> {
     const n = await this.db.run(
-      `UPDATE today.connections SET login = $4, display_name = $5, can_write = $6, checked_at = $7, error_code = NULL, last_error = NULL, wait_until = NULL, updated_at = $7
+      `UPDATE today.connections SET login = $4, display_name = $5, can_write = coalesce($6, can_write), checked_at = $7, error_code = NULL, last_error = NULL, wait_until = NULL, updated_at = $7
         WHERE account_id = $1 AND id = $2 AND profile = $3`,
       [orbitId, id, used, who.login.slice(0, 320), who.displayName?.slice(0, 200) ?? null, who.canWrite, at],
     );
@@ -165,6 +172,12 @@ export class TodayConnectionRepository {
   // Microsoft gave another refresh token in the place of the one used. False: the sign-in changed meanwhile.
   async resealed(orbitId: string, profile: string, used: string, refresh: string, at: string): Promise<boolean> {
     return (await this.db.run("UPDATE today.connections SET refresh_sealed = $4, updated_at = $5 WHERE account_id = $1 AND profile = $2 AND refresh_sealed = $3", [orbitId, profile, used, refresh, at])) > 0;
+  }
+
+  // The ids at Microsoft of all the accounts a person has there: what any of them wrote is theirs.
+  async teamsPeople(orbitId: string): Promise<ReadonlySet<string>> {
+    const rows = await this.db.query("SELECT identity_key FROM today.connections WHERE account_id = $1 AND provider = 'microsoft_teams' AND state <> 'ended'", [orbitId]);
+    return new Set(rows.map((r) => microsoftUserOf(String(r.identity_key)).objectId));
   }
 
   // Over the whole installation, whoever's they are.

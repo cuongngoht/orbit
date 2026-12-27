@@ -85,6 +85,7 @@ import { AttemptDataService } from "./work/application/attempt-data.service.js";
 import { ClarificationsService } from "./work/application/clarifications.service.js";
 import { ClarificationRepository } from "./work/infrastructure/clarifications.repository.js";
 import { OrgReader } from "./work/infrastructure/org.reader.js";
+import { ReceiverAccess } from "./work/application/receiver-access.js";
 import { MissionInputRepository } from "./work/infrastructure/mission-inputs.js";
 import { MissionTemplateRepository } from "./work/infrastructure/mission-templates.repository.js";
 import { TeamService } from "./work/application/team.service.js";
@@ -156,7 +157,10 @@ import { EventKeeper } from "./automation/application/event-keeper.js";
 import { HookIntakeService } from "./automation/application/hook-intake.service.js";
 import { HookRefusals } from "./automation/application/hook-refusals.js";
 import { InternalEvents } from "./automation/application/internal-events.consumer.js";
+import { ConversationEventKeeper } from "./automation/application/conversation-events.js";
 import { MailEventKeeper } from "./automation/application/mail-events.js";
+import { ReadingRights } from "./automation/application/reading-rights.js";
+import { TEAMS_SOURCES } from "./automation/application/teams-sources.port.js";
 import { IncomingEventRepository } from "./automation/infrastructure/events.repository.js";
 import { EventSourceRepository } from "./automation/infrastructure/sources.repository.js";
 import { AutomationGrantsService } from "./automation/application/automation-grants.service.js";
@@ -284,6 +288,7 @@ import { TodaySyncRunner } from "./today/application/sync-runner.js";
 import { TodaySyncService } from "./today/application/sync.service.js";
 import { everyWriting, TODAY_WRITINGS, type TodayWritings } from "./today/application/writings.port.js";
 import { TeamsAccess } from "./today/application/teams-access.js";
+import { TEAMS_COMPANY } from "./today/application/teams-company.port.js";
 import { TeamsNotificationsService } from "./today/application/teams-notifications.service.js";
 import { TeamsSignInService } from "./today/application/teams-sign-in.service.js";
 import { TeamsSubscriptionsService } from "./today/application/teams-subscriptions.service.js";
@@ -310,6 +315,25 @@ import { TodayWakeRepository } from "./today/infrastructure/wakes.repository.js"
 import { WorkPlacesReader } from "./today/infrastructure/work-places.reader.js";
 import { TeamsHookController } from "./today/presentation/teams-hook.controller.js";
 import { TodayController } from "./today/presentation/today.controller.js";
+import { CompanyConversations } from "./teams/application/company-conversations.js";
+import { ConversationDirectory } from "./teams/application/conversation-directory.js";
+import { CONVERSATION_EVENTS } from "./teams/application/conversation-events.port.js";
+import { ConversationGrantsService } from "./teams/application/conversation-grants.service.js";
+import { ConversationListener } from "./teams/application/conversation-listener.js";
+import { ConversationWatches } from "./teams/application/conversation-watches.js";
+import { ReadableConversations } from "./teams/application/readable-conversations.js";
+import { TeamsAccounts } from "./teams/application/teams-accounts.js";
+import { TeamsTools } from "./teams/application/teams-tools.js";
+import { OutboundApprovals } from "./teams/application/outbound-approvals.js";
+import { OutboundProposals } from "./teams/application/outbound-proposals.js";
+import { OutboundRights } from "./teams/application/outbound-rights.js";
+import { OutboundSender } from "./teams/application/outbound-sender.js";
+import { OutboundService as TeamsOutboundService } from "./teams/application/outbound.service.js";
+import { TeamsSendTools } from "./teams/application/teams-send-tools.js";
+import { TeamsOutboundRepository } from "./teams/infrastructure/outbound.repository.js";
+import { ConversationGrantRepository } from "./teams/infrastructure/conversation-grants.repository.js";
+import { WatchRepository } from "./teams/infrastructure/watches.repository.js";
+import { TeamsController } from "./teams/presentation/teams.controller.js";
 
 const PROVIDERS: Provider[] = [
   // runtime security (ADR 0063)
@@ -363,6 +387,7 @@ const PROVIDERS: Provider[] = [
   WorkLivenessService,
   AttemptDataService,
   OrgReader,
+  ReceiverAccess,
   ClarificationRepository,
   ClarificationsService,
   // automation (0.8.2): event sources and the events they send; the grants, rules and executions that make work of them
@@ -374,6 +399,8 @@ const PROVIDERS: Provider[] = [
   HookIntakeService,
   InternalEvents,
   MailEventKeeper,
+  ConversationEventKeeper,
+  ReadingRights,
   AutomationGrantRepository,
   TriggerRuleRepository,
   TriggerExecutionRepository,
@@ -404,6 +431,28 @@ const PROVIDERS: Provider[] = [
   EmailSendTools,
   WatchedFolderRepository,
   SourceFolders,
+  // teams (0.9.0, ADR 0067 F9): which conversations of a person's Teams accounts a department's employees, or one employee,
+  // may read (filling the Access page's Teams conversations), and the tools that read them; which conversation an event
+  // source listens to, and who does; the messages employees propose, their approval and their sending. The accounts are Orbit
+  // Today's.
+  TeamsAccounts,
+  ConversationDirectory,
+  ConversationGrantRepository,
+  ConversationGrantsService,
+  ReadableConversations,
+  TeamsTools,
+  WatchRepository,
+  ConversationWatches,
+  ConversationListener,
+  TeamsOutboundRepository,
+  OutboundRights,
+  OutboundProposals,
+  OutboundApprovals,
+  OutboundSender,
+  TeamsOutboundService,
+  TeamsSendTools,
+  CompanyConversations,
+  { provide: TEAMS_COMPANY, useExisting: CompanyConversations },
   // delivery (0.8.2): where accepted results go outside the office, and each delivery of them -- decided, sent by a job of
   // its own (a mail through the email context's mailbox), approved by the owner when the policy asks
   DestinationRepository,
@@ -597,11 +646,11 @@ export class OfficeModule {
     const defaults: Provider[] = [
       ...(bound.has(SANDBOX_PROVIDER) ? [] : [{ provide: SANDBOX_PROVIDER, useFactory: (config: AppConfig, inputs: AttemptInputs, process: ProcessPort) => sandboxProviderOf(config, (p) => inputs.read(p), process), inject: [APP_CONFIG, AttemptInputs, AGENT_PROCESS_PORT] }]),
       ...(bound.has(CONNECTION_SECRETS) ? [] : [{ provide: CONNECTION_SECRETS, useExisting: CredentialStore }]),
-      // An employee's tools beyond everyone's: the connectors', the knowledge bases' and the mailboxes' it was let use, and
-      // the notes it keeps.
+      // An employee's tools beyond everyone's: the connectors', the knowledge bases', the mailboxes' and the Teams
+      // conversations' it was let use, and the notes it keeps.
       ...(bound.has(CONNECTOR_TOOLS)
         ? []
-        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker, factoryEngine: EngineToolsService, factoryWorkflow: FactoryWorkflowToolsService, dbBroker: PgBrokerService, capFactory: CapabilityFactoryService) => composeTools([employee, email, sending, kept, factoryEngine, factoryWorkflow, dbBroker, capFactory]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker, EngineToolsService, FactoryWorkflowToolsService, PgBrokerService, CapabilityFactoryService] }]),
+        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, teams: TeamsTools, writing: TeamsSendTools, kept: ExperienceBroker, factoryEngine: EngineToolsService, factoryWorkflow: FactoryWorkflowToolsService, dbBroker: PgBrokerService, capFactory: CapabilityFactoryService) => composeTools([employee, email, sending, teams, writing, kept, factoryEngine, factoryWorkflow, dbBroker, capFactory]), inject: [EmployeeTools, EmailBroker, EmailSendTools, TeamsTools, TeamsSendTools, ExperienceBroker, EngineToolsService, FactoryWorkflowToolsService, PgBrokerService, CapabilityFactoryService] }]),
       // A mission's repositories: the company's registered ones its employee (or the departments it passes the work to) may
       // read, brought into its attempts as the employee's OWN managed copies (P13) -- each held again to what that
       // attempt's employee may read, synced by the control plane, mounted read-only, cloned into the work tree.
@@ -625,6 +674,9 @@ export class OfficeModule {
       // The folder an email source watches, kept and read by the email context.
       ...(bound.has(EMAIL_SOURCES) ? [] : [{ provide: EMAIL_SOURCES, useExisting: SourceFolders }]),
       ...(bound.has(MAIL_EVENTS) ? [] : [{ provide: MAIL_EVENTS, useExisting: MailEventKeeper }]),
+      // The conversation a Teams source listens to, kept and read by the Teams context.
+      ...(bound.has(TEAMS_SOURCES) ? [] : [{ provide: TEAMS_SOURCES, useExisting: ConversationWatches }]),
+      ...(bound.has(CONVERSATION_EVENTS) ? [] : [{ provide: CONVERSATION_EVENTS, useExisting: ConversationEventKeeper }]),
       // The destinations a template names, kept and checked by the delivery context.
       ...(bound.has(DESTINATION_CHECK) ? [] : [{ provide: DESTINATION_CHECK, useExisting: DestinationsService }]),
       // A delivery's mail goes out through the email context; a webhook's post through Orbit Web's one way out, to the
@@ -642,7 +694,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, MicrosoftModule, SourcesModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, ExecutiveDayController, PullReviewsController],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],
     };
   }

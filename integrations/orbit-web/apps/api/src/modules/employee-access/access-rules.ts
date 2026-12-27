@@ -1,6 +1,6 @@
 // A CHANGE OF THE RULES ONE SCOPE SETS (0.8.2) -- the company's, a department's, an employee's -- as each Settings page
 // and Access page makes it. Each rule names a resource the company has now (a registered repository, one of its MCP
-// servers, one of its mailboxes); below the company, nothing is set above the company's ceiling (what the resolver would
+// servers, one of its mailboxes, one of the Teams accounts a person connected); below the company, nothing is set above the company's ceiling (what the resolver would
 // cap anyway, refused so that a page never shows a setting that cannot hold). A rule naming the version a person read is
 // refused when it moved meanwhile (stale_rule); a rule set back to what it inherits is removed. Every rule changed is
 // recorded with what it was and what it is (office.access.changed), in the change's one transaction, which holds the
@@ -39,18 +39,21 @@ export class AccessRuleChanges {
     @Inject(AuditService) private readonly audit: AuditService,
   ) {}
 
-  // Every resource a rule may name now: registered repositories, MCP servers, mailboxes, and registered databases.
+  // Every resource a rule may name now: registered repositories, MCP servers, mailboxes, Teams accounts, and registered
+  // databases.
   async resources(orbitId: string): Promise<AccessResource[]> {
-    const [catalog, servers, mailboxes, databases] = await Promise.all([
+    const [catalog, servers, mailboxes, teams, databases] = await Promise.all([
       this.store.catalog(orbitId),
       this.registry.servers(orbitId),
       this.store.mailboxes(orbitId),
+      this.store.teamsAccounts(orbitId),
       this.store.databases(orbitId),
     ]);
     return [
       ...catalog.map((e): AccessResource => ({ kind: "repository", id: e.id, name: e.fullName, detail: `${e.source === "github" ? "GitHub" : "Azure DevOps"} · ${e.fullName}`, available: true })),
       ...servers.map((s): AccessResource => ({ kind: "mcp_server", id: s.id, name: s.name, detail: s.url, available: true })),
       ...mailboxes.map((m): AccessResource => ({ kind: "mailbox", id: m.id, name: m.mailbox, detail: `${m.provider} · ${m.state}`, available: m.usable })),
+      ...teams.map((t): AccessResource => ({ kind: "teams_account", id: t.id, name: t.account, detail: `Microsoft Teams · ${t.state === "connected" ? "connected" : "sign in again"}`, available: t.usable })),
       ...databases.map((d): AccessResource => ({ kind: "database", id: d.id, name: d.name, detail: `${d.engine} · ${d.environment} · ${d.databaseName}`, available: d.usable })),
     ];
   }

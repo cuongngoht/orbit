@@ -1,13 +1,13 @@
-// WHAT AN EMPLOYEE MAY USE OF THE COMPANY'S REPOSITORIES, MCP SERVERS AND MAILBOXES, as its Access page shows and
-// changes it (0.8.2). What it HOLDS is the resolver's answer over every layer (the company's, its department's, its own
+// WHAT AN EMPLOYEE MAY USE OF THE COMPANY'S REPOSITORIES, MCP SERVERS, MAILBOXES AND TEAMS CONVERSATIONS, as its Access page
+// shows and changes it (0.8.2). What it HOLDS is the resolver's answer over every layer (the company's, its department's, its own
 // -- and a temporary assistant's lead), each with the layer that decided it; what a person CHANGES here is the
 // employee's own settings: a restriction below what its department gives, an exception up to the company's ceiling,
-// branches it is held to, its own mailbox grants. A change is a signed-in person's of that account, the policy's to
-// allow (`access.manage` for its rules, as for the company's and a department's; `connection.manage` for a mailbox grant,
-// as for every change of a mailbox), and recorded.
+// branches it is held to, its own grants of mailboxes and of Teams conversations. A change is a signed-in person's of that
+// account, the policy's to allow (`access.manage` for its rules, as for the company's and a department's;
+// `connection.manage` for such a grant, as for every change of a connection), and recorded.
 //
-// A change is ALL OR NOTHING: every part of it is decided and checked first (what that asks of a mailbox's provider
-// happens before anything is written), then written with its records in one transaction -- one change of an employee's
+// A change is ALL OR NOTHING: every part of it is decided and checked first (what that asks of a provider happens before
+// anything is written), then written with its records in one transaction -- one change of an employee's
 // access at a time. Once it is committed, whoever keeps live attempts honest is told (the access hooks), and every ask an
 // employee makes resolves its access again. The transaction holds the account's audit chain before it locks anything.
 import { Inject, Injectable } from "@nestjs/common";
@@ -23,7 +23,7 @@ import { AccessRuleChanges } from "./access-rules.js";
 import { ruleView } from "./access-settings.service.js";
 import { AccessStore } from "./access.store.js";
 import { EffectiveAccessService, viewsOf } from "./effective-access.service.js";
-import { MAILBOX_ACCESS, type MailboxAccess, type PreparedMailboxChange } from "./mailbox-access.port.js";
+import { CONVERSATION_ACCESS, MAILBOX_ACCESS, type ConversationAccess, type MailboxAccess, type PreparedGrant } from "./granted-access.js";
 
 @Injectable()
 export class EmployeeAccessService {
@@ -36,12 +36,14 @@ export class EmployeeAccessService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(AccessHooks) private readonly hooks: AccessHooks,
     @Inject(MAILBOX_ACCESS) private readonly mailboxes: MailboxAccess,
+    @Inject(CONVERSATION_ACCESS) private readonly conversations: ConversationAccess,
   ) {}
 
   async view(accountId: string, employeeId: string): Promise<EmployeeAccess> {
     const r = await this.effective.ofEmployee(accountId, employeeId);
     if (r === null) throw missing("Employee");
-    const [own, mailboxes] = await Promise.all([this.store.rulesOf(accountId, { scope: "employee", id: employeeId }), this.mailboxes.view(accountId, { kind: "employee", id: employeeId, name: r.holder.name })]);
+    const holder = { kind: "employee" as const, id: employeeId, name: r.holder.name };
+    const [own, mailboxes, conversations] = await Promise.all([this.store.rulesOf(accountId, { scope: "employee", id: employeeId }), this.mailboxes.view(accountId, holder), this.conversations.view(accountId, holder)]);
     const effective = viewsOf(r.map);
     const known = new Set(effective.map((e) => `${e.kind}:${e.resourceId}`));
     return {
@@ -51,6 +53,7 @@ export class EmployeeAccessService {
       rules: own.filter((x) => known.has(`${x.kind}:${x.resourceId}`)).map(ruleView),
       effective,
       mailboxes,
+      conversations,
     };
   }
 
@@ -64,8 +67,10 @@ export class EmployeeAccessService {
       if (decision.verdict !== "allow") throw refused("policy_denied", `The account's policy in effect does not let a person change what ${name} may use (${decision.reasonCodes.join(", ") || decision.verdict}). Decision ${decision.decisionId}.`, { decisionId: decision.decisionId });
       await this.rules.check(accountId, subject, asked.rules);
     }
-    const writes: PreparedMailboxChange[] = [];
-    for (const m of asked.mailboxes) writes.push(await this.mailboxes.prepare(actor, { kind: "employee", id: employeeId, name }, m));
+    const holder = { kind: "employee" as const, id: employeeId, name };
+    const writes: PreparedGrant[] = [];
+    for (const m of asked.mailboxes) writes.push(await this.mailboxes.prepare(actor, holder, m));
+    for (const c of asked.conversations) writes.push(await this.conversations.prepare(actor, holder, c));
     await this.db.tx(async () => {
       await this.audit.holdChain(accountId);
       // One employee's access changes one at a time: a change made meanwhile waits for this one.

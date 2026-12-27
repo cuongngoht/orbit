@@ -95,9 +95,20 @@ at start and left exactly as it is, with how to back up and start afresh.
   for a conversation and one for each message that names you, outside your quiet hours; the 08:00 briefing has a part for
   what waits. A row's page shows the conversation as it is in Teams now, read with your own sign-in. A channel is watched
   if you choose it, and brings what names you. Microsoft calls Orbit Web when something is written, and only says where;
-  everything is read whole once a day besides, so a call that never came costs a day at most. No AI is asked, nothing is
-  written at Teams, and of what was written Orbit Web keeps the beginning of one message, while it waits
+  everything is read whole once a day besides, so a call that never came costs a day at most. No AI is asked, none of it
+  writes in Teams, and of what was written Orbit Web keeps the beginning of one message, while it waits
   (`/api/v1/hooks/microsoft-graph/…`, `GET /api/today/items/:key/messages`, `POST …/handled`, `POST /api/today/visit`).
+- **Employees may work with a Teams conversation, if you let them.** None reads anything of your accounts until you turn one
+  on for a department or an employee and choose conversations, for 90 days unless you say otherwise. An event source can
+  listen to one conversation, and a rule on it starts work when somebody writes there: messages one after another are one
+  event, which says who, where, when, whether it names you and whether you answered since, and never what was written.
+  Work goes only to somebody who may read that conversation, which is asked again each time. And an employee may propose a
+  message to a chat, from an account you let send: you see the chat, who reads it and the text, change it if you like, and
+  approve exactly that. New words, or somebody new in the chat, are asked for again. It is sent once: when Microsoft gives
+  no word, Orbit Web looks for it in the chat, never sends it again by itself, and asks you on Today when it is not there.
+  What a rule started always waits for you, whatever the policy says (`/api/teams/outbound`,
+  `/api/teams/connections/:id/conversations`, `conversations` on the access of a department and an employee, the event
+  source `microsoft_teams`, the tools `teams_conversations`, `teams_read` and `teams_propose_message`).
 - **Sign in with Microsoft.** A person may let one of their Teams accounts open their Orbit Web, after giving their
   password. It is found by directory and object id, never by an address, makes no account for a stranger, and the password
   goes on working (`POST /api/auth/microsoft/start` and `/finish`, `GET` and `DELETE /api/auth/identities`).
@@ -106,9 +117,11 @@ at start and left exactly as it is, with how to back up and start afresh.
   app elsewhere.
 - **A public address, from `.env`.** The three compose files pass `ORBIT_WEB_PUBLIC_ORIGIN`, `ORBIT_WEB_ALLOWED_HOSTS`,
   `ORBIT_WEB_COOKIE_SECURE` and the mailbox registrations on to Orbit Web. Before, a value written there did nothing.
-- **Eight new policy actions.** Reading Today, managing its sources, changing a personal plan and handing work over are a
+- **Ten new policy actions.** Reading Today, managing its sources, changing a personal plan and handing work over are a
   person's alone. Discovering work, giving what waits for a person to the AI their CEO runs on, preparing the CEO's daily
   plan and preparing a review draft may also run as Orbit's own background work, never as an agent or an outside system.
+  Reading a granted Teams conversation (`teams.read`) is allowed by default, and sending a message there (`teams.send`)
+  waits for a person.
 
 ### Fixed
 
@@ -116,6 +129,8 @@ at start and left exactly as it is, with how to back up and start afresh.
   waited for ever; one a person stopped while it was starting ran on, unseen; and one that took long to start could be
   taken for lost, because its claim was only renewed once the AI ran.
 - **Giving a mission from CEO Chat can no longer lock up with another change of the same account** made at that moment.
+- **Archiving an employee can no longer lock up with their accepted work being put on their desk**, nor archiving a
+  department with work being given to a member of it. The person was told that something went wrong.
 
 ## 0.7.0
 

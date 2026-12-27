@@ -3,9 +3,11 @@
 // Web made for it -- shown once, kept sealed -- and a new secret may be made while the one it replaces still verifies for
 // a while, so a sender is changed over without losing an event. An internal source takes one of Orbit Web's own facts
 // of the account's own work. An email source takes the mail received in one folder of a mailbox the account connected,
-// chosen when it is made (the email context keeps which, and reads it: EMAIL_SOURCES). Every change of what a source
-// takes is a new revision that never changes; a source is paused (its events are recorded and start nothing) or retired
-// (its address answers nothing, its folder is no longer read for it), never deleted.
+// chosen when it is made (the email context keeps which, and reads it: EMAIL_SOURCES). A Teams source (0.9.0) listens to one
+// conversation of a Teams account a person connected, chosen when it is made too (the Teams context keeps which, and reads
+// it: TEAMS_SOURCES). Every change of what a source takes is a new revision that never changes; a source is paused (its
+// events are recorded and start nothing) or retired (its address answers nothing, its folder or its conversation is no
+// longer read for it), never deleted.
 //
 // Nothing here decides or starts work: what an event starts is its rules', under the account's grants and policy.
 import { Inject, Injectable } from "@nestjs/common";
@@ -33,6 +35,7 @@ import { conflictWith, missing, refused, stale } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { IncomingEventRepository } from "../infrastructure/events.repository.js";
 import { EMAIL_SOURCES, type EmailSources } from "./email-sources.port.js";
+import { TEAMS_SOURCES, type TeamsSources } from "./teams-sources.port.js";
 import { newSourceSecret, sourceSecretBinding } from "../infrastructure/source-secrets.js";
 import { EventSourceRepository } from "../infrastructure/sources.repository.js";
 import { idFilter, nextCursorOf, pageOf, stateFilter } from "../../shared/application/paging.js";
@@ -45,7 +48,10 @@ const sameSettings = (a: EventSourceSettings, b: EventSourceSettings): boolean =
 const NO_SECRET: Partial<Record<EventSourceKind, string>> = {
   internal: "An internal source takes Orbit Web's own facts: it has no secret.",
   email: "An email source's mail is read by Orbit Web, as its mailbox's own sign-in: it has no secret.",
+  microsoft_teams: "A Teams source's conversation is read by Orbit Web, with its account's own sign-in: it has no secret.",
 };
+// What a source of somebody's own takes, that only a person of the account chooses.
+const CHOSEN: Partial<Record<EventSourceKind, string>> = { email: "a mailbox folder a source watches", microsoft_teams: "a Teams conversation a source listens to" };
 
 @Injectable()
 export class EventSourcesService {
@@ -56,18 +62,19 @@ export class EventSourcesService {
     @Inject(IncomingEventRepository) private readonly events: IncomingEventRepository,
     @Inject(SecretBox) private readonly box: SecretBox,
     @Inject(EMAIL_SOURCES) private readonly mail: EmailSources,
+    @Inject(TEAMS_SOURCES) private readonly teams: TeamsSources,
   ) {}
 
   // ---- reading ------------------------------------------------------------------------------------------------------
 
   async list(orbitId: string): Promise<EventSourceView[]> {
-    return this.withMailboxes(orbitId, await this.sources.list(orbitId, now()));
+    return this.described(orbitId, await this.sources.list(orbitId, now()));
   }
 
   async get(orbitId: string, id: string): Promise<EventSourceView> {
     const src = isWorkforceId(id) ? await this.sources.get(orbitId, id, now()) : null;
     if (src === null) throw missing(SOURCE);
-    return (await this.withMailboxes(orbitId, [src]))[0] as EventSourceView;
+    return (await this.described(orbitId, [src]))[0] as EventSourceView;
   }
 
   async revisions(orbitId: string, id: string): Promise<EventSourceRevisionView[]> {
@@ -99,13 +106,15 @@ export class EventSourcesService {
   // A new source, at revision 1 -- a webhook's with its secret, the one answer that holds it. An email source's folder is
   // held to what its mailbox's provider lists first (asked of the provider, so before the transaction), and watched
   // from there on: the source is made as of the moment its folder's sync was asked to start, so a mail received while
-  // it is being made is its own.
+  // it is being made is its own. A Teams source's conversation likewise.
   async create(actor: Actor, body: unknown): Promise<EventSourceWithSecret> {
     const req = accepted(checkCreateEventSource(body));
     const orbitId = actor.command.orbitId;
-    if (req.kind === "email" && actor.owner === null) throw refused("person_only", "Only a person of the account chooses a mailbox folder a source watches.");
-    const mailbox = req.kind === "email" ? (req.mailbox ?? null) : null;
+    const chosen = CHOSEN[req.kind];
+    if (chosen !== undefined && actor.owner === null) throw refused("person_only", `Only a person of the account chooses ${chosen}.`);
+    const [mailbox, conversation] = [req.mailbox ?? null, req.conversation ?? null];
     const watch = mailbox === null ? null : await this.mail.prepare(orbitId, mailbox);
+    const talk = conversation === null ? null : await this.teams.prepare(orbitId, conversation);
     const id = randomUUID();
     const secret = await this.governance.command(actor, "event_source.create", id, async () => {
       await this.governance.authorize(actor, "automation.configure", id, { subject: `event_source:${id}` });
@@ -115,6 +124,7 @@ export class EventSourcesService {
       const at = watch?.from ?? now();
       await this.sources.insert(orbitId, id, req, sealed, actor.command.actor, at);
       if (watch !== null) await this.mail.watch(orbitId, id, watch, at);
+      if (talk !== null) await this.teams.listen(orbitId, id, talk, at);
       await this.outbox.touched(orbitId, ["automation"]);
       await this.governance.recorded(actor, "event_source.create", "event_source", id, 1, `${req.kind}, revision 1`);
       return made;
@@ -165,12 +175,14 @@ export class EventSourcesService {
     return { source: await this.get(orbitId, id), secret };
   }
 
-  // An email source's view says which folder it watches, and how its sync stands.
-  private async withMailboxes(orbitId: string, list: EventSourceView[]): Promise<EventSourceView[]> {
-    const email = list.filter((x) => x.kind === "email").map((x) => x.id);
-    if (email.length === 0) return list;
-    const watched = await this.mail.describe(orbitId, email);
-    return list.map((x) => (x.kind === "email" ? { ...x, mailbox: watched.get(x.id) ?? null } : x));
+  // An email source's view says which folder it watches, and how its sync stands; a Teams source's which conversation it
+  // listens to, and how.
+  private async described(orbitId: string, list: EventSourceView[]): Promise<EventSourceView[]> {
+    const of = (kind: EventSourceKind): string[] => list.filter((x) => x.kind === kind).map((x) => x.id);
+    const [email, teams] = [of("email"), of("microsoft_teams")];
+    const folders = email.length === 0 ? null : await this.mail.describe(orbitId, email);
+    const talks = teams.length === 0 ? null : await this.teams.describe(orbitId, teams);
+    return list.map((x) => ({ ...x, mailbox: folders?.get(x.id) ?? null, conversation: talks?.get(x.id) ?? null }));
   }
 
   private async locked(orbitId: string, id: string): Promise<EventSourceView> {

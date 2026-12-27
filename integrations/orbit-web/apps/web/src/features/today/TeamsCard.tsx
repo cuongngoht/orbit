@@ -2,8 +2,9 @@
 // once that works the person's own accounts, as many as they have: each signed in to once, at Microsoft, by them. An account
 // says whether it works and how Orbit Web hears that somebody wrote to it, is checked, read, signed in to again or removed by
 // itself, and signs its person in to Orbit Web too if they allow that with their password. Its chats are watched with it;
-// channels are chosen, once Microsoft lets them be read. An organization that lets nobody allow an app by themselves has an
-// administrator who can: the links for them are there to pass on.
+// channels are chosen, once Microsoft lets them be read; and it sends the messages employees propose once its person let it
+// at Microsoft, until they stop it here. An organization that lets nobody allow an app by themselves has an administrator
+// who can: the links for them are there to pass on. Below the accounts stand the messages that were proposed from them.
 import { Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, MessageBar, MessageBarBody, Spinner, Switch, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import { MoreHorizontal20Regular } from "@fluentui/react-icons";
 import { MICROSOFT_ANSWER_KEYS, type MicrosoftAppView, type TodayConnectionView, type TodayHearing, type TodayHearingState, type TodaySourceView, type TodayTeamsAccount } from "@orbit-web/contracts";
@@ -14,6 +15,7 @@ import { useKeptSignIn, type KeptSignIn } from "../../hooks/useKeptSignIn";
 import { useI18n, type MessageKey } from "../../i18n";
 import { useOfficeRead } from "../office/api";
 import { ProblemBar, useAction, when } from "../office/parts";
+import { ProposedMessages } from "../teams/ProposedMessages";
 import { AskAgain } from "./AskAgain";
 import { useOpener } from "./keyboard";
 import { MicrosoftApp } from "./MicrosoftApp";
@@ -126,9 +128,16 @@ function Hearing({ of: { state, lastAt, trouble } }: { of: TodayHearing }) {
   );
 }
 
-// What it takes to read channels, asked for only by somebody who wants them.
-function AskForChannels({ approvalUrl, busy, onGo, onKeep }: { approvalUrl: string | null; busy: boolean; onGo: () => void; onKeep: () => void }) {
+// What an account may do beyond reading its chats takes more than Microsoft was asked for, and is asked for only by somebody
+// who wants it: that its channels are read, or that it sends what employees propose.
+const MORE = {
+  channels: { title: "today.teams.channels", what: "today.teams.channelsWhat", copy: "today.teams.channelsApprovalCopy", go: "today.teams.channelsGo" },
+  sending: { title: "today.teams.sending", what: "today.teams.sendingWhat", copy: "today.teams.sendingApprovalCopy", go: "today.teams.sendingGo" },
+} as const satisfies Record<string, Record<string, MessageKey>>;
+
+function AskForMore({ of, approvalUrl, busy, onGo, onKeep }: { of: keyof typeof MORE; approvalUrl: string | null; busy: boolean; onGo: () => void; onKeep: () => void }) {
   const { t } = useI18n();
+  const words = MORE[of];
   const s = useStyles();
   const root = useRef<HTMLDivElement>(null);
   // The button that opened this is gone from the page.
@@ -136,12 +145,12 @@ function AskForChannels({ approvalUrl, busy, onGo, onKeep }: { approvalUrl: stri
     root.current?.focus();
   }, []);
   return (
-    <div ref={root} tabIndex={-1} role="group" aria-label={t("today.teams.channels")} className={s.ask}>
-      <Text size={200}>{t("today.teams.channelsWhat")}</Text>
+    <div ref={root} tabIndex={-1} role="group" aria-label={t(words.title)} className={s.ask}>
+      <Text size={200}>{t(words.what)}</Text>
       <div className={s.row}>
-        {approvalUrl !== null && <CopyButton text={approvalUrl} say={t("today.teams.channelsApprovalCopy")} className={s.touch} />}
+        {approvalUrl !== null && <CopyButton text={approvalUrl} say={t(words.copy)} className={s.touch} />}
         <Button size="small" appearance="primary" className={s.touch} disabledFocusable={busy} onClick={onGo}>
-          {t("today.teams.channelsGo")}
+          {t(words.go)}
         </Button>
         <Button size="small" className={s.touch} disabledFocusable={busy} onClick={onKeep}>
           {t("today.teams.channelsNot")}
@@ -151,7 +160,7 @@ function AskForChannels({ approvalUrl, busy, onGo, onKeep }: { approvalUrl: stri
   );
 }
 
-type Asked = "sign_in" | "remove" | "channels" | null;
+type Asked = "sign_in" | "remove" | "channels" | "sending" | null;
 
 interface AccountProps {
   a: TodayTeamsAccount;
@@ -172,6 +181,7 @@ function Account({ a, sources, twice, app, go, onChanged }: AccountProps) {
   const channels = useOpener(asked === "channels");
   const menu = useOpener(asked === "remove");
   const way = useOpener<HTMLInputElement>(asked === "sign_in");
+  const sends = useOpener<HTMLInputElement>(asked === "sending");
   const { busy, problem, setProblem, run } = useAction();
   const state = CONNECTION_STATE[c.state];
   const close = (): void => {
@@ -191,7 +201,7 @@ function Account({ a, sources, twice, app, go, onChanged }: AccountProps) {
     await run(() => today.read({ connectionId: c.id }));
     moved();
   };
-  const signIn = (withChannels = false) => void run(async () => go((await today.startTeams(null, c.id, withChannels)).authorizationUrl));
+  const signIn = (more: { channels?: boolean; sending?: boolean } = {}) => void run(async () => go((await today.startTeams(null, c.id, more)).authorizationUrl));
   const works = c.state === "connected";
   const watches = works && sources.some((x) => x.state === "active");
   const remove = async (): Promise<void> => {
@@ -202,6 +212,13 @@ function Account({ a, sources, twice, app, go, onChanged }: AccountProps) {
     if (busy) return;
     if (on) setAsked("sign_in");
     else void run(() => today.signsIn(c, { on: false })).then(onChanged);
+  };
+  // Letting it send is said at Microsoft; that it stops, here and at once.
+  const maySend = c.canWrite === true;
+  const sending = (on: boolean): void => {
+    if (busy) return;
+    if (on) setAsked("sending");
+    else void run(() => today.stopSending(c)).then(onChanged);
   };
   return (
     <li className={s.item} aria-label={c.login}>
@@ -240,7 +257,7 @@ function Account({ a, sources, twice, app, go, onChanged }: AccountProps) {
           </MessageBarBody>
         </MessageBar>
       )}
-      {(asked === null || asked === "channels") && <ProblemBar problem={problem} onLoadLatest={onChanged} />}
+      {(asked === null || asked === "channels" || asked === "sending") && <ProblemBar problem={problem} onLoadLatest={onChanged} />}
       {c.state === "reauth_required" && ready && (
         <div>
           <Button size="small" appearance="primary" className={s.touch} disabledFocusable={busy} onClick={() => signIn()}>
@@ -262,8 +279,10 @@ function Account({ a, sources, twice, app, go, onChanged }: AccountProps) {
         ) : a.channels ? (
           <SourcePicker connection={c} onChanged={moved} onClose={close} />
         ) : (
-          <AskForChannels approvalUrl={app.channelsApprovalUrl} busy={busy} onGo={() => signIn(true)} onKeep={close} />
+          <AskForMore of="channels" approvalUrl={app.channelsApprovalUrl} busy={busy} onGo={() => signIn({ channels: true })} onKeep={close} />
         ))}
+      {(maySend || (works && ready)) && <Switch input={{ ref: sends }} className={s.switch} checked={maySend} label={t("today.teams.sending")} aria-label={t("today.teams.sendingAria", { login: c.login })} onChange={(_, d) => sending(d.checked)} />}
+      {asked === "sending" && <AskForMore of="sending" approvalUrl={app.sendingApprovalUrl} busy={busy} onGo={() => signIn({ sending: true })} onKeep={close} />}
       {(works || a.signsIn) && <Switch input={{ ref: way }} className={s.switch} checked={a.signsIn} label={t("today.teams.signsIn")} aria-label={t("today.teams.signsInAria", { login: c.login })} onChange={(_, d) => signsIn(d.checked)} />}
       {asked === "sign_in" && (
         <LetItSignIn
@@ -413,6 +432,7 @@ export function TeamsCard({ teams, sources, onChanged, go = goTo }: { teams: rea
         <>
           <SetUp app={app} moved={moved} onApp={took} />
           <Accounts app={app} teams={teams} sources={sources} focus={moved && app.state === "ready"} go={go} onChanged={changed} />
+          <ProposedMessages accounts={teams.map((a) => a.connection)} sends={teams.some((a) => a.connection.canWrite === true)} />
         </>
       )}
     </section>

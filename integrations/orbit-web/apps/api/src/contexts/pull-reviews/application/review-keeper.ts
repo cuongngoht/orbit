@@ -41,8 +41,10 @@ const DAY = 24 * HOUR;
 const AT_ONCE = 4;
 // Work is begun on what the provider said this short a while ago.
 const FRESH = 5 * TICK_MS;
-// How often a draft that stands is held to the branch it is about.
+// How often a draft that stands is held to the branch it is about, and how often at most while nobody can tell: a server that
+// does not answer keeps each look waiting, and gets no second one for the same draft meanwhile.
 const BASE_EVERY = 30 * TICK_MS;
+const BASE_AGAIN = 5 * TICK_MS;
 // How long a draft waits to be held to its pull request before it is given as what it is.
 const UNKNOWN_FOR = DAY;
 // How long the files of a review that ended are kept.
@@ -157,7 +159,7 @@ export class PullReviewKeeper implements OnModuleInit, OnApplicationBootstrap, O
     if (r.state === "asked") return this.started(orbitId, r, execution);
     if (r.state === "checking") return this.unshown(orbitId, r, now);
     const held = r.baseCheckedAt === null ? 0 : Date.parse(r.baseCheckedAt);
-    if (r.state === "ready" && request?.standing === "waits" && (request.baseRef !== r.baseRef || now - held >= BASE_EVERY)) await askCheck(this.jobs, orbitId, r.id, minuteOf(now));
+    if (r.state === "ready" && request?.standing === "waits" && (request.baseRef !== r.baseRef || now - held >= BASE_EVERY)) await askCheck(this.jobs, orbitId, r.id, minuteOf(now - (now % BASE_AGAIN)));
   }
 
   // What became of the start its rule was asked for.

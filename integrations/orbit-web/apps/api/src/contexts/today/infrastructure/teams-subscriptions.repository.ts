@@ -53,6 +53,7 @@ export interface PlacedSource {
 // How one source of an account hears.
 export interface HearingSource {
   connectionId: string;
+  scopeKey: string;
   // It is read by itself, and so is to be told of.
   wanted: boolean;
   // Microsoft says of its place now, through this source's own or another's.
@@ -66,6 +67,8 @@ export interface HearingSource {
 const SOURCES = `today.sources s JOIN today.connections c ON c.account_id = s.account_id AND c.id = s.connection_id
          JOIN app.accounts a ON a.id = s.account_id LEFT JOIN today.preferences p ON p.account_id = s.account_id`;
 const IS_READ = "s.kind IN ('teams_chats', 'teams_channel') AND s.state = 'active' AND c.state = 'connected' AND a.status = 'active' AND coalesce(p.discovery_on, true)";
+// The same, for whoever else reads a place only while its person has it read here: `s` is the source, `c` its connection.
+export const READ_AT_TEAMS = { sources: SOURCES, isRead: IS_READ } as const;
 // Whether the source of `t` is one of them -- and whether Microsoft can call this installation at all ($2).
 const NEEDED = `($2::boolean AND EXISTS (SELECT 1 FROM ${SOURCES} WHERE s.account_id = t.account_id AND s.id = t.source_id AND ${IS_READ}))`;
 // Whether Microsoft still calls the address of `t`, as far as anybody here knows.
@@ -211,7 +214,7 @@ export class TeamsSubscriptionRepository {
   // How each source at Teams of an account hears.
   async hearing(orbitId: string, now: string): Promise<HearingSource[]> {
     const rows = await this.db.query(
-      `SELECT s.connection_id, (${IS_READ}) AS wanted, h.told_at, coalesce(h.called, false) AS called, own.error_code, own.last_error FROM ${SOURCES}
+      `SELECT s.connection_id, s.scope_key, (${IS_READ}) AS wanted, h.told_at, coalesce(h.called, false) AS called, own.error_code, own.last_error FROM ${SOURCES}
          LEFT JOIN LATERAL (SELECT max(x.told_at) AS told_at, bool_or(${CALLED("x", "$2")}) AS called FROM today.sources o JOIN today.teams_subscriptions x ON x.account_id = o.account_id AND x.source_id = o.id WHERE o.scope_key = s.scope_key) h ON true
          LEFT JOIN today.teams_subscriptions own ON own.account_id = s.account_id AND own.source_id = s.id
         WHERE s.account_id = $1 AND s.kind IN ('teams_chats', 'teams_channel') AND s.state <> 'removed' ORDER BY s.kind, s.id`,
@@ -219,6 +222,7 @@ export class TeamsSubscriptionRepository {
     );
     return rows.map((r) => ({
       connectionId: String(r.connection_id),
+      scopeKey: String(r.scope_key),
       wanted: r.wanted === true,
       told: r.called === true,
       toldAt: maybe(r.told_at),

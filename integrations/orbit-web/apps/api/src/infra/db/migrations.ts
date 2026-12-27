@@ -3316,8 +3316,9 @@ CREATE TRIGGER attempts_account_fixed BEFORE UPDATE ON delivery.attempts FOR EAC
 //
 // - intelligence.grant_uses: what one attempt used under a grant, in a closed vocabulary -- a connector's reads
 //   (connector:github, connector:azure), one of the company's repositories (repository:<catalog entry>), a knowledge base
-//   (knowledge:<server>), a mailbox (mailbox:<connection>), a share of its mission's data (share:<share>). Written by the tool door as a granted tool answers, and as an attempt's inputs
-//   are staged; never by the employee. What an experience rests on is read from here, never from what its note says.
+//   (knowledge:<server>), a mailbox (mailbox:<connection>), a Teams account's conversations (teams:<connection>), a share of
+//   its mission's data (share:<share>). Written by the tool door as a granted tool answers, and as an attempt's inputs are
+//   staged; never by the employee. What an experience rests on is read from here, never from what its note says.
 // - intelligence.experiences: one note an employee wrote in its work tree (/work/.orbit/experience/<name>.md), as Orbit
 //   Web took it with one hand-in: what it says, the evidence it names (resolved to what its employee was given), what its
 //   employee's attempts of that work used (its dependencies), and how far it got. What was taken never changes (what its
@@ -4687,7 +4688,8 @@ CREATE TABLE today.connections (
   refresh_sealed text CHECK (length(refresh_sealed) <= 16384),
   client uuid,
   scopes text[] CHECK (cardinality(scopes) <= 30),
-  -- Whether the sign-in itself could write there (null: the provider did not say). Today only ever reads.
+  -- Whether the sign-in itself could write there (null: the provider did not say); at Microsoft Teams, whether its person let
+  -- it send the messages they approve. Today only ever reads.
   can_write boolean,
   checked_at timestamptz,
   error_code text CHECK (length(error_code) <= 60),
@@ -4724,16 +4726,18 @@ CREATE TABLE today.sign_ins (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES app.accounts (id),
   session_id uuid NOT NULL,
-  -- A sign-in again to this connection (null: another account), and whether it asks that channels may be read too.
+  -- A sign-in again to this connection (null: another account), and whether it asks that channels may be read too, and that
+  -- it may send.
   connection_id uuid,
   channels boolean NOT NULL DEFAULT false,
+  sending boolean NOT NULL DEFAULT false,
   state_digest text NOT NULL UNIQUE CHECK (state_digest ~ '^[0-9a-f]{64}$'),
   verifier_sealed text NOT NULL CHECK (length(verifier_sealed) <= 1024),
   created_by text NOT NULL,
   created_at timestamptz NOT NULL,
   expires_at timestamptz NOT NULL CHECK (expires_at > created_at),
   FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
-  CHECK (connection_id IS NOT NULL OR NOT channels)
+  CHECK (connection_id IS NOT NULL OR NOT (channels OR sending))
 );
 CREATE INDEX sign_ins_by_account ON today.sign_ins (account_id, expires_at);
 CREATE INDEX sign_ins_by_age ON today.sign_ins (expires_at);
@@ -5515,6 +5519,187 @@ CREATE TABLE pull_reviews.files (
 CREATE TRIGGER files_account_fixed BEFORE UPDATE ON pull_reviews.files FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+// 0.9.0 (ADR 0067, F9): what the company does with a person's Teams conversations (contexts/teams). The accounts are the
+// person's own (today.connections), and connecting one lets nobody read or write anything with it.
+//
+// - teams.grants: the conversations of one account a department's employees (while they are its members) or one employee may
+//   read, and whether they may propose messages to the chats among them. One live grant per holder and account: a change
+//   revokes it and writes the next, so the history stays, and removing the account revokes every one. What a grant lets is
+//   bounded again, at every use, by the company's ceiling for the account and the employee's own restriction
+//   (workforce.access_rules).
+// - teams.outbound: one message an employee proposed to one chat, and what became of it. It is written as being sent BEFORE
+//   Microsoft is asked, so whatever happens in between leaves it "unknown", which is never sent again by itself. Its text and
+//   the names of the people it was for are kept until TEAMS_LIMITS.textDays after it was settled.
+// - teams.watches: the one conversation an event source of Automation listens to, fixed when it was made, from which moment on.
+// - teams.heard: how far each conversation of a watch was heard -- the chat itself, or each thread of a channel -- and
+//   whether Microsoft said since that something was written there. What says how far, by Microsoft's own clock, and the event
+//   that was made of it are written together: a message is of one event at most.
+const TEAMS = String.raw`
+-- A Teams account is a resource like a mailbox: the company's ceiling and an employee's own restriction bound its grants.
+ALTER TABLE workforce.access_rules
+  DROP CONSTRAINT access_rules_resource_kind_check,
+  ADD CONSTRAINT access_rules_resource_kind_check CHECK (resource_kind IN ('repository', 'mcp_server', 'mailbox', 'teams_account', 'database', 'pipeline', 'environment'));
+
+-- What is written in a Teams conversation is an event too, and it comes with no secret: Microsoft says that something was
+-- written, and Orbit Web looks itself.
+ALTER TABLE automation.event_sources
+  DROP CONSTRAINT event_sources_kind_check,
+  DROP CONSTRAINT event_sources_check,
+  ADD CONSTRAINT event_sources_kind_check CHECK (kind IN ('generic_webhook', 'github', 'azure_devops', 'internal', 'email', 'microsoft_teams')),
+  ADD CONSTRAINT event_sources_check CHECK ((kind IN ('internal', 'email', 'microsoft_teams')) = (secret_sealed IS NULL));
+
+ALTER TABLE intelligence.grant_uses
+  DROP CONSTRAINT grant_uses_scope_check,
+  ADD CONSTRAINT grant_uses_scope_check CHECK (scope ~ '^(connector:(github|azure)|(knowledge|mailbox|teams|share|repository):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$');
+
+CREATE SCHEMA teams;
+
+CREATE TABLE teams.grants (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  employee_id uuid,
+  department_id uuid,
+  connection_id uuid NOT NULL,
+  -- [{key, type, name}]: the chats and the channels it is for, and what each was called when it was chosen.
+  conversations jsonb NOT NULL CHECK (jsonb_typeof(conversations) = 'array' AND jsonb_array_length(conversations) BETWEEN 1 AND 50 AND octet_length(conversations::text) <= 131072),
+  may_propose boolean NOT NULL,
+  expires_at timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  revoked_by text,
+  revoked_at timestamptz,
+  revoked_reason text CHECK (length(revoked_reason) <= 300),
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
+  CONSTRAINT grant_holder CHECK ((employee_id IS NULL) <> (department_id IS NULL)),
+  CHECK ((revoked_by IS NULL) = (revoked_at IS NULL)),
+  CHECK (revoked_reason IS NULL OR revoked_at IS NOT NULL),
+  CHECK (expires_at IS NULL OR expires_at > created_at)
+);
+CREATE UNIQUE INDEX grants_one_live ON teams.grants (account_id, employee_id, connection_id) WHERE revoked_at IS NULL AND employee_id IS NOT NULL;
+CREATE UNIQUE INDEX grants_one_live_per_department ON teams.grants (account_id, department_id, connection_id) WHERE revoked_at IS NULL AND department_id IS NOT NULL;
+CREATE INDEX grants_live_by_connection ON teams.grants (account_id, connection_id) WHERE revoked_at IS NULL;
+CREATE TRIGGER grants_account_fixed BEFORE UPDATE ON teams.grants FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE teams.outbound (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  connection_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  -- The grant it was proposed under (before it is sent, the employee's grant AS IT IS THEN must let it go), and the attempt
+  -- that proposed it.
+  grant_id uuid NOT NULL,
+  run_id uuid,
+  assignment_id uuid,
+  mission_id uuid,
+  conversation_key text NOT NULL CHECK (conversation_key LIKE 'teams:chat:%' AND length(conversation_key) <= 240),
+  conversation_type text NOT NULL CHECK (conversation_type IN ('oneOnOne', 'group', 'meeting')),
+  conversation_name text NOT NULL CHECK (length(conversation_name) BETWEEN 1 AND 200),
+  -- [{id, name}]: who else was in the chat when it was last put before a person, or proposed.
+  people jsonb CHECK (jsonb_typeof(people) = 'array' AND octet_length(people::text) <= 262144),
+  body_text text CHECK (length(body_text) BETWEEN 1 AND 4000),
+  -- The text is a person's, not the employee's any more.
+  edited boolean NOT NULL DEFAULT false,
+  text_digest text NOT NULL CHECK (text_digest ~ '^[0-9a-f]{64}$'),
+  -- What the employee wrote, whatever became of the text: work that is done again, and says the same again, is told what
+  -- became of it.
+  proposed_digest text NOT NULL CHECK (proposed_digest ~ '^[0-9a-f]{64}$'),
+  state text NOT NULL CHECK (state IN ('awaiting_approval', 'ready', 'sending', 'sent', 'unknown', 'failed', 'refused', 'rejected', 'expired', 'cancelled')),
+  reason text CHECK (length(reason) <= 500),
+  approval_id text,
+  decision_id text CHECK (length(decision_id) <= 100),
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  -- When it was last handed to Microsoft; when Orbit Web last looked in the chat whether it is there, and when it does again
+  -- (null: it is not looked for any more, and while nobody knows a person says).
+  handed_at timestamptz,
+  looked_at timestamptz,
+  look_at timestamptz,
+  -- Microsoft's own id of it, once it is known, and when it was sent.
+  remote_id text CHECK (length(remote_id) BETWEEN 1 AND 150),
+  sent_at timestamptz,
+  -- When its text and the names were removed.
+  cleared_at timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, grant_id) REFERENCES teams.grants (account_id, id),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, approval_id) REFERENCES governance.approvals (account_id, id),
+  CHECK (state <> 'awaiting_approval' OR approval_id IS NOT NULL),
+  CHECK (state NOT IN ('sending', 'unknown') OR handed_at IS NOT NULL),
+  CHECK (look_at IS NULL OR state = 'unknown'),
+  CHECK ((state = 'sent') = (sent_at IS NOT NULL) AND (remote_id IS NULL OR state = 'sent')),
+  CHECK ((body_text IS NULL) = (cleared_at IS NOT NULL) AND (people IS NULL) = (cleared_at IS NOT NULL)),
+  CHECK (cleared_at IS NULL OR state NOT IN ('awaiting_approval', 'ready', 'sending', 'unknown'))
+);
+CREATE INDEX outbound_by_account ON teams.outbound (account_id, created_at DESC, id);
+-- What removing an account cancels, and what a person settles.
+CREATE INDEX outbound_open ON teams.outbound (account_id, connection_id) WHERE state IN ('awaiting_approval', 'ready', 'sending', 'unknown');
+CREATE UNIQUE INDEX outbound_by_approval ON teams.outbound (account_id, approval_id) WHERE approval_id IS NOT NULL;
+-- One message at Microsoft is one of these.
+CREATE UNIQUE INDEX outbound_by_remote ON teams.outbound (account_id, conversation_key, remote_id) WHERE remote_id IS NOT NULL;
+-- One piece of work says the same to a chat once.
+CREATE UNIQUE INDEX outbound_once ON teams.outbound (account_id, assignment_id, conversation_key, proposed_digest) WHERE state IN ('awaiting_approval', 'ready', 'sending', 'sent', 'unknown');
+CREATE INDEX outbound_to_look ON teams.outbound (look_at) WHERE look_at IS NOT NULL;
+CREATE INDEX outbound_by_age ON teams.outbound (updated_at) WHERE cleared_at IS NULL;
+CREATE TRIGGER outbound_account_fixed BEFORE UPDATE ON teams.outbound FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE teams.watches (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  conversation_key text NOT NULL CHECK (conversation_key ~ '^teams:(chat|channel):' AND length(conversation_key) <= 240),
+  conversation_type text NOT NULL CHECK (conversation_type IN ('oneOnOne', 'group', 'meeting', 'channel')),
+  conversation_name text NOT NULL CHECK (length(conversation_name) BETWEEN 1 AND 200),
+  -- Of what place Microsoft says that something was written there: the account's chats, or the channel itself (as
+  -- today.sources names it).
+  scope_key text NOT NULL CHECK (length(scope_key) BETWEEN 3 AND 200),
+  -- What was written up to then is no event of it: by Microsoft's clock.
+  began_at timestamptz NOT NULL,
+  -- When it is looked through next whether or not Microsoft said anything.
+  whole_at timestamptz NOT NULL,
+  looked_at timestamptz,
+  failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  last_error text CHECK (length(last_error) <= 500),
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, source_id),
+  FOREIGN KEY (account_id, source_id) REFERENCES automation.event_sources (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id)
+);
+-- What a call of Microsoft's is matched by, and what a look takes.
+CREATE INDEX watches_by_place ON teams.watches (scope_key, conversation_key);
+CREATE INDEX watches_whole ON teams.watches (whole_at);
+CREATE TRIGGER watches_account_fixed BEFORE UPDATE ON teams.watches FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE teams.heard (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  object_key text NOT NULL CHECK (object_key ~ '^teams:(chat|thread):' AND length(object_key) <= 260),
+  -- When the last message that was heard there was written (null: none was).
+  read_to timestamptz,
+  -- How often Microsoft has said that something was written there: a look that finds it went on is not the last. Then since
+  -- when nobody has looked, and when somebody does.
+  asks bigint NOT NULL DEFAULT 0 CHECK (asks >= 0),
+  asked_at timestamptz,
+  due_at timestamptz,
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, source_id, object_key),
+  FOREIGN KEY (account_id, source_id) REFERENCES teams.watches (account_id, source_id),
+  CHECK ((asked_at IS NULL) = (due_at IS NULL))
+);
+CREATE INDEX heard_due ON teams.heard (due_at) WHERE due_at IS NOT NULL;
+CREATE INDEX heard_by_age ON teams.heard (updated_at) WHERE due_at IS NULL;
+CREATE TRIGGER heard_account_fixed BEFORE UPDATE ON teams.heard FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -5675,5 +5860,10 @@ ALTER TABLE workforce.assignments
     version: 26,
     name: "pull_reviews",
     sql: PULL_REVIEWS,
+  },
+  {
+    version: 27,
+    name: "teams",
+    sql: TEAMS,
   },
 ];

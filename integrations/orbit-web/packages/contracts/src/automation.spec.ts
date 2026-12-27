@@ -54,7 +54,7 @@ test("a source refuses what it does not take: another field, another kind, setti
   refused(checkCreateEventSource({ name: "x", kind: "github", secret: "mine" }), /secret is not a field/);
   refused(checkCreateEventSource({ name: "x", kind: "github", settings: { maxBodyBytes: AUTOMATION_LIMITS.maxBodyBytesMax + 1 } }), /maxBodyBytes must be 1024-1048576/);
   refused(checkCreateEventSource({ name: "x", kind: "generic_webhook", settings: { toleranceSeconds: 5 } }), /toleranceSeconds must be 30-900/);
-  refused(checkCreateEventSource({ name: "x", kind: "github", settings: { eventTypes: ["push"] } }), /eventTypes is for an internal or an email source/);
+  refused(checkCreateEventSource({ name: "x", kind: "github", settings: { eventTypes: ["push"] } }), /eventTypes is not a webhook source's/);
   refused(checkCreateEventSource({ name: "x", kind: "internal", settings: { eventTypes: [] } }), /eventTypes must be one or more of MissionCompleted/);
   refused(checkCreateEventSource({ name: "x", kind: "internal", settings: { eventTypes: ["AssignmentAccepted"] } }), /eventTypes/);
   refused(checkCreateEventSource([]), /JSON object/);
@@ -78,6 +78,25 @@ test("an email source watches one folder of one mailbox connection, named when i
   assert.deepEqual(ok(checkUpdateEventSource({ settings: { matchesPerEvent: 5 } }, "email")).settings?.eventTypes, ["MailReceived"]);
 });
 
+test("a Teams source listens to one conversation of one account, named when it is made, and takes what others write in it", () => {
+  const connectionId = "3d0c2b1a-0000-4000-8000-000000000001";
+  const tenant = "7c1d0f7e-0000-4000-8000-00000000000a";
+  const key = `teams:chat:${tenant}:19:sales@thread.v2`;
+  const channel = `teams:channel:${tenant}:7c1d0f7e-0000-4000-8000-00000000000b:19:general@thread.tacv2`;
+  const s = ok(checkCreateEventSource({ name: "Sales chat", kind: "microsoft_teams", conversation: { connectionId, key } }));
+  assert.deepEqual(s, { name: "Sales chat", description: "", kind: "microsoft_teams", settings: defaultSourceSettings("microsoft_teams"), conversation: { connectionId, key } });
+  assert.deepEqual(s.settings.eventTypes, ["TeamsMessageReceived"]);
+  assert.equal(ok(checkCreateEventSource({ name: "Support", kind: "microsoft_teams", conversation: { connectionId, key: channel } })).conversation?.key, channel);
+  refused(checkCreateEventSource({ name: "x", kind: "microsoft_teams" }), /conversation must say which Teams account/);
+  refused(checkCreateEventSource({ name: "x", kind: "microsoft_teams", conversation: { connectionId: "nope", key } }), /conversation.connectionId must be/);
+  refused(checkCreateEventSource({ name: "x", kind: "microsoft_teams", conversation: { connectionId, key: `teams:chats:${tenant}:${tenant}` } }), /conversation.key must be/);
+  refused(checkCreateEventSource({ name: "x", kind: "microsoft_teams", conversation: { connectionId, key, from: "Lan" } }), /conversation: from is not a field/);
+  refused(checkCreateEventSource({ name: "x", kind: "email", mailbox: { connectionId, folderId: "INBOX" }, conversation: { connectionId, key } }), /conversation is a Teams source's/);
+  refused(checkCreateEventSource({ name: "x", kind: "microsoft_teams", conversation: { connectionId, key }, settings: { eventTypes: ["MailReceived"] } }), /eventTypes must be one or more of TeamsMessageReceived/);
+  // What it listens to never changes: another conversation is another source.
+  refused(checkUpdateEventSource({ conversation: { connectionId, key } }, "microsoft_teams"), /conversation is not a field/);
+});
+
 test("a change names what it changes -- a source's kind is never one of them -- and its settings are held to the kind it is", () => {
   assert.deepEqual(ok(checkUpdateEventSource({ state: "paused" }, "github")), { state: "paused" });
   assert.deepEqual(ok(checkUpdateEventSource({ description: "" }, "github")), { description: "" });
@@ -85,7 +104,7 @@ test("a change names what it changes -- a source's kind is never one of them -- 
   refused(checkUpdateEventSource({}, "github"), /send a name, a description, a state or settings/);
   refused(checkUpdateEventSource({ kind: "internal" }, "github"), /kind is not a field/);
   refused(checkUpdateEventSource({ state: "deleted" }, "github"), /state must be one of active, paused, retired/);
-  refused(checkUpdateEventSource({ settings: { eventTypes: ["MissionCompleted"] } }, "github"), /eventTypes is for an internal or an email source/);
+  refused(checkUpdateEventSource({ settings: { eventTypes: ["MissionCompleted"] } }, "github"), /eventTypes is not a webhook source's/);
 });
 
 test("a new secret keeps the one it replaces for at most a week, and nothing else is asked", () => {

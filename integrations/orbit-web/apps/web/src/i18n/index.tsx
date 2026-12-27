@@ -9,6 +9,7 @@ import recordsEn from "./locales/en/records.json";
 import researchEn from "./locales/en/research.json";
 import reviewsEn from "./locales/en/reviews.json";
 import settingsEn from "./locales/en/settings.json";
+import teamsEn from "./locales/en/teams.json";
 import todayEn from "./locales/en/today.json";
 
 type StringMap = Record<string, string>;
@@ -35,6 +36,7 @@ export const EN_MESSAGES = {
   ...prefix("executive", executiveEn),
   ...prefix("today", todayEn),
   ...prefix("reviews", reviewsEn),
+  ...prefix("teams", teamsEn),
 };
 
 export type Locale = "en";

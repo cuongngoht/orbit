@@ -64,11 +64,13 @@ export const today = {
   startSignIn: (provider: TodayCliProvider, asked: StartTodaySignIn) => send<TodaySignInView>("POST", signInAt(provider), asked),
   cancelSignIn: (provider: TodayCliProvider) => send<TodaySignInView>("POST", `${signInAt(provider)}/cancel`),
   // Where the person's browser goes to add a Teams account (`connectionId` null), or to sign in to one again -- for its
-  // channels too, when they want them.
-  startTeams: (loginHint: string | null, connectionId: string | null, channels = false) => send<StartedMicrosoftSignIn>("POST", `${BASE}/microsoft/sign-in`, { loginHint, connectionId, channels }),
+  // channels too, or to let it send the messages they approve, when they want that.
+  startTeams: (loginHint: string | null, connectionId: string | null, more: { channels?: boolean; sending?: boolean } = {}) => send<StartedMicrosoftSignIn>("POST", `${BASE}/microsoft/sign-in`, { loginHint, connectionId, channels: more.channels === true, sending: more.sending === true }),
   finishTeams: (answer: FinishMicrosoftSignIn) => send<TodayConnectionView>("POST", `${BASE}/microsoft/sign-in/finish`, answer),
   // Whether a Teams account signs its person in to Orbit Web too.
   signsIn: (c: TodayConnectionView, asked: SetTodaySignsIn) => send<TodayConnectionsView>("POST", `${connection(c.id)}/orbit-sign-in`, asked),
+  // Nothing an employee proposes goes out from it any more, until its person lets it at Microsoft again.
+  stopSending: (c: TodayConnectionView) => send<TodayConnectionView>("POST", `${connection(c.id)}/stop-sending`, undefined, ifMatch(c.version)),
   check: (c: TodayConnectionView) => send<TodayConnectionView>("POST", `${connection(c.id)}/check`),
   disconnect: (c: TodayConnectionView) => send<TodayConnectionView>("POST", `${connection(c.id)}/disconnect`, undefined, ifMatch(c.version)),
   scopes: (connectionId: string, at: { organization?: string | null; cursor?: string | null }, signal?: AbortSignal) => get<TodayScopePage>(`${connection(connectionId)}/scopes${query(at)}`, signal),

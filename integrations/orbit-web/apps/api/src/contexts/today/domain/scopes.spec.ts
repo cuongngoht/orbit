@@ -22,6 +22,7 @@ import {
   teamsChatsScope,
   teamsConversationOf,
   teamsConversationUrl,
+  teamsMessageUrl,
   teamsResourceOf,
   teamsThreadKey,
 } from "./scopes.js";
@@ -93,6 +94,7 @@ test("a conversation is read back from its key whatever its ids hold, and its ad
   assert.ok(inChat !== null && thread !== null);
   assert.equal(teamsConversationUrl(inChat), `https://teams.microsoft.com/l/chat/${encodeURIComponent(chat)}/0?tenantId=${ORG}`);
   assert.equal(teamsConversationUrl(thread), `https://teams.microsoft.com/l/message/${encodeURIComponent(CHANNEL)}/1616990032035?tenantId=${ORG}&groupId=${ID}&parentMessageId=1616990032035`);
+  assert.equal(teamsMessageUrl(inChat, "1616990032035"), `https://teams.microsoft.com/l/message/${encodeURIComponent(chat)}/1616990032035?tenantId=${ORG}&context=%7B%22contextType%22%3A%22chat%22%7D`);
   assert.equal(sourceUrl({ kind: "teams_channel", organization: "Design", project: null, name: "Tuần này/next", scopeKey: teamsChannelScope(ORG, ID, CHANNEL) }), `https://teams.microsoft.com/l/channel/${encodeURIComponent(CHANNEL)}/Tu%E1%BA%A7n%20n%C3%A0y%2Fnext?groupId=${ID}&tenantId=${ORG}`);
   assert.equal(sourceTitle({ kind: "teams_channel", organization: "Design", project: null, name: "General" }), "Design/General");
   assert.equal(sourceTitle({ kind: "teams_chats", organization: "ann@contoso.com", project: null, name: "Chats" }), "Chats · ann@contoso.com");

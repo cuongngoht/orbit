@@ -12,7 +12,7 @@ import type { AccessRuleChanges } from "./access-rules.js";
 import { AccessSettingsService } from "./access-settings.service.js";
 import type { AccessStore, RuleSubject } from "./access.store.js";
 import type { EffectiveAccessService } from "./effective-access.service.js";
-import type { MailboxAccess } from "./mailbox-access.port.js";
+import type { ConversationAccess, MailboxAccess } from "./granted-access.js";
 
 const ACCOUNT = "00000000-0000-4000-8000-000000000010";
 const REPO_ID = "00000000-0000-4000-8000-000000000099";
@@ -106,6 +106,7 @@ function makeService(defaultBranch: string | null) {
     audit,
     hooks,
     {} as MailboxAccess,
+    {} as ConversationAccess,
   );
   return { service, applied, auditEvents, hookEvents };
 }

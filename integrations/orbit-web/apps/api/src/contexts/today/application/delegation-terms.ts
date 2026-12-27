@@ -80,7 +80,7 @@ interface Receiver {
   limits: TodayDelegationPreview["limits"];
 }
 
-const NOTHING_HELD: AccessMap = { repositories: [], mcpServers: [], mailboxes: [] };
+const NOTHING_HELD: AccessMap = { repositories: [], mcpServers: [], mailboxes: [], teams: [] };
 
 @Injectable()
 export class TodayDelegationTerms {

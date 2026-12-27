@@ -7,7 +7,8 @@
 //   - an approval asked of them that still can be given;
 //   - a result a LEAD reviews: the lead's to decide, and said so. What a person must do first for it is a decision of its
 //     own, and is named on it;
-//   - a mail an employee sent whose fate nobody knows: a person says whether it went.
+//   - a mail an employee sent, or a message to a Teams chat, whose fate nobody knows: a person says whether it went. (A
+//     message is looked for in its chat first: it is theirs to say once that found nothing.)
 //
 // And, for a while, what of it was settled: the decisions and the approvals that ended, each with how.
 import { Inject, Injectable } from "@nestjs/common";
@@ -15,6 +16,7 @@ import { isWorkforceId, NOTICE_KINDS, type ApprovalView, type InboxItem, type Pe
 import { Db } from "../../../infra/db/db.js";
 import { ApprovalService } from "../../../modules/governance/approvals.service.js";
 import { OutboundRepository, type OutboundRecord } from "../../email/infrastructure/outbound.repository.js";
+import { TeamsOutboundRepository, type OutboundRecord as TeamsOutboundRecord } from "../../teams/infrastructure/outbound.repository.js";
 import { PendingReviewsQueries } from "../../work/application/pending-reviews.queries.js";
 import { DecisionRepository } from "../../work/infrastructure/decisions.js";
 import { orbitKey, type MissionNamed, type OrbitWork } from "../domain/orbit-work.js";
@@ -39,12 +41,13 @@ export class OrbitWorkReader {
     @Inject(PendingReviewsQueries) private readonly reviews: PendingReviewsQueries,
     @Inject(ApprovalService) private readonly approvals: ApprovalService,
     @Inject(OutboundRepository) private readonly mail: OutboundRepository,
+    @Inject(TeamsOutboundRepository) private readonly messages: TeamsOutboundRepository,
     @Inject(WorkPlacesReader) private readonly places: WorkPlacesReader,
   ) {}
 
   waiting(orbitId: string): Promise<OrbitWorkRead> {
     return this.db.snapshot(async () => {
-      const read = [await this.toDecide(orbitId), await this.toApprove(orbitId), await this.withLeads(orbitId), await this.unknownMail(orbitId)];
+      const read = [await this.toDecide(orbitId), await this.toApprove(orbitId), await this.withLeads(orbitId), await this.unknownMail(orbitId), await this.unknownMessages(orbitId)];
       return { work: read.flatMap((r) => r.work), more: read.some((r) => r.more) };
     });
   }
@@ -151,6 +154,32 @@ export class OrbitWorkReader {
     const mails = lists.flatMap((l) => l.slice(0, LIMIT));
     const missions = await this.places.missions(orbitId, mails.flatMap((m) => m.missionId ?? []));
     return { work: mails.map((m) => this.sent(m, missions.get(m.missionId ?? "") ?? null)), more: lists.some((l) => l.length > LIMIT) };
+  }
+
+  private async unknownMessages(orbitId: string): Promise<OrbitWorkRead> {
+    const found = await this.messages.unsettled(orbitId, LIMIT + 1);
+    const messages = found.slice(0, LIMIT);
+    const missions = await this.places.missions(orbitId, messages.flatMap((m) => m.mission?.id ?? []));
+    return { work: messages.map((m) => this.written(m, missions.get(m.mission?.id ?? "") ?? null)), more: found.length > LIMIT };
+  }
+
+  private written(m: TeamsOutboundRecord, mission: MissionNamed | null): OrbitWork {
+    return {
+      key: orbitKey("message", m.id),
+      kind: "message",
+      type: m.state,
+      title: m.conversation.name,
+      reason: m.reason,
+      mission,
+      assignmentId: m.assignmentId,
+      turn: null,
+      waiting: { id: m.employeeId, name: m.employeeName },
+      needs: [],
+      since: m.handedAt ?? m.updatedAt,
+      dueAt: null,
+      notice: false,
+      settled: null,
+    };
   }
 
   private sent(m: OutboundRecord, mission: MissionNamed | null): OrbitWork {

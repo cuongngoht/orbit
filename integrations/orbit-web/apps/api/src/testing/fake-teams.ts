@@ -1,8 +1,9 @@
 // MICROSOFT TEAMS FOR TESTS, as Microsoft Graph has it: the chats people are in and what was written there, the teams and
 // their channels, and the subscriptions Orbit Web asked for. It holds Orbit Web to what Microsoft documents: a chat is read
 // by somebody who is in it, with the right they allowed; a list is asked for in the one order it can be given in, with no
-// more at once than it gives; how far somebody read a chat is said of them alone; and of an app there is ONE subscription
-// for a person's chats, and one for a channel, whoever asks.
+// more at once than it gives, and names no more than 25 of a chat's people; how far somebody read a chat is said of them
+// alone; and of an app there is ONE subscription for a person's chats, and one for a channel, whoever asks. The one thing an
+// app writes is a message into a chat, as its person, who must have allowed exactly that.
 //
 // ITS CALLS ARE REAL. It agrees to a subscription only after the address it was given said its word back, and what was
 // written since is delivered to that address as Microsoft delivers it: where, never what. A test says when (`deliver`), so
@@ -19,9 +20,13 @@ const GRAPH = "https://graph.microsoft.com/v1.0/";
 const MOST_MINUTES = 4320;
 const HOUR = 3_600_000;
 const NEVER = "0001-01-01T00:00:00Z";
+const PEOPLE_IN_A_LIST = 25;
+const LONGEST = 28 * 1024;
 
 export interface TeamsMember {
   person: MicrosoftPerson;
+  // Their place in this chat, as Microsoft names it.
+  place: string;
   readAt: string | null;
   hidden: boolean;
 }
@@ -33,6 +38,10 @@ export interface TeamsWritten {
   // What an app wrote is of the app; what Teams itself put there is of nobody.
   app: string | null;
   html: string;
+  // As plain text, what `html` holds is the text itself.
+  format: "html" | "text";
+  // The app that wrote it for them (null: they did, in Teams).
+  through: EntraApp | null;
   subject: string | null;
   mentions: (MicrosoftPerson | "everyone")[];
   attachments: { contentType: string; name: string }[];
@@ -112,7 +121,7 @@ function messageOf(m: TeamsWritten, unknownWords: boolean): Entry {
     importance: "normal",
     locale: "en-us",
     from: system ? null : m.by === null ? { ...nobody, application: { id: randomUUID(), displayName: m.app, applicationIdentityType: "bot" } } : { ...nobody, user: identity(m.by) },
-    body: { contentType: "html", content: m.deletedAt === null ? m.html : "" },
+    body: { contentType: m.format, content: m.deletedAt === null ? m.html : "" },
     attachments: m.deletedAt === null ? m.attachments.map((a, i) => ({ id: String(i), contentUrl: null, content: null, ...a })) : [],
     mentions: m.deletedAt === null ? m.mentions.map((who, id) => ({ id, mentionText: who === "everyone" ? "Everyone" : who.name, mentioned: who === "everyone" ? { ...nobody, conversation: { id: "all", displayName: "Everyone", conversationIdentityType: "chat" } } : { ...nobody, conversation: null, user: identity(who) } })) : [],
     ...(system ? { eventDetail: { "@odata.type": "#microsoft.graph.membersAddedEventMessageDetail" } } : {}),
@@ -154,14 +163,27 @@ export class FakeTeams extends FakeMicrosoft {
 
   chat(type: TeamsChatRoom["type"], people: readonly MicrosoftPerson[], o: { topic?: string } = {}): TeamsChatRoom {
     const id = type === "oneOnOne" ? `19:${people.map((p) => p.objectId).sort().join("_")}@unq.gbl.spaces` : type === "meeting" ? `19:meeting_${randomBytes(24).toString("base64url")}@thread.v2` : `19:${randomBytes(16).toString("hex")}@thread.v2`;
-    const c: TeamsChatRoom = { id, type, topic: o.topic ?? null, members: people.map((person) => ({ person, readAt: null, hidden: false })), messages: [] };
+    const c: TeamsChatRoom = { id, type, topic: o.topic ?? null, members: people.map((person) => this.placeOf(person)), messages: [] };
     this.chats.push(c);
     return c;
   }
 
+  private placeOf(person: MicrosoftPerson): TeamsMember {
+    return { person, place: randomBytes(24).toString("base64url"), readAt: null, hidden: false };
+  }
+
+  // Somebody is added to it, and Teams notes that they were.
+  join(c: TeamsChatRoom, person: MicrosoftPerson): void {
+    c.members.push(this.placeOf(person));
+    this.notes(c);
+  }
+
   // Somebody writes: who writes in a chat has read it, and it comes back to those who had put it away.
   say(c: TeamsChatRoom, by: MicrosoftPerson, text: string, o: Writing = {}): TeamsWritten {
-    const m = this.written(by, text, o);
+    return this.laid(c, by, this.written(by, text, o));
+  }
+
+  private laid(c: TeamsChatRoom, by: MicrosoftPerson, m: TeamsWritten): TeamsWritten {
     c.messages.push(m);
     for (const x of c.members) x.hidden = false;
     this.memberOf(c, by).readAt = m.at;
@@ -226,7 +248,7 @@ export class FakeTeams extends FakeMicrosoft {
     this.lastId = Math.max(this.lastId + 1, this.now().getTime());
     const mentions = o.mentions ?? [];
     const named = mentions.map((who, id) => `<at id="${id}">${escaped(who === "everyone" ? "Everyone" : (who.name ?? who.username))}</at>&nbsp;`).join("");
-    return { id: String(this.lastId), at: new Date(this.lastId).toISOString(), by, app: null, html: o.html ?? `<p>${named}${escaped(text)}</p>`, subject: null, mentions, attachments: o.attachments ?? [], deletedAt: null };
+    return { id: String(this.lastId), at: new Date(this.lastId).toISOString(), by, app: null, html: o.html ?? `<p>${named}${escaped(text)}</p>`, format: "html", through: null, subject: null, mentions, attachments: o.attachments ?? [], deletedAt: null };
   }
 
   private memberOf(c: TeamsChatRoom, person: MicrosoftPerson): TeamsMember {
@@ -328,7 +350,8 @@ export class FakeTeams extends FakeMicrosoft {
   protected override other(a: Asked, g: Granted): Told {
     const path = a.url.pathname.replace(/^\/v1\.0\//, "").split("/").map(decodeURIComponent);
     if (path[0] === "subscriptions") return this.subscription(a, g, path[1]);
-    assert.equal(a.method, "GET", `nothing is written at Teams by itself: ${a.method} ${a.url.pathname}`);
+    if (a.method === "POST" && path[0] === "chats" && path[2] === "messages" && path.length === 3) return this.saidFor(a, g, path[1] as string);
+    assert.equal(a.method, "GET", `nothing else is written at Teams: ${a.method} ${a.url.pathname}`);
     if (path.join("/") === "me/chats") return this.chatList(a, g);
     if (path[0] === "chats") return this.oneChat(a, g, path.slice(1));
     if (path.join("/") === "me/joinedTeams") return this.allowed(g, "Team.ReadBasic.All", () => ({ value: this.teams.filter((t) => t.members.has(g.person)).map((t) => ({ id: t.id, displayName: t.name })) }));
@@ -337,9 +360,9 @@ export class FakeTeams extends FakeMicrosoft {
   }
 
   // A page of what there is, with the address of the next.
-  private page(a: Asked, all: readonly unknown[], usual: number): Told {
+  private page(a: Asked, all: readonly unknown[], usual: number, most = 50): Told {
     const top = Number(a.url.searchParams.get("$top") ?? usual);
-    if (!Number.isInteger(top) || top < 1 || top > 50) return no(400, "BadRequest", "The limit of '50' for Top query has been exceeded.");
+    if (!Number.isInteger(top) || top < 1 || top > most) return no(400, "BadRequest", `The limit of '${most}' for Top query has been exceeded.`);
     const from = Number(a.url.searchParams.get("$skiptoken") ?? 0);
     const next = new URL(a.url);
     next.searchParams.set("$skiptoken", String(from + top));
@@ -357,18 +380,24 @@ export class FakeTeams extends FakeMicrosoft {
     return { id: c.id, topic: c.topic, createdDateTime: c.messages[0]?.at ?? this.now().toISOString(), lastUpdatedDateTime: c.messages.at(-1)?.at ?? this.now().toISOString(), chatType: c.type, webUrl: `https://teams.microsoft.com/l/chat/${encodeURIComponent(c.id)}/0?tenantId=${g.person.directory.id}`, tenantId: g.person.directory.id, onlineMeetingInfo: null };
   }
 
+  private peopleOf(c: TeamsChatRoom): Entry[] {
+    return c.members.map(({ person, place }) => ({ "@odata.type": "#microsoft.graph.aadUserConversationMember", id: place, roles: ["owner"], displayName: person.name, userId: person.objectId, email: person.username, tenantId: person.directory.id }));
+  }
+
   private chatList(a: Asked, g: Granted): Told {
     const q = a.url.searchParams;
     if (![null, "lastMessagePreview/createdDateTime desc"].includes(q.get("$orderby"))) return no(400, "BadRequest", "QueryOptions to order by is not supported for this property.");
     const lastOf = (c: TeamsChatRoom): string => c.messages.at(-1)?.at ?? "";
     const theirs = this.chats.filter((c) => c.members.some((x) => x.person === g.person)).sort((x, y) => (lastOf(x) < lastOf(y) ? 1 : -1));
-    const previewed = (q.get("$expand") ?? "").split(",").includes("lastMessagePreview");
+    const expanded = (q.get("$expand") ?? "").split(",").filter((x) => x !== "");
+    if (expanded.some((x) => !["lastMessagePreview", "members"].includes(x))) return no(400, "BadRequest", "Query option 'Expand' is not supported for this property.");
+    const [previewed, peopled] = [expanded.includes("lastMessagePreview"), expanded.includes("members")];
     const listed = theirs.map((c) => {
       const last = c.messages.at(-1);
       const m = last === undefined ? null : messageOf(last, this.words(a));
-      return { ...this.chatOf(c, g), viewpoint: this.viewOf(c, g.person), ...(previewed ? { lastMessagePreview: m === null || last === undefined ? null : { id: m.id, createdDateTime: m.createdDateTime, isDeleted: last.deletedAt !== null, messageType: m.messageType, from: m.from, body: m.body } } : {}) };
+      return { ...this.chatOf(c, g), viewpoint: this.viewOf(c, g.person), ...(previewed ? { lastMessagePreview: m === null || last === undefined ? null : { id: m.id, createdDateTime: m.createdDateTime, isDeleted: last.deletedAt !== null, messageType: m.messageType, from: m.from, body: m.body } } : {}), ...(peopled ? { members: this.peopleOf(c).slice(0, PEOPLE_IN_A_LIST) } : {}) };
     });
-    return g.scopes.includes("Chat.Read") ? this.page(a, listed, 20) : this.allowed(g, "Chat.Read", () => null);
+    return g.scopes.includes("Chat.Read") ? this.page(a, listed, 20, peopled ? 25 : 50) : this.allowed(g, "Chat.Read", () => null);
   }
 
   private oneChat(a: Asked, g: Granted, [id, what]: string[]): Told {
@@ -376,11 +405,37 @@ export class FakeTeams extends FakeMicrosoft {
     const c = this.chats.find((x) => x.id === id);
     if (c === undefined) return missing("The chat");
     if (!c.members.some((x) => x.person === g.person)) return no(403, "Forbidden", "Your account does not have access to this chat.");
-    if (what === undefined) return { status: 200, body: { ...this.chatOf(c, g), ...(this.chatSaysHow ? { viewpoint: this.viewOf(c, g.person) } : {}) } };
-    if (what === "members") return { status: 200, body: { value: c.members.map(({ person }) => ({ "@odata.type": "#microsoft.graph.aadUserConversationMember", id: randomBytes(24).toString("base64url"), roles: ["owner"], displayName: person.name, userId: person.objectId, email: person.username, tenantId: person.directory.id })) } };
+    const q = a.url.searchParams;
+    if (what === undefined) return { status: 200, body: { ...this.chatOf(c, g), ...(this.chatSaysHow ? { viewpoint: this.viewOf(c, g.person) } : {}), ...(q.get("$expand") === "members" ? { members: this.peopleOf(c).slice(0, PEOPLE_IN_A_LIST) } : {}) } };
+    if (what === "members") {
+      assert.equal(a.url.search, "", "of a chat's people nothing can be asked but who they are");
+      return { status: 200, body: { value: this.peopleOf(c) } };
+    }
     assert.equal(what, "messages");
-    if (![null, "createdDateTime desc", "lastModifiedDateTime desc"].includes(a.url.searchParams.get("$orderby"))) return no(400, "BadRequest", "QueryOptions to order by is not supported for this property.");
-    return this.page(a, [...c.messages].reverse().map((m) => ({ ...messageOf(m, this.words(a)), chatId: c.id, channelIdentity: null })), 20);
+    if (![null, "createdDateTime desc", "lastModifiedDateTime desc"].includes(q.get("$orderby"))) return no(400, "BadRequest", "QueryOptions to order by is not supported for this property.");
+    // Only those from before a moment, and only of a list that is in that order.
+    const before = /^createdDateTime lt (\S+)$/.exec(q.get("$filter") ?? "");
+    if (q.get("$filter") !== null && (before === null || Number.isNaN(Date.parse(before[1] as string)) || q.get("$orderby") !== "createdDateTime desc")) return no(400, "BadRequest", "Query option 'Filter' is not supported this way.");
+    const asked = before === null ? c.messages : c.messages.filter((m) => Date.parse(m.at) < Date.parse(before[1] as string));
+    return this.page(a, [...asked].reverse().map((m) => this.inChat(c, m, a)), 20);
+  }
+
+  private inChat(c: TeamsChatRoom, m: TeamsWritten, a: Asked): Entry {
+    return { ...messageOf(m, this.words(a)), chatId: c.id, channelIdentity: null };
+  }
+
+  // What the app writes into a chat for a person who is in it, as them.
+  private saidFor(a: Asked, g: Granted, id: string): Told {
+    if (!g.scopes.includes("ChatMessage.Send")) return this.allowed(g, "ChatMessage.Send", () => null);
+    const c = this.chats.find((x) => x.id === id);
+    if (c === undefined) return missing("The chat");
+    if (!c.members.some((x) => x.person === g.person)) return no(403, "Forbidden", "Your account does not have access to this chat.");
+    const { body = {} } = JSON.parse(String(a.body ?? "{}")) as { body?: { contentType?: string; content?: string } };
+    const said = body.content ?? "";
+    if (said.trim() === "") return no(400, "BadRequest", "Invalid Request. Message body is missing.");
+    if (Buffer.byteLength(said) > LONGEST) return no(413, "RequestEntityTooLarge", "The request entity is too large.");
+    const m = this.laid(c, g.person, { ...this.written(g.person, "", { html: said }), format: body.contentType === "html" ? "html" : "text", through: g.app });
+    return { status: 201, body: this.inChat(c, m, a) };
   }
 
   private channelsOf(g: Granted): TeamsChannelOf[] {

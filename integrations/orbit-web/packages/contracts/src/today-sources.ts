@@ -44,7 +44,8 @@ export interface TodayConnectionView {
   // Azure DevOps and Microsoft Teams: the Microsoft Entra tenant they signed in at.
   tenant: string | null;
   state: TodayConnectionState;
-  // Whether the sign-in itself could change things there (null: the provider does not say). Today only ever reads.
+  // Whether the sign-in itself could change things there (null: the provider does not say); at Microsoft Teams, whether it
+  // may send a message a person approved. Today only ever reads.
   canWrite: boolean | null;
   checkedAt: string | null;
   trouble: TodayTrouble | null;

@@ -46,6 +46,8 @@ export async function boot(o = {}) {
   const { TodayDayKeeper } = await load("src/contexts/today/application/day-keeper.js");
   const { DayPlanner } = await load("src/contexts/executive/application/day-planner.js");
   const { PullReviewKeeper } = await load("src/contexts/pull-reviews/application/review-keeper.js");
+  const { ConversationListener } = await load("src/contexts/teams/application/conversation-listener.js");
+  const { OutboundSender } = await load("src/contexts/teams/application/outbound-sender.js");
   const { GitRepository } = await load("src/testing/git-repository.js");
   const { TodaySyncRunner } = await load("src/contexts/today/application/sync-runner.js");
   const sandbox = new FakeSandboxProvider();
@@ -83,11 +85,13 @@ export async function boot(o = {}) {
     const line = (full_name) => JSON.stringify({ full_name, name: full_name.split("/")[1], owner: full_name.split("/")[0], private: true, default_branch: "main", updated_at: "2026-11-01T00:00:00Z", archived: false, fork: false });
     fake.on((file, args) => program("gh", "api")(file, args) && !args.includes("--include") && args.some((a) => a.startsWith("user/repos?")), { run: { stdout: ["octo/sum-fixture", "acme/tools", ...names].map(line).join("\n") } });
   };
-  // What Orbit Today does by the clock at this minute, done to its end; then what whoever prepares reviews does, and the CEO's
-  // plan of the day: a run one of them asks for goes on by itself. Twice: a round that was under way had looked at the clock
-  // before it was moved.
+  // What Orbit Today does by the clock at this minute, done to its end; then what whoever listens to Teams conversations does,
+  // or looks for a message there, whoever prepares reviews, and the CEO's plan of the day: a run one of them asks for goes on by
+  // itself. Twice: a round that was under way had looked at the clock before it was moved.
   const minute = async () => {
     for (let i = 0; i < 2; i += 1) await h.app.get(TodayDayKeeper).tick();
+    await h.app.get(JobQueue).drained(30_000);
+    for (let i = 0; i < 2; i += 1) await Promise.all([h.app.get(ConversationListener).tick(), h.app.get(OutboundSender).tick()]);
     await h.app.get(JobQueue).drained(30_000);
     for (let i = 0; i < 2; i += 1) {
       await h.app.get(PullReviewKeeper).tick();

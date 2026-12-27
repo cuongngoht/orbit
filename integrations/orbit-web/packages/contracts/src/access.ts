@@ -1,5 +1,5 @@
-// WHAT THE COMPANY'S EMPLOYEES MAY USE (0.8.2): its repositories, its MCP servers and its mailboxes, decided for each
-// employee in ONE order, every time it is asked:
+// WHAT THE COMPANY'S EMPLOYEES MAY USE (0.8.2): its repositories, its MCP servers, its mailboxes and (0.9.0) the Teams
+// accounts a person connected, decided for each employee in ONE order, every time it is asked:
 //
 //   company mandatory restrictions   a resource closed to everybody (its ceiling NO_ACCESS), branches nobody writes to
 //   company ceiling                  the most anybody below may be given
@@ -24,12 +24,13 @@ export const GRANTED_MODES: readonly GrantedMode[] = ["NO_ACCESS", "READ_ONLY", 
 export const MODE_RANK: Record<GrantedMode, number> = { NO_ACCESS: 0, READ_ONLY: 1, READ_WRITE: 2 };
 export const ACCESS_MODE_LABELS: Record<AccessMode, string> = { INHERIT: "Inherit", NO_ACCESS: "No access", READ_ONLY: "Read only", READ_WRITE: "Read & write" };
 
-export const ACCESS_RESOURCE_KINDS = ["repository", "mcp_server", "mailbox", "database", "pipeline", "environment"] as const;
+export const ACCESS_RESOURCE_KINDS = ["repository", "mcp_server", "mailbox", "teams_account", "database", "pipeline", "environment"] as const;
 export type AccessResourceKind = (typeof ACCESS_RESOURCE_KINDS)[number];
 export const ACCESS_RESOURCE_LABELS: Record<AccessResourceKind, string> = {
   repository: "Repository",
   mcp_server: "MCP server",
   mailbox: "Mailbox",
+  teams_account: "Teams account",
   database: "Database",
   pipeline: "Pipeline",
   environment: "Environment",
@@ -39,6 +40,7 @@ export const MAX_MODE: Record<AccessResourceKind, GrantedMode> = {
   repository: "READ_WRITE",
   mcp_server: "READ_ONLY",
   mailbox: "READ_WRITE",
+  teams_account: "READ_WRITE",
   database: "READ_WRITE",
   pipeline: "READ_WRITE",
   environment: "READ_WRITE",
@@ -176,12 +178,14 @@ export function branchAllowed(e: Pick<EffectiveAccessView, "mode" | "branches" |
   return !write || !e.protectedBranches.some((p) => branchMatches(p, branch));
 }
 
-// The modes a scope may set for a kind: the company always says something concrete; an MCP server is never written to;
-// a mailbox is read through a grant naming its folders (the department's or the employee's own), so a mailbox RULE is
-// the company's ceiling or an employee's restriction.
+// What is read through a grant that names parts of it (the department's, or the employee's own): a mailbox by its folders, a
+// Teams account by its conversations. A RULE on one is only the company's ceiling or an employee's restriction.
+export const GRANTED_IN_PARTS: readonly AccessResourceKind[] = ["mailbox", "teams_account"];
+
+// The modes a scope may set for a kind: the company always says something concrete; an MCP server is never written to.
 export function modesAllowed(scope: AccessScope, kind: AccessResourceKind): readonly AccessMode[] {
   if (kind === "mcp_server") return scope === "company" ? ["NO_ACCESS", "READ_ONLY"] : ["INHERIT", "NO_ACCESS", "READ_ONLY"];
-  if (kind === "mailbox") return scope === "company" ? ["NO_ACCESS"] : scope === "employee" ? ["INHERIT", "NO_ACCESS", "READ_ONLY"] : [];
+  if (GRANTED_IN_PARTS.includes(kind)) return scope === "company" ? ["NO_ACCESS"] : scope === "employee" ? ["INHERIT", "NO_ACCESS", "READ_ONLY"] : [];
   return scope === "company" ? GRANTED_MODES : ACCESS_MODES;
 }
 
@@ -191,6 +195,7 @@ const KIND_WORDS: Record<AccessResourceKind, string> = {
   repository: "a repository",
   mcp_server: "an MCP server",
   mailbox: "a mailbox",
+  teams_account: "a Teams account",
   database: "a database",
   pipeline: "a pipeline",
   environment: "an environment",
@@ -211,7 +216,7 @@ function ruleOf(r: unknown, i: number, scope: AccessScope, seen: Set<string>, er
   else if (kind !== null) seen.add(`${kind}:${resourceId}`);
   const mode = (ACCESS_MODES as readonly unknown[]).includes(r.mode) ? (r.mode as AccessMode) : null;
   if (mode === null) errors.push(`${at}.mode must be one of ${ACCESS_MODES.join(", ")}`);
-  else if (kind !== null && !modesAllowed(scope, kind).includes(mode)) errors.push(modesAllowed(scope, kind).length === 0 ? `${at}: ${SCOPE_WORDS[scope]}'s access to ${KIND_WORDS[kind]} is not a rule (give its mailbox grant instead)` : `${at}.mode: ${SCOPE_WORDS[scope]} sets ${KIND_WORDS[kind]} to ${modesAllowed(scope, kind).join(", ")}`);
+  else if (kind !== null && !modesAllowed(scope, kind).includes(mode)) errors.push(modesAllowed(scope, kind).length === 0 ? `${at}: ${SCOPE_WORDS[scope]}'s access to ${KIND_WORDS[kind]} is not a rule (give a grant of it instead)` : `${at}.mode: ${SCOPE_WORDS[scope]} sets ${KIND_WORDS[kind]} to ${modesAllowed(scope, kind).join(", ")}`);
   const ceiling = r.ceiling === undefined || r.ceiling === null ? undefined : (GRANTED_MODES as readonly unknown[]).includes(r.ceiling) ? (r.ceiling as GrantedMode) : null;
   if (ceiling === null) errors.push(`${at}.ceiling must be one of ${GRANTED_MODES.join(", ")}`);
   if (scope !== "company" && ceiling !== undefined && ceiling !== null) errors.push(`${at}.ceiling is the company's alone`);

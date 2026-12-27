@@ -1,6 +1,6 @@
 // ELIGIBILITY (Workforce → Work, synchronous, in the caller's transaction): may this employee take work NOW, and what
 // does a claim pin? Asked by every claim -- a person's "start now", the queue's next item, a schedule's occurrence -- so
-// one rule decides them all. It locks the employee's row FIRST (FOR UPDATE): every claim takes its locks in the same
+// one rule decides them all. It locks the employee's row FIRST: every claim takes its locks in the same
 // order (employee → assignment → reservation → office version), and two claims of one employee take turns.
 import { Inject, Injectable } from "@nestjs/common";
 import type { EmployeeKind, EmployeeProfile, ExecutionProfile, ExecutionSources } from "@orbit-web/contracts";

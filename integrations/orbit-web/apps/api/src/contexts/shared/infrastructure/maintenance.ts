@@ -17,7 +17,10 @@
 //                               they ran out (a start lets go of its own account's; this, of every account's). A mail an
 //                               employee drafted and nobody proposed in EMAIL_LIMITS.outboundTextDays ends expired, and
 //                               a settled mail's text is cleared that long after it was settled (its digest, addresses
-//                               and subject stay: what was sent, and to whom, is still said). Of Orbit Today (0.9.0): a
+//                               and subject stay: what was sent, and to whom, is still said); so are the text of a
+//                               message to a Teams chat and the names of who was in it (0.9.0), and how far a source heard
+//                               a conversation in which nothing was written for longer than it would start work with. Of
+//                               Orbit Today (0.9.0): a
 //                               reading of its sources 14 days after it ended; what changed of an issue or a pull request
 //                               after 90 days; and, that long after one was handled -- or could no longer be seen -- what
 //                               the provider had said of it (its row stays: what was done for it still names it); a
@@ -30,7 +33,7 @@
 //     maintenance.audit-verify  checks every audit chain from its first record and moves its checkpoint (a start checks
 //                               only what was recorded since)
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown, type OnModuleInit } from "@nestjs/common";
-import { EMAIL_LIMITS, EMAIL_OUTBOUND_ENDED } from "@orbit-web/contracts";
+import { EMAIL_LIMITS, EMAIL_OUTBOUND_ENDED, TEAMS_LIMITS, TEAMS_OUTBOUND_ENDED, TODAY_TALK_LIMITS } from "@orbit-web/contracts";
 import { Db, type Param } from "../../../infra/db/db.js";
 import { SYSTEM_ACCOUNT_ID } from "../../../infra/accounts/stores.js";
 import { systemContext } from "../../../modules/auth/principal.js";
@@ -62,6 +65,8 @@ export interface RetentionResult {
   signIns: number;
   outboundDrafts: number;
   outboundTexts: number;
+  teamsTexts: number;
+  teamsHeard: number;
   grantUses: number;
   todayRuns: number;
   todayEvents: number;
@@ -196,6 +201,18 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
           AND (account_id, id) IN (SELECT account_id, id FROM email.outbound WHERE body_text IS NOT NULL AND updated_at < $1 AND state = ANY($3::text[]) LIMIT ${BATCH})`,
       [outboundBefore, now.toISOString(), [...EMAIL_OUTBOUND_ENDED]],
     );
+    const teamsTexts = await this.batched(
+      `UPDATE teams.outbound SET body_text = NULL, people = NULL, cleared_at = $2
+        WHERE cleared_at IS NULL AND updated_at < $1 AND state = ANY($3::text[])
+          AND (account_id, id) IN (SELECT account_id, id FROM teams.outbound WHERE cleared_at IS NULL AND updated_at < $1 AND state = ANY($3::text[]) LIMIT ${BATCH})`,
+      [new Date(now.getTime() - TEAMS_LIMITS.textDays * DAY_MS).toISOString(), now.toISOString(), [...TEAMS_OUTBOUND_ENDED]],
+    );
+    // How far a conversation was heard, once nothing written since could be new to its source: a day more than a message is
+    // young enough to start work.
+    const teamsHeard = await this.batched(
+      `DELETE FROM teams.heard WHERE due_at IS NULL AND (account_id, source_id, object_key) IN (SELECT account_id, source_id, object_key FROM teams.heard WHERE due_at IS NULL AND updated_at < $1 LIMIT ${BATCH})`,
+      [new Date(now.getTime() - (TODAY_TALK_LIMITS.days + 1) * DAY_MS).toISOString()],
+    );
     // Grant-use traces of long-ended missions (never while the mission is still open or its hand-ins could still settle).
     const grantUses = await this.batched(
       `DELETE FROM intelligence.grant_uses WHERE (account_id, run_id, scope) IN (
@@ -234,10 +251,10 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
     );
     // The CEO's plan of a briefing's day went with the briefing.
     const ceoPlans = await this.batched(`DELETE FROM executive.day_plans WHERE id IN (SELECT id FROM executive.day_plans WHERE message_id IS NOT NULL AND created_at < $1 LIMIT ${BATCH})`, [todayBefore]);
-    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns, outboundDrafts, outboundTexts, grantUses, todayRuns, todayEvents, todayItems, todayBriefings, todayReminders, todayPlans, ceoPlans };
+    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns, outboundDrafts, outboundTexts, teamsTexts, teamsHeard, grantUses, todayRuns, todayEvents, todayItems, todayBriefings, todayReminders, todayPlans, ceoPlans };
     if (Object.values(result).some((n) => n > 0)) {
       this.logger.log(
-        `retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished sign-in(s) to a mailbox or a Teams account, the text of ${outboundTexts} settled mail(s), ended ${outboundDrafts} draft(s) nobody proposed, and removed ${grantUses} old grant-use record(s), ${todayRuns} reading(s) of Today's sources, ${todayEvents} change(s) of what Today found, the text of ${todayItems} thing(s) handled long ago, ${todayBriefings} briefing(s), ${todayReminders} settled reminder(s), ${todayPlans} plan(s) nothing holds of and ${ceoPlans} plan(s) of days long past the CEO wrote`,
+        `retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished sign-in(s) to a mailbox or a Teams account, the text of ${outboundTexts} settled mail(s) and of ${teamsTexts} settled message(s) to Teams chats, how far ${teamsHeard} quiet conversation(s) had been heard, ended ${outboundDrafts} draft(s) nobody proposed, and removed ${grantUses} old grant-use record(s), ${todayRuns} reading(s) of Today's sources, ${todayEvents} change(s) of what Today found, the text of ${todayItems} thing(s) handled long ago, ${todayBriefings} briefing(s), ${todayReminders} settled reminder(s), ${todayPlans} plan(s) nothing holds of and ${ceoPlans} plan(s) of days long past the CEO wrote`,
       );
       await this.audit.record(systemContext("orbit-web", null), { type: "maintenance.retention", outcome: "removed", accountId: null, data: { ...result, inboxBefore, jobsBefore } });
     }

@@ -289,6 +289,9 @@ test("an account starts permissive by default in both deployments, preserving ha
     assert.equal(evaluate(policy(p), ask({ principalType: "service", principalId: "delivery", action: "delivery.send", resource: "hook-1" })).verdict, "allow");
     assert.equal(verdict(p, "deployment.production"), "require_approval");
     assert.equal(verdict(p, "database.production.migrate"), "require_approval");
+    // What an employee would write as a person, that person reads first; what it was let read, it reads.
+    assert.equal(verdict(p, "teams.send"), "require_approval");
+    assert.equal(verdict(p, "teams.read"), "allow");
     for (const denied of ["data.production.destroy", "filesystem.outside_workspace", "credential.read_raw", "governance.policy.modify"] as const) {
       assert.equal(verdict(p, denied), "deny", denied);
     }
@@ -322,7 +325,7 @@ test("every action names its ceiling for an external system; under the default p
 });
 
 test("an account's policy written before 0.8.2 names none of its actions: each is decided by the default decision, never allowed", () => {
-  const added = new Set(["service_account.manage", "enterprise.mission.create", "enterprise.artifact.read", "automation.configure", "automation.execute", "delivery.configure", "delivery.send", "email.read", "email.send", "intelligence.promote", "performance.read", "objective.manage", "objective.evaluate", "objective.propose"]);
+  const added = new Set(["service_account.manage", "enterprise.mission.create", "enterprise.artifact.read", "automation.configure", "automation.execute", "delivery.configure", "delivery.send", "email.read", "email.send", "teams.read", "teams.send", "intelligence.promote", "performance.read", "objective.manage", "objective.evaluate", "objective.propose"]);
   const before = { ...base(), rules: base().rules.filter((r) => !added.has(r.action)) };
   for (const action of added) {
     for (const principalType of ["human", "agent", "service", "external"] as const) {
@@ -344,8 +347,8 @@ test("an account's policy written before 0.8.2 names none of its actions: each i
 });
 
 test("an action nothing asks a person to approve is said so: approvalSupported, and the policy's lint warns of a rule that would stop it", () => {
-  for (const action of ["automation.configure", "email.read", "objective.evaluate", "work.assign", "notification.send"] as const) assert.equal(approvalSupported(action), false, action);
-  for (const action of ["enterprise.mission.create", "automation.execute", "delivery.send", "email.send", "repository.push"] as const) assert.equal(approvalSupported(action), true, action);
+  for (const action of ["automation.configure", "email.read", "teams.read", "objective.evaluate", "work.assign", "notification.send"] as const) assert.equal(approvalSupported(action), false, action);
+  for (const action of ["enterprise.mission.create", "automation.execute", "delivery.send", "email.send", "teams.send", "repository.push"] as const) assert.equal(approvalSupported(action), true, action);
   const warned = lintDelegation({ rules: [{ id: "slow", action: "objective.manage", effect: "require_approval" }], delegation: undefined });
   assert.deepEqual(warned.map((w) => w.code), ["APPROVAL_UNSUPPORTED"]);
 });

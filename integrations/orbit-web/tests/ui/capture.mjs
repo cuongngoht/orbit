@@ -47,6 +47,25 @@ const toOutlook = async (page) => {
   await page.getByRole("region", { name: "What it would do now" }).evaluate((el) => el.scrollIntoView({ block: "end" }));
 };
 const toDraft = (page) => page.getByRole("region", { name: "Draft of the review" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+// What a department may read of her Teams, with the list it is chosen from: nothing is chosen by looking.
+const toConversations = async (page) => {
+  const list = page.getByRole("button", { name: "Choose conversations" }).first();
+  await list.waitFor();
+  await list.click();
+  await page.getByRole("group", { name: "Chats" }).waitFor();
+};
+const toTeamsSource = async (page) => {
+  const form = page.getByRole("region", { name: "New event source" });
+  if ((await form.count()) === 0) await page.getByRole("button", { name: "New source" }).click();
+  await form.getByRole("combobox", { name: "Kind" }).selectOption({ label: "Teams conversation" });
+  await form.getByRole("combobox", { name: "Teams account" }).selectOption({ index: 1 });
+  await form.getByRole("option", { name: /\(Group chat/ }).first().waitFor({ state: "attached" });
+};
+const toProposed = async (page) => {
+  const proposed = page.getByRole("region", { name: "Messages employees proposed" });
+  await proposed.getByRole("listitem").first().waitFor();
+  await proposed.evaluate((el) => el.scrollIntoView({ block: "start" }));
+};
 const toItsApp = async (page) => {
   await teams(page).getByRole("button", { name: "Manage the Microsoft app" }).click();
   await toTeams(page);
@@ -109,6 +128,12 @@ const SCREENS = [
   { id: "settings-microsoft-app", hash: () => "#/?settings=connections", since: "0.9.0", act: toItsApp },
   { id: "settings-teams", hash: () => "#/?settings=connections", since: "0.9.0", who: "ann", act: toTeams },
   { id: "settings-teams-channels", hash: () => "#/?settings=connections", since: "0.9.0", who: "ann", act: toChannels },
+  // Her company at work on two of her chats (lib/conversations.mjs): what a department may read, a conversation a rule
+  // listens to and the form for one more, the message that waits for her, and what became of those before it.
+  { id: "department-teams", hash: (_, d) => `#/office/department/${d.org.dept.Releases}/conversations`, since: "0.9.0", who: "ann", act: toConversations },
+  { id: "automation-teams", hash: () => "#/office/automation/sources", since: "0.9.0", who: "ann", act: toTeamsSource },
+  { id: "approval-teams", hash: (_, d, m) => `#/governance/approvals/${m.answering.approval}`, since: "0.9.0", who: "ann" },
+  { id: "settings-teams-messages", hash: () => "#/?settings=connections", since: "0.9.0", who: "ann", act: toProposed },
   { id: "sign-in", hash: () => "#/", since: "0.9.0", who: "nobody" },
 ];
 const MOMENTS = ["certificate", undefined, "opened"];
@@ -233,8 +258,10 @@ try {
   const microsoft = screens.some((s) => /microsoft|teams|sign-in|connections|^today(-conversation)?$/.test(s.id));
   // Ann's day first: her employees run before the acceptance organization's wait fills the host they share.
   const day = of("ann").length === 0 && !microsoft ? null : await seedToday(ctx);
-  const seeded = of("owner").length === 0 ? null : await seedAcceptance(ctx);
-  const its = microsoft ? await seedMicrosoft(ctx, day.username) : null;
+  const its = microsoft ? await seedMicrosoft(ctx, day) : null;
+  // And the acceptance organization last, once that first moment is over: Ann's company works on what was written to her.
+  let rest = null;
+  const seeds = () => (rest ??= (async () => ({ written: await its?.works(), seeded: of("owner").some((s) => s.when !== "certificate") ? await seedAcceptance(ctx) : null }))());
   browser = await chromium.launch();
   const axe = axeSource();
   const ann = day === null ? null : await ctx.h.account(day.username);
@@ -249,7 +276,7 @@ try {
     return themes.flatMap((theme) => viewports.flatMap((vp) => now.map((p) => ({ theme, vp, ...p }))));
   });
   for (const { theme, vp, when, open, screens: theirs } of passes) {
-    const written = when === "certificate" ? undefined : await its?.works();
+    const { written, seeded } = when === "certificate" ? {} : await seeds();
     const { context, page, problems } = await open({ viewport: VIEWPORTS[vp], theme });
     for (const s of theirs) {
       const name = `${s.id}-${vp}-${theme}`;

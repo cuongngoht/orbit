@@ -299,6 +299,7 @@ const NO_APPROVAL_FLOW: readonly ActionKind[] = [
   "automation.configure",
   "delivery.configure",
   "email.read",
+  "teams.read",
   "employee.desk.publish",
   "intelligence.promote",
   "performance.read",
@@ -358,6 +359,8 @@ export const UPGRADE_ACTIONS: readonly ActionKind[] = [
   "delivery.send",
   "email.read",
   "email.send",
+  "teams.read",
+  "teams.send",
   "employee.desk.publish",
   "intelligence.promote",
   "performance.read",
@@ -411,8 +414,9 @@ export type PolicyDeployment = "single" | "governed";
 // after signing in -- and what a first change is compared with. Orbit starts permissive by default (all operational
 // actions, web tools, connectors, git pushes/PRs/merges, email/deliveries, staging/rollback and external DB writes are
 // allowed until the owner tightens them in Governance), while keeping hard security floors intact (no raw credentials,
-// no filesystem access outside the sandbox, agents can never modify Governance/Audit, and production deploy/migrate
-// require owner approval by default; destructive production data stays denied).
+// no filesystem access outside the sandbox, agents can never modify Governance/Audit, and production deploy/migrate --
+// and (0.9.0) a Teams message, which goes out as a person -- require owner approval by default; destructive production
+// data stays denied).
 //
 //   single    isolation OPTIONAL -- it can never be proven in one container, and requiring it would refuse every run.
 //   governed  isolation REQUIRED -- containers prove isolation while keeping operational actions open until restricted.
@@ -502,6 +506,10 @@ export function defaultAccountPolicy(accountId: string, deployment: PolicyDeploy
       { id: "executive-plan", action: "executive.plan.prepare", effect: "allow" },
       { id: "executive-today", action: "executive.today.read", effect: "allow" },
       { id: "review-prepare", action: "review.prepare", effect: "allow" },
+      // Nobody who works here reads a person's conversation until that person lets them; and what goes out as a person, one
+      // of them reads first.
+      { id: "teams-read", action: "teams.read", effect: "allow" },
+      { id: "teams-send", action: "teams.send", effect: "require_approval" },
     ],
   };
 }

@@ -7,9 +7,9 @@
 // A rule is held to what it names whenever its document says something new and whenever it is to take events again: its
 // source takes events of those types, its template revision is there and its input mapped whole, and its grant is in
 // force and covers the source, the template and the department the template's missions are started in -- and, for an
-// email source, its missions go to one employee by name who is let read the folder the source watches; for reviews (0.9.0),
-// to whoever may read the repositories it is about. An event is held to all of it again when it comes (the dispatch), since
-// anything may have changed meanwhile.
+// email source, its missions go to one employee by name who is let read the folder the source watches; for a Teams source
+// (0.9.0), to somebody who is let read its conversation; for reviews (0.9.0), to whoever may read the repositories it is
+// about. An event is held to all of it again when it comes (the dispatch), since anything may have changed meanwhile.
 //
 // A SIMULATION says what a document would do with an event -- one recorded, or a sample -- and decides nothing: it writes
 // nothing, records nothing, and asks the account's policy without a decision.
@@ -45,8 +45,8 @@ import { AutomationGrantRepository } from "../infrastructure/grants.repository.j
 import { AutomationOfficeReader } from "../infrastructure/office.reader.js";
 import { TriggerRuleRepository } from "../infrastructure/rules.repository.js";
 import { EventSourceRepository } from "../infrastructure/sources.repository.js";
-import { EMAIL_SOURCES, mailboxGap, type EmailSources } from "./email-sources.port.js";
 import { PULL_REVIEWS, type PullReviews } from "./pull-reviews.port.js";
+import { ReadingRights } from "./reading-rights.js";
 
 const RULE = "Trigger rule";
 const now = (): string => new Date().toISOString();
@@ -66,7 +66,7 @@ export class TriggerRulesService {
     @Inject(MissionTemplatesService) private readonly templates: MissionTemplatesService,
     @Inject(AutomationOfficeReader) private readonly office: AutomationOfficeReader,
     @Inject(PolicyService) private readonly policy: PolicyService,
-    @Inject(EMAIL_SOURCES) private readonly mail: EmailSources,
+    @Inject(ReadingRights) private readonly rights: ReadingRights,
     @Inject(PULL_REVIEWS) private readonly reviews: PullReviews,
   ) {}
 
@@ -147,8 +147,8 @@ export class TriggerRulesService {
     if (departmentId === null) throw unprocessable("department_not_granted", `Automation cannot start this work: ${NO_DEPARTMENT}.`);
     const gaps = grantGaps(grant.scope, { sourceId: d.sourceId, templateId: d.templateId, departmentId });
     if (gaps.length > 0) throw unprocessable("grant_scope", `The automation grant does not cover ${gapWords(gaps)}.`, { gaps });
-    const mailbox = source.kind === "email" ? await mailboxGap(this.mail, orbitId, d.sourceId, revision.document.target) : null;
-    if (mailbox !== null) throw unprocessable(mailbox.code, `Mail of ${source.name} cannot start this work: ${mailbox.words}.`);
+    const unread = await this.rights.gap(orbitId, source, revision.document.target);
+    if (unread !== null) throw unprocessable(unread.code, `${unread.what === "mail" ? "Mail" : "Messages"} of ${source.name} cannot start this work: ${unread.words}.`);
     if (d.review === null) return;
     if (source.kind !== "internal") throw unprocessable("review_source_not_internal", `${source.name} is an outside system's: which reviews wait is known by Orbit Web alone, so a rule about them takes its events from an internal source.`);
     const gap = await this.reviews.gap(orbitId, d.review, revision.document.target);
@@ -194,8 +194,8 @@ export class TriggerRulesService {
       const limit = limitReached(grant.scope.limits, grant.usage);
       if (limit !== null) blockers.push(limitWords(limit, grant.scope.limits));
     }
-    const mailbox = source?.kind === "email" && revision !== null ? await mailboxGap(this.mail, orbitId, d.sourceId, revision.document.target) : null;
-    if (mailbox !== null) blockers.push(mailbox.words);
+    const unread = source === null || revision === null ? null : await this.rights.gap(orbitId, source, revision.document.target);
+    if (unread !== null) blockers.push(unread.words);
     const gap = d.review === null || revision === null ? null : await this.reviews.gap(orbitId, d.review, revision.document.target);
     if (gap !== null) blockers.push(gap.words);
     // What the policy in effect would say now, asked as the dispatch would ask -- recording nothing.

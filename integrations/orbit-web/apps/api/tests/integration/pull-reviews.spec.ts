@@ -149,6 +149,8 @@ describe("reviews prepared for a person", () => {
     const { title = ORDER, files: _files, from: _from, ...rest } = o;
     return Object.assign(github.work.pullRequest(at, title, { by: cara, reviewers: [p.gh], head, base: "trunk", ...rest }), { branch });
   }
+  // Whether git is asked for this one's change: the reviews of the owners before go on meanwhile.
+  const fetches = (file: string, args: readonly string[], t: GitHubPullThread): boolean => file.endsWith("git") && args.includes("fetch") && args.some((a) => a.includes(t.pull.head.sha));
   const push = (t: GitHubPullThread & { branch: string }, files: Record<string, FileNow>): string => github.work.push(t, tools.commit(t.branch, files, "More"));
   const read = async (p: Pick<Owner, "b" | "source">): Promise<void> => void (await kit.read(p.b, p.source));
 
@@ -472,6 +474,26 @@ describe("reviews prepared for a person", () => {
     assert.deepEqual(await kept(p), ["outdated: base_moved", "ready"]);
   });
 
+  test("going into a branch nobody can read, it keeps its draft; the branch is asked for every five minutes, and the draft held to it once it is there", async () => {
+    const p = await owner();
+    await rule(p);
+    const t = await begun(p);
+    const r = await review(p, t, "ready");
+    const base = `later/${branches}`;
+    kit.later(1);
+    github.work.retarget(t, base);
+    await read(p);
+    const asked = (): number => kit.fake.calls.filter((c) => c.args.includes("ls-remote") && c.args.includes(`refs/heads/${base}`)).length;
+    for (let i = 0; i < 10; i += 1) await hours(1 / 60);
+    const times = await eventually(async () => asked(), (n) => n >= 2);
+    assert.ok(times <= 3, `${times} times in ten minutes`);
+    assert.deepEqual((await reviews(p, t)).map((x) => [x.id, x.state, x.baseRef]), [[r.id, "ready", "trunk"]]);
+    tools.commit(base, { "NOTES.md": "One\n" }, "Notes", BASE);
+    await hours(0.1);
+    await eventually(() => reviews(p, t), (all) => all[0]?.baseRef === base);
+    assert.deepEqual(await kept(p), ["ready"]);
+  });
+
   // ---- which it is about ------------------------------------------------------------------------------------------------------------------------
 
   test("what a rule leaves out it never prepares: a fork, a draft, another branch", async () => {
@@ -538,8 +560,10 @@ describe("reviews prepared for a person", () => {
     await read(p);
     await hours(4);
     assert.deepEqual([(await review(p, yes, "asked")).mission, (await review(p, no, "asked")).mission], [null, null]);
+    // Its rule has been asked by then; the rule asks its owner a moment later, in a job of its own.
     const decide = async (t: GitHubPullThread, how: "grant" | "reject"): Promise<unknown> => {
-      const [x] = await h.sql("SELECT a.id, a.fingerprint FROM pull_reviews.reviews r JOIN automation.trigger_executions x ON x.incoming_event_id = r.event_id JOIN governance.approvals a ON a.id = x.approval_id WHERE r.account_id = $1 AND r.number = $2", [p.b.accountId, t.number]);
+      const waits = "SELECT a.id, a.fingerprint FROM pull_reviews.reviews r JOIN automation.trigger_executions x ON x.incoming_event_id = r.event_id JOIN governance.approvals a ON a.id = x.approval_id WHERE r.account_id = $1 AND r.number = $2 AND a.state = 'pending'";
+      const [x] = await eventually(() => h.sql(waits, [p.b.accountId, t.number]), (rows) => rows.length === 1);
       return ok(await p.b.send("POST", `/api/governance/approvals/${String(x?.id)}/${how}`, { fingerprint: x?.fingerprint }));
     };
     await decide(yes, "grant");
@@ -555,7 +579,7 @@ describe("reviews prepared for a person", () => {
     const third = pull(p);
     const fetching = gate();
     let held = false;
-    kit.fake.on((file, args) => file.endsWith("git") && args.includes("fetch") && !held, {
+    kit.fake.on((file, args) => !held && fetches(file, args, third), {
       run: async () => {
         held = true;
         await fetching.wait();
@@ -719,8 +743,13 @@ describe("reviews prepared for a person", () => {
   test("a draft that waits for its owner holds nobody; sent back, it is written again in its turn, and what they made of it stays theirs", async () => {
     const p = await owner();
     await rule(p);
-    const [one, two] = [pull(p), pull(p)];
+    const one = pull(p);
     mindOf(one.number).work = async (caller) => void (await handIn(caller, draftOf({ summary: caller.prompt.includes("Say which test holds it") ? "With its test." : "Without." })));
+    await read(p);
+    await hours(4);
+    const first = await review(p, one, "ready");
+    // Mai is at another while the first waits.
+    const two = pull(p);
     const g = gate();
     mindOf(two.number).work = async (caller) => {
       await g.wait();
@@ -728,8 +757,6 @@ describe("reviews prepared for a person", () => {
     };
     await read(p);
     await hours(4);
-    const first = await review(p, one, "ready");
-    // Mai is at the second while the first waits.
     await review(p, two, "working");
     const root = async (): Promise<MissionDetail["assignments"][number]> => (await mission(p, first.mission?.id as string)).assignments[0] as MissionDetail["assignments"][number];
     const handedIn = await root();
@@ -767,7 +794,7 @@ describe("reviews prepared for a person", () => {
     kit.later(240);
     const fetching = gate();
     let held = false;
-    kit.fake.on((file, args) => file.endsWith("git") && args.includes("fetch") && !held, {
+    kit.fake.on((file, args) => !held && fetches(file, args, t), {
       run: async () => {
         held = true;
         await fetching.wait();

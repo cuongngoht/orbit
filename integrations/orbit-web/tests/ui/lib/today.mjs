@@ -304,5 +304,5 @@ export async function seedToday(ctx) {
   assert.ok(reminders.some((r) => r.kind === "snooze"), "she is told that what she put off is hers again");
   const { briefings } = ok(await b.get("/api/today/briefings"), "briefings");
   assert.deepEqual([briefings.length, briefings.map((x) => x.first), briefing.period], [2, [false, true], briefings[0].period], "one briefing a day, and today's is not read yet");
-  return { username: "ann", item: late.key, given, review, question: board.groups.decide.items.find((i) => i.type === "information").key, briefing: `briefing:${briefing.period}`, ...withAn };
+  return { username: "ann", org, item: late.key, given, review, question: board.groups.decide.items.find((i) => i.type === "information").key, briefing: `briefing:${briefing.period}`, ...withAn };
 }

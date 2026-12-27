@@ -38,10 +38,11 @@
 //   GET    /api/today/connections/:provider/sign-in           how it stands (its address and code: only for the browser that started it)
 //   POST   /api/today/connections/:provider/sign-in/cancel
 //   POST   /api/today/microsoft/sign-in                       a Teams account of the person's: where to sign in at Microsoft {loginHint,
-//                                                             connectionId, channels}, to add one, to sign in to that one
-//                                                             again, or to let its channels be read too
+//                                                             connectionId, channels, sending}, to add one, to sign in to that
+//                                                             one again, or to let its channels be read or messages be sent too
 //   POST   /api/today/microsoft/sign-in/finish                what Microsoft sent the browser back with {state, code | error}
 //   POST   /api/today/connections/:id/orbit-sign-in           whether that Teams account signs them in to Orbit Web too {on, password}
+//   POST   /api/today/connections/:id/stop-sending (If-Match) that Teams account sends nothing any more
 //   POST   /api/today/connections/:id/check                   asks the provider now who it is and what it still reads
 //   POST   /api/today/connections/:id/disconnect  (If-Match)  ends it: its sign-in is deleted, its reads stop
 //   GET    /api/today/connections/:id/scopes                  what can be watched with it (?organization=&cursor=)
@@ -297,6 +298,12 @@ export class TodayController {
   @HttpCode(HttpStatus.OK)
   signsIn(@Param("id") id: string, @Body() body: unknown): Promise<TodayConnectionsView> {
     return this.connections.signsIn(ownerActor(), id, body);
+  }
+
+  @Post("connections/:id/stop-sending")
+  @HttpCode(HttpStatus.OK)
+  stopSending(@Param("id") id: string, @Req() req: Request): Promise<TodayConnectionView> {
+    return this.connections.stopSending(ownerActor(), id, expectedVersion(req));
   }
 
   @Post("connections/:id/check")

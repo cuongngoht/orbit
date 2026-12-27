@@ -40,7 +40,8 @@ export function talkOf(c: TeamsConversation, mine: ReadonlySet<string>): Talk {
 // A thread as a channel's list has it.
 export const threadOf = (t: TeamsThread): TeamsConversation => ({ type: "channel", title: t.root.subject, messages: inOrder([t.root, ...t.replies]), more: false, readAt: null, hidden: false });
 
-function calledBy(people: readonly TeamsPerson[], mine: ReadonlySet<string>): string | null {
+// What the people in it call a chat nobody named: those who are not its person (null: no name of theirs is known).
+export function calledBy(people: readonly TeamsPerson[], mine: ReadonlySet<string>): string | null {
   const names = people.flatMap((p) => (p.name === null || mine.has(p.id) ? [] : [p.name]));
   if (names.length === 0) return null;
   return `${names.slice(0, NAMED_PEOPLE).join(", ")}${names.length > NAMED_PEOPLE ? ` +${names.length - NAMED_PEOPLE}` : ""}`;

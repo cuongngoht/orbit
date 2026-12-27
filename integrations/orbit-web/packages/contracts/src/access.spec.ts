@@ -29,8 +29,10 @@ test("a branch is let only by every layer's list, and written only where nothing
 test("what each scope may set: the company always something concrete, with its ceiling; a mailbox rule only as a ceiling or a restriction", () => {
   assert.deepEqual(modesAllowed("company", "repository"), ["NO_ACCESS", "READ_ONLY", "READ_WRITE"]);
   assert.deepEqual(modesAllowed("department", "mcp_server"), ["INHERIT", "NO_ACCESS", "READ_ONLY"]);
-  assert.deepEqual(modesAllowed("department", "mailbox"), []);
-  assert.deepEqual(modesAllowed("employee", "mailbox"), ["INHERIT", "NO_ACCESS", "READ_ONLY"]);
+  for (const kind of ["mailbox", "teams_account"] as const) {
+    assert.deepEqual(modesAllowed("department", kind), []);
+    assert.deepEqual(modesAllowed("employee", kind), ["INHERIT", "NO_ACCESS", "READ_ONLY"]);
+  }
   const ok = checkAccessRules({ rules: [{ kind: "repository", resourceId: ID, mode: "READ_ONLY", ceiling: "READ_WRITE", branches: ["main"], version: 0 }] }, "company");
   assert.deepEqual(ok, { ok: true, value: { rules: [{ kind: "repository", resourceId: ID, mode: "READ_ONLY", ceiling: "READ_WRITE", branches: ["main"], version: 0 }] } });
   const refused = [
@@ -52,7 +54,7 @@ test("a refusal names the scope and the kind in words: what that scope may set, 
     return r.ok ? [] : r.errors;
   };
   assert.deepEqual(errorsOf({ kind: "mailbox", mode: "READ_WRITE" }, "employee"), ["rules[0].mode: an employee sets a mailbox to INHERIT, NO_ACCESS, READ_ONLY"]);
-  assert.deepEqual(errorsOf({ kind: "mailbox", mode: "READ_ONLY" }, "department"), ["rules[0]: a department's access to a mailbox is not a rule (give its mailbox grant instead)"]);
+  assert.deepEqual(errorsOf({ kind: "mailbox", mode: "READ_ONLY" }, "department"), ["rules[0]: a department's access to a mailbox is not a rule (give a grant of it instead)"]);
   assert.deepEqual(errorsOf({ kind: "mcp_server", mode: "READ_WRITE" }, "employee"), ["rules[0].mode: an employee sets an MCP server to INHERIT, NO_ACCESS, READ_ONLY"]);
   assert.deepEqual(errorsOf({ kind: "mcp_server", mode: "READ_ONLY", ceiling: "READ_WRITE" }, "company"), ["rules[0].ceiling: an MCP server is at most READ_ONLY"]);
   assert.deepEqual(errorsOf({ kind: "repository", mode: "INHERIT" }, "company"), ["rules[0].mode: the company sets a repository to NO_ACCESS, READ_ONLY, READ_WRITE"]);

@@ -139,8 +139,10 @@ export class DepartmentRepository {
   }
 
   // `lock`: "update" serializes an archive against moves into it; "share" lets moves run together but not beside one.
+  // (0.9.0) Never FOR UPDATE: that also stops whoever writes a row that only NAMES the department (an assignment's
+  // foreign key asks for it FOR KEY SHARE), and who is waited for here may be waiting for a member of it.
   async get(orbitId: string, id: string, lock: "update" | "share" | null = null): Promise<DepartmentRecord | null> {
-    const row = await this.db.one(`SELECT * FROM workforce.departments WHERE account_id = $1 AND id = $2${lock === "update" ? " FOR UPDATE" : lock === "share" ? " FOR SHARE" : ""}`, [orbitId, id]);
+    const row = await this.db.one(`SELECT * FROM workforce.departments WHERE account_id = $1 AND id = $2${lock === "update" ? " FOR NO KEY UPDATE" : lock === "share" ? " FOR SHARE" : ""}`, [orbitId, id]);
     return row === null ? null : departmentOf(row);
   }
 
@@ -150,7 +152,7 @@ export class DepartmentRepository {
   }
 
   async findBySystemKind(orbitId: string, kind: SystemDepartmentKind, lock: "update" | "share" | null = null): Promise<DepartmentRecord | null> {
-    const row = await this.db.one(`SELECT * FROM workforce.departments WHERE account_id = $1 AND system_kind = $2${lock === "update" ? " FOR UPDATE" : lock === "share" ? " FOR SHARE" : ""}`, [orbitId, kind]);
+    const row = await this.db.one(`SELECT * FROM workforce.departments WHERE account_id = $1 AND system_kind = $2${lock === "update" ? " FOR NO KEY UPDATE" : lock === "share" ? " FOR SHARE" : ""}`, [orbitId, kind]);
     return row === null ? null : departmentOf(row);
   }
 
@@ -236,8 +238,11 @@ export class DepartmentRepository {
 export class EmployeeRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
 
+  // Locked, a command and a claim of one employee take turns. (0.9.0) Never FOR UPDATE: that also stops whoever writes a
+  // row that only NAMES the employee -- the desk's publisher, which holds the sandbox an archive takes after the
+  // employee: each waited for the other, and the person was told something went wrong (office-lock-order.spec.ts).
   async get(orbitId: string, id: string, lock = false): Promise<Employee | null> {
-    const row = await this.db.one(`SELECT * FROM workforce.employees WHERE account_id = $1 AND id = $2${lock ? " FOR UPDATE" : ""}`, [orbitId, id]);
+    const row = await this.db.one(`SELECT * FROM workforce.employees WHERE account_id = $1 AND id = $2${lock ? " FOR NO KEY UPDATE" : ""}`, [orbitId, id]);
     return row === null ? null : Employee.restore(employeeDataOf(row));
   }
 
@@ -253,7 +258,7 @@ export class EmployeeRepository {
   }
 
   async inDepartment(orbitId: string, departmentId: string): Promise<Employee[]> {
-    return (await this.db.query("SELECT * FROM workforce.employees WHERE account_id = $1 AND department_id = $2 AND employment NOT IN ('archived', 'deleted') ORDER BY id FOR UPDATE", [orbitId, departmentId])).map((r) => Employee.restore(employeeDataOf(r)));
+    return (await this.db.query("SELECT * FROM workforce.employees WHERE account_id = $1 AND department_id = $2 AND employment NOT IN ('archived', 'deleted') ORDER BY id FOR NO KEY UPDATE", [orbitId, departmentId])).map((r) => Employee.restore(employeeDataOf(r)));
   }
 
   async insert(e: Employee): Promise<void> {

@@ -16,8 +16,9 @@
 //                                                               refused  automation_grant_revoked · automation_grant_expired
 //   its template active; its missions going to a department; the grant covering the source, the template, the department
 //                                                               refused  template_retired · department_not_granted · grant_scope
-//   an email source's work going to one employee by name, let read the folder the source watches
-//                                                               refused  email_target_not_employee · mailbox_not_granted
+//   an email source's work going to one employee by name, let read the folder the source watches; a Teams source's (0.9.0)
+//   to somebody let read its conversation                       refused  email_target_not_employee · mailbox_not_granted ·
+//                                                                        teams_target_ceo · teams_target_gone · conversation_not_granted
 //   the event no deeper than automation may go, its fields kept refused  too_deep · event_cleared
 //   the rule's cooldown past since it last started work         skipped  cooldown
 //   the grant's limits not reached                              skipped  grant_limit
@@ -60,9 +61,9 @@ import { AutomationGrantRepository } from "../infrastructure/grants.repository.j
 import { AutomationOfficeReader } from "../infrastructure/office.reader.js";
 import { TriggerRuleRepository } from "../infrastructure/rules.repository.js";
 import { EventSourceRepository } from "../infrastructure/sources.repository.js";
-import { EMAIL_SOURCES, mailboxGap, type EmailSources } from "./email-sources.port.js";
 import { EVALUATE_JOB } from "./event-keeper.js";
 import { PULL_REVIEWS, type PullReviews, type ReviewWork } from "./pull-reviews.port.js";
+import { ReadingRights } from "./reading-rights.js";
 
 export const DISPATCH_JOB = "trigger.dispatch";
 const ACTION = "automation.execute";
@@ -117,7 +118,7 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
     @Inject(EventSourceRepository) private readonly sources: EventSourceRepository,
     @Inject(MissionTemplatesService) private readonly templates: MissionTemplatesService,
     @Inject(AutomationOfficeReader) private readonly office: AutomationOfficeReader,
-    @Inject(EMAIL_SOURCES) private readonly mail: EmailSources,
+    @Inject(ReadingRights) private readonly rights: ReadingRights,
     @Inject(PULL_REVIEWS) private readonly reviews: PullReviews,
   ) {}
 
@@ -245,8 +246,8 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
     if (purpose === "approval" && departmentId !== x.departmentId) return { end: ended("refused", "department_changed", "Its template revision's missions now go to another department than the one approved.") };
     const gaps = grantGaps(grant.scope, { sourceId: rule.document.sourceId, templateId: x.templateId, departmentId });
     if (gaps.length > 0) return { end: ended("refused", "grant_scope", `Its automation grant no longer covers ${gapWords(gaps)}.`, { departmentId }) };
-    const mailbox = source.kind === "email" ? await mailboxGap(this.mail, orbitId, rule.document.sourceId, revision.document.target) : null;
-    if (mailbox !== null) return { end: ended("refused", mailbox.code, `Its mail may not start this work: ${mailbox.words}.`, { departmentId }) };
+    const unread = await this.rights.gap(orbitId, { id: rule.document.sourceId, kind: source.kind }, revision.document.target);
+    if (unread !== null) return { end: ended("refused", unread.code, `Its ${unread.what} may not start this work: ${unread.words}.`, { departmentId }) };
     return { ok: { rule, grant, revision, departmentId } };
   }
 

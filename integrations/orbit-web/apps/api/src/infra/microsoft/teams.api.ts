@@ -8,6 +8,9 @@
 //
 // THE NEXT PAGE of a list is the address Microsoft gives for it, kept and asked for as it is (Microsoft says not to take it
 // apart) -- once it is seen to be one of Graph's own.
+//
+// ONE METHOD WRITES (`say`): a message into a chat, as the person whose sign-in it is. It asks once. An answer that does not
+// come leaves it unknown whether the message is there, and whoever asked is told so.
 import { Inject, Injectable } from "@nestjs/common";
 import { isTeamsId, TODAY_TALK_TYPES, type TodayTalkType } from "@orbit-web/contracts";
 import { headerLine } from "../../common/plain-text.js";
@@ -18,6 +21,11 @@ import { messageText } from "./message-text.js";
 const TEAMS = "microsoft_teams" as const;
 // As much as Microsoft gives of each at once.
 const CHATS_A_PAGE = 50;
+// Chats that come with who is in them: fewer at a time, and of each no more than the first 25 people.
+const PEOPLED_CHATS_A_PAGE = 25;
+export const PEOPLE_LISTED = 25;
+// The pages of the people of one chat that are read.
+const PEOPLE_PAGES = 20;
 const MESSAGES_A_PAGE = 50;
 // A thread comes with its replies: fewer of them at a time.
 const THREADS_A_PAGE = 20;
@@ -83,6 +91,11 @@ export interface TeamsChat {
   last: { at: string | null; by: string | null } | null;
 }
 
+// A chat with the first PEOPLE_LISTED of those who are in it.
+export interface TeamsPeopledChat extends TeamsChat {
+  people: TeamsPerson[];
+}
+
 export interface TeamsTeam {
   id: string;
   name: string;
@@ -146,10 +159,20 @@ export function parseTeamsChat(v: unknown): TeamsChat {
   };
 }
 
-// Whoever is in a chat, with who they are where Microsoft says it (somebody of another service may have no such id).
+// Whoever is in a chat, with who they are where Microsoft says it. Somebody of another service may have no such id: they are
+// known by their place in the chat, which is theirs for as long as they are in it.
 const memberOf = (v: unknown): TeamsPerson => {
-  if (!isRecord(v)) throw unreadable("a chat's people");
-  return { id: idOf(v.userId) ?? "", name: named(v.displayName) };
+  const place = isRecord(v) ? text(v.id) : null;
+  const id = isRecord(v) ? (idOf(v.userId) ?? (place === null ? null : `member:${place}`)) : null;
+  if (!isRecord(v) || id === null) throw unreadable("a chat's people");
+  return { id, name: named(v.displayName) };
+};
+
+const peopledChat = (v: unknown): TeamsPeopledChat => {
+  const chat = parseTeamsChat(v);
+  const { members } = v as Json;
+  if (!Array.isArray(members)) throw unreadable("a chat's people");
+  return { ...chat, people: members.map(memberOf) };
 };
 
 function teamOf(v: unknown): TeamsTeam {
@@ -198,17 +221,43 @@ export class TeamsApi {
     return pageOf(await this.read(handle, next ?? first, o), "the chats", parseTeamsChat);
   }
 
+  // The same, each with who is in it.
+  async peopledChats(handle: string, next: string | null, o: TeamsCall = {}): Promise<TeamsPage<TeamsPeopledChat>> {
+    const first = `me/chats?$expand=${encodeURIComponent("members,lastMessagePreview")}&$orderby=${encodeURIComponent("lastMessagePreview/createdDateTime desc")}&$top=${PEOPLED_CHATS_A_PAGE}`;
+    return pageOf(await this.read(handle, next ?? first, o), "the chats", peopledChat);
+  }
+
   async chat(handle: string, chatId: string, o: TeamsCall = {}): Promise<TeamsChat> {
     return parseTeamsChat(await this.read(handle, `chats/${at(chatId)}`, o));
   }
 
-  // The last messages of a chat, the newest first; `next`: there are older ones.
-  async chatMessages(handle: string, chatId: string, o: TeamsCall = {}): Promise<TeamsPage<TeamsMessage>> {
-    return pageOf(await this.read(handle, `chats/${at(chatId)}/messages?$top=${MESSAGES_A_PAGE}&$orderby=${encodeURIComponent("createdDateTime desc")}`, o), "a chat's messages", parseTeamsMessage);
+  async peopledChat(handle: string, chatId: string, o: TeamsCall = {}): Promise<TeamsPeopledChat> {
+    return peopledChat(await this.read(handle, `chats/${at(chatId)}?$expand=members`, o));
   }
 
+  // The last messages of a chat, the newest first; `next`: there are older ones. `before`: the last of those that were
+  // written before then.
+  async chatMessages(handle: string, chatId: string, o: TeamsCall = {}, before: string | null = null): Promise<TeamsPage<TeamsMessage>> {
+    const older = before === null ? "" : `&$filter=${encodeURIComponent(`createdDateTime lt ${before}`)}`;
+    return pageOf(await this.read(handle, `chats/${at(chatId)}/messages?$top=${MESSAGES_A_PAGE}&$orderby=${encodeURIComponent("createdDateTime desc")}${older}`, o), "a chat's messages", parseTeamsMessage);
+  }
+
+  // Everybody who is in a chat, their own person too.
   async chatMembers(handle: string, chatId: string, o: TeamsCall = {}): Promise<TeamsPerson[]> {
-    return pageOf(await this.read(handle, `chats/${at(chatId)}/members`, o), "a chat's people", memberOf).values;
+    const people: TeamsPerson[] = [];
+    let next: string | null = `chats/${at(chatId)}/members`;
+    for (let page = 1; next !== null; page += 1) {
+      if (page > PEOPLE_PAGES) throw unreadable("a chat's people");
+      const read: TeamsPage<TeamsPerson> = pageOf(await this.read(handle, next, o), "a chat's people", memberOf);
+      people.push(...read.values);
+      next = read.next;
+    }
+    return people;
+  }
+
+  // Writes a message into a chat, as plain text. Returns it as it is there now.
+  async say(handle: string, chatId: string, content: string, o: TeamsCall = {}): Promise<TeamsMessage> {
+    return parseTeamsMessage((await this.graph.send(handle, { ...o, method: "POST", target: `chats/${at(chatId)}/messages`, body: { body: { contentType: "text", content } } })).body);
   }
 
   // ---- channels ---------------------------------------------------------------------------------------------------------------

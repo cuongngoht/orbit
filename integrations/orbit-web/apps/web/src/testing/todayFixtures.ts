@@ -150,6 +150,7 @@ export const microsoftAppView = (over: Partial<MicrosoftAppView> = {}): Microsof
   runsOutAt: null,
   approvalUrl: null,
   channelsApprovalUrl: null,
+  sendingApprovalUrl: null,
   version: 0,
   ...over,
 });
@@ -158,7 +159,7 @@ const ENTERED = { clientId: "3f2a1c04-1111-4222-8333-444455559c1e", tenantId: "7
 export const appWithCertificate = (over: Partial<MicrosoftAppView> = {}): MicrosoftAppView => microsoftAppView({ ...ENTERED, state: "certificate", certificates: [certificateView()], version: 1, ...over });
 const APPROVAL = "https://login.microsoftonline.com/organizations/v2.0/adminconsent?client_id=3f2a1c04";
 export const readyApp = (over: Partial<MicrosoftAppView> = {}): MicrosoftAppView =>
-  microsoftAppView({ ...ENTERED, state: "ready", certificates: [certificateView({ state: "in_use", checkedAt: MADE })], approvalUrl: `${APPROVAL}&scope=Chat.Read`, channelsApprovalUrl: `${APPROVAL}&scope=ChannelMessage.Read.All`, version: 2, ...over });
+  microsoftAppView({ ...ENTERED, state: "ready", certificates: [certificateView({ state: "in_use", checkedAt: MADE })], approvalUrl: `${APPROVAL}&scope=Chat.Read`, channelsApprovalUrl: `${APPROVAL}&scope=ChannelMessage.Read.All`, sendingApprovalUrl: `${APPROVAL}&scope=ChatMessage.Send`, version: 2, ...over });
 
 export const connectionsOf = (github: Partial<TodayProviderView> = {}, azure: Partial<TodayProviderView> = {}, ended: TodayConnectionView[] = [], teams: TodayTeamsAccount[] = []): TodayConnectionsView => ({
   providers: [providerView(github), providerView({ ...azure, provider: "azure_devops" })],

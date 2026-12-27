@@ -37,6 +37,7 @@ import { inParallel, troubleOf } from "./provider-refusals.js";
 import { TODAY_ACTOR } from "./source-reading.js";
 import { TodaySyncRunner } from "./sync-runner.js";
 import { TeamsAccess } from "./teams-access.js";
+import { TEAMS_COMPANY, type TeamsCompany } from "./teams-company.port.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -108,6 +109,7 @@ export class TeamsSubscriptionsService implements OnApplicationBootstrap, OnModu
     @Inject(TeamsAccess) private readonly tokens: TeamsAccess,
     @Inject(TeamsApi) private readonly api: TeamsApi,
     @Inject(TodaySyncRunner) private readonly runner: TodaySyncRunner,
+    @Inject(TEAMS_COMPANY) private readonly company: TeamsCompany,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -263,6 +265,7 @@ export class TeamsSubscriptionsService implements OnApplicationBootstrap, OnModu
     for (const { orbitId, connectionId, sourceId } of await this.kept.watching(scopeKey)) {
       await this.runner.soon({ orbitId, connectionId, reason: "webhook", by: TODAY_ACTOR, correlationId: `today:subscription:${randomUUID()}`, sourceIds: [sourceId] });
     }
+    await this.company.missed(scopeKey);
   }
 
   // A connection has ended, and its sign-in is about to be let go of: Microsoft is told so with it, as far as it still can
@@ -294,7 +297,19 @@ export class TeamsSubscriptionsService implements OnApplicationBootstrap, OnModu
     for (const s of await this.kept.hearing(orbitId, iso(this.now()))) by.set(s.connectionId, [...(by.get(s.connectionId) ?? []), s]);
     return new Map([...by].map(([id, sources]) => [id, hearingOf(sources, this.door !== null)]));
   }
+
+  // How something written at one place is heard with one of the person's accounts, as that account reads it now: not at all,
+  // when it does not.
+  async hearingAt(orbitId: string): Promise<(connectionId: string, scopeKey: string) => TodayHearing> {
+    const all = await this.kept.hearing(orbitId, iso(this.now()));
+    return (connectionId, scopeKey) => {
+      const there = all.filter((s) => s.connectionId === connectionId && s.scopeKey === scopeKey);
+      return there.some((s) => s.wanted) ? hearingOf(there, this.door !== null) : NOT_HEARD;
+    };
+  }
 }
+
+const NOT_HEARD: TodayHearing = { state: "off", lastAt: null, trouble: null };
 
 // How an account hears, by how each of its sources does: what fails for one of them is said of it.
 export function hearingOf(sources: readonly HearingSource[], callable: boolean): TodayHearing {

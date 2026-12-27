@@ -61,7 +61,7 @@ describe("the installation's Microsoft app", () => {
 
   test("before anything is entered: what to register it with, and nothing of Teams", async () => {
     const v = await app();
-    assert.deepEqual({ ...v, version: null }, { state: "none", unavailable: null, redirectUri: redirect, mayEdit: true, clientId: null, tenantId: null, audience: null, certificates: [], uses: null, runsOutAt: null, approvalUrl: null, channelsApprovalUrl: null, version: null });
+    assert.deepEqual({ ...v, version: null }, { state: "none", unavailable: null, redirectUri: redirect, mayEdit: true, clientId: null, tenantId: null, audience: null, certificates: [], uses: null, runsOutAt: null, approvalUrl: null, channelsApprovalUrl: null, sendingApprovalUrl: null, version: null });
     assert.equal(v.version, 0);
     const r = await ann.send("POST", "/api/today/microsoft/sign-in", {});
     assert.deepEqual([r.status, codeOf(r)], [503, "microsoft_app_missing"]);

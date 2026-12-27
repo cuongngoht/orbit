@@ -242,7 +242,7 @@ export function whatItIs(i: TodayItemView, t: T): string {
   if (i.type === null) return kindName(i.kind, t);
   if (i.kind === "decision") return INBOX_KIND_TEXT[i.type as InboxKind] ?? kindName(i.kind, t);
   if (i.kind === "review") return i.type in REVIEW_STATUS_KEYS ? t(REVIEW_STATUS_KEYS[i.type as ReviewStatusCode]) : kindName(i.kind, t);
-  return i.kind === "email" || i.kind === "approval" ? kindName(i.kind, t) : i.type;
+  return i.kind === "email" || i.kind === "message" || i.kind === "approval" ? kindName(i.kind, t) : i.type;
 }
 
 // What an approval is asked for.

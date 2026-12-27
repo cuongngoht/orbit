@@ -25,18 +25,21 @@ describe("the installation's Microsoft app, as a page asks for it", () => {
   });
 
   test("a sign-in names nobody, or the address to suggest, and the account it is again", () => {
-    assert.deepEqual(checkStartMicrosoftSignIn(undefined), { ok: true, value: { loginHint: null, connectionId: null, channels: false } });
-    assert.deepEqual(checkStartMicrosoftSignIn({ loginHint: " lan@contoso.example ", connectionId: CONNECTION }), { ok: true, value: { loginHint: "lan@contoso.example", connectionId: CONNECTION, channels: false } });
-    assert.deepEqual(checkStartMicrosoftSignIn({ loginHint: "  " }), { ok: true, value: { loginHint: null, connectionId: null, channels: false } });
+    assert.deepEqual(checkStartMicrosoftSignIn(undefined), { ok: true, value: { loginHint: null, connectionId: null, channels: false, sending: false } });
+    assert.deepEqual(checkStartMicrosoftSignIn({ loginHint: " lan@contoso.example ", connectionId: CONNECTION }), { ok: true, value: { loginHint: "lan@contoso.example", connectionId: CONNECTION, channels: false, sending: false } });
+    assert.deepEqual(checkStartMicrosoftSignIn({ loginHint: "  " }), { ok: true, value: { loginHint: null, connectionId: null, channels: false, sending: false } });
     for (const loginHint of ["lan", "@contoso.example", "a@b@c", "lan@contoso.example\u0000", "la n@contoso.example", 7, `${"a".repeat(201)}@b.example`]) assert.match(errorsOf(checkStartMicrosoftSignIn({ loginHint })), /loginHint/, String(loginHint));
     assert.match(errorsOf(checkStartMicrosoftSignIn({ connectionId: "1" })), /connectionId must be/);
     assert.match(errorsOf(checkStartMicrosoftSignIn({ scope: "Mail.Read" })), /scope is not a field/);
   });
 
-  test("channels are more than chats: they are asked for with an account that is there, and only when it is said", () => {
-    assert.deepEqual(checkStartMicrosoftSignIn({ connectionId: CONNECTION, channels: true }), { ok: true, value: { loginHint: null, connectionId: CONNECTION, channels: true } });
-    assert.match(errorsOf(checkStartMicrosoftSignIn({ channels: true })), /name its connectionId/);
-    assert.match(errorsOf(checkStartMicrosoftSignIn({ connectionId: CONNECTION, channels: "yes" })), /channels must be true or false/);
+  test("channels and sending are more than chats: each is asked for with an account that is there, and only when it is said", () => {
+    assert.deepEqual(checkStartMicrosoftSignIn({ connectionId: CONNECTION, channels: true }), { ok: true, value: { loginHint: null, connectionId: CONNECTION, channels: true, sending: false } });
+    assert.deepEqual(checkStartMicrosoftSignIn({ connectionId: CONNECTION, sending: true }), { ok: true, value: { loginHint: null, connectionId: CONNECTION, channels: false, sending: true } });
+    for (const more of ["channels", "sending"]) {
+      assert.match(errorsOf(checkStartMicrosoftSignIn({ [more]: true })), new RegExp(`${more} is asked for with an account that is there already: name its connectionId`));
+      assert.match(errorsOf(checkStartMicrosoftSignIn({ connectionId: CONNECTION, [more]: "yes" })), new RegExp(`${more} must be true or false`));
+    }
   });
 
   test("an id of Teams is one part of an address, and nothing that leaves it", () => {

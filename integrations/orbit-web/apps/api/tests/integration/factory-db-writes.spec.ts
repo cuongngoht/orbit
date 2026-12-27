@@ -22,10 +22,12 @@ import type {
   RuntimeConnection,
 } from "@orbit-web/contracts";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
+import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER } from "../../src/contexts/factory/application/effect-driver.port.js";
 import type { ExternalProposalRecord } from "../../src/contexts/factory/application/external-effects.service.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
 import type { DatabaseConnectionView } from "../../src/modules/db-intelligence/pg-broker.service.js";
 import { PgWriteBrokerService, type WriteReceiptView } from "../../src/modules/db-intelligence/pg-write-broker.service.js";
+import { makeProject, ofProject } from "../../src/testing/factory-office.js";
 import { FakeSandboxProvider } from "../../src/testing/fake-sandbox.js";
 import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
@@ -33,6 +35,14 @@ const ifMatch = (v: number) => ({ "if-match": `"${v}"` });
 let seq = 0;
 const key = () => ({ "idempotency-key": `f5b-${Date.now()}-${(seq += 1)}` });
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+
+// An installation that deploys: work that may write to a database outside is work that is released, and none is given such
+// a target where nothing releases it.
+class Deploying extends DefaultExternalEffectDriver {
+  override carries(): boolean {
+    return true;
+  }
+}
 
 describe("F5b — governed external PostgreSQL writes, row-ceiling rollback, witnesses & ADR 0037 fixture grants", () => {
   let h: Harness;
@@ -113,7 +123,10 @@ describe("F5b — governed external PostgreSQL writes, row-ceiling rollback, wit
     const sandbox = new FakeSandboxProvider();
     h = await startHarness({
       env: { ORBIT_WEB_WORKER_TICK_MS: "100" },
-      overrides: [[SANDBOX_PROVIDER, sandbox]],
+      overrides: [
+        [SANDBOX_PROVIDER, sandbox],
+        [EXTERNAL_EFFECT_DRIVER, new Deploying()],
+      ],
     });
     owner = h.owner!;
     orbitId = h.accountId!;
@@ -174,9 +187,7 @@ describe("F5b — governed external PostgreSQL writes, row-ceiling rollback, wit
       {
         revisionId: acc.revisionId,
         requirementDigest: acc.digest,
-        projectBindingId: null,
-        bindingRevision: null,
-        bindingDigest: null,
+        ...ofProject(await makeProject(owner, "Freight", { databaseConnectionIds: [connView.id] })),
         deliveryTarget: "STAGING_VERIFIED",
         expectedAssignee: {
           departmentId: readiness.departmentId,

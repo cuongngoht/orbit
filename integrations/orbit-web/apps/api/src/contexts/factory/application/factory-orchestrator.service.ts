@@ -1,6 +1,9 @@
 // DURABLE FACTORY ORCHESTRATOR (Factory context, application; ADR 0065 §§10, 13):
 // Manages the 11-stage engineering lifecycle inside the existing mission & assignment records:
 // - Persists durable checkpoints (order/requirement digests, fence, stage, candidate tree, pins, budgets, runtime, repairs).
+//   The last one says which candidate the work stands at, so each goes on from the one before it as it is when it is
+//   written.
+// - Records nothing more of work that is over: what its owner accepted is history.
 // - Invalidates prior PASS verification receipts whenever a new candidate tree is recorded.
 // - Enforces immutable delivery-target stage exclusions and bounded repair ceilings.
 // - Records structured discovery/engineering evidence with freshness windows and explicit conflict/drift pointers.
@@ -15,11 +18,13 @@ import {
 } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
 import { OfficeGovernance, type Actor } from "../../shared/application/commands.js";
-import { conflictWith, invalid, missing } from "../../shared/domain.js";
+import { conflictWith, invalid, missing, refused } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
-import { DEFAULT_MAX_REPAIRS, validateStageTransition } from "../domain/workflow.js";
+import { DEFAULT_MAX_REPAIRS, mayRecordAs, validateStageTransition } from "../domain/workflow.js";
 import { detectSchemaDrift, type DeclaredColumnSpec, type ObservedColumnSpec, type SchemaDriftFinding } from "../domain/evidence-drift.js";
+import { DeliveryChecksRepository } from "../infrastructure/delivery-checks.repository.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 
 export interface RecordCheckpointInput {
@@ -44,6 +49,10 @@ export interface RecordCheckpointInput {
   readonly maxRepairs?: number;
 }
 
+function assertGoesOn({ state }: { readonly state: string }): void {
+  if (state === "ACCEPTED" || state === "CANCELLED") throw conflictWith("order_over", `This work was ${state === "ACCEPTED" ? "accepted" : "cancelled"}: nothing more is recorded of it.`);
+}
+
 @Injectable()
 export class FactoryOrchestratorService {
   private readonly doorClosers: ((runId: string, reason: string) => void)[] = [];
@@ -52,6 +61,8 @@ export class FactoryOrchestratorService {
     @Inject(FactoryRepository) private readonly factory: FactoryRepository,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
+    @Inject(DeliveryChecksRepository) private readonly checks: DeliveryChecksRepository,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   onDoorClose(listener: (runId: string, reason: string) => void): void {
@@ -63,26 +74,13 @@ export class FactoryOrchestratorService {
     const order = await this.factory.getOrder(orbitId, orderId);
     if (order === null) throw missing("Software Work Order");
 
-    const latest = await this.factory.latestCheckpoint(orbitId, order.id);
-    const currentRepairCount = latest?.repairCount ?? 0;
-    const transition = validateStageTransition({
-      target: order.deliveryTarget,
-      from: order.stage,
-      to: input.stage,
-      repairCount: currentRepairCount,
-      maxRepairs: input.maxRepairs ?? DEFAULT_MAX_REPAIRS,
-    });
-    if (!transition.ok) {
-      throw conflictWith(transition.code, transition.message);
-    }
-
-    const nextRepairCount =
-      input.stage === "BOUNDED_REPAIR" && order.stage !== "BOUNDED_REPAIR"
-        ? currentRepairCount + 1
-        : currentRepairCount;
-    const fence = input.fence ?? latest?.fence ?? 1;
-    if (fence < 1) throw invalid("invalid_fence", "Checkpoint fence must be >= 1.");
-    const candidateTree = input.candidateTree !== undefined ? input.candidateTree : (latest?.candidateTree ?? null);
+    const mayBe = (stands: { readonly stage: FactoryStage; readonly state: string }, repairs: number): void => {
+      assertGoesOn(stands);
+      const transition = validateStageTransition({ target: order.deliveryTarget, from: stands.stage, to: input.stage, repairCount: repairs, maxRepairs: input.maxRepairs ?? DEFAULT_MAX_REPAIRS });
+      if (!transition.ok) throw conflictWith(transition.code, transition.message);
+    };
+    mayBe(order, (await this.factory.latestCheckpoint(orbitId, order.id))?.repairCount ?? 0);
+    if (input.fence !== undefined && input.fence < 1) throw invalid("invalid_fence", "Checkpoint fence must be >= 1.");
 
     let created!: FactoryCheckpointView;
     await this.governance.command(actor, "factory.checkpoint.record", order.id, async () => {
@@ -90,15 +88,22 @@ export class FactoryOrchestratorService {
       else await this.governance.holdChain(actor);
       const at = new Date().toISOString();
 
+      // (What it goes on from, now that nobody else can change it: another may have been recorded while this one waited.)
+      const stands = (await this.factory.orderById(orbitId, order.id)) ?? order;
+      const latest = await this.factory.latestCheckpoint(orbitId, order.id);
+      const repairs = latest?.repairCount ?? 0;
+      mayBe(stands, repairs);
+      const nextRepairCount = input.stage === "BOUNDED_REPAIR" && stands.stage !== "BOUNDED_REPAIR" ? repairs + 1 : repairs;
+      const fence = input.fence ?? latest?.fence ?? 1;
+      const before = latest?.candidateTree ?? null;
+      const candidateTree = input.candidateTree !== undefined ? input.candidateTree : before;
+
       // Whenever a candidate tree advances to a new hash, immediately invalidate older PASS verification receipts!
-      if (candidateTree !== null && latest?.candidateTree !== null && latest?.candidateTree !== undefined && candidateTree !== latest.candidateTree) {
-        await this.factory.invalidatePassReceiptsForOtherTrees(
-          orbitId,
-          order.id,
-          candidateTree,
-          `Candidate tree changed from ${latest.candidateTree.slice(0, 12)} to ${candidateTree.slice(0, 12)}.`,
-        );
+      if (candidateTree !== null && before !== null && candidateTree !== before) {
+        await this.factory.invalidatePassReceiptsForOtherTrees(orbitId, order.id, candidateTree, `Candidate tree changed from ${before.slice(0, 12)} to ${candidateTree.slice(0, 12)}.`);
       }
+      // One that has its pull request already has that one read from now on (the one of the candidate before it is not).
+      if (candidateTree !== null && candidateTree !== before) await this.checks.dueOfCandidate(orbitId, order.id, candidateTree, this.clock.now().toISOString());
 
       created = await this.factory.insertCheckpoint({
         id: randomUUID(),
@@ -235,11 +240,13 @@ export class FactoryOrchestratorService {
     const orbitId = actor.command.orbitId;
     const order = await this.factory.getOrder(orbitId, orderId);
     if (order === null) throw missing("Software Work Order");
+    if (!mayRecordAs(req.sourceKind, actor.command.actor)) throw refused("source_kind_reserved", `"${req.sourceKind}" names what Orbit Web itself saw: whoever records something else says where that was seen.`);
 
     let created!: FactoryEvidenceRecordView;
     await this.governance.command(actor, "factory.evidence.record", order.id, async () => {
       if (actor.owner !== null) await this.governance.authorize(actor, "factory.manage", order.id, { account: orbitId, order: order.id });
       else await this.governance.holdChain(actor);
+      assertGoesOn((await this.factory.orderById(orbitId, order.id)) ?? order);
       const at = new Date().toISOString();
       created = await this.factory.insertEvidence({
         id: randomUUID(),

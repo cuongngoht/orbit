@@ -143,6 +143,17 @@ describe("Orbit Today", () => {
     expect(go).toHaveBeenLastCalledWith("employee", LAN);
   });
 
+  test("a result whose checks still run is their provider's move, though the decision on it will be the person's", async () => {
+    const result = orbitItem({ group: "waiting", type: "acceptance", title: "Review revision 1", waiting: { name: "Fae", employeeId: LAN }, turn: { name: "GitHub", employeeId: null } });
+    api().on("GET", "/api/today", () => todayBoard([result]));
+    const { go } = open();
+    const waits = await screen.findByRole("region", { name: "Waiting" });
+    expect(within(waits).getByRole("listitem")).toHaveTextContent("Fae waits for this · GitHub's move");
+    expect(within(group("Needs your decision")).queryByRole("listitem")).toBeNull();
+    await userEvent.click(within(waits).getByRole("link", { name: "Review the result: Review revision 1" }));
+    expect(go).toHaveBeenLastCalledWith("mission", result.mission?.id, "handoffs");
+  });
+
   test("people of one name at two places are said with where they wait, and a name there once is only the name", async () => {
     api()
       .on("GET", "/api/today", () => todayBoard([reviewItem({ waiting: { name: "Lan", employeeId: null } }), reviewItem({ key: id(7), waiting: { name: "Lan", employeeId: null } }), talkItem(), WORK_ITEM, { ...WORK_ITEM, key: id(8), waiting: { name: "Cuong Le", employeeId: null } }]))

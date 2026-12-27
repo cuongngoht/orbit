@@ -38,6 +38,7 @@ import type {
   FactoryReadinessView,
   FactoryRequirementRevisionView,
   FactoryRequirementView,
+  FactoryTargetClosedBy,
   FactoryTransferRequest,
   FactoryTransferResult,
   ProjectBindingView,
@@ -53,6 +54,7 @@ import {
   DELIVERY_TARGET_DESCRIPTIONS,
   DELIVERY_TARGET_SHORT,
   STATUS_LABELS,
+  eitherTarget,
   factoryApi,
   type DraftFactoryRequirementInput,
 } from "../office/factoryApi";
@@ -127,6 +129,7 @@ const useStyles = makeStyles({
   },
   mono: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase100, overflowWrap: "anywhere" },
   muted: { color: tokens.colorNeutralForeground3 },
+  closed: { display: "block", marginTop: "6px", marginBottom: 0 },
   touch: { whiteSpace: "nowrap", "@media (pointer: coarse)": { minHeight: "44px" } },
   title: { ":focus-visible": { outlineStyle: "none" } },
 });
@@ -189,6 +192,23 @@ function approvalsText(target: DeliveryTarget, project: ProjectBindingView | nul
   return target === "PR_VERIFIED" ? pulls : `${pulls} ${t("factory.transfer.pulls.releases")}`;
 }
 
+// Which checks at its provider have to pass before its result can be accepted: the project names them. (null: the target asks
+// for none there.)
+function checksText(target: DeliveryTarget, project: ProjectBindingView | null, t: I18nContextValue["t"]): string | null {
+  if (target === "LOCAL_VERIFIED" || project === null) return null;
+  const { requiredWorkflows, allowedRepositoryIds } = project.config;
+  if (requiredWorkflows.length === 0) return t("factory.transfer.checks.none", { project: project.name });
+  const without = allowedRepositoryIds.filter((id) => !requiredWorkflows.some((w) => w.repositoryId === id)).length;
+  const checks = [...new Set(requiredWorkflows.map((w) => w.name))].join(", ");
+  return without === 0 ? t("factory.transfer.checks.named", { checks }) : t("factory.transfer.checks.some", { checks, n: without, project: project.name });
+}
+
+// The targets no work can be brought to now, by what keeps them closed.
+function closedTo(r: FactoryReadinessView | null): { by: FactoryTargetClosedBy; targets: DeliveryTarget[] }[] {
+  const closed = r?.closedTargets ?? [];
+  return [...new Set(closed.map((c) => c.by))].map((by) => ({ by, targets: closed.filter((c) => c.by === by).map((c) => c.target) }));
+}
+
 // The criteria as lines; one that says what it said before keeps its id.
 function criteriaOf(text: string, before: readonly { id: string; description: string }[]): { id: string; description: string }[] {
   const lines = linesOf(text);
@@ -240,6 +260,7 @@ export function FactoryTransferDialog({
 
   const r = readiness.data;
   const supported = r?.supportedTargets ?? ["LOCAL_VERIFIED"];
+  const closed = closedTo(r);
   const bindingList = bindings.data ?? [];
   const effectiveBindingId = bindingTouched ? bindingId : bindingId !== "" ? bindingId : bindingList.length === 1 ? (bindingList[0]?.id ?? "") : "";
   const selectedBinding = bindingList.find((b) => b.id === effectiveBindingId) ?? null;
@@ -248,7 +269,10 @@ export function FactoryTransferDialog({
     : selectedBinding !== null && supported.includes("PR_VERIFIED")
       ? "PR_VERIFIED"
       : deliveryTarget;
+  // What goes to a repository's provider needs the project that says where to, and what has to pass there.
+  const unbound = effectiveDeliveryTarget !== "LOCAL_VERIFIED" && selectedBinding === null;
   const canTransfer =
+    !unbound &&
     r !== null &&
     r.status === "READY" &&
     !r.suspended &&
@@ -421,7 +445,7 @@ export function FactoryTransferDialog({
                   </Field>
                   <Field
                     label="Project binding (optional)"
-                    hint="Attaches the bound repositories to the Software Factory workspace and enforces allowed branches, environments, and data-export rules."
+                    hint={`Attaches the bound repositories to the Software Factory workspace and enforces allowed branches, environments, and data-export rules. ${tr("factory.transfer.projectHint")}`}
                     validationState={bindings.error === null ? "none" : "warning"}
                     validationMessage={bindings.error === null ? undefined : tr("factory.transfer.unread", { error: bindings.error })}
                   >
@@ -457,18 +481,20 @@ export function FactoryTransferDialog({
                     </MessageBarBody>
                   </MessageBar>
 
-                  <Field label="Delivery target" hint={!supported.includes("PRODUCTION_VERIFIED") ? "Production Verified stays closed until authorized under Company Settings → Policies." : undefined}>
+                  <Field label="Delivery target">
                     <div className={s.targetGrid} role="radiogroup" aria-label="Delivery target">
                       {ALL_DELIVERY_TARGETS.map((t) => {
                         const enabled = supported.includes(t);
                         const selected = effectiveDeliveryTarget === t;
+                        const by = closed.find((c) => c.targets.includes(t))?.by ?? null;
+                        const why = by === null ? null : tr(`factory.transfer.closed.${by}`);
                         return (
                           <button
                             key={t}
                             type="button"
                             role="radio"
                             aria-checked={selected}
-                            aria-label={`${DELIVERY_TARGET_SHORT[t]} (${t})${!enabled ? " — disabled by account policy" : ""}`}
+                            aria-label={`${DELIVERY_TARGET_SHORT[t]} (${t})${why === null ? "" : ` — ${why}`}`}
                             disabled={!enabled}
                             onClick={() => {
                               if (!enabled) return;
@@ -485,9 +511,9 @@ export function FactoryTransferDialog({
                               <Text size={200} weight="semibold">
                                 {DELIVERY_TARGET_SHORT[t]}
                               </Text>
-                              {!enabled ? (
+                              {why !== null ? (
                                 <Badge size="small" appearance="tint" color="subtle" icon={<LockClosed16Regular />}>
-                                  Policy closed
+                                  {why}
                                 </Badge>
                               ) : selected ? (
                                 <Badge size="small" appearance="tint" color="brand">
@@ -502,15 +528,30 @@ export function FactoryTransferDialog({
                         );
                       })}
                     </div>
-                    {!supported.includes("PRODUCTION_VERIFIED") && (
-                      <Text size={100} className={s.muted}>
-                        Need Production Verified?{" "}
-                        <Link href={officeHref("company", "policies")} onClick={onClose}>
-                          Review Company Governance Policies
-                        </Link>
+                    {closed.map(({ by, targets }) => (
+                      <Text key={by} as="p" size={200} className={mergeClasses(s.muted, s.closed)}>
+                        {tr(`factory.transfer.closed.${by}.why`, { targets: eitherTarget(targets) })}{" "}
+                        {by === "policy" && (
+                          <Link inline href={officeHref("company", "policies")} onClick={onClose}>
+                            {tr("factory.transfer.closed.policies")}
+                          </Link>
+                        )}
                       </Text>
-                    )}
+                    ))}
                   </Field>
+
+                  {unbound && !bindings.loading && (
+                    <MessageBar intent="warning">
+                      <MessageBarBody>
+                        {bindings.data === null ? tr("factory.transfer.unread", { error: bindings.error ?? "" }) : tr("factory.transfer.needsProject", { target: DELIVERY_TARGET_SHORT[effectiveDeliveryTarget] })}{" "}
+                        {bindings.data !== null && (
+                          <Link inline href={officeHref("company", "integrations")} onClick={onClose}>
+                            {tr("factory.transfer.projects")}
+                          </Link>
+                        )}
+                      </MessageBarBody>
+                    </MessageBar>
+                  )}
 
                   <div className={s.previewBox} aria-label="Transfer preview details">
                     <Text size={200} className={s.muted}>Recipient</Text>
@@ -529,7 +570,7 @@ export function FactoryTransferDialog({
                     </Text>
 
                     <Text size={200} className={s.muted}>Required checks</Text>
-                    <Text size={200}>{TARGET_REQUIRED_CHECKS[effectiveDeliveryTarget]}</Text>
+                    <Text size={200}>{[TARGET_REQUIRED_CHECKS[effectiveDeliveryTarget], checksText(effectiveDeliveryTarget, selectedBinding, tr)].filter((x) => x !== null).join(". ")}</Text>
 
                     <Text size={200} className={s.muted}>Resource ceiling</Text>
                     <Text size={200}>{r?.resourceStrategy ?? "MAX_AUTHORIZED"} (bounded by operator, account &amp; review holds)</Text>
@@ -540,7 +581,7 @@ export function FactoryTransferDialog({
                     <Text size={200} className={s.muted}>Status</Text>
                     <div>
                       <Badge appearance="tint" color={canTransfer ? "success" : "warning"}>
-                        {canTransfer ? "Ready to transfer" : STATUS_LABELS[r?.status ?? "NOT_READY"] ?? "Unavailable"}
+                        {canTransfer ? "Ready to transfer" : unbound ? tr("factory.transfer.needsProject.short") : (STATUS_LABELS[r?.status ?? "NOT_READY"] ?? "Unavailable")}
                       </Badge>
                     </div>
                   </div>

@@ -24,6 +24,9 @@ export type ProposalState = "proposed" | "approval_requested" | "dispatched" | "
 export type IntentState = "pending" | "in_flight" | "unknown" | "completed" | "failed" | "cancelled" | "needs_human_reconciliation";
 export type AttemptState = "in_flight" | "unknown" | "confirmed" | "failed" | "ambiguous";
 
+// Something of it may stand out there: it was sent, and it is not known to have come to nothing.
+export const MAY_STAND: readonly IntentState[] = ["in_flight", "unknown", "needs_human_reconciliation", "completed"];
+
 export interface ExternalProposalRecord {
   readonly id: string;
   readonly orbitId: string;

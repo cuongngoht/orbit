@@ -481,6 +481,7 @@ describe("what an answer is", () => {
         activeOrderId: null,
         queuedOrders: 0,
         supportedTargets: ["LOCAL_VERIFIED", "PR_VERIFIED"],
+        closedTargets: [],
         blockers: [],
         asOf: "2026-12-18T00:00:00.000Z",
       }))

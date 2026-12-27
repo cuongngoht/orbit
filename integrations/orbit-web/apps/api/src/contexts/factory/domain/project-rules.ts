@@ -1,7 +1,6 @@
 // WHAT A PROJECT LETS A PULL REQUEST BE (Factory domain, pure; ADR 0067 F8): where its change may go, what its branch is
 // called, and which files it may touch -- as the project's binding says it NOW, each time it is asked, whatever it said when
-// the change was proposed. Work that names no project is held to the repository's own default branch, and a change of its
-// that touches a file deciding how changes are built, checked or reviewed always waits for a person.
+// the change was proposed. (Work that is to come to a pull request always names a project: it is given to the Factory so.)
 import type { ProjectBindingConfig } from "@orbit-web/contracts";
 import { validateBranchTarget } from "./git-ci.js";
 import { guardedOf, pathWords } from "./touched.js";
@@ -30,13 +29,13 @@ export interface Judged {
   readonly guarded: string[];
 }
 
-export function judge(rules: ProjectRules | null, c: JudgedChange): Judged {
-  const guarded = guardedOf(c.touched, rules?.config.protectedPaths ?? []);
+export function judge({ name, archived, config }: ProjectRules, c: JudgedChange): Judged {
+  const guarded = guardedOf(c.touched, config.protectedPaths);
   const no = (code: string, message: string): Judged => ({ refusal: { code, message }, guarded });
-  if (rules !== null && rules.archived) return no("project_archived", `The project ${rules.name} this work is of was archived.`);
-  if (rules !== null && !rules.config.allowedRepositoryIds.includes(c.repositoryId)) return no("repository_outside_binding", `The project ${rules.name} does not name this repository among those its work may go to.`);
-  const branches = validateBranchTarget({ headBranch: c.headBranch, baseBranch: c.baseBranch, defaultBranch: c.defaultBranch, protectedBranches: c.protectedBranches, baseBranches: rules?.config.baseBranches ?? [], branchPrefix: rules?.config.branchPrefix ?? null });
+  if (archived) return no("project_archived", `The project ${name} this work is of was archived.`);
+  if (!config.allowedRepositoryIds.includes(c.repositoryId)) return no("repository_outside_binding", `The project ${name} does not name this repository among those its work may go to.`);
+  const branches = validateBranchTarget({ headBranch: c.headBranch, baseBranch: c.baseBranch, defaultBranch: c.defaultBranch, protectedBranches: c.protectedBranches, baseBranches: config.baseBranches, branchPrefix: config.branchPrefix });
   if (!branches.ok) return no(branches.code, branches.message);
-  if (rules !== null && guarded.length > 0 && !rules.config.allowSensitiveChanges) return no("protected_paths", `The project ${rules.name} does not let a change touch ${pathWords(guarded)}.`);
+  if (guarded.length > 0 && !config.allowSensitiveChanges) return no("protected_paths", `The project ${name} does not let a change touch ${pathWords(guarded)}.`);
   return { refusal: null, guarded };
 }

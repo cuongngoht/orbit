@@ -46,6 +46,7 @@ export * from "./records.js";
 export * from "./repositories.js";
 export * from "./reviews.js";
 export * from "./factory.js";
+export * from "./factory-checks.js";
 export * from "./sign-in-answer.js";
 export * from "./microsoft.js";
 export * from "./teams.js";

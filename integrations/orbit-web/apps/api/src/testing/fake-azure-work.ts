@@ -4,8 +4,9 @@
 //   - a query (WIQL) returns ids and nothing else, and the items themselves are read in batches by id;
 //   - a work item says the name of the project it is in now, and nobody sees one of a project they may not read;
 //   - a reviewer's entry carries the vote, and stays when it is given;
-//   - a pull request is opened of a branch that is there, onto one that is there, and one alone is active of each such two.
-import { randomBytes, randomUUID } from "node:crypto";
+//   - a pull request is opened of a branch that is there, onto one that is there, and one alone is active of each such two;
+//   - Azure Repos makes a merge of the two to try it, and names that; once completed, the commit that completed it.
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { AzureContext, AzureOrganization, AzurePerson, AzureRepo, AzureRoute, AzureTeamProject, FakeAzureDevOps } from "./fake-azure-devops.js";
 import type { Asked, Told } from "./fake-provider.js";
 
@@ -54,6 +55,8 @@ export interface AzurePull {
   by: AzurePerson;
   base: { ref: string; sha: string };
   head: { ref: string; sha: string };
+  // The commit that completed it (null: it is not completed, or nobody said which).
+  mergedAs: string | null;
   reviewers: AzureReviewer[];
   createdAt: string;
 }
@@ -80,10 +83,9 @@ export class AzureWork {
   private readonly items: AzureWorkItem[] = [];
   private readonly pulls: AzurePull[] = [];
   private readonly kinds = new Map<AzureTeamProject, AzureKind[]>();
-  // The resources this Azure DevOps has only in preview at 7.1 ("wiql", "workitemtypes", "workitemsbatch").
+  // The resources this Azure DevOps has only in preview at 7.1 ("wiql", "workitemtypes", "workitemsbatch"; "definitions",
+  // "builds", "timeline").
   readonly previews = new Set<string>();
-  // Where a branch of a repository stands: a test whose repositories are real ones says (null: there is no such branch).
-  tipOf: (r: AzureRepo, branch: string) => string | null = () => null;
 
   constructor(private readonly at: FakeAzureDevOps) {}
 
@@ -136,7 +138,7 @@ export class AzureWork {
     const people = (o.reviewers ?? []).map((p): AzureReviewer => ({ person: p, id: organization.members.get(p.id) as string, vote: 0, declined: false }));
     const groups = Array.from({ length: o.groups ?? 0 }, (): AzureReviewer => ({ person: null, id: randomUUID(), vote: 0, declined: false }));
     const id = this.idIn(this.pulls, organization);
-    const p: AzurePull = { id, organization, project, repository: r, title, description: "", status: "active", draft: o.draft ?? false, fork: o.fork ?? false, by: o.by ?? this.somebody(organization), base: { ref: o.base ?? r.defaultBranch, sha: commit() }, head: { ref: `change/${id}`, sha: commit() }, reviewers: [...people, ...groups], createdAt: this.at.now().toISOString() };
+    const p: AzurePull = { id, organization, project, repository: r, title, description: "", status: "active", draft: o.draft ?? false, fork: o.fork ?? false, by: o.by ?? this.somebody(organization), base: { ref: o.base ?? r.defaultBranch, sha: commit() }, head: { ref: `change/${id}`, sha: commit() }, mergedAs: null, reviewers: [...people, ...groups], createdAt: this.at.now().toISOString() };
     this.pulls.push(p);
     return p;
   }
@@ -168,13 +170,21 @@ export class AzureWork {
     return this.pulls.filter((p) => p.repository === repository);
   }
 
+  // The commit Azure Repos names as its merge: the one it made to try it, or the one that completed it.
+  mergeOf(p: AzurePull): string {
+    const git = this.at.git(p.repository);
+    if (p.status === "active") p.head.sha = git?.tipOf(p.head.ref) ?? p.head.sha;
+    const base = git?.tipOf(p.base.ref) ?? p.base.sha;
+    return p.mergedAs ?? git?.triedAs(base, p.head.sha) ?? createHash("sha1").update(`${base} ${p.head.sha}`).digest("hex");
+  }
+
   // ---- how Azure DevOps answers ----------------------------------------------------------------------------------------
 
   private opened(a: Asked, c: AzureContext, project: AzureTeamProject, r: AzureRepo): Told {
     const { sourceRefName, targetRefName, title, description, isDraft } = a.body as { sourceRefName: string; targetRefName: string; title: string; description?: string; isDraft?: boolean };
     const named = (ref: string): string => ref.replace(/^refs\/heads\//, "");
     const [source, target] = [named(sourceRefName), named(targetRefName)];
-    const [head, base] = [this.tipOf(r, source), this.tipOf(r, target)];
+    const [head, base] = [source, target].map((branch) => this.at.git(r)?.tipOf(branch) ?? null) as [string | null, string | null];
     if (head === null || base === null) return refusal(400, "The source or the target branch of the pull request does not exist.");
     if ((description ?? "").length > 4000) return refusal(400, "Invalid argument value. Parameter name: Description for pull request must not be longer than 4000 characters.");
     if (this.pullsOf(r).some((p) => p.status === "active" && p.head.ref === source && p.base.ref === target)) return refusal(409, "TF401179: An active pull request for the source and target branch already exists.");
@@ -203,18 +213,18 @@ export class AzureWork {
   }
 
   // What Azure DevOps says of a resource whose 7.1 is still in preview, to a request without the flag.
-  private released(a: Asked, resource: string | undefined, then: () => Told): Told {
+  released(a: Asked, resource: string | undefined, then: () => Told): Told {
     const version = a.url.searchParams.get("api-version") ?? "";
     if (!this.previews.has(resource ?? "") || version.includes("-preview")) return then();
     return refusal(400, `The requested version "${version}" of the resource is under preview. The -preview flag must be supplied in the api-version for such requests. For example: "${version}-preview"`);
   }
 
-  private inProject(m: RegExpExecArray, c: AzureContext, then: (p: AzureTeamProject) => Told): Told {
+  inProject(m: RegExpExecArray, c: AzureContext, then: (p: AzureTeamProject) => Told): Told {
     const p = this.at.seen(c).find((x) => x.id === m[1] || x.name === m[1]);
     return p === undefined ? refusal(404, `TF200016: The following project does not exist: ${m[1]}. Verify that the name of the project is correct and that the project exists on the specified Azure DevOps Server.`) : then(p);
   }
 
-  private inRepository(m: RegExpExecArray, c: AzureContext, then: (r: AzureRepo) => Told): Told {
+  inRepository(m: RegExpExecArray, c: AzureContext, then: (r: AzureRepo) => Told): Told {
     return this.inProject(m, c, (p) => {
       const r = p.repositories.find((x) => x.id === m[2] || x.name === m[2]);
       return r === undefined ? refusal(404, `TF401019: The Git repository with name or identifier ${m[2]} does not exist or you do not have permissions for the operation you are attempting.`) : then(r);
@@ -273,6 +283,7 @@ export class AzureWork {
   }
 
   private pullBody(p: AzurePull): Record<string, unknown> {
+    const merge = this.mergeOf(p);
     const reviewers = p.reviewers.map((r) => ({ id: r.id, displayName: r.person?.name ?? "[fabrikam]\\Reviewers", uniqueName: r.person?.upn ?? "vstfs:///", vote: r.vote, hasDeclined: r.declined, isFlagged: false, isRequired: false, ...(r.person === null ? { isContainer: true } : {}) }));
     return {
       repository: this.at.repositoryBody(p.organization, p.project, p.repository),
@@ -289,7 +300,7 @@ export class AzureWork {
       isDraft: p.draft,
       lastMergeSourceCommit: { commitId: p.head.sha },
       lastMergeTargetCommit: { commitId: p.base.sha },
-      lastMergeCommit: { commitId: commit() },
+      lastMergeCommit: { commitId: merge },
       reviewers,
       ...(p.fork ? { forkSource: { name: `refs/heads/${p.head.ref}`, repository: { id: randomUUID(), name: `${p.repository.name}.fork` } } } : {}),
     };

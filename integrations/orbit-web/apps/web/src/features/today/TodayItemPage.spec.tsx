@@ -166,6 +166,14 @@ describe("one thing of Orbit Today", () => {
     expect(told(a)).toEqual([]);
   });
 
+  test("one that is a provider's move names it, and leads to nobody of the office", async () => {
+    fakeApi().on("GET", at(DECISION), () => itemDetail({ item: orbitItem({ type: "acceptance", group: "waiting", turn: { name: "GitHub", employeeId: null } }), createdAt: null, foundIn: [], rounds: [], history: [], upTo: 0, lookedAt: null }));
+    open(DECISION);
+    expect(await screen.findByRole("heading", { name: "Which market comes first?" })).toBeInTheDocument();
+    expect(known("Whose move")).toHaveTextContent("GitHub");
+    expect(within(known("Whose move") as HTMLElement).queryByRole("link")).toBeNull();
+  });
+
   test("an approval says what it is for and until when; what was settled says how", async () => {
     const approval = orbitItem({ key: "orbit:approval:a1", kind: "approval", type: "connector.write", title: "Comment as Orbit", mission: null, waiting: null, due: { day: "2026-11-21", at: "2026-11-21T09:30:00.000Z", from: null } });
     let item = approval;

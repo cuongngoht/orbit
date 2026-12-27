@@ -41,7 +41,9 @@ describe("where a work order's pull request stands", () => {
     const half = of(proposed({ proposal: { state: "dispatched" }, intent: { state: "in_flight", branchAt: "2027-01-04T01:00:00.000Z" } }));
     assert.deepEqual([half.status, half.branchOut, half.url], ["opening", true, null], "its branch is out there, and it is not opened");
     const opened = of(proposed({ proposal: { state: "completed" }, intent: { state: "completed", branchAt: "2027-01-04T01:00:00.000Z" }, pull }));
-    assert.deepEqual([opened.status, opened.url, opened.number, opened.state, opened.may], ["opened", pull.url, 7, "open", []]);
+    assert.deepEqual([opened.status, opened.url, opened.number, opened.state, opened.may], ["opened", pull.url, 7, "open", ["look"]]);
+    const over = standingOf({ deliveryTarget: "PR_VERIFIED", tree: TREE, candidateRef: null, active: false, proposed: [proposed({ proposal: { state: "completed" }, intent: { state: "completed" }, pull })] });
+    assert.deepEqual([over.status, over.may], ["opened", []], "that of work that is over is read no more");
   });
 
   test("what nobody knows of is looked up, and what nobody can settle is a person's", () => {

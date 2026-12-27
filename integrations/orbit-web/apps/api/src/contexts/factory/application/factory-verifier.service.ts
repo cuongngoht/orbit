@@ -9,7 +9,7 @@
 // - Signs every trusted receipt with a server-only HMAC-SHA256 secret never exposed to the employee or model plane.
 // - Refuses employee-authored PASS verdicts and rejects fabricated/stale receipts during gate evaluation.
 import { Inject, Injectable, Optional } from "@nestjs/common";
-import type { FactoryDeliveryReviewView, FactoryVerificationReceiptView } from "@orbit-web/contracts";
+import type { FactoryVerificationReceiptView } from "@orbit-web/contracts";
 import { canonicalJson } from "@orbit-web/governance-core";
 import { spawnSync } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -25,7 +25,7 @@ import { conflictWith, invalid, missing, refused } from "../../shared/domain.js"
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import type { RunToolScope } from "../../execution/application/connector-tools.port.js";
 import { SANDBOX_PROVIDER, type SandboxProvider } from "../../execution/application/sandbox.port.js";
-import { evaluateVerificationGate, type VerificationGateResult } from "../domain/workflow.js";
+import { evaluateVerificationGate, VERIFICATION_EVIDENCE, type VerificationGateResult } from "../domain/workflow.js";
 import {
   buildCleanArchiveScript,
   detectDisabledTestsInDiff,
@@ -36,10 +36,8 @@ import {
   type CheckOutcome,
   type VerificationCheckInput,
 } from "../domain/sandbox-verifier.js";
-import { enrichFactoryHandoffSummary, formatFactoryDecisionReason } from "../domain/delivery-review.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 import { FactoryOrchestratorService } from "./factory-orchestrator.service.js";
-import type { FactoryGateEvaluation, FactoryHandoffEnrichment, FactoryVerificationGate } from "../../work/application/factory-verification-gate.port.js";
 import { FACTORY_ORBIT_STORE_DIR } from "./engine-tools.service.js";
 
 export interface SandboxCandidateVerifyRequest {
@@ -142,7 +140,7 @@ async function hashDirectoryTree(root: string): Promise<string> {
 }
 
 @Injectable()
-export class FactoryVerifierService implements FactoryVerificationGate {
+export class FactoryVerifierService {
   // Server-only HMAC signing key for trusted verification receipts (derived from config secret or ephemeral CSPRNG).
   private readonly signingKey: Buffer;
 
@@ -750,7 +748,7 @@ export class FactoryVerifierService implements FactoryVerificationGate {
       await this.orchestrator.recordEvidence(sysActor, order.id, {
         criterionKey: null,
         classification: allPassed ? "VERIFIED" : "OBSERVED",
-        sourceKind: "control_plane.sandbox_verification",
+        sourceKind: VERIFICATION_EVIDENCE,
         environment: "sandbox-clean-archive",
         revision: candidateCommit,
         observedAt: verifiedAt,
@@ -855,52 +853,4 @@ export class FactoryVerifierService implements FactoryVerificationGate {
       requireFreshEvidence,
     });
   }
-
-  async evaluateForAssignment(orbitId: string, assignmentId: string): Promise<FactoryGateEvaluation> {
-    const order = await this.factory.orderForAssignment(orbitId, assignmentId);
-    if (order === null) return { isFactoryOrder: false, orderId: null, ok: true, problems: [] };
-    const gate = await this.checkOrderGate(orbitId, order.id);
-    return { isFactoryOrder: true, orderId: order.id, ok: gate.ok, problems: gate.problems };
-  }
-
-  async prepareHandoff(
-    orbitId: string,
-    assignmentId: string,
-    input: { summary: string; missingNames: readonly string[]; diagnosticOnly: boolean },
-  ): Promise<FactoryHandoffEnrichment | null> {
-    const ref = await this.factory.orderForAssignment(orbitId, assignmentId);
-    if (ref === null) return null;
-    const full = await this.factory.getOrder(orbitId, ref.id);
-    if (full === null) return null;
-    const { deliveryReview: review } = full;
-    const prProblem = pullRequestProblem(review);
-
-    const effectiveMissing =
-      prProblem !== null && input.diagnosticOnly && !input.missingNames.includes("pull_request")
-        ? [...input.missingNames, "pull_request"]
-        : input.missingNames;
-
-    return {
-      summary: enrichFactoryHandoffSummary(input.summary, review),
-      decisionReason: formatFactoryDecisionReason(review, effectiveMissing),
-      prProblem,
-    };
-  }
-
-  async markOrderAccepted(orbitId: string, orderId: string, at: string): Promise<void> {
-    await this.factory.updateOrderProgress(orbitId, orderId, "DELIVERY", "ACCEPTED", at);
-  }
-}
-
-// What a hand-in that is to come to a pull request lacks of one. One that waits for the owner, or is being opened or read
-// back, is none of the engineer's business any more: their work is done.
-function pullRequestProblem(review: FactoryDeliveryReviewView): string | null {
-  const { pullRequest: pr, testEvidence: te, deliveryTarget } = review;
-  if (deliveryTarget === "LOCAL_VERIFIED" || (te.candidateRef === null && te.candidateCommit === null)) return null;
-  const how = "Call github_create_pull_request (or azure_devops_create_pull_request) with repositoryLeaf";
-  const otherwise = "pass diagnostic_only: true to hand in a diagnostic report";
-  if (pr.status === "not_opened") return `Delivery target is ${deliveryTarget}, but no pull request has been opened or proposed yet. ${how} to propose it, then call submit_handoff again, or ${otherwise}.`;
-  if (pr.status === "outdated") return `Delivery target is ${deliveryTarget}, and the pull request there is does not stand for the work any more (${pr.reason ?? "see the Factory's timeline"}). ${how} for the candidate that is verified now, then call submit_handoff again, or ${otherwise}.`;
-  if (pr.status === "failed") return `Delivery target is ${deliveryTarget}, and its pull request was not opened (${pr.reason ?? "see the Factory's timeline"}). Settle that and propose it again, or ${otherwise}.`;
-  return null;
 }

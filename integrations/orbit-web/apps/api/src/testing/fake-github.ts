@@ -1,12 +1,14 @@
-// GITHUB FOR TESTS, as `gh` 2.89 prints it: people, repositories and who reads them, and what goes on in each
-// (fake-github-work.ts), asked through `gh api --include` and signed in to through `gh auth login --web`. Who a request is
+// GITHUB FOR TESTS, as `gh` 2.89 prints it: people, repositories and who reads them, what goes on in each
+// (fake-github-work.ts) and what runs on it (fake-github-actions.ts), asked through `gh api --include` and signed in to through `gh auth login --web`. Who a request is
 // from is read in the directory the call names (GH_CONFIG_DIR), from the file gh keeps its sign-in in.
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { GitHubActions } from "./fake-github-actions.js";
 import { GitHubWork } from "./fake-github-work.js";
 import { program, type Call, type FakeChild, type FakeProcessPort } from "./fake-process.js";
 import { FakeProvider, type Asked, type Told, type WaitingSignIn } from "./fake-provider.js";
+import type { GitThere } from "./git-repository.js";
 
 export interface GitHubPerson {
   id: number;
@@ -47,6 +49,10 @@ export class FakeGitHub extends FakeProvider {
   readonly repositories = new Map<number, GitHubRepo>();
   // The issues and the pull requests.
   readonly work: GitHubWork = new GitHubWork(this);
+  // The workflows and their runs.
+  readonly actions: GitHubActions = new GitHubActions(this);
+  // The real repository one of these stands before, in a test that has one: its branches and its commits are that one's.
+  git: (r: GitHubRepo) => GitThere | null = () => null;
   // The names repositories had before: GitHub answers under them until another repository takes one.
   private readonly formerly = new Map<string, GitHubRepo>();
   // Every token GitHub ever gave (a test asserts that none is found anywhere else), and whose each one still is.
@@ -60,6 +66,7 @@ export class FakeGitHub extends FakeProvider {
     ["GET", /^\/user\/repos$/, (a, _m, me) => this.paged(a, [...this.repositories.values()].filter((r) => r.readers.has(me.id)).sort((x, y) => `${x.owner}/${x.name}`.localeCompare(`${y.owner}/${y.name}`)).map((r) => this.repositoryBody(r, me)))],
     ["GET", /^\/repos\/([^/]+)\/([^/]+)$/, (_a, m, me) => this.inRepository(m, me, (r) => ({ status: 200, body: this.repositoryBody(r, me) }))],
     ...this.work.routes,
+    ...this.actions.routes,
   ];
 
   person(login: string, o: Partial<GitHubPerson> = {}): GitHubPerson {

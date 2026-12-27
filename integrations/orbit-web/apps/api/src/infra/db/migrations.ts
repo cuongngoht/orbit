@@ -37,7 +37,7 @@ export interface Migration {
 }
 
 const INITIAL = String.raw`
--- Orbit Web 0.9.0 starts from an empty database: one that 0.8.x or an earlier build of 0.9.0 made is refused by this very line, never upgraded.
+-- Orbit Web 0.9.0 starts from an empty database: one that 0.8.x or an earlier build of 0.9.0 made (before it had 29 migrations) is refused by this very line, never upgraded.
 CREATE SCHEMA app;
 CREATE SCHEMA research;
 CREATE SCHEMA governance;
@@ -5751,8 +5751,10 @@ ALTER TABLE factory.external_proposals
   ADD CONSTRAINT external_proposals_superseded_fk FOREIGN KEY (account_id, superseded_by) REFERENCES factory.external_proposals (account_id, id),
   ADD CONSTRAINT external_proposals_binding_whole CHECK ((binding_id IS NULL) = (binding_revision IS NULL)),
   ADD CONSTRAINT external_proposals_branch_whole CHECK ((repository_id IS NULL) = (head_branch IS NULL) AND (head_branch IS NULL) = (head_commit IS NULL));
--- The same thing is asked for once while it is open or done; one that came to nothing may be asked for again.
-CREATE UNIQUE INDEX external_proposals_once ON factory.external_proposals (account_id, order_id, operation_digest) WHERE state NOT IN ('failed', 'cancelled', 'superseded');
+-- The same thing is asked for once while it is open or done; one that came to nothing may be asked for again, and so may a
+-- deployment that is done: something else may have taken its place since.
+CREATE UNIQUE INDEX external_proposals_once ON factory.external_proposals (account_id, order_id, operation_digest)
+  WHERE state NOT IN ('failed', 'cancelled', 'superseded') AND NOT (state = 'completed' AND operation_kind IN ('staging_deploy', 'production_deploy', 'rollback'));
 -- A verified candidate has one pull request in a repository: open, or on its way.
 CREATE UNIQUE INDEX external_proposals_candidate ON factory.external_proposals (account_id, order_id, repository_id, (payload->>'candidateTree')) WHERE repository_id IS NOT NULL AND state NOT IN ('failed', 'cancelled', 'superseded');
 -- A branch of a repository is made for one proposal at a time.
@@ -5810,8 +5812,6 @@ CREATE TABLE factory.pull_requests (
   seen_head text,
   seen_at timestamptz NOT NULL,
   opened_at timestamptz NOT NULL,
-  -- The later pull request of the same work that took its place.
-  replaced_by uuid,
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
@@ -5821,11 +5821,95 @@ CREATE TABLE factory.pull_requests (
   FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
   FOREIGN KEY (account_id, proposal_id) REFERENCES factory.external_proposals (account_id, id),
   FOREIGN KEY (account_id, intent_id) REFERENCES factory.dispatch_intents (account_id, id),
-  FOREIGN KEY (account_id, repository_id) REFERENCES workforce.repository_catalog (account_id, id),
-  FOREIGN KEY (account_id, replaced_by) REFERENCES factory.pull_requests (account_id, id)
+  FOREIGN KEY (account_id, repository_id) REFERENCES workforce.repository_catalog (account_id, id)
 );
 CREATE INDEX pull_requests_by_order ON factory.pull_requests (account_id, order_id, created_at DESC);
 CREATE TRIGGER factory_pull_requests_account_fixed BEFORE UPDATE ON factory.pull_requests FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// (0.9.0) WHAT A DELIVERY WAS CHECKED AS (ADR 0067, F8): what the checks a project requires came to on the commit that was
+// verified, as Orbit Web read it at their provider.
+//
+// - factory.check_runs: one try of one run. What it tested is kept with it: the pull request's own commit, or a merge of
+//   exactly the commit it was verified on and that one -- or why neither is known. It is of the pull request, and through
+//   it of one repository, one order and one account.
+// - factory.pull_requests gains when it is read again, and what was read of it: where it goes, and what merged it.
+// - factory.orders gains the delivery its owner accepted, as it stood then: nothing that is read later changes it.
+// - factory.ci_receipts keeps what a person notes of a check, and only that: nothing in it may say it is to be believed.
+const FACTORY_CHECKS = String.raw`
+ALTER TABLE factory.pull_requests
+  -- The branch it goes onto now, and the commit that merged it as it was verified (null: not read, or none did).
+  ADD COLUMN goes_onto text,
+  ADD COLUMN merged_as text,
+  -- When the reading of its checks that is kept here began (null: they were not read yet), and the checks it asked for, by
+  -- their provider's own ids: whether there is a run of any other is not known. An older reading is never written.
+  ADD COLUMN checked_at timestamptz,
+  ADD COLUMN checked_for text[] NOT NULL DEFAULT '{}',
+  -- When it is read again by itself (null: it is not), when a reading last showed something new (null: none did since it was
+  -- opened), and when a webhook last said that something happened there: a reading that began before that did not see it.
+  ADD COLUMN check_due_at timestamptz,
+  ADD COLUMN check_news_at timestamptz,
+  ADD COLUMN check_hint_at timestamptz,
+  -- When the last try to read it began, whatever came of that (null: nobody tried yet); why it came to nothing (null: it did
+  -- not), and whether that may pass by itself or a person has to mend it.
+  ADD COLUMN check_tried_at timestamptz,
+  ADD COLUMN check_problem text CHECK (length(check_problem) <= 1000),
+  ADD COLUMN check_problem_passes boolean,
+  ADD CONSTRAINT pull_requests_problem_whole CHECK ((check_problem IS NULL) = (check_problem_passes IS NULL)),
+  -- What is kept of its checks is kept of the commit it was opened at, and of no other.
+  ADD CONSTRAINT pull_requests_at_their_commit UNIQUE (account_id, id, head_commit);
+CREATE INDEX pull_requests_check_due ON factory.pull_requests (check_due_at) WHERE check_due_at IS NOT NULL;
+CREATE INDEX pull_requests_followed ON factory.pull_requests (account_id, provider, provider_repository) WHERE check_due_at IS NOT NULL;
+
+CREATE TABLE factory.check_runs (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  pull_request_id uuid NOT NULL,
+  -- The workflow or pipeline and the run, by their provider's own ids; of two runs the one with the greater number is the
+  -- later one, and of two tries of one run the later has the greater attempt.
+  workflow_key text NOT NULL CHECK (length(workflow_key) BETWEEN 1 AND 64),
+  run_key text NOT NULL CHECK (length(run_key) BETWEEN 1 AND 64),
+  run_number bigint NOT NULL CHECK (run_number >= 0),
+  attempt integer NOT NULL CHECK (attempt >= 1),
+  -- What started it; how far it is; and, in its provider's own word, how it ended or where it is.
+  started_by text NOT NULL CHECK (length(started_by) BETWEEN 1 AND 80),
+  outcome text NOT NULL CHECK (outcome IN ('running', 'succeeded', 'failed')),
+  said text NOT NULL CHECK (length(said) BETWEEN 1 AND 80),
+  -- The commit of the pull request it was started for, and what it tested: that commit itself, a merge of exactly the commit
+  -- it was verified on and that one, something else (or nobody can tell any more), or not known yet -- then why. All but the
+  -- last is settled for good. Of a merge, tested_commit is the one its provider says it built, or the one GitHub tries the
+  -- pull request with (null: it was merged since).
+  head_commit text NOT NULL,
+  tested text NOT NULL CHECK (tested IN ('head', 'merge', 'other', 'unproven')),
+  tested_commit text,
+  base_commit text,
+  why text CHECK (length(why) <= 500),
+  -- The version of its file or definition that ran (null: nobody asks for one).
+  revision text CHECK (length(revision) <= 128),
+  url text NOT NULL CHECK (url ~ '^https://'),
+  started_at timestamptz NOT NULL,
+  changed_at timestamptz NOT NULL,
+  -- When the reading that saw it so began.
+  observed_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, pull_request_id, workflow_key, run_key, attempt),
+  FOREIGN KEY (account_id, pull_request_id, head_commit) REFERENCES factory.pull_requests (account_id, id, head_commit),
+  CHECK (tested <> 'head' OR tested_commit = head_commit),
+  CHECK (tested <> 'merge' OR base_commit IS NOT NULL)
+);
+CREATE TRIGGER factory_check_runs_account_fixed BEFORE UPDATE ON factory.check_runs FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+ALTER TABLE factory.orders ADD COLUMN accepted_delivery jsonb CHECK (jsonb_typeof(accepted_delivery) = 'object');
+CREATE FUNCTION factory.accepted_delivery_stays() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.accepted_delivery IS NOT NULL AND NEW.accepted_delivery IS DISTINCT FROM OLD.accepted_delivery THEN
+    RAISE EXCEPTION 'the delivery order % was accepted with does not change', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER orders_accepted_delivery_stays BEFORE UPDATE ON factory.orders FOR EACH ROW EXECUTE FUNCTION factory.accepted_delivery_stays();
+
+ALTER TABLE factory.ci_receipts ADD CONSTRAINT ci_receipts_only_notes CHECK (NOT trusted);
 `;
 
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
@@ -5998,5 +6082,10 @@ ALTER TABLE workforce.assignments
     version: 28,
     name: "factory_deliveries",
     sql: FACTORY_DELIVERIES,
+  },
+  {
+    version: 29,
+    name: "factory_checks",
+    sql: FACTORY_CHECKS,
   },
 ];

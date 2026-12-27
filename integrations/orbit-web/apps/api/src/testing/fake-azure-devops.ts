@@ -1,13 +1,15 @@
-// AZURE DEVOPS FOR TESTS, as the Azure CLI 2.91 prints it: people, organizations, projects and repositories, and what goes
-// on in each (fake-azure-work.ts), asked through `az rest --debug` and signed in to through `az login --use-device-code`.
+// AZURE DEVOPS FOR TESTS, as the Azure CLI 2.91 prints it: people, organizations, projects and repositories, what goes on in
+// each (fake-azure-work.ts) and what runs on it (fake-azure-pipelines.ts), asked through `az rest --debug` and signed in to through `az login --use-device-code`.
 // Who a request is from is read in the directory the call names (AZURE_CONFIG_DIR), from the files the CLI keeps its
 // sign-in in. The answers are only in the debug output when Azure DevOps refuses, as they are with the real CLI.
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { AzurePipelines } from "./fake-azure-pipelines.js";
 import { AzureWork } from "./fake-azure-work.js";
 import { program, type Call, type FakeChild, type FakeProcessPort } from "./fake-process.js";
 import { FakeProvider, type Asked, type Told, type WaitingSignIn } from "./fake-provider.js";
+import type { GitThere } from "./git-repository.js";
 
 export interface AzurePerson {
   // Their profile's id: the same in every organization.
@@ -68,6 +70,10 @@ export class FakeAzureDevOps extends FakeProvider {
   readonly organizations = new Map<string, AzureOrganization>();
   // The work items and the pull requests.
   readonly work: AzureWork = new AzureWork(this);
+  // The pipelines and their runs.
+  readonly pipelines: AzurePipelines = new AzurePipelines(this);
+  // The real repository one of these stands before, in a test that has one: its branches and its commits are that one's.
+  git: (r: AzureRepo) => GitThere | null = () => null;
   readonly secrets: string[] = [];
   private readonly tokens = new Map<string, { person: string; tenant: string }>();
   private readonly waiting = new Map<string, { child: FakeChild; call: Call }>();
@@ -85,6 +91,7 @@ export class FakeAzureDevOps extends FakeProvider {
       return found === undefined ? refusal(404, `TF401019: The Git repository with name or identifier ${m[1]} does not exist or you do not have permissions for the operation you are attempting.`, "Microsoft.TeamFoundation.Git.Server.GitRepositoryNotFoundException, Microsoft.TeamFoundation.Git.Server") : { status: 200, body: found };
     }],
     ...this.work.routes,
+    ...this.pipelines.routes,
   ];
 
   person(upn: string, name: string, o: Partial<AzurePerson> = {}): AzurePerson {

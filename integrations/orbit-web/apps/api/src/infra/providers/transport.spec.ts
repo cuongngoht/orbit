@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { loadConfig } from "../../config/config.js";
+import { systemClock } from "../../core/clock.js";
 import { FakeProcessPort, program } from "../../testing/fake-process.js";
 import { NodeProcessPort } from "../process/node-process.js";
 import type { RunResult } from "../process/process.port.js";
@@ -40,7 +41,7 @@ const GH_HEADERS = [
 const gh = (status: string, body: string, more = ""): string => `HTTP/1.1 ${status}\n${GH_HEADERS}\r\n${more}\r\n${body}`;
 const github = (r: Partial<RunResult>): { t: GhTransport; fake: FakeProcessPort } => {
   const fake = new FakeProcessPort().on(program("gh", "api"), { run: r });
-  return { t: new GhTransport(config, fake), fake };
+  return { t: new GhTransport(config, fake, systemClock), fake };
 };
 
 describe("GitHub, through gh api", () => {
@@ -125,7 +126,7 @@ const REQUEST = [
 const az = (status: number, headers: string[], body: string): string => [REQUEST, `${LINE}Response status: ${status}`, `${LINE}Response headers:`, ...headers.map((h) => `${LINE}    ${h}`), `${LINE}Response content:`, `${LINE}${body}`, "DEBUG: cli.knack.cli: Event: CommandInvoker.OnTransformResult []", "INFO: cli.__main__: Command ran in 1.225 seconds (init: 1.071, invoke: 0.154)", ""].join("\n");
 const azure = (r: Partial<RunResult>): { t: AzTransport; fake: FakeProcessPort } => {
   const fake = new FakeProcessPort().on(program("az"), { run: r });
-  return { t: new AzTransport(config, fake), fake };
+  return { t: new AzTransport(config, fake, systemClock), fake };
 };
 const PROJECTS = "https://dev.azure.com/fabrikam/_apis/projects?api-version=7.1";
 
@@ -200,7 +201,7 @@ describe("a request nobody waits for any more", () => {
   test("is stopped: the program ends, and what it would have said is not used", async () => {
     const stop = new AbortController();
     const fake = new FakeProcessPort().on(program("gh", "api"), { run: () => new Promise(() => undefined) });
-    const asked = refusal(new GhTransport(config, fake), { target: "user", signal: stop.signal });
+    const asked = refusal(new GhTransport(config, fake, systemClock), { target: "user", signal: stop.signal });
     stop.abort();
     assert.equal((await asked).problem, "stopped");
   });
@@ -220,49 +221,89 @@ describe("a request nobody waits for any more", () => {
 });
 
 describe("how many are under way at once, and when to wait", () => {
-  const answer = (retryAfterMs: number | null): ProviderAnswer => ({ status: 200, headers: new Map(), body: null, retryAfterMs });
-  const thrown = (work: () => void): ProviderError => {
-    try {
-      work();
-    } catch (err) {
-      return err as ProviderError;
-    }
-    return assert.fail("it was not refused");
-  };
+  const answer = (retryAfterMs: number | null, body: unknown = null): ProviderAnswer => ({ status: 200, headers: new Map(), body, retryAfterMs });
+  const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
-  test("a pause the provider asks for -- with a refusal, or with an answer it gave -- is the longest one asked, and nothing more goes out", () => {
+  test("the pause a piece of work is told of -- with a refusal, or with an answer it was given -- is the longest one asked", () => {
     const m = new RequestMeter("azure_devops");
     m.next();
     m.heard(answer(null));
+    assert.equal(m.pauseMs, null);
     m.next();
     m.heard(answer(30_000));
     m.heard(new ProviderError("azure_devops", "wait", { problem: "rate_limited", retryAfterMs: 12_000 }));
     assert.deepEqual([m.calls, m.pauseMs], [2, 30_000]);
-    const refused = thrown(() => m.next());
-    assert.deepEqual([refused.problem, refused.retryAfterMs, m.calls], ["rate_limited", 30_000, 2]);
+    assert.deepEqual([m.pause().problem, m.pause().retryAfterMs], ["rate_limited", 30_000]);
   });
 
   test("a limit that says no time is a minute; any other refusal asks for no pause", () => {
     const m = new RequestMeter("github");
     m.heard(new ProviderError("github", "gone", { problem: "not_found" }));
     m.heard(new ProviderError("github", "down", { problem: "unavailable", retryAfterMs: 5_000 }));
-    m.next();
+    assert.equal(m.pauseMs, null);
     m.heard(new ProviderError("github", "slow down", { problem: "rate_limited" }));
     assert.equal(m.pauseMs, 60_000);
   });
 
+  test("a sign-in that was asked to wait does, whoever asks with it and whatever for, and only until then; another's goes on", async () => {
+    let now = Date.parse("2026-06-01T08:00:00.000Z");
+    let says: Partial<RunResult> = { code: 1, stdout: gh("403 Forbidden", '{"message":"You have exceeded a secondary rate limit."}', "Retry-After: 90\r\n") };
+    const fake = new FakeProcessPort().on(program("gh", "api"), { run: () => says });
+    const t = new GhTransport(config, fake, { now: () => new Date(now) });
+    const asks = (profile: string, meter?: RequestMeter): Promise<ProviderAnswer | ProviderError> => t.send(profile, { target: "user", ...(meter === undefined ? {} : { meter }) }).catch((err: ProviderError) => err);
+    const left = async (profile: string, meter?: RequestMeter): Promise<unknown> => {
+      const back = await asks(profile, meter);
+      return back instanceof ProviderError ? [back.problem, back.retryAfterMs, back.mayHaveHappened, back.message] : back.status;
+    };
+    const waits = (ms: number): unknown[] => ["rate_limited", ms, false, "GitHub asks to wait before the next request: You have exceeded a secondary rate limit."];
+    assert.deepEqual(await left("/ann"), waits(90_000));
+    says = { stdout: gh("200 OK", "{}") };
+    const meter = new RequestMeter("github");
+    assert.deepEqual([await left("/ann", meter), meter.calls, meter.pauseMs, fake.calls.length], [waits(90_000), 0, 90_000, 1], "it is not sent, and whoever asked is told what GitHub said");
+    assert.deepEqual([await left("/bob"), fake.calls.length], [200, 2]);
+    now += 60_000;
+    assert.deepEqual([await left("/ann"), fake.calls.length], [waits(30_000), 2], "asking meanwhile makes it no longer");
+    now += 30_000;
+    assert.deepEqual([await left("/ann"), await left("/ann"), fake.calls.length], [200, 200, 4]);
+  });
+
+  test("the longest wait that was asked for counts, and what waited for its place meanwhile goes unsent", async () => {
+    const lanes = new RequestLanes("azure_devops", 2, systemClock);
+    const sent: string[] = [];
+    const ends = new Map<string, (back: ProviderAnswer | ProviderError) => void>();
+    const send = (name: string): Promise<ProviderAnswer | ProviderError> =>
+      lanes
+        .run("/ann", { target: name }, async () => {
+          sent.push(name);
+          const back = await new Promise<ProviderAnswer | ProviderError>((resolve) => ends.set(name, resolve));
+          if (back instanceof ProviderError) throw back;
+          return back;
+        })
+        .catch((err: ProviderError) => err);
+    const [a, b, c] = [send("a"), send("b"), send("c")];
+    await turn();
+    ends.get("a")?.(answer(600_000, "what a asked for"));
+    ends.get("b")?.(new ProviderError("azure_devops", "slow down", { problem: "rate_limited", retryAfterMs: 5_000 }));
+    const [first, second, third] = await Promise.all([a, b, c]);
+    assert.equal(first instanceof ProviderError ? null : first.body, "what a asked for", "an answer that asks for it is an answer");
+    assert.equal(second instanceof ProviderError && second.retryAfterMs, 5_000);
+    assert.ok(third instanceof ProviderError && third.problem === "rate_limited" && (third.retryAfterMs ?? 0) > 590_000, String(third));
+    assert.deepEqual(sent, ["a", "b"]);
+  });
+
   test("a place is given in the order it was asked for; one nobody waits for any more goes unsent and takes nobody's", async () => {
-    const lanes = new RequestLanes("github", 2);
+    const lanes = new RequestLanes("github", 2, systemClock);
     const sent: string[] = [];
     const ends = new Map<string, () => void>();
-    const send = (name: string, signal?: AbortSignal): Promise<string> =>
-      lanes.run({ target: name, ...(signal === undefined ? {} : { signal }) }, async () => {
+    const send = async (name: string, signal?: AbortSignal): Promise<unknown> => {
+      const back = await lanes.run("/ann", { target: name, ...(signal === undefined ? {} : { signal }) }, async () => {
         sent.push(name);
         await new Promise<void>((resolve) => ends.set(name, resolve));
         if (name === "b") throw new Error("b failed");
-        return name;
+        return answer(null, name);
       });
-    const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+      return back.body;
+    };
     const stop = new AbortController();
     const [a, b, c, d, e] = [send("a"), send("b"), send("c"), send("d", stop.signal), send("e")];
     await turn();
@@ -288,13 +329,13 @@ describe("how many are under way at once, and when to wait", () => {
     assert.equal(await g, "g", "every place came back");
   });
 
-  test("a request that waits for its place is not counted before it goes out", async () => {
-    const fake = new FakeProcessPort().on(program("gh", "api"), { run: { stdout: gh("200 OK", "{}", "Retry-After: 7\r\n") } });
-    const t = new GhTransport(config, fake);
+  test("an answer that asks for a pause is given, and the next request of the same work is neither sent nor counted", async () => {
+    const fake = new FakeProcessPort().on(program("gh", "api"), { run: { stdout: gh("200 OK", "{}", "Retry-After: 700\r\n") } });
+    const t = new GhTransport(config, fake, { now: () => new Date("2026-06-01T08:00:00.000Z") });
     const meter = new RequestMeter("github");
     await t.send("/profile", { target: "user", meter });
     const refused = await refusal(t, { target: "user", meter });
-    assert.deepEqual([refused.problem, refused.retryAfterMs, meter.calls, fake.calls.length], ["rate_limited", 7_000, 1, 1], "GitHub was not asked again");
+    assert.deepEqual([refused.problem, refused.retryAfterMs, meter.calls, fake.calls.length], ["rate_limited", 700_000, 1, 1], "GitHub was not asked again");
   });
 });
 

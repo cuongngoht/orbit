@@ -25,6 +25,7 @@ import { operationKeyOf, type DispatchIntentRecord, type EffectStep, type Extern
 import { pinsOf, type PullRequestPins, type SeenPullRequest } from "../domain/pull-request.js";
 import { EffectsRepository, type IntentChange } from "../infrastructure/effects.repository.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
+import { DeliveryStanding } from "./delivery-standing.js";
 import { FactoryOrchestratorService } from "./factory-orchestrator.service.js";
 import { ProposalApprovals } from "./proposal-approvals.js";
 
@@ -97,6 +98,9 @@ interface Told {
 
 const wayOf = (p: PullRequestPins): string => `${p.headBranch} → ${p.baseBranch}`;
 
+// Work that is over keeps the story it ended with.
+const goesOn = (o: { readonly state: string; readonly missionState: string }): boolean => o.state !== "ACCEPTED" && o.state !== "CANCELLED" && o.missionState !== "cancelled";
+
 @Injectable()
 export class PullRequestRecord {
   private readonly logger = new Logger("FactoryPullRequests");
@@ -107,6 +111,7 @@ export class PullRequestRecord {
     @Inject(FactoryRepository) private readonly factory: FactoryRepository,
     @Inject(FactoryOrchestratorService) private readonly orchestrator: FactoryOrchestratorService,
     @Inject(DecisionRepository) private readonly decisions: DecisionRepository,
+    @Inject(DeliveryStanding) private readonly standing: DeliveryStanding,
     @Inject(ProposalApprovals) private readonly approvals: ProposalApprovals,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(JobQueue) private readonly jobs: JobQueue,
@@ -138,7 +143,7 @@ export class PullRequestRecord {
   // Put before a person: nothing of it is out there, and nothing is until they decide.
   async waits(p: ExternalProposalRecord): Promise<void> {
     const pins = pinsOf(p.payload);
-    await this.tell({ proposal: p, intent: null }, { phase: "proposed", step: "branch", settled: null, line: `Pull request proposed on ${p.providerTarget} (${wayOf(pins)})`, waits: `A person of the account decides on it (approval ${p.approvalKey ?? ""})`, decision: p.approvalKey });
+    await this.tell({ proposal: p, intent: null }, { phase: "proposed", step: "branch", settled: null, line: `Pull request proposed on ${p.providerTarget} (${wayOf(pins)})`, waits: "A person of the account decides on its pull request", decision: p.approvalKey });
   }
 
   // Let go: what lets it is the approval that was spent on it, or the policy's decision. The worker takes it from here.
@@ -326,8 +331,10 @@ export class PullRequestRecord {
     return proposal === null ? null : { proposal, intent };
   }
 
-  // The office's pages read it again. (Always the last thing of a transaction: the account's version is what others wait for.)
+  // What waits for the owner is said as it stands now, and the office's pages read it again. (Always the last thing of a
+  // transaction: the account's version is what others wait for.)
   private async pages(p: ExternalProposalRecord, mission: string | null = null): Promise<void> {
+    await this.standing.retell(p.orbitId, p.orderId);
     await this.outbox.touched(p.orbitId, ["missions", "inbox"], mission ?? (await this.factory.orderById(p.orbitId, p.orderId))?.missionId ?? null);
   }
 
@@ -353,8 +360,7 @@ export class PullRequestRecord {
         data: { proposalId: p.id, intentId: i?.id ?? null, orderId: p.orderId, operation: p.operationKind, step: told.step, state: told.settled, approvalId: i?.approvalKey ?? p.approvalKey, cause: (told.cause ?? told.settled).slice(0, 300) },
       });
     }
-    // Work that is over keeps the timeline it ended with.
-    if (told.line !== null && order !== null && order.state !== "ACCEPTED" && order.state !== "CANCELLED" && order.missionState !== "cancelled") {
+    if (told.line !== null && order !== null && goesOn(order)) {
       const stage = order.stage === "CANDIDATE" || order.stage === "PR_AND_CI" ? "PR_AND_CI" : order.stage;
       const line = told.line;
       await this.said(`the timeline of order ${order.id}`, () =>
@@ -365,6 +371,8 @@ export class PullRequestRecord {
   }
 
   private async shown(p: ExternalProposalRecord, pins: PullRequestPins, pull: SeenPullRequest, at: string): Promise<void> {
+    const order = await this.factory.orderById(p.orbitId, p.orderId);
+    if (order === null || !goesOn(order)) return;
     const actor: Actor = systemActor(p.orbitId, "factory-pull-requests", `pull-request:${p.id}`);
     await this.said(`the evidence of order ${p.orderId}`, () =>
       this.orchestrator.recordEvidence(actor, p.orderId, {

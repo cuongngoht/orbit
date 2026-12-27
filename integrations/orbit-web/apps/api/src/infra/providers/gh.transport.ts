@@ -8,6 +8,7 @@
 //   - no status line and any other exit: the request got no answer.
 import { Inject, Injectable } from "@nestjs/common";
 import type { AppConfig } from "../../config/config.js";
+import { CLOCK, type Clock } from "../../core/clock.js";
 import { APP_CONFIG, PROCESS_PORT } from "../../core/tokens.js";
 import { ghEnv } from "../process/env.js";
 import type { ProcessPort, RunResult } from "../process/process.port.js";
@@ -41,15 +42,18 @@ export function parseGhAnswer(stdout: string): { status: number; headers: Map<st
 @Injectable()
 export class GhTransport implements ProviderTransport {
   readonly provider = "github" as const;
-  private readonly lanes = new RequestLanes("github", GITHUB_LANES);
+  private readonly lanes: RequestLanes;
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(PROCESS_PORT) private readonly process: ProcessPort,
-  ) {}
+    @Inject(CLOCK) clock: Clock,
+  ) {
+    this.lanes = new RequestLanes("github", GITHUB_LANES, clock);
+  }
 
   send(profile: string, request: ProviderRequest): Promise<ProviderAnswer> {
-    return this.lanes.run(request, () => this.sent(profile, request));
+    return this.lanes.run(profile, request, () => this.sent(profile, request));
   }
 
   private async sent(profile: string, request: ProviderRequest): Promise<ProviderAnswer> {

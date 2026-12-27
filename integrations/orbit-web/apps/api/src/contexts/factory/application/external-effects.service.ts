@@ -5,14 +5,15 @@
 //
 //   1 a proposal   whole, never changed, bound by its digest to the approval asked for it in the same transaction
 //   2 the approval is spent only while everything it stands on still holds: the work, the Factory, the engineer, the policy,
-//     the CI of what is merged, and what is out there -- which is asked before the transaction that spends it
+//     the pull request that is merged and the checks that passed on it, and what is out there -- which is asked before the
+//     transaction that spends it
 //   3 an intent    written with the approval's spending: nobody outside is asked in that transaction
 //   4 an attempt   written down under a lease before the provider is asked; an answer that comes after another took the lease
 //     changes nothing
 //   5 not known    is read back, never sent again; what reading cannot settle is a person's
 //   6 called off   what was not begun is not begun, and what may be out there goes on being read
 import { Inject, Injectable, Optional, type OnModuleInit } from "@nestjs/common";
-import { isWorkforceId, type FactoryProposalInput } from "@orbit-web/contracts";
+import { isWorkforceId, type FactoryDeliveryReviewView, type FactoryProposalInput } from "@orbit-web/contracts";
 import { fingerprintOf, type ActionKind } from "@orbit-web/governance-core";
 import { randomUUID } from "node:crypto";
 import { Db, jsonParam, pgCode, UNIQUE_VIOLATION } from "../../../infra/db/db.js";
@@ -32,6 +33,7 @@ import {
   asEnvironment,
   fingerprintParamsFor,
   firstStepOf,
+  MAY_STAND,
   operationDigestOf,
   operationKeyOf,
   OPERATION_TO_ACTION,
@@ -42,25 +44,13 @@ import {
   type IntentState,
   type ProposalState,
 } from "../domain/external-effects.js";
-import { evaluateTrustedCi, type CiGateEvaluation, type CiReceiptRecord, type RequiredWorkflowSpec } from "../domain/git-ci.js";
+import { mergeOf, notToBeMerged } from "../domain/merge.js";
 import { EffectsRepository, type AttemptChange, type IntentChange } from "../infrastructure/effects.repository.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
-import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER, EXTERNAL_EFFECT_FAULT, type DriverExecuteOutcome, type ExternalCrashPoint, type ExternalEffectDriver, type ExternalEffectFaultHook } from "./effect-driver.port.js";
+import { DeliveryChecks } from "./delivery-checks.service.js";
+import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER, EXTERNAL_EFFECT_FAULT, type DriverExecuteOutcome, type ExternalCrashPoint, type ExternalEffectDriver, type ExternalEffectFaultHook, type Preconditions } from "./effect-driver.port.js";
 import { FactoryOrchestratorService } from "./factory-orchestrator.service.js";
 import { ProposalApprovals } from "./proposal-approvals.js";
-
-export interface RecordCiReceiptInput {
-  repositoryRef: string;
-  headSha: string;
-  trustedProvider: string;
-  workflowKey: string;
-  workflowRevision: string;
-  runKey: string;
-  attemptNo: number;
-  conclusion: CiReceiptRecord["conclusion"];
-  trusted: boolean;
-  rejectionReason?: string | null;
-}
 
 export interface Carried {
   readonly intent: DispatchIntentRecord;
@@ -70,8 +60,9 @@ export interface Carried {
 const ACTIONS: readonly ActionKind[] = ["repository.merge", "deployment.staging", "deployment.rollback", "database.external.write", "deployment.production", "database.production.migrate"];
 const DEFAULT_PROPOSAL_TTL_SECONDS = 24 * 60 * 60;
 const LEASE_TTL_MS = 120_000;
-const MERGE_METHODS = ["squash", "merge", "rebase"];
 const FREE = { leaseToken: null, leaseExpiresAt: null } as const;
+// Where a proposal stands that nothing was sent of, unless its intent says otherwise.
+const UNSENT: readonly ProposalState[] = ["proposed", "approval_requested", "dispatched"];
 
 // What an approval that ended without being spent does to the proposal that waited on it.
 const ENDS = new Map<string, { state: ProposalState; why: string }>([
@@ -82,6 +73,8 @@ const ENDS = new Map<string, { state: ProposalState; why: string }>([
 
 const brief = (err: unknown): string => redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 500);
 const reconcileKey = (intentId: string): string => `factory:reconcile:${intentId}`;
+const isCalledOff = ({ state }: ExternalProposalRecord): boolean => state === "cancelled" || state === "superseded";
+const notToBeSent = (p: ExternalProposalRecord): Error => conflictWith("proposal_cancelled", `Proposal ${p.id} was ${p.state} before dispatch.`);
 
 @Injectable()
 export class ExternalEffectsService implements OnModuleInit {
@@ -93,6 +86,7 @@ export class ExternalEffectsService implements OnModuleInit {
     @Inject(EffectsRepository) private readonly effects: EffectsRepository,
     @Inject(ProposalApprovals) private readonly withdrawals: ProposalApprovals,
     @Inject(FactoryOrchestratorService) private readonly orchestrator: FactoryOrchestratorService,
+    @Inject(DeliveryChecks) private readonly checks: DeliveryChecks,
     @Inject(ApprovalService) private readonly approvals: ApprovalService,
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(EmployeeRepository) private readonly employees: EmployeeRepository,
@@ -144,7 +138,7 @@ export class ExternalEffectsService implements OnModuleInit {
     const outside = await this.outsideProject(orbitId, order.projectBindingId, input);
     if (outside !== null) throw refused("outside_project_binding", `It may not be proposed: ${outside}.`);
 
-    const payload = input.operationKind === "git_merge" ? await this.mergeOf(orbitId, order.id, input) : { ...input.payload };
+    const payload = input.operationKind === "git_merge" ? await this.merged(orbitId, order.deliveryReview, input) : { ...input.payload };
     const now = Date.now();
     const at = new Date(now).toISOString();
     const ttl = Math.max(60, Math.min(input.ttlSeconds ?? DEFAULT_PROPOSAL_TTL_SECONDS, 7 * 24 * 60 * 60));
@@ -197,17 +191,15 @@ export class ExternalEffectsService implements OnModuleInit {
     }
   }
 
-  // A merge names its pull request, the one commit it is of, and the CI that must be green on that commit.
-  private async mergeOf(orbitId: string, orderId: string, input: FactoryProposalInput): Promise<Record<string, unknown>> {
-    const { payload } = input;
-    const expectedHeadSha = String(payload.expectedHeadSha ?? "").trim();
-    if (!Number.isInteger(Number(payload.prNumber ?? 0)) || Number(payload.prNumber ?? 0) <= 0 || expectedHeadSha === "" || String(payload.baseBranch ?? "").trim() === "") throw invalid("invalid_merge_proposal", "Merge proposal requires prNumber, expectedHeadSha, and baseBranch.");
-    const method = String(payload.mergeMethod ?? "squash");
-    if (!MERGE_METHODS.includes(method)) throw invalid("invalid_merge_method", `Unsupported merge method "${method}".`);
-    const requiredWorkflows = input.requiredWorkflows ?? workflowsOf(payload);
-    const ci = await this.evaluateOrderCi(orbitId, orderId, expectedHeadSha, requiredWorkflows);
-    if (!ci.ok) throw conflictWith("trusted_ci_required", `Cannot propose merge: ${ci.problems.join(" ")}`);
-    return { ...payload, requiredWorkflows };
+  // A merge is of the order's own pull request, at the one commit that was verified, once its checks passed there.
+  private async merged(orbitId: string, delivery: FactoryDeliveryReviewView, input: FactoryProposalInput): Promise<Record<string, unknown>> {
+    const merge = mergeOf(input.payload);
+    if ("wrong" in merge) throw invalid("invalid_merge_proposal", merge.wrong);
+    const why = notToBeMerged(delivery, input.providerTarget, merge);
+    if (why !== null) throw conflictWith(why.code, `It cannot be merged: ${why.why}.`);
+    // (Whoever is to have it merged writes to that repository, as the company knows it.)
+    const opened = delivery.pullRequest.proposalId === null ? null : await this.effects.proposal(orbitId, delivery.pullRequest.proposalId);
+    return { ...merge, repositoryId: opened?.repositoryId ?? null };
   }
 
   // ---- 2: whether it may still be ----------------------------------------------------------------------------------------------
@@ -241,8 +233,9 @@ export class ExternalEffectsService implements OnModuleInit {
     const denied = await this.deniedBy(p.orbitId, p);
     if (denied !== null) return `live account policy denies ${p.actionKind} (${denied})`;
     if (p.operationKind !== "git_merge") return null;
-    const ci = await this.evaluateOrderCi(p.orbitId, p.orderId, String(p.payload.expectedHeadSha ?? ""), workflowsOf(p.payload));
-    return ci.ok ? null : `trusted CI is no longer green: ${ci.problems.join(" ")}`;
+    const [view, merge] = [await this.factory.getOrder(p.orbitId, p.orderId), mergeOf(p.payload)];
+    if (view === null || "wrong" in merge) return "it is no merge of the work's pull request";
+    return notToBeMerged(view.deliveryReview, p.providerTarget, merge)?.why ?? null;
   }
 
   // Why the project its work is of does not let it be done there, as its binding stands now (null: it does, or the work names
@@ -266,8 +259,18 @@ export class ExternalEffectsService implements OnModuleInit {
   private async fits(a: ApprovalRecord): Promise<string | null> {
     const p = await this.getProposal(a.accountId, String(a.params.proposalId ?? ""));
     if (p === null || p.state !== "approval_requested") return null;
+    const unread = await this.unread(p);
+    if (unread !== null) return unread;
     const found = await this.driver.checkPreconditions(p);
     return found.ok ? null : (found.reason ?? "external preconditions no longer hold");
+  }
+
+  // A merge goes by what its pull request and its checks stand at now. (The answer: why they could not be read.)
+  private async unread(p: ExternalProposalRecord): Promise<string | null> {
+    if (p.operationKind !== "git_merge") return null;
+    const opened = (await this.factory.getOrder(p.orbitId, p.orderId))?.deliveryReview.pullRequest.proposalId ?? null;
+    const look = opened === null ? null : await this.checks.lookAt(p.orbitId, opened);
+    return look === null || look.problem === null ? null : `where its pull request and its checks stand could not be read: ${look.problem}`;
   }
 
   // ---- 3: the approval spent, and an intent in its place -----------------------------------------------------------------------
@@ -296,21 +299,21 @@ export class ExternalEffectsService implements OnModuleInit {
       await this.over(p, read, "failed", "Dispatch intent validity window expired before execution.");
       throw conflictWith("intent_expired", "Dispatch intent validity window expired before execution.");
     }
-    if (p.state === "cancelled" || p.state === "superseded") {
+    if (isCalledOff(p)) {
       await this.effects.writeIntent(read, { state: "cancelled", errorDetail: "Proposal cancelled before dispatch." }, new Date().toISOString());
-      throw conflictWith("proposal_cancelled", `Proposal ${p.id} was ${p.state} before dispatch.`);
+      throw notToBeSent(p);
     }
     if (await this.isSuspended(orbitId)) throw conflictWith("factory_suspended", "Software Factory is suspended; pending dispatch cannot start.");
-    const why = await this.notCurrent(p);
+    const why = (await this.unread(p)) ?? (await this.notCurrent(p));
     if (why !== null) throw conflictWith("not_current", `It may not be done as it stands now: ${why}.`);
-    const found = await this.driver.checkPreconditions(p);
+    const found: Preconditions = await this.driver.checkPreconditions(p);
     if (!found.ok) {
       const drifted = found.reason ?? "Preconditions drifted before dispatch.";
       await this.over(p, read, "failed", drifted);
       throw conflictWith("preconditions_drifted", drifted);
     }
 
-    const { intent, attempt } = await this.leased(read, o.expectedLeaseToken ?? `lease-${randomUUID()}`);
+    const { intent, attempt } = await this.leased(p, read, o.expectedLeaseToken ?? `lease-${randomUUID()}`);
     const leaseToken = intent.leaseToken as string;
     const ids = { intentId: intent.id, attemptId: attempt.id, leaseToken };
     const lost = (why2: string): DriverExecuteOutcome => ({ status: "unknown", reason: why2 });
@@ -338,11 +341,14 @@ export class ExternalEffectsService implements OnModuleInit {
     return kept;
   }
 
-  // The lease and the attempt are one transaction, before the provider is asked. Of two who read one intent, one gets it.
-  private leased(read: DispatchIntentRecord, leaseToken: string): Promise<Carried> {
+  // The lease and the attempt are one transaction, before the provider is asked. Of two who read one intent, one gets it; and
+  // what was called off, or gave way to another, while it was asked whether it still fits what is out there is not sent.
+  private leased(p: ExternalProposalRecord, read: DispatchIntentRecord, leaseToken: string): Promise<Carried> {
     const now = Date.now();
     const at = new Date(now).toISOString();
     return this.db.tx(async () => {
+      const stands = (await this.effects.proposal(p.orbitId, p.id, true)) ?? p;
+      if (isCalledOff(stands)) throw notToBeSent(stands);
       const intent = await this.effects.writeIntent(read, { state: "in_flight", leaseToken, leaseExpiresAt: new Date(now + LEASE_TTL_MS).toISOString() }, at);
       if (intent === null) throw conflictWith("intent_already_claimed", "Dispatch intent was already claimed by another worker.");
       return { intent, attempt: await this.effects.insertAttempt(intent, randomUUID(), at) };
@@ -469,6 +475,21 @@ export class ExternalEffectsService implements OnModuleInit {
     });
   }
 
+  // Another takes the place of a proposal that was not sent yet, in the transaction that proposes the other one. (False: it
+  // was sent, so it may be what is out there, and it stays what it is.)
+  async givesWay(orbitId: string, proposalId: string, why: string): Promise<boolean> {
+    const p = await this.effects.proposal(orbitId, proposalId, true);
+    if (p === null) return true;
+    const intent = await this.effects.intentOfProposal(orbitId, p.id, true);
+    if (intent !== null && MAY_STAND.includes(intent.state)) return false;
+    if (!UNSENT.includes(p.state)) return true;
+    const at = new Date().toISOString();
+    if (intent?.state === "pending") await this.effects.writeIntent(intent, { state: "cancelled", errorDetail: why }, at);
+    const gone = await this.effects.writeProposal(p, { state: "superseded", endedReason: why }, at);
+    if (intent === null && gone !== null) await this.withdrawals.withdrawLater(gone);
+    return true;
+  }
+
   // An approval that ended without being spent ends its proposal.
   private async settled(orbitId: string, approvalId: string, state: string): Promise<void> {
     const end = ENDS.get(state);
@@ -483,50 +504,6 @@ export class ExternalEffectsService implements OnModuleInit {
     await this.db.tx(async () => {
       if ((await this.effects.writeIntent(read, { state, errorDetail: why }, at)) !== null) await this.effects.writeProposal(p, { state, endedReason: why }, at);
     });
-  }
-
-  // ---- CI receipts -----------------------------------------------------------------------------------------------------------------
-
-  async recordCiReceipt(actor: Actor, orderId: string, input: RecordCiReceiptInput): Promise<CiReceiptRecord & { id: string; observedAt: string }> {
-    const orbitId = actor.command.orbitId;
-    const order = await this.factory.orderById(orbitId, orderId);
-    if (order === null) throw missing("Software Work Order");
-    if (!input.headSha.trim() || !input.workflowKey.trim() || !input.runKey.trim()) throw invalid("invalid_ci_receipt", "headSha, workflowKey, and runKey are required.");
-    const id = randomUUID();
-    const at = new Date().toISOString();
-    await this.governance.command(actor, "factory.ci.record", id, async () => {
-      await this.mayManage(actor, order.id);
-      await this.db.query(
-        `INSERT INTO factory.ci_receipts (id, account_id, order_id, repository_ref, head_sha, trusted_provider, workflow_key, workflow_revision, run_key, attempt_no, conclusion, trusted, rejection_reason, observed_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-         ON CONFLICT (account_id, order_id, head_sha, workflow_key, run_key, attempt_no)
-           DO UPDATE SET conclusion = excluded.conclusion, trusted = excluded.trusted, rejection_reason = excluded.rejection_reason, observed_at = excluded.observed_at`,
-        [id, orbitId, order.id, input.repositoryRef, input.headSha, input.trustedProvider, input.workflowKey, input.workflowRevision, input.runKey, input.attemptNo, input.conclusion, input.trusted, input.rejectionReason ?? null, at],
-      );
-    });
-    const { repositoryRef: _ref, rejectionReason: _why, ...receipt } = input;
-    return { id, ...receipt, observedAt: at };
-  }
-
-  async listCiReceipts(orbitId: string, orderId: string): Promise<(CiReceiptRecord & { id: string; repositoryRef: string; observedAt: string })[]> {
-    const rows = await this.db.query("SELECT * FROM factory.ci_receipts WHERE account_id = $1 AND order_id = $2 ORDER BY observed_at DESC, attempt_no DESC", [orbitId, orderId]);
-    return rows.map((r) => ({
-      id: String(r.id),
-      repositoryRef: String(r.repository_ref),
-      headSha: String(r.head_sha),
-      trustedProvider: String(r.trusted_provider),
-      workflowKey: String(r.workflow_key),
-      workflowRevision: String(r.workflow_revision),
-      runKey: String(r.run_key),
-      attemptNo: Number(r.attempt_no),
-      conclusion: String(r.conclusion) as CiReceiptRecord["conclusion"],
-      trusted: Boolean(r.trusted),
-      observedAt: String(r.observed_at),
-    }));
-  }
-
-  async evaluateOrderCi(orbitId: string, orderId: string, expectedHeadSha: string, requiredWorkflows: readonly RequiredWorkflowSpec[]): Promise<CiGateEvaluation> {
-    return evaluateTrustedCi({ expectedHeadSha, requiredWorkflows, receipts: await this.listCiReceipts(orbitId, orderId) });
   }
 
   // ---- reading ---------------------------------------------------------------------------------------------------------------------
@@ -586,8 +563,6 @@ export class ExternalEffectsService implements OnModuleInit {
 
 export type { ExternalProposalRecord } from "../domain/external-effects.js";
 export { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER, EXTERNAL_EFFECT_FAULT, type DriverExecuteOutcome, type DriverReadbackOutcome, type ExternalCrashPoint, type ExternalEffectDriver } from "./effect-driver.port.js";
-
-const workflowsOf = (payload: Record<string, unknown>): RequiredWorkflowSpec[] => (Array.isArray(payload.requiredWorkflows) ? (payload.requiredWorkflows as RequiredWorkflowSpec[]) : []);
 
 // What an answer means for the attempt, the intent and the proposal.
 interface Settled {

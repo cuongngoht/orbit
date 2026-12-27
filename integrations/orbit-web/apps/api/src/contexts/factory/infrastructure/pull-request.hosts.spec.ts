@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { AppConfig } from "../../../config/config.js";
+import { systemClock } from "../../../core/clock.js";
 import { AzureDevOpsApi } from "../../../infra/providers/azure-devops.api.js";
 import { GitHubApi } from "../../../infra/providers/github.api.js";
 import { ProviderError, RequestLanes, type ProviderAnswer, type ProviderName, type ProviderRequest, type ProviderTransport } from "../../../infra/providers/transport.js";
@@ -20,11 +21,11 @@ class OneLane implements ProviderTransport {
     readonly provider: ProviderName,
     private readonly body: unknown,
   ) {
-    this.lanes = new RequestLanes(provider, 1);
+    this.lanes = new RequestLanes(provider, 1, systemClock);
   }
 
-  send(_profile: string, request: ProviderRequest): Promise<ProviderAnswer> {
-    return this.lanes.run(request, async () => {
+  send(profile: string, request: ProviderRequest): Promise<ProviderAnswer> {
+    return this.lanes.run(profile, request, async () => {
       this.sent.push(`${request.method ?? "GET"} ${request.target}`);
       if (request.method === "POST") await this.held;
       return { status: 200, headers: new Map(), body: this.body, retryAfterMs: null };

@@ -11,6 +11,7 @@ import {
   checkFactoryRequirementDraft,
   checkFactoryTransfer,
   checkUpdateProjectBinding,
+  FACTORY_CHECK_PROVIDER_OF,
   FACTORY_DIGEST_FORMAT_VERSION,
   FACTORY_SYSTEM_KIND,
   isIdempotencyKey,
@@ -20,6 +21,7 @@ import {
   type FactoryTransferResult,
   type MissionAccepted,
   type MissionRepositoryRequest,
+  type ProjectBindingConfig,
   type ProjectBindingView,
 } from "@orbit-web/contracts";
 import { createHash, randomUUID } from "node:crypto";
@@ -47,7 +49,8 @@ import {
   type TransferredRecordSummary,
 } from "../domain/transferred-records.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
-import { FactoryProvisioningService, SUPPORTED_FACTORY_TARGETS } from "./factory-provisioning.service.js";
+import { DeliveryStanding } from "./delivery-standing.js";
+import { FactoryProvisioningService } from "./factory-provisioning.service.js";
 
 const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 
@@ -73,6 +76,7 @@ export class FactoryRequirementsService {
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Idempotency) private readonly idempotency: Idempotency,
     @Inject(Outbox) private readonly outbox: Outbox,
+    @Inject(DeliveryStanding) private readonly standing: DeliveryStanding,
     @Optional() @Inject(FactoryProvisioningService) private readonly provisioning: FactoryProvisioningService | null = null,
     @Optional() @Inject(FACTORY_TRANSFER_FAULT) private readonly fault: FactoryTransferFault | null = null,
   ) {}
@@ -96,7 +100,7 @@ export class FactoryRequirementsService {
     const id = randomUUID();
     return this.governance.command(actor, "factory.binding.create", id, async () => {
       await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
-      await this.assertRepositoriesRegistered(orbitId, req.config.allowedRepositoryIds);
+      await this.assertRepositoriesRegistered(orbitId, req.config);
       const digest = computeBindingDigest(req.config, sha256);
       const created = await this.repo.insertBinding(orbitId, id, req.name, digest, req.config, actor.command.actor, new Date().toISOString());
       await this.outbox.touched(orbitId, ["roster"]);
@@ -115,11 +119,12 @@ export class FactoryRequirementsService {
       if (current === null || current.archived) throw missing("Project binding");
       if (current.version !== expectedVersion) throw stale("This project binding changed since it was read.");
       const nextConfig = req.config ?? current.config;
-      await this.assertRepositoriesRegistered(orbitId, nextConfig.allowedRepositoryIds);
+      await this.assertRepositoriesRegistered(orbitId, nextConfig);
       const nextName = req.name ?? current.name;
       const digest = computeBindingDigest(nextConfig, sha256);
       const updated = await this.repo.updateBinding(orbitId, id, nextName, digest, nextConfig, actor.command.actor, new Date().toISOString(), expectedVersion);
-      await this.outbox.touched(orbitId, ["roster"]);
+      await this.standing.projectChanged(orbitId, id);
+      await this.outbox.touched(orbitId, ["roster", "missions", "inbox"]);
       await this.governance.recorded(actor, "factory.binding.update", "project_binding", id, updated.version, `${nextName} rev ${updated.revision} (${digest.slice(0, 12)})`);
       return updated;
     });
@@ -263,14 +268,13 @@ export class FactoryRequirementsService {
         throw conflictWith("already_transferred", "This accepted requirement revision has already been transferred to Software Factory.", { orderId: existingOrder });
       }
 
-      // 3. Enforce supported delivery target gate (PRODUCTION_VERIFIED stays closed unless authorized in live policy).
-      const supportedTargets = this.provisioning ? await this.provisioning.supportedTargetsFor(orbitId) : [...SUPPORTED_FACTORY_TARGETS];
-      if (!supportedTargets.includes(req.deliveryTarget)) {
-        throw conflictWith(
-          "delivery_target_not_supported",
-          `Delivery target ${req.deliveryTarget} is not enabled for this account (supported: ${supportedTargets.join(", ")}).`,
-          { deliveryTarget: req.deliveryTarget, supportedTargets },
-        );
+      // 3. A target that cannot be reached is refused now, and never lowered: nothing here carries out what it asks for, or
+      //    the account's live policy denies its production deployment.
+      const targets = await this.provisioning?.targetsFor(orbitId);
+      const shut = targets?.closed.find((c) => c.target === req.deliveryTarget);
+      if (targets !== undefined && shut !== undefined) {
+        const why = shut.by === "policy" ? "this account's policy denies deployments to production" : "nothing on this installation carries out what it asks for outside Orbit Web";
+        throw conflictWith("delivery_target_not_supported", `Work cannot be given as ${req.deliveryTarget} here: ${why}. Give it as one of ${targets.supported.join(", ")}.`, { deliveryTarget: req.deliveryTarget, supportedTargets: targets.supported, closedBy: shut.by });
       }
 
       // 4. Revalidate accepted source evidence live (Records publication complete & not restricted).
@@ -339,8 +343,14 @@ export class FactoryRequirementsService {
         }
       }
 
+      // What is to come to a pull request is held to what a project asks of one: which repositories, which checks.
+      const prTarget = req.deliveryTarget !== "LOCAL_VERIFIED";
+      if (prTarget && binding === null) {
+        throw conflictWith("project_binding_required", `A ${req.deliveryTarget} delivery is held to the checks its project requires: name a project binding, or transfer it as LOCAL_VERIFIED.`);
+      }
+
       // 7. Compute frozen target spec and transfer digest.
-      const spec = targetSpecification(req.deliveryTarget, binding?.config.gateDefinitions ?? []);
+      const spec = targetSpecification(req.deliveryTarget);
       const transferDigest = computeTransferDigest(
         {
           requirementDigest: revision.digest,
@@ -369,7 +379,6 @@ export class FactoryRequirementsService {
           : { kind: "person" };
 
       const missionTitle = `Factory: ${revision.objective.slice(0, 100)}`;
-      const prTarget = req.deliveryTarget === "PR_VERIFIED" || req.deliveryTarget === "STAGING_VERIFIED" || req.deliveryTarget === "PRODUCTION_VERIFIED";
       const lifecycleGuidance = [
         "",
         "Mandatory Governed Software Factory Lifecycle (enforced server-side across Claude Code, Codex, and Antigravity):",
@@ -379,8 +388,8 @@ export class FactoryRequirementsService {
         "4. VERIFICATION & BOUNDED REPAIR (Mandatory before PR/Handoff): Call `factory_verify_candidate` naming `repositoryLeaf`, `baseBranch`, `headBranch`, and real `checks` covering the repository's build/typecheck AND automated tests. Orbit Web executes every check on a clean `git archive` checkout and signs server-HMAC `PASS` receipts. If any check fails, repair the defect, commit cleanly, and re-run `factory_verify_candidate` until `verdict === 'PASS'` and stage advances to `CANDIDATE`.",
         ...(prTarget
           ? [
-              "5. PULL REQUEST (only after `factory_verify_candidate` returned `PASS` on your final commit): Call `github_create_pull_request` (or `azure_devops_create_pull_request`) once, with `repositoryLeaf`, `headBranch` (the name of a branch that is not there yet), `baseBranch`, `title`, `body`, and `commitMessage`. Orbit Web reads your committed change from the clone, checks that it makes exactly the tree that was verified on the very commit it was verified on, and pins it. It makes the branch and opens the pull request itself: at once where the account's policy and the project let it, otherwise when the owner approves. You never push, and you do not wait for the approval: `factory_order_status` says where the pull request stands. If the base branch moved, fetch it (`git fetch managed`), merge `upstream/<base>` into your branch, and run `factory_verify_candidate` again: what was verified on an older base cannot be proposed.",
-              "6. VERIFIED DELIVERY WITH TEST EVIDENCE: Write the required deliverables into `/output` and call `submit_handoff` with a clear structured summary covering: (a) **Test & Verification Evidence** — exact build/typecheck/test commands executed, pass/fail/skip counts, verified commit & candidate tree SHA, and AC-by-AC verification results; and (b) **For the reviewer** — `headBranch -> baseBranch` and what to look at first. Orbit Web attaches the signed verification and where the pull request stands (its address, or that it waits for the owner's approval) by itself; no `diagnostic_only` is needed once it was proposed.",
+              "5. PULL REQUEST (only after `factory_verify_candidate` returned `PASS` on your final commit): Call `github_create_pull_request` (or `azure_devops_create_pull_request`) once, with `repositoryLeaf`, `headBranch` (the name of a branch that is not there yet), `baseBranch`, `title`, `body`, and `commitMessage`. Orbit Web reads your committed change from the clone, checks that it makes exactly the tree that was verified on the very commit it was verified on, and pins it. It makes the branch and opens the pull request itself: at once where the account's policy and the project let it, otherwise when the owner approves. You never push, and you do not wait for the approval: `factory_order_status` says where the pull request stands. If the base branch moved, fetch it (`git fetch managed`), merge `upstream/<base>` into your branch, and run `factory_verify_candidate` again: what was verified on an older base cannot be proposed. Once it is open, the repository's own checks run on it at its provider: the project names which of them have to pass there (`factory_order_status` lists them), so run what they run before you verify.",
+              "6. VERIFIED DELIVERY WITH TEST EVIDENCE: Write the required deliverables into `/output` and call `submit_handoff` with a clear structured summary covering: (a) **Test & Verification Evidence** — exact build/typecheck/test commands executed, pass/fail/skip counts, verified commit & candidate tree SHA, and AC-by-AC verification results; and (b) **For the reviewer** — `headBranch -> baseBranch` and what to look at first. Orbit Web attaches the signed verification, where the pull request stands (its address, or that it waits for the owner's approval) and what its required checks came to by itself; no `diagnostic_only` is needed once it was proposed. You do not wait for a check that is still running: Orbit Web reads it, and the owner accepts nothing before it passed. If one failed already, mend it: a new commit, `factory_verify_candidate` again, and a pull request of its own on a new branch.",
             ]
           : [
               "5. VERIFIED LOCAL DELIVERY WITH TEST EVIDENCE: Do NOT push or propose remote PRs (`LOCAL_VERIFIED`). Write the required deliverables into `/output` and call `submit_handoff` once `factory_verify_candidate` returns `PASS`, clearly documenting the exact test commands run, pass/fail/skip counts, verified branch/commit/candidate tree SHA, and AC-by-AC test proof.",
@@ -557,13 +566,19 @@ export class FactoryRequirementsService {
 
   // ---- reference & evidence validation helpers ---------------------------------------------------------------------
 
-  private async assertRepositoriesRegistered(orbitId: string, repoIds: readonly string[]): Promise<void> {
-    if (repoIds.length === 0) return;
-    const catalog = await this.accessStore.catalog(orbitId);
-    const known = new Set(catalog.filter((c) => c.archivedAt === null).map((c) => c.id));
-    const unknown = repoIds.filter((id) => !known.has(id));
+  // Each repository it names is one of the company's, and each check it requires is one its repository's provider runs.
+  private async assertRepositoriesRegistered(orbitId: string, { allowedRepositoryIds, requiredWorkflows }: ProjectBindingConfig): Promise<void> {
+    if (allowedRepositoryIds.length === 0) return;
+    const known = new Map((await this.accessStore.catalog(orbitId)).flatMap((c) => (c.archivedAt === null ? [[c.id, c] as const] : [])));
+    const unknown = allowedRepositoryIds.filter((id) => !known.has(id));
     if (unknown.length > 0) {
       throw conflictWith("repository_not_registered", `Project binding references unregistered or archived repository id(s): ${unknown.join(", ")}.`);
+    }
+    for (const w of requiredWorkflows) {
+      const repository = known.get(w.repositoryId);
+      if (repository !== undefined && FACTORY_CHECK_PROVIDER_OF[repository.source] !== w.provider) {
+        throw invalid("workflow_of_another_provider", `The required check "${w.name}" is of ${w.provider}, and ${repository.fullName} is checked by ${FACTORY_CHECK_PROVIDER_OF[repository.source]}.`);
+      }
     }
   }
 

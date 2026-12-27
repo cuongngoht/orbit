@@ -3,9 +3,14 @@
 // staging deployments (F9a), production deployments & migrations (F9b), target-level release serialization,
 // post-release verification (serving revision, artifact digest, health, smoke, migration state),
 // and controlled rollback to known-good verified revisions with DB-compatibility enforcement.
+//
+// What runs there and whether it is well is its owner's word: nothing here looks at the environment itself. That word is only
+// ever about a release that was approved, carried out and confirmed (external-effects.service.ts).
 import { Inject, Injectable } from "@nestjs/common";
+import { checkFactoryReleaseObservation, isWorkforceId, type FactoryProposalInput } from "@orbit-web/contracts";
 import { canonicalJson } from "@orbit-web/governance-core";
 import { createHash, randomUUID } from "node:crypto";
+import { accepted } from "../../../common/errors.js";
 import { Db, jsonParam, pgCode, UNIQUE_VIOLATION, type Row } from "../../../infra/db/db.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, invalid, missing, refused } from "../../shared/domain.js";
@@ -67,6 +72,25 @@ export interface ReleaseRecordView {
   readonly updatedAt: string;
 }
 
+export interface ProposedRelease {
+  readonly release: ReleaseRecordView;
+  readonly proposal: ExternalProposalRecord;
+  readonly approvalId: string;
+  readonly fingerprint: string;
+}
+
+// What a release that is written down with its proposal is of.
+interface NewRelease {
+  readonly kind: ReleaseRecordView["releaseKind"];
+  readonly revision: string;
+  readonly artifactDigest: string;
+  readonly inputDigest: string;
+  readonly dependencyPins: Record<string, string>;
+  readonly migrationDigest: string | null;
+  readonly rollbackPlan: Record<string, unknown>;
+  readonly rollbackFrom: string | null;
+}
+
 export interface RegisterPipelineInput {
   readonly name: string;
   readonly provider: "github_actions" | "azure_devops" | "custom_test";
@@ -107,14 +131,6 @@ export interface ProposeRollbackInput {
   readonly dbCompatibilityChecked: boolean;
   readonly dbCompatibilityNote?: string;
   readonly summary?: string;
-}
-
-export interface VerifyReleaseInput {
-  readonly servingRevision: string | null;
-  readonly servingArtifactDigest: string | null;
-  readonly healthOk: boolean;
-  readonly smokeOk: boolean;
-  readonly migrationState?: "applied" | "pending" | "failed" | "not_applicable";
 }
 
 const str = (v: unknown): string => String(v);
@@ -251,7 +267,7 @@ export class ReleasePipelineService {
     orderId: string,
     kind: "staging_deploy" | "production_deploy" | "production_migrate",
     input: ProposeReleaseInput,
-  ): Promise<{ release: ReleaseRecordView; proposal: ExternalProposalRecord; approvalId: string; fingerprint: string }> {
+  ): Promise<ProposedRelease> {
     const orbitId = actor.command.orbitId;
     const order = await this.factory.getOrder(orbitId, orderId);
     if (order === null) throw missing("Software Work Order");
@@ -315,10 +331,7 @@ export class ReleasePipelineService {
       )
       .digest("hex");
 
-    // Supersede any earlier proposed (un-started) release for this order & target so late approvals cannot land!
-    await this.supersedeOlderProposedReleases(orbitId, order.id, pipeline.targetKey);
-
-    const proposed = await this.externalEffects.propose(actor, order.id, {
+    const effect: FactoryProposalInput = {
       operationKind: kind,
       environment: expectedEnv,
       providerTarget: `${pipeline.provider}:${pipeline.repositoryRef}:${pipeline.workflowKey}`,
@@ -343,41 +356,17 @@ export class ReleasePipelineService {
       summary:
         input.summary ??
         `Release ${kind} to ${pipeline.targetKey} (${expectedEnv}) rev ${input.revision.slice(0, 12)} artifact ${input.artifactDigest.slice(0, 12)}`,
+    };
+    return this.proposed(actor, order.id, pipeline, effect, {
+      kind: kind === "production_migrate" ? "migrate" : "deploy",
+      revision: input.revision,
+      artifactDigest: input.artifactDigest,
+      inputDigest,
+      dependencyPins: input.dependencyPins ?? {},
+      migrationDigest: input.migrationDigest ?? null,
+      rollbackPlan: input.rollbackPlan,
+      rollbackFrom: null,
     });
-
-    const releaseId = randomUUID();
-    const at = new Date().toISOString();
-    const row = await this.db.one(
-      `INSERT INTO factory.release_records (
-         id, account_id, order_id, pipeline_id, proposal_id, environment, target_key,
-         release_kind, revision, artifact_digest, input_digest, dependency_pins,
-         migration_digest, rollback_plan, state, created_by, created_at, updated_at
-       ) VALUES (
-         $1, $2, $3, $4, $5, $6, $7,
-         $8, $9, $10, $11, $12::jsonb,
-         $13, $14::jsonb, 'proposed', $15, $16, $16
-       ) RETURNING *`,
-      [
-        releaseId,
-        orbitId,
-        order.id,
-        pipeline.id,
-        proposed.proposal.id,
-        expectedEnv,
-        pipeline.targetKey,
-        kind === "production_migrate" ? "migrate" : "deploy",
-        input.revision,
-        input.artifactDigest,
-        inputDigest,
-        jsonParam(input.dependencyPins ?? {}),
-        input.migrationDigest ?? null,
-        jsonParam(input.rollbackPlan),
-        actor.command.actor,
-        at,
-      ],
-    );
-
-    return { release: releaseOf(row as Row), ...proposed };
   }
 
   // Marks a release `in_progress` atomically (acquiring DB partial unique target serialization lock!).
@@ -403,15 +392,14 @@ export class ReleasePipelineService {
   }
 
   // Post-release verification (Sections 16.2 & 16.4): checks serving revision, artifact digest, health, smoke & migration state.
-  async verifyRelease(
-    actor: Actor,
-    releaseId: string,
-    obs: VerifyReleaseInput,
-  ): Promise<{ release: ReleaseRecordView; verdict: PostReleaseVerdict }> {
+  async verifyRelease(actor: Actor, releaseId: string, body: unknown): Promise<{ release: ReleaseRecordView; verdict: PostReleaseVerdict }> {
+    const obs = accepted(checkFactoryReleaseObservation(body));
     const orbitId = actor.command.orbitId;
-    const existingRow = await this.db.one("SELECT * FROM factory.release_records WHERE account_id = $1 AND id = $2", [orbitId, releaseId]);
+    const existingRow = isWorkforceId(releaseId) ? await this.db.one("SELECT * FROM factory.release_records WHERE account_id = $1 AND id = $2", [orbitId, releaseId]) : null;
     if (existingRow === null) throw missing("Release record");
     const existing = releaseOf(existingRow);
+    const sent = existing.proposalId === null ? null : await this.externalEffects.getIntentByProposal(orbitId, existing.proposalId);
+    if (sent?.state !== "completed") throw conflictWith("release_not_carried_out", "This release was not carried out, as far as is known: there is nothing of it to verify. Approve it, have it dispatched, and verify it once that is confirmed.");
     const pipeline = await this.getPipeline(orbitId, existing.pipelineId);
     if (pipeline === null) throw missing("Deployment pipeline");
 
@@ -500,7 +488,7 @@ export class ReleasePipelineService {
     actor: Actor,
     orderId: string,
     input: ProposeRollbackInput,
-  ): Promise<{ release: ReleaseRecordView; proposal: ExternalProposalRecord; approvalId: string; fingerprint: string }> {
+  ): Promise<ProposedRelease> {
     const orbitId = actor.command.orbitId;
     const order = await this.factory.getOrder(orbitId, orderId);
     if (order === null) throw missing("Software Work Order");
@@ -544,7 +532,7 @@ export class ReleasePipelineService {
       )
       .digest("hex");
 
-    const proposed = await this.externalEffects.propose(actor, order.id, {
+    const effect: FactoryProposalInput = {
       operationKind: "rollback",
       environment: pipeline.environment,
       providerTarget: `${pipeline.provider}:${pipeline.repositoryRef}:${pipeline.workflowKey}`,
@@ -560,39 +548,44 @@ export class ReleasePipelineService {
       summary:
         input.summary ??
         `Rollback ${pipeline.targetKey} (${pipeline.environment}) to verified ${input.targetRevision.slice(0, 12)}`,
+    };
+    return this.proposed(actor, order.id, pipeline, effect, {
+      kind: "rollback",
+      revision: input.targetRevision,
+      artifactDigest: input.targetArtifactDigest,
+      inputDigest,
+      dependencyPins: {},
+      migrationDigest: null,
+      rollbackPlan: { dbCompatibilityChecked: input.dbCompatibilityChecked, note: input.dbCompatibilityNote ?? "" },
+      rollbackFrom: input.fromReleaseId ?? null,
     });
+  }
 
-    const releaseId = randomUUID();
-    const at = new Date().toISOString();
-    const row = await this.db.one(
-      `INSERT INTO factory.release_records (
-         id, account_id, order_id, pipeline_id, proposal_id, environment, target_key,
-         release_kind, revision, artifact_digest, input_digest, dependency_pins,
-         rollback_plan, rollback_from_release_id, state, created_by, created_at, updated_at
-       ) VALUES (
-         $1, $2, $3, $4, $5, $6, $7,
-         'rollback', $8, $9, $10, '{}'::jsonb,
-         $11::jsonb, $12, 'proposed', $13, $14, $14
-       ) RETURNING *`,
-      [
-        releaseId,
-        orbitId,
-        order.id,
-        pipeline.id,
-        proposed.proposal.id,
-        pipeline.environment,
-        pipeline.targetKey,
-        input.targetRevision,
-        input.targetArtifactDigest,
-        inputDigest,
-        jsonParam({ dbCompatibilityChecked: input.dbCompatibilityChecked, note: input.dbCompatibilityNote ?? "" }),
-        input.fromReleaseId ?? null,
-        actor.command.actor,
-        at,
-      ],
-    );
-
-    return { release: releaseOf(row as Row), ...proposed };
+  // What is proposed, the release that is written down for it, and the end of the ones it takes the place of are one
+  // transaction: a proposal that is refused leaves the earlier one as it was.
+  private proposed(actor: Actor, orderId: string, pipeline: PipelineRecord, effect: FactoryProposalInput, r: NewRelease): Promise<ProposedRelease> {
+    return this.governance.command(actor, "factory.release.propose", orderId, async () => {
+      await this.governance.holdChain(actor);
+      if (r.kind !== "rollback") await this.giveWay(pipeline.orbitId, orderId, pipeline.targetKey);
+      const made = await this.externalEffects.propose(actor, orderId, effect);
+      const row = await this.db.one(
+        `INSERT INTO factory.release_records (
+           id, account_id, order_id, pipeline_id, proposal_id, environment, target_key,
+           release_kind, revision, artifact_digest, input_digest, dependency_pins,
+           migration_digest, rollback_plan, rollback_from_release_id, state, created_by, created_at, updated_at
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6, $7,
+           $8, $9, $10, $11, $12::jsonb,
+           $13, $14::jsonb, $15, 'proposed', $16, $17, $17
+         ) RETURNING *`,
+        [
+          ...[randomUUID(), pipeline.orbitId, orderId, pipeline.id, made.proposal.id, pipeline.environment, pipeline.targetKey],
+          ...[r.kind, r.revision, r.artifactDigest, r.inputDigest, jsonParam(r.dependencyPins)],
+          ...[r.migrationDigest, jsonParam(r.rollbackPlan), r.rollbackFrom, actor.command.actor, new Date().toISOString()],
+        ],
+      );
+      return { release: releaseOf(row as Row), ...made };
+    });
   }
 
   async listOrderReleases(orbitId: string, orderId: string): Promise<ReleaseRecordView[]> {
@@ -600,24 +593,13 @@ export class ReleasePipelineService {
     return rows.map(releaseOf);
   }
 
-  // Marks older un-started proposed releases & their proposals as `superseded` so late approvals for superseded
-  // candidates are rejected during approval revalidation!
-  private async supersedeOlderProposedReleases(orbitId: string, orderId: string, targetKey: string): Promise<void> {
-    const at = new Date().toISOString();
-    const older = await this.db.query(
-      `UPDATE factory.release_records
-          SET state = 'superseded', updated_at = $4
-        WHERE account_id = $1 AND order_id = $2 AND target_key = $3 AND state = 'proposed'
-        RETURNING proposal_id`,
-      [orbitId, orderId, targetKey, at],
-    );
-    for (const row of older) {
-      if (row.proposal_id) {
-        await this.db.query(
-          `UPDATE factory.external_proposals SET state = 'superseded', updated_at = $3 WHERE account_id = $1 AND id = $2 AND state IN ('proposed', 'approval_requested')`,
-          [orbitId, String(row.proposal_id), at],
-        );
-      }
+  // The order's earlier releases to the same target that were not sent yet give way to a later one: what was not approved is
+  // not asked for any more, and what was is not sent. (One that was sent may be what runs there: it stays what it is.)
+  private async giveWay(orbitId: string, orderId: string, targetKey: string): Promise<void> {
+    const older = await this.db.query("SELECT id, proposal_id FROM factory.release_records WHERE account_id = $1 AND order_id = $2 AND target_key = $3 AND state = 'proposed' ORDER BY created_at, id", [orbitId, orderId, targetKey]);
+    for (const r of older) {
+      if (r.proposal_id !== null && !(await this.externalEffects.givesWay(orbitId, str(r.proposal_id), `A later release to ${targetKey} was proposed in its place.`))) continue;
+      await this.db.run("UPDATE factory.release_records SET state = 'superseded', updated_at = $3 WHERE account_id = $1 AND id = $2 AND state = 'proposed'", [orbitId, str(r.id), new Date().toISOString()]);
     }
   }
 }

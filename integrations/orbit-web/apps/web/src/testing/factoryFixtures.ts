@@ -1,5 +1,22 @@
 // What the API answers of the Software Factory, for the web app's tests.
-import type { FactoryDeliveryReviewView, FactoryEffectView, FactoryOrderView, FactoryPullRequestReview, ProjectBindingConfig, ProjectBindingView, RepositoryCatalogEntry } from "@orbit-web/contracts";
+import {
+  FACTORY_DELIVERY_STEPS,
+  type FactoryChecksReview,
+  type FactoryCheckView,
+  type FactoryDeliveryReviewView,
+  type FactoryDeliveryStep,
+  type FactoryDeliveryStepView,
+  type FactoryEffectView,
+  type FactoryOrderView,
+  type FactoryPullRequestReview,
+  type FactoryStepState,
+  type ProjectBindingConfig,
+  type ProjectBindingView,
+  type ProjectRequiredWorkflow,
+  type RepositoryCatalogEntry,
+  type RepositoryWorkflowsView,
+  type RepositoryWorkflowView,
+} from "@orbit-web/contracts";
 import { MISSION_ID } from "./officeFixtures";
 
 export const ORDER_ID = "f0000000-0000-4000-8000-000000000001";
@@ -39,6 +56,37 @@ export const pullRequest = (over: Partial<FactoryPullRequestReview> = {}): Facto
   ...over,
 });
 
+// The workflow "CI" of acme/tools, which passed on the commit that was verified, unless `over` says otherwise.
+export const factoryCheck = (over: Partial<FactoryCheckView> = {}): FactoryCheckView => ({
+  provider: "github_actions",
+  workflowId: "501",
+  name: "CI",
+  path: ".github/workflows/ci.yml",
+  state: "passed",
+  said: "success",
+  url: "https://github.com/acme/tools/actions/runs/9001",
+  runNumber: 7,
+  attempt: 1,
+  startedBy: "pull_request",
+  tested: "merge",
+  testedCommit: null,
+  why: null,
+  at: "2026-12-18T08:20:00.000Z",
+  ...over,
+});
+
+// The checks of a work order whose pull request is not open yet, unless `over` says otherwise.
+export const factoryChecks = (over: Partial<FactoryChecksReview> = {}): FactoryChecksReview => ({ status: "not_opened", commit: null, required: [], why: null, readAt: null, problem: null, nextAt: null, ...over });
+export const NO_CHECKS = factoryChecks({ status: "not_applicable" });
+
+// Every step of a delivery, each not begun but those `over` names.
+export const factorySteps = (over: Partial<Record<FactoryDeliveryStep, FactoryStepState>> = {}): FactoryDeliveryStepView[] =>
+  FACTORY_DELIVERY_STEPS.map((step) => ({ step, state: over[step] ?? (step === "reconciliation" || step === "release" ? "not_needed" : "not_yet") }));
+
+// One that was opened, whose checks are what `over` says they are.
+export const openedPull = (over: Partial<FactoryPullRequestReview> = {}): FactoryPullRequestReview =>
+  pullRequest({ status: "opened", state: "open", number: 99, url: "https://github.com/acme/tools/pull/99", branchOut: true, intentId: INTENT_ID, may: ["look"], ...over });
+
 export const deliveryReview = (over: Partial<FactoryDeliveryReviewView> = {}): FactoryDeliveryReviewView => ({
   orderId: ORDER_ID,
   deliveryTarget: "PR_VERIFIED",
@@ -64,6 +112,10 @@ export const deliveryReview = (over: Partial<FactoryDeliveryReviewView> = {}): F
     ],
   },
   pullRequest: pullRequest(),
+  checks: factoryChecks(),
+  short: ["its pull request is not open"],
+  steps: factorySteps({ verification: "done", approval: "yours" }),
+  next: { whose: "you", move: "approve" },
   ...over,
 });
 
@@ -143,6 +195,34 @@ export const registeredRepository = (over: Partial<RepositoryCatalogEntry> = {})
   ...over,
 });
 
+// A workflow of acme/tools as its provider lists it now, and as a project requires it.
+export const repositoryWorkflow = (over: Partial<RepositoryWorkflowView> = {}): RepositoryWorkflowView => ({
+  provider: "github_actions",
+  workflowId: "501",
+  name: "CI",
+  path: ".github/workflows/ci.yml",
+  revision: "5".repeat(40),
+  enabled: true,
+  ...over,
+});
+export const repositoryWorkflows = (workflows: RepositoryWorkflowView[] = [repositoryWorkflow()], over: Partial<RepositoryWorkflowsView> = {}): RepositoryWorkflowsView => ({
+  repositoryId: REPOSITORY_ID,
+  repository: "acme/tools",
+  provider: "github_actions",
+  workflows,
+  readAt: "2026-12-18T08:00:00.000Z",
+  ...over,
+});
+export const requiredWorkflow = (over: Partial<ProjectRequiredWorkflow> = {}): ProjectRequiredWorkflow => ({
+  provider: "github_actions",
+  repositoryId: REPOSITORY_ID,
+  workflowId: "501",
+  name: "CI",
+  path: ".github/workflows/ci.yml",
+  revision: null,
+  ...over,
+});
+
 export const projectBinding = (config: Partial<ProjectBindingConfig> = {}, over: Partial<ProjectBindingView> = {}): ProjectBindingView => ({
   id: BINDING_ID,
   name: "Tools",
@@ -163,7 +243,7 @@ export const projectBinding = (config: Partial<ProjectBindingConfig> = {}, over:
     environments: [],
     databaseConnectionIds: [],
     protectedPaths: [],
-    gateDefinitions: [],
+    requiredWorkflows: [],
     dataExportPolicy: { allowedProviders: ["claude", "codex", "agy"], allowRawDataExport: false },
     maxSpendUsd: null,
     ...config,

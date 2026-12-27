@@ -1,6 +1,7 @@
 // The Factory's one-step effects outside Orbit Web (ADR 0065 §§15, 16.1; ADR 0067 F8), with a driver of the test's own: the
-// durable protocol around each -- its proposal, its approval, its intent, its attempts -- wherever it is stopped, and a merge
-// only on trusted CI. (A pull request is two writes, made by a worker of its own: factory-pull-requests.spec.ts.)
+// durable protocol around each -- its proposal, its approval, its intent, its attempts -- wherever it is stopped. (A pull
+// request is two writes, made by a worker of its own: factory-pull-requests.spec.ts. What its checks have to say before it is
+// accepted, or merged: factory-checks.spec.ts.)
 //   Where it is stopped:
 //     1. before the approval is spent: it stays `granted`, there is no intent, nobody out there was asked
 //     2. after it was spent, before anything was sent: the approval is spent for good, and the intent goes on once
@@ -8,8 +9,7 @@
 //     4. after the provider took it, before that was kept: not known; reading back finds it, and nothing is sent again
 //     5. after it was kept, before the work was told: done; it is not sent again, and a late worker's lease counts for nothing
 //     6. called off: what was not begun is not begun, and what may be out there goes on being read
-//   What it is held to: the order's delivery target, the shape of what is asked for, what is out there when it is approved,
-//   and for a merge the CI of its very commit.
+//   What it is held to: the order's delivery target, the shape of what is asked for, and what is out there when it is approved.
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
@@ -38,6 +38,7 @@ import { FactoryVerifierService } from "../../src/contexts/factory/application/f
 import { reconcileKey } from "../../src/contexts/factory/application/pull-request-record.js";
 import { FactoryRepository } from "../../src/contexts/factory/infrastructure/factory.repository.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
+import { makeProject, ofProject } from "../../src/testing/factory-office.js";
 import { FakeSandboxProvider } from "../../src/testing/fake-sandbox.js";
 import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
@@ -81,7 +82,7 @@ interface Proposed {
   fingerprint: string;
 }
 
-describe("the Factory's one-step effects: a durable protocol wherever it is stopped, and a merge only on trusted CI", () => {
+describe("the Factory's one-step effects: a durable protocol wherever it is stopped", () => {
   let h: Harness;
   let owner: Browser;
   let orbitId: string;
@@ -152,18 +153,13 @@ describe("the Factory's one-step effects: a durable protocol wherever it is stop
       )
     ).body as FactoryRequirementView;
 
-    // For STAGING_VERIFIED (enabled in F9a), create a PR_VERIFIED order and promote its DB target column in-test
-    // strictly to test F8b merge + CI gates cleanly.
-    const apiTarget = target === "STAGING_VERIFIED" ? "PR_VERIFIED" : target;
     const transferRes = await post(
       `/api/factory/requirements/${draft.id}/transfer`,
       {
         revisionId: acceptedReq.revisionId,
         requirementDigest: acceptedReq.digest,
-        projectBindingId: null,
-        bindingRevision: null,
-        bindingDigest: null,
-        deliveryTarget: apiTarget,
+        ...ofProject(target === "LOCAL_VERIFIED" ? null : await makeProject(owner, title)),
+        deliveryTarget: target,
         expectedAssignee: {
           departmentId: ready.departmentId,
           employeeId: ready.employeeId,
@@ -180,10 +176,6 @@ describe("the Factory's one-step effects: a durable protocol wherever it is stop
     );
     assert.ok(transferRes.status === 201 || transferRes.status === 202, `transfer failed: ${transferRes.status} ${textOf(transferRes.body)}`);
     const orderId = (transferRes.body as FactoryTransferResult).order.id;
-
-    if (target === "STAGING_VERIFIED") {
-      await h.sql("UPDATE factory.orders SET delivery_target = 'STAGING_VERIFIED' WHERE account_id = $1 AND id = $2", [orbitId, orderId]);
-    }
 
     const order = (await factoryRepo.getOrder(orbitId, orderId)) as FactoryOrderView;
     const sys = systemActor(orbitId, "factory-test", `corr-${orderId}`);
@@ -539,139 +531,26 @@ describe("the Factory's one-step effects: a durable protocol wherever it is stop
     assert.notEqual(second.proposal.id, first.proposal.id);
   });
 
-  test("a merge waits for trusted CI of its very commit: an old commit's, an untrusted provider's and a failed rerun do not count; a queued merge is not done until it is read back", async () => {
-    driver.again();
-    const OLD_SHA = sha("old-commit");
-    const HEAD_SHA = sha("exact-head-commit");
-    const reqWorkflows = [{ workflowKey: "ci/build-and-test", expectedProvider: "github-actions", expectedWorkflowRevision: "wf-v2" }];
+  test("a merge is of the work's own pull request: without one there is nothing to merge, whatever anybody says of its checks", async () => {
+    const note = { repositoryRef: "github:acme/app", headSha: "a".repeat(40), workflowKey: "ci", workflowRevision: "main", runKey: "901", attemptNo: 1, conclusion: "success" };
+    const receipts = `/api/factory/orders/${stagingOrderId}/ci-receipts`;
+    for (const claim of [{ trusted: true }, { trustedProvider: "github-actions" }, { rejectionReason: null }]) {
+      const refused = await post(receipts, { ...note, ...claim });
+      assert.deepEqual([refused.status, codeOf(refused)], [400, "invalid_request"], textOf(refused.body));
+    }
+    const noted = await post(receipts, note);
+    assert.equal(noted.status, 201, textOf(noted.body));
+    assert.deepEqual((await owner.get(receipts)).body, [noted.body]);
+    const kept = await h.sql("SELECT trusted, trusted_provider FROM factory.ci_receipts WHERE account_id = $1 AND order_id = $2", [orbitId, stagingOrderId]);
+    assert.deepEqual(kept, [{ trusted: false, trusted_provider: "person" }], "a person's word, and kept as that");
 
-    // 1. Stale green CI on OLD_SHA -> merge refused!
-    await post(`/api/factory/orders/${stagingOrderId}/ci-receipts`, {
-      repositoryRef: "github:acme/app",
-      headSha: OLD_SHA,
-      trustedProvider: "github-actions",
-      workflowKey: "ci/build-and-test",
-      workflowRevision: "wf-v2",
-      runKey: "run-old",
-      attemptNo: 1,
-      conclusion: "success",
-      trusted: true,
-    });
-    const staleMerge = await post(`/api/factory/orders/${stagingOrderId}/proposals`, {
-      operationKind: "git_merge",
-      environment: "development",
-      providerTarget: "github:acme/app",
-      payload: { prNumber: 88, expectedHeadSha: HEAD_SHA, baseBranch: "main", mergeMethod: "squash" },
-      requiredWorkflows: reqWorkflows,
-    });
-    assert.equal(staleMerge.status, 409);
-    assert.match(textOf(staleMerge.body), /stale green check/);
+    const merge = { operationKind: "git_merge", environment: "development", providerTarget: "github:acme/app", payload: { prNumber: 88, expectedHeadSha: note.headSha, baseBranch: "main" } };
+    const refused = await post(`/api/factory/orders/${stagingOrderId}/proposals`, merge);
+    assert.deepEqual([refused.status, codeOf(refused)], [409, "no_open_pull_request"], textOf(refused.body));
+    const listed = await post(`/api/factory/orders/${stagingOrderId}/proposals`, { ...merge, requiredWorkflows: [] });
+    assert.deepEqual([listed.status, codeOf(listed)], [400, "invalid_request"], "and nobody brings a list of checks of their own");
 
-    // 2. Untrusted CI on HEAD_SHA -> merge refused!
-    await post(`/api/factory/orders/${stagingOrderId}/ci-receipts`, {
-      repositoryRef: "github:acme/app",
-      headSha: HEAD_SHA,
-      trustedProvider: "untrusted-bot",
-      workflowKey: "ci/build-and-test",
-      workflowRevision: "wf-v2",
-      runKey: "run-spoof",
-      attemptNo: 1,
-      conclusion: "success",
-      trusted: false,
-    });
-    const spoofMerge = await post(`/api/factory/orders/${stagingOrderId}/proposals`, {
-      operationKind: "git_merge",
-      environment: "development",
-      providerTarget: "github:acme/app",
-      payload: { prNumber: 88, expectedHeadSha: HEAD_SHA, baseBranch: "main", mergeMethod: "squash" },
-      requiredWorkflows: reqWorkflows,
-    });
-    assert.equal(spoofMerge.status, 409);
-    assert.match(textOf(spoofMerge.body), /untrusted provider/);
-
-    // 3. Green attempt #1 followed by FAILED rerun #2 -> merge refused!
-    await post(`/api/factory/orders/${stagingOrderId}/ci-receipts`, {
-      repositoryRef: "github:acme/app",
-      headSha: HEAD_SHA,
-      trustedProvider: "github-actions",
-      workflowKey: "ci/build-and-test",
-      workflowRevision: "wf-v2",
-      runKey: "run-real",
-      attemptNo: 1,
-      conclusion: "success",
-      trusted: true,
-    });
-    await post(`/api/factory/orders/${stagingOrderId}/ci-receipts`, {
-      repositoryRef: "github:acme/app",
-      headSha: HEAD_SHA,
-      trustedProvider: "github-actions",
-      workflowKey: "ci/build-and-test",
-      workflowRevision: "wf-v2",
-      runKey: "run-real",
-      attemptNo: 2,
-      conclusion: "failure",
-      trusted: true,
-    });
-    const failedRerunMerge = await post(`/api/factory/orders/${stagingOrderId}/proposals`, {
-      operationKind: "git_merge",
-      environment: "development",
-      providerTarget: "github:acme/app",
-      payload: { prNumber: 88, expectedHeadSha: HEAD_SHA, baseBranch: "main", mergeMethod: "squash" },
-      requiredWorkflows: reqWorkflows,
-    });
-    assert.equal(failedRerunMerge.status, 409);
-    assert.match(textOf(failedRerunMerge.body), /attempt \(#2\).*failure/);
-
-    // 4. Trusted green attempt #3 on exact HEAD_SHA & workflow revision -> merge proposal accepted!
-    await post(`/api/factory/orders/${stagingOrderId}/ci-receipts`, {
-      repositoryRef: "github:acme/app",
-      headSha: HEAD_SHA,
-      trustedProvider: "github-actions",
-      workflowKey: "ci/build-and-test",
-      workflowRevision: "wf-v2",
-      runKey: "run-real",
-      attemptNo: 3,
-      conclusion: "success",
-      trusted: true,
-    });
-    const mergePropRes = await post(`/api/factory/orders/${stagingOrderId}/proposals`, {
-      operationKind: "git_merge",
-      environment: "development",
-      providerTarget: "github:acme/app",
-      payload: { prNumber: 88, expectedHeadSha: HEAD_SHA, baseBranch: "main", mergeMethod: "squash" },
-      requiredWorkflows: reqWorkflows,
-    });
-    assert.equal(mergePropRes.status, 201, textOf(mergePropRes.body));
-    const mergeProp = mergePropRes.body as { proposal: ExternalProposalRecord; approvalId: string; fingerprint: string };
-    await post(`/api/governance/approvals/${mergeProp.approvalId}/grant`, { fingerprint: mergeProp.fingerprint });
-    const mergeIntent = (await effects.getIntentByProposal(orbitId, mergeProp.proposal.id))!;
-
-    // Queued merge MUST remain `in_flight`, never prematurely marked completed!
-    driver.nextExecute = () => ({
-      status: "confirmed",
-      remoteRef: "merge-queue:acme/app#88",
-      remoteSha: HEAD_SHA,
-      queued: true,
-    });
-    await post(`/api/factory/intents/${mergeIntent.id}/dispatch`, {});
-    assert.equal((await effects.getIntent(orbitId, mergeIntent.id))?.state, "in_flight", "Queued merge stays pending/in_flight");
-
-    // Readback confirms merge commit landed -> now completed!
-    const MERGE_COMMIT = sha("merged-commit");
-    driver.nextReadback = () => ({
-      outcome: "confirmed",
-      remoteRef: "merged:acme/app#88",
-      remoteSha: MERGE_COMMIT,
-    });
-    const recMerge = await post(`/api/factory/intents/${mergeIntent.id}/reconcile`, {});
-    assert.equal(recMerge.status, 200, textOf(recMerge.body));
-    assert.equal((recMerge.body as { action: string }).action, "confirmed");
-    const finalMerge = (await effects.getIntent(orbitId, mergeIntent.id))!;
-    assert.equal(finalMerge.state, "completed");
-    assert.equal(finalMerge.resultSummary?.remoteSha, MERGE_COMMIT);
-
-    // Order projection exposes actions cleanly!
-    const orderView = (await owner.get(`/api/factory/orders/${stagingOrderId}`)).body as FactoryOrderView;
-    assert.ok(orderView.actions.length >= 1);
+    const { actions } = (await owner.get(`/api/factory/orders/${stagingOrderId}`)).body as FactoryOrderView;
+    assert.ok(actions.length >= 1, "its page tells what was done out there");
   });
 });

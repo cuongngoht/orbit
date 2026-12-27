@@ -29,7 +29,7 @@ describe("a work order's pull request", () => {
     ["one that waits", {}, "Waits for you", /Nothing of it is sent before that/],
     ["its branch is next", { ...SENT, status: "opening" }, "Being opened", /makes its branch, reads it back, and then opens it/],
     ["its branch is there", { ...SENT, status: "opening", branchOut: true }, "Being opened", /Its branch is in the repository/],
-    ["opened", { ...SENT, status: "opened", state: "open", may: [] }, "Open", /open at the commit that was verified/],
+    ["opened", { ...SENT, status: "opened", state: "open", may: [] }, "Open", /opened it at the commit that was verified/],
     ["merged", { ...SENT, status: "opened", state: "merged", may: [] }, "Merged", /It was merged/],
     ["closed", { ...SENT, status: "opened", state: "closed", may: [] }, "Closed", /closed without being merged/],
     ["nobody knows yet", { ...SENT, status: "unknown", may: ["look"] }, "Not known yet", /does not send it a second time by itself/],
@@ -80,6 +80,11 @@ describe("a work order's pull request", () => {
     const { panel } = show({ ...SENT, status: "opened", state: "open", number: 45, url, may: [] });
     if (name === null) expect(within(panel).queryByRole("link")).toBeNull();
     else expect(within(panel).getByRole("link", { name })).toHaveAttribute("href", url);
+  });
+
+  test("one that is open is read with what checks it, and is asked about there", () => {
+    const { panel } = show({ ...SENT, status: "opened", state: "open", number: 9, url: "https://github.com/acme/tools/pull/9", may: ["look"] });
+    expect(within(panel).queryByRole("button")).toBeNull();
   });
 
   test("only what the server lets a person do is offered", () => {

@@ -10,12 +10,15 @@ import {
   checkFactorySetupEngineer,
   checkFactorySuspension,
   checkFactoryUpdateEngineer,
+  DELIVERY_TARGETS,
   FACTORY_SYSTEM_KIND,
   type DeliveryTarget,
   type EmployeeProfile,
+  type FactoryClosedTarget,
   type FactoryProvisionResult,
   type FactoryReadinessBlocker,
   type FactoryReadinessView,
+  type FactoryTargetClosedBy,
 } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
@@ -36,17 +39,15 @@ import { OfficeService } from "../../workforce/application/office.service.js";
 import { AppointmentRepository } from "../../workforce/infrastructure/appointments.repository.js";
 import { ConnectionsReader } from "../../workforce/infrastructure/connections.reader.js";
 import { DepartmentRepository, departmentView, EmployeeRepository, OfficeRepository, SandboxRepository } from "../../workforce/infrastructure/repositories.js";
+import { asksFor } from "../domain/targets.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
+import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER, type ExternalEffectDriver } from "./effect-driver.port.js";
 import { EngineToolsService } from "./engine-tools.service.js";
-
-// Delivery targets currently verified and enabled server-side; later milestones extend this list once their
-// independent verification and boundary executors are proven.
-// Delivery targets enabled by default; PRODUCTION_VERIFIED opens only when the account's live policy
-// explicitly authorizes `deployment.production` (require_approval), keeping production closed by default (ADR 0065 §16.3).
-export const SUPPORTED_FACTORY_TARGETS: readonly DeliveryTarget[] = ["LOCAL_VERIFIED", "PR_VERIFIED", "STAGING_VERIFIED"];
 
 @Injectable()
 export class FactoryProvisioningService {
+  private readonly driver: ExternalEffectDriver;
+
   constructor(
     @Inject(Db) private readonly db: Db,
     @Inject(FactoryRepository) private readonly factory: FactoryRepository,
@@ -66,29 +67,42 @@ export class FactoryProvisioningService {
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
     @Optional() @Inject(EngineToolsService) private readonly engineTools: EngineToolsService | null = null,
     @Optional() @Inject(PolicyService) private readonly policy: PolicyService | null = null,
-  ) {}
+    @Optional() @Inject(EXTERNAL_EFFECT_DRIVER) driver: ExternalEffectDriver | null = null,
+  ) {
+    this.driver = driver ?? new DefaultExternalEffectDriver();
+  }
 
-  async supportedTargetsFor(orbitId: string): Promise<DeliveryTarget[]> {
-    const base: DeliveryTarget[] = [...SUPPORTED_FACTORY_TARGETS];
-    if (this.policy === null) return base;
-    try {
-      const prod = await this.policy.preview(systemContext("factory-readiness", orbitId), {
-        action: "deployment.production",
-        resource: "production",
-        environment: "production",
-        scope: "ACCOUNT_EMPLOYEE",
-      });
-      if (prod.verdict !== "deny") base.push("PRODUCTION_VERIFIED");
-    } catch {
-      // Keep production closed if policy cannot be evaluated.
+  // The delivery targets work can be given, and what keeps each of the others closed: nothing on this installation carries
+  // out what it asks for outside Orbit Web, or the account's live policy denies a deployment to production (ADR 0065 §16.3).
+  async targetsFor(orbitId: string): Promise<{ supported: DeliveryTarget[]; closed: FactoryClosedTarget[] }> {
+    const [supported, closed] = [[] as DeliveryTarget[], [] as FactoryClosedTarget[]];
+    for (const target of DELIVERY_TARGETS) {
+      const by = await this.closedBy(orbitId, target);
+      if (by === null) supported.push(target);
+      else closed.push({ target, by });
     }
-    return base;
+    return { supported, closed };
+  }
+
+  private async closedBy(orbitId: string, target: DeliveryTarget): Promise<FactoryTargetClosedBy | null> {
+    if (!asksFor(target).every((operation) => this.driver.carries?.(operation) ?? true)) return "installation";
+    return target !== "PRODUCTION_VERIFIED" || (await this.mayGoToProduction(orbitId)) ? null : "policy";
+  }
+
+  private async mayGoToProduction(orbitId: string): Promise<boolean> {
+    if (this.policy === null) return false;
+    try {
+      const { verdict } = await this.policy.preview(systemContext("factory-readiness", orbitId), { action: "deployment.production", resource: "production", environment: "production", scope: "ACCOUNT_EMPLOYEE" });
+      return verdict !== "deny";
+    } catch {
+      return false; // (What the policy says cannot be told: production stays closed.)
+    }
   }
 
   // GET /api/factory/readiness — read-only live assessment, zero state creation, zero secrets.
   async readiness(orbitId: string): Promise<FactoryReadinessView> {
     const asOf = new Date().toISOString();
-    const supportedTargets = await this.supportedTargetsFor(orbitId);
+    const { supported: supportedTargets, closed: closedTargets } = await this.targetsFor(orbitId);
     const dept = await this.departments.findBySystemKind(orbitId, FACTORY_SYSTEM_KIND);
     const pos = await this.factory.position(orbitId);
     if (dept === null || dept.archivedAt !== null || pos === null) {
@@ -120,6 +134,7 @@ export class FactoryProvisioningService {
         activeOrderId: null,
         queuedOrders: 0,
         supportedTargets,
+        closedTargets,
         blockers: [{ code: "factory_unprovisioned", message: "Software Factory is optional and currently turned off for this company.", remedy: "POST /api/factory/provision" }],
         asOf,
       };
@@ -163,6 +178,7 @@ export class FactoryProvisioningService {
         activeOrderId: null,
         queuedOrders: 0,
         supportedTargets,
+        closedTargets,
         blockers,
         asOf,
       };
@@ -242,6 +258,7 @@ export class FactoryProvisioningService {
       activeOrderId: heldRow === null ? null : String(heldRow.mission_id),
       queuedOrders: Number(queuedRow?.n ?? 0),
       supportedTargets,
+      closedTargets,
       blockers,
       asOf,
     };

@@ -67,7 +67,7 @@ export const TODAY_LIST_LIMITS = { first: 20, max: 100, history: 50, behind: 10,
 
 export interface TodayPerson {
   name: string;
-  // Of the company's AI employees, which one (null: somebody at the provider).
+  // Of the company's AI employees, which one (null: somebody at the provider, or the provider itself, or Orbit Web).
   employeeId: string | null;
 }
 

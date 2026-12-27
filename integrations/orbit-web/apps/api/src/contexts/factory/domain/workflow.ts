@@ -88,6 +88,17 @@ export interface VerificationGateResult {
 
 const isWorkflowToolRecorder = (recordedBy: string): boolean => recordedBy.startsWith("system:factory-workflow-tools");
 
+// Where something was seen is whatever name its recorder gives that. What the control plane itself saw goes by names of its
+// own, which nobody else may give theirs: a note that calls itself the verification is still a note.
+const CONTROL_PLANE = "control_plane.";
+const VERIFIER = "system:factory-verifier";
+export const VERIFICATION_EVIDENCE = `${CONTROL_PLANE}sandbox_verification`;
+
+export const mayRecordAs = (sourceKind: string, recordedBy: string): boolean => recordedBy === VERIFIER || !sourceKind.toLowerCase().startsWith(CONTROL_PLANE);
+
+// What the independent verifier itself ran, and what came of it.
+export const isVerification = (e: Pick<FactoryEvidenceRecordView, "sourceKind" | "recordedBy">): boolean => e.recordedBy === VERIFIER && e.sourceKind === VERIFICATION_EVIDENCE;
+
 const evidenceTimestampMs = (ev: FactoryEvidenceRecordView): number => {
   const obs = Date.parse(ev.observedAt);
   const created = Date.parse(ev.createdAt);

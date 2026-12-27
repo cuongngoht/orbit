@@ -98,6 +98,13 @@ test("whose move it is: a decision is the person's, a lead's review is the lead'
   assert.deepEqual(list.map(isTheirs), [true, true, false]);
 });
 
+test("a decision that comes after another of the person's waits for that one, and is theirs once it is settled", () => {
+  const after = work(1, { type: "acceptance", needs: [orbitKey("approval", "apr-1")] });
+  const first = work(2, { key: orbitKey("approval", "apr-1"), kind: "approval", type: "repository.pull_request" });
+  assert.deepEqual(placed(listOf([], [after, first]), MOMENT).map((p) => [p.view.title, said(p), isTheirs(p)]), [["Decision 2", "decide/blocking", true], ["Decision 1", "waiting/review", false]]);
+  assert.equal(only(listOf([], [after])), "decide/review", "nothing is named that is not asked for any more");
+});
+
 test("which decisions hold work up: those it waits for, and every approval", () => {
   for (const type of ["information", "external_action", "reconciliation", "unschedulable", "blocked"]) assert.equal(only(listOf([], [work(1, { type })])), "decide/blocking", type);
   for (const type of ["delivery_channel", "desk_publication", "record_publication"]) assert.equal(only(listOf([], [work(1, { type })])), "decide/follow_up", type);

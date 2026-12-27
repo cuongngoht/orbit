@@ -25,9 +25,12 @@ import type {
 } from "@orbit-web/contracts";
 import { Db, jsonParam, pgCode, UNIQUE_VIOLATION, type Row } from "../../../infra/db/db.js";
 import { conflictWith, stale } from "../../shared/domain.js";
-import { buildFactoryDeliveryReview } from "../domain/delivery-review.js";
-import type { DispatchIntentRecord } from "../domain/external-effects.js";
+import { buildFactoryDeliveryReview, type AcceptedDelivery } from "../domain/delivery-review.js";
+import type { ReleaseFact } from "../domain/delivery-way.js";
+import { MAY_STAND, type DispatchIntentRecord } from "../domain/external-effects.js";
+import { overOf, wasAccepted } from "../domain/order-end.js";
 import type { ProposedPullRequest } from "../domain/pull-request-standing.js";
+import { followedDeliveries, requiredOf } from "./delivery-checks.repository.js";
 
 const str = (v: unknown): string => String(v);
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
@@ -305,15 +308,6 @@ export interface FactoryOrderStanding {
   readonly deliveryTarget: DeliveryTarget;
   readonly projectBindingId: string | null;
   readonly transferDigest: string;
-}
-
-const CALLED_OFF = new Set(["CANCELLED", "CANCELLING", "cancelled"]);
-const FAILED = new Set(["FAILED_FINAL", "failed"]);
-
-// Of an order's own state, its mission's and its root assignment's.
-export function overOf(...states: string[]): string | null {
-  if (states.some((s) => CALLED_OFF.has(s))) return "the work it is of was cancelled";
-  return states.some((s) => FAILED.has(s)) ? "the work it is of failed" : null;
 }
 
 @Injectable()
@@ -612,6 +606,13 @@ export class FactoryRepository {
     return this.orderStanding("o.id", orbitId, orderId);
   }
 
+  // Of these assignments, those that are work orders of the Factory's.
+  async ordersOf(orbitId: string, assignmentIds: readonly string[]): Promise<{ orderId: string; assignmentId: string }[]> {
+    if (assignmentIds.length === 0) return [];
+    const rows = await this.db.query("SELECT id, root_assignment_id FROM factory.orders WHERE account_id = $1 AND root_assignment_id = ANY($2::uuid[]) ORDER BY id", [orbitId, assignmentIds]);
+    return rows.map((r) => ({ orderId: str(r.id), assignmentId: str(r.root_assignment_id) }));
+  }
+
   private async orderStanding(by: "o.id" | "o.root_assignment_id", orbitId: string, id: string): Promise<FactoryOrderStanding | null> {
     const row = await this.db.one(
       `SELECT o.id, o.mission_id, o.root_assignment_id, o.employee_id, o.department_id, o.stage, o.state, o.delivery_target, o.project_binding_id, o.transfer_digest, m.state AS mission_state, a.state AS assignment_state
@@ -826,6 +827,11 @@ export class FactoryRepository {
     );
   }
 
+  // Its owner accepted it: the delivery is kept with it as it was judged, once and for good.
+  async acceptOrder(orbitId: string, orderId: string, delivery: AcceptedDelivery): Promise<void> {
+    await this.db.run("UPDATE factory.orders SET stage = 'DELIVERY', state = 'ACCEPTED', accepted_delivery = $3::jsonb, updated_at = $4, version = version + 1 WHERE account_id = $1 AND id = $2", [orbitId, orderId, jsonParam(delivery), delivery.at]);
+  }
+
   async insertEvidence(e: InsertEvidenceParams): Promise<FactoryEvidenceRecordView> {
     const row = await this.db.one(
       `INSERT INTO factory.evidence_records (
@@ -854,9 +860,15 @@ export class FactoryRepository {
     return this.evidenceOf(row as Row);
   }
 
+  // The last that was recorded -- and whatever holds the work up, or was seen by the control plane itself, however much was
+  // recorded since: nobody's notes push those out of sight.
   async listEvidence(orbitId: string, orderId: string): Promise<FactoryEvidenceRecordView[]> {
     const rows = await this.db.query(
-      "SELECT * FROM factory.evidence_records WHERE account_id = $1 AND order_id = $2 ORDER BY observed_at DESC, id DESC LIMIT 200",
+      `SELECT * FROM factory.evidence_records
+        WHERE account_id = $1 AND order_id = $2
+          AND (classification = 'BLOCKED' OR conflict_with_id IS NOT NULL OR recorded_by NOT LIKE 'system:factory-workflow-tools%'
+               OR id IN (SELECT id FROM factory.evidence_records WHERE account_id = $1 AND order_id = $2 ORDER BY observed_at DESC, id DESC LIMIT 200))
+        ORDER BY observed_at DESC, id DESC`,
       [orbitId, orderId],
     );
     return rows.map((r) => this.evidenceOf(r));
@@ -1122,26 +1134,29 @@ export class FactoryRepository {
 
   async getOrder(orbitId: string, orderId: string): Promise<FactoryOrderView | null> {
     const row = await this.db.one(
-      `SELECT o.*, m.state AS mission_state, a.state AS assignment_state,
+      `SELECT o.*, m.state AS mission_state, a.state AS assignment_state, b.config AS project_config,
               (SELECT r.publication FROM records.documents r WHERE r.account_id = o.account_id AND r.mission_id = o.mission_id AND r.scope = 'company' ORDER BY r.accepted_at DESC LIMIT 1) AS publication_state
          FROM factory.orders o
          JOIN workforce.missions m ON m.account_id = o.account_id AND m.id = o.mission_id
          JOIN workforce.assignments a ON a.account_id = o.account_id AND a.id = o.root_assignment_id
+         LEFT JOIN factory.project_bindings b ON b.account_id = o.account_id AND b.id = o.project_binding_id
         WHERE o.account_id = $1 AND o.id = $2`,
       [orbitId, orderId],
     );
     if (row === null) return null;
-    const [checkpoints, receipts, verificationReceipts, evidence, actions, proposed] = await Promise.all([
+    const [checkpoints, receipts, verificationReceipts, evidence, actions, proposed, followed, releases] = await Promise.all([
       this.listCheckpoints(orbitId, orderId),
       this.listEngineReceipts(orbitId, orderId),
       this.listVerificationReceipts(orbitId, orderId),
       this.listEvidence(orbitId, orderId),
       this.listOrderActions(orbitId, orderId),
       this.listProposedPullRequests(orbitId, orderId),
+      followedDeliveries(this.db, orbitId, orderId),
+      this.listReleases(orbitId, orderId),
     ]);
     const deliveryTarget = str(row.delivery_target) as DeliveryTarget;
     const stage = str(row.stage) as FactoryStage;
-    const state = str(row.state);
+    const [state, missionState, assignmentState] = [str(row.state), str(row.mission_state), str(row.assignment_state)];
     return {
       id: str(row.id),
       requirementId: str(row.requirement_id),
@@ -1160,8 +1175,8 @@ export class FactoryRepository {
       excludedStages: (row.excluded_stages as { stage: FactoryStage; reason: string }[]) ?? [],
       stage,
       state,
-      assignmentState: str(row.assignment_state),
-      missionState: str(row.mission_state),
+      assignmentState,
+      missionState,
       checkpoints,
       receipts,
       verificationReceipts,
@@ -1175,14 +1190,47 @@ export class FactoryRepository {
         checkpoints,
         verificationReceipts,
         evidence,
-        active: state !== "ACCEPTED" && row.mission_state !== "completed" && overOf(state, str(row.mission_state), str(row.assignment_state)) === null,
+        active: !wasAccepted(state, missionState) && overOf(state, missionState, assignmentState) === null,
         proposed,
+        followed,
+        required: requiredOf(row.project_config),
+        releases,
+        handedIn: assignmentState === "AWAITING_ACCEPTANCE",
+        accepted: (row.accepted_delivery ?? null) as AcceptedDelivery | null,
+        publication: strOrNull(row.publication_state),
       }),
       publicationState: strOrNull(row.publication_state),
       createdBy: str(row.created_by),
       createdAt: iso(row.created_at),
       updatedAt: iso(row.updated_at),
     };
+  }
+
+  // What was sent into an environment for an order, the last first: by what was let go and sent, whether or not a release was
+  // written down for it. (One that never went out, or certainly came to nothing, is not among them; a migration puts nothing
+  // there.) Whether other work was sent after it goes by the place: the target its pipeline names -- or, of something that
+  // names none, the repository, since nobody can tell that it went elsewhere.
+  private async listReleases(orbitId: string, orderId: string): Promise<ReleaseFact[]> {
+    const rows = await this.db.query(
+      `WITH sent AS NOT MATERIALIZED (
+         SELECT p.order_id, p.seq, r.state, r.target_key, l.repository_ref, COALESCE(r.target_key, p.payload->>'targetKey', p.provider_target) AS place,
+                CASE p.operation_kind WHEN 'staging_deploy' THEN 'staging' WHEN 'production_deploy' THEN 'production' ELSE COALESCE(r.environment, lower(p.environment)) END AS environment,
+                COALESCE(r.revision, p.payload->>'revision', p.payload->>'targetRevision') AS revision,
+                (SELECT max(t.started_at) FROM factory.external_attempts t WHERE t.account_id = i.account_id AND t.intent_id = i.id) AS sent_at
+           FROM factory.external_proposals p
+           JOIN factory.dispatch_intents i ON i.account_id = p.account_id AND i.proposal_id = p.id AND i.state = ANY($3)
+           LEFT JOIN factory.release_records r ON r.account_id = p.account_id AND r.proposal_id = p.id
+           LEFT JOIN factory.pipelines l ON l.account_id = r.account_id AND l.id = r.pipeline_id
+          WHERE p.account_id = $1 AND p.operation_kind IN ('staging_deploy', 'production_deploy', 'rollback')
+       )
+       SELECT s.environment, s.revision, s.state,
+              EXISTS (SELECT 1 FROM sent o WHERE o.order_id <> s.order_id AND o.environment = s.environment AND o.place IN (s.target_key, s.repository_ref) AND (o.sent_at, o.seq) > (s.sent_at, s.seq)) AS replaced
+         FROM sent s
+        WHERE s.order_id = $2 AND s.environment IN ('staging', 'production')
+        ORDER BY s.sent_at DESC NULLS LAST, s.seq DESC`,
+      [orbitId, orderId, [...MAY_STAND]],
+    );
+    return rows.map((r) => ({ environment: str(r.environment) as ReleaseFact["environment"], revision: strOrNull(r.revision), state: strOrNull(r.state), replaced: r.replaced === true }));
   }
 
   // What was proposed to be done outside Orbit Web for an order, and what became of it: the last first, and never the change

@@ -1,10 +1,11 @@
 // AUTHORITATIVE SOFTWARE FACTORY DELIVERY & REVIEW PROJECTION (Factory context, domain):
-// Derives structured Test Evidence and Pull Request review details strictly from control-plane records
-// (verification receipts, sandbox verification evidence, and what is kept of its pull requests: pull-request-standing.ts)
-// and formats tamper-proof Markdown/summary sections for handoffs, Needs-me reviews, and Company Records.
+// Derives structured Test Evidence, Pull Request and CI details strictly from control-plane records (verification
+// receipts, sandbox verification evidence, what is kept of its pull requests: pull-request-standing.ts, and of what ran on
+// them: checks.ts) and formats tamper-proof Markdown/summary sections for handoffs, Needs-me reviews, and Company Records.
 import type {
   DeliveryTarget,
   FactoryCheckpointView,
+  FactoryChecksReview,
   FactoryDeliveryReviewView,
   FactoryEvidenceRecordView,
   FactoryPullRequestReview,
@@ -12,10 +13,36 @@ import type {
   FactoryTestCheckEvidence,
   FactoryTestEvidenceSummary,
   FactoryVerificationReceiptView,
+  ProjectRequiredWorkflow,
 } from "@orbit-web/contracts";
+import { checksOf, type CheckRun, type FollowedPullRequest } from "./checks.js";
+import { checksInWords, nextOf, releaseOf, shortOf, stepsOf, type ReleaseFact, type ReleaseStanding } from "./delivery-way.js";
 import { standingOf, type ProposedPullRequest } from "./pull-request-standing.js";
+import { isVerification } from "./workflow.js";
 
 export const FACTORY_HANDOFF_EVIDENCE_HEADING = "### Software Factory Verification & Review Evidence";
+
+// A pull request of the order's as it is followed at its provider, with every try of every run that was read of it.
+export interface FollowedDelivery extends FollowedPullRequest {
+  readonly proposalId: string;
+  readonly repositoryId: string;
+  // The commit that merged it as it was verified (null: none did, as far as was read).
+  readonly mergedAs: string | null;
+  readonly runs: readonly CheckRun[];
+}
+
+// What its owner accepted, as it stood then: kept with the order once, and changed by nothing that is read later.
+export interface AcceptedDelivery {
+  readonly at: string;
+  readonly deliveryTarget: DeliveryTarget;
+  readonly candidateCommit: string | null;
+  readonly candidateTree: string | null;
+  // Of the project whose checks were asked for (null: the work was of none).
+  readonly bindingRevision: number | null;
+  readonly pullRequest: FactoryPullRequestReview;
+  readonly checks: FactoryChecksReview;
+  readonly release: ReleaseStanding;
+}
 
 export interface DeliveryReviewInput {
   readonly id: string;
@@ -28,6 +55,15 @@ export interface DeliveryReviewInput {
   // Whether the work goes on, and every pull request that was proposed for it, the last first.
   readonly active: boolean;
   readonly proposed: readonly ProposedPullRequest[];
+  // Those that were opened, as they are followed; and what its project requires of a change, as its binding stands now.
+  readonly followed: readonly FollowedDelivery[];
+  readonly required: readonly ProjectRequiredWorkflow[];
+  // Its releases, the last first.
+  readonly releases: readonly ReleaseFact[];
+  // Whether its hand-in waits for its owner's word; what they accepted; and where the company's record of it stands.
+  readonly handedIn: boolean;
+  readonly accepted: AcceptedDelivery | null;
+  readonly publication: string | null;
 }
 
 function splitOutsideBackticks(text: string): string[] {
@@ -112,12 +148,8 @@ function buildTestEvidence(input: DeliveryReviewInput): FactoryTestEvidenceSumma
   const candidateCp =
     input.checkpoints.find((c) => c.candidateCommit !== null || c.candidateRef !== null) ?? latestCp;
 
-  const verifyEvidence =
-    input.evidence.find(
-      (e) =>
-        e.sourceKind === "control_plane.sandbox_verification" &&
-        (pinnedTree === null || e.summary.includes(pinnedTree.slice(0, 12))),
-    ) ?? input.evidence.find((e) => e.sourceKind === "control_plane.sandbox_verification");
+  // What the verifier ran on that very tree: a note is none of it, and neither is what it ran on another.
+  const verifyEvidence = input.evidence.find((e) => isVerification(e) && (pinnedTree === null || e.summary.includes(pinnedTree.slice(0, 12))));
 
   let checks: FactoryTestCheckEvidence[] = verifyEvidence ? parseSandboxVerificationChecks(verifyEvidence.summary) : [];
   if (checks.length === 0 && primary !== null && primary.executedTests.length > 0) {
@@ -165,15 +197,29 @@ const buildPullRequestReview = (input: DeliveryReviewInput): FactoryPullRequestR
   });
 
 export function buildFactoryDeliveryReview(input: DeliveryReviewInput): FactoryDeliveryReviewView {
-  return {
-    orderId: input.id,
-    deliveryTarget: input.deliveryTarget,
-    stage: input.stage,
-    state: input.state,
-    testEvidence: buildTestEvidence(input),
-    pullRequest: buildPullRequestReview(input),
-  };
+  const { deliveryTarget, accepted } = input;
+  const testEvidence = buildTestEvidence(input);
+  const pullRequest = accepted?.pullRequest ?? buildPullRequestReview(input);
+  const pull = pullRequest.status === "opened" ? (input.followed.find((f) => f.proposalId === pullRequest.proposalId) ?? null) : null;
+  const required = input.required.filter((w) => w.repositoryId === pull?.repositoryId);
+  const checks = accepted?.checks ?? checksOf({ deliveryTarget, pull, required, runs: pull?.runs ?? [] });
+  const release = accepted?.release ?? releaseOf(deliveryTarget, input.releases, [pullRequest.headCommit, pull?.mergedAs ?? null]);
+  const isAccepted = input.state === "ACCEPTED";
+  const way = { deliveryTarget, accepted: isAccepted, over: !input.active && !isAccepted, handedIn: input.handedIn, verdict: testEvidence.verdict, pullRequest, checks, release, publication: input.publication };
+  return { orderId: input.id, deliveryTarget, stage: input.stage, state: input.state, testEvidence, pullRequest, checks, short: shortOf(way), steps: stepsOf(way), next: nextOf(way) };
 }
+
+// A review as it is kept once its owner accepted it. (Accepted, a release its target asks for was verified.)
+export const acceptedAs = (review: FactoryDeliveryReviewView, o: Pick<AcceptedDelivery, "at" | "bindingRevision">): AcceptedDelivery => ({
+  at: o.at,
+  deliveryTarget: review.deliveryTarget,
+  candidateCommit: review.testEvidence.candidateCommit,
+  candidateTree: review.testEvidence.candidateTree,
+  bindingRevision: o.bindingRevision,
+  pullRequest: { ...review.pullRequest, may: [] },
+  checks: { ...review.checks, nextAt: null },
+  release: review.steps.some((s) => s.step === "release" && s.state === "done") ? "verified" : "not_needed",
+});
 
 // GitHub numbers its pull requests with #, Azure DevOps with !.
 export const pullRequestLabel = (pr: Pick<FactoryPullRequestReview, "number" | "url">): string => (pr.number === null ? "Pull Request" : `PR ${pr.url?.startsWith("https://github.com/") === true ? "#" : "!"}${pr.number}`);
@@ -206,10 +252,11 @@ function pullRequestLine(pr: FactoryPullRequestReview, target: DeliveryTarget): 
 }
 
 export function formatFactoryHandoffAppendix(review: FactoryDeliveryReviewView): string {
-  const { testEvidence: te, pullRequest: pr } = review;
+  const { testEvidence: te, pullRequest: pr, checks } = review;
   // Pull Request for review first so even truncated snippets immediately surface the PR URL!
   const lines: string[] = [FACTORY_HANDOFF_EVIDENCE_HEADING, `- **Pull Request for Review**: ${pullRequestLine(pr, review.deliveryTarget)}`];
   if (pr.status === "opened" && pr.title !== null) lines.push(`- **PR Title**: ${pr.title}`);
+  if (checks.commit !== null) lines.push(`- **Required Checks on \`${checks.commit.slice(0, 12)}\`** (as they stood when it was handed in): ${checksInWords(checks)}`);
 
   // Test & Verification Evidence
   const verdictLine =
@@ -255,11 +302,16 @@ export function enrichFactoryHandoffSummary(rawSummary: string, review: FactoryD
   return combined.length <= 12_000 ? combined : `${trimmed.slice(0, Math.max(0, 12_000 - appendix.length - 4))}\n\n${appendix}`;
 }
 
-export function formatFactoryDecisionReason(review: FactoryDeliveryReviewView, missingNames: readonly string[]): string {
-  const { testEvidence: te, pullRequest: pr } = review;
+// Where its pull request and its checks stand is said as it is now: that the hand-in lacked one of them is no news of it.
+const SAID_BY_ITSELF = ["pull_request", "required_checks"];
+
+// `handedInWithout`: what the hand-in lacked.
+export function formatFactoryDecisionReason(review: FactoryDeliveryReviewView, handedInWithout: readonly string[]): string {
+  const { testEvidence: te, pullRequest: pr, checks } = review;
   const parts: string[] = [];
-  if (missingNames.length > 0) {
-    parts.push(`Missing required ${missingNames.join(", ")}`);
+  const missing = handedInWithout.filter((name) => !SAID_BY_ITSELF.includes(name));
+  if (missing.length > 0) {
+    parts.push(`Missing required ${missing.join(", ")}`);
   }
   if (te.verdict === "PASS") {
     parts.push(`Verified PASS (${te.passedCount} pass / ${te.failedCount} fail / ${te.skippedCount} skip)`);
@@ -269,16 +321,18 @@ export function formatFactoryDecisionReason(review: FactoryDeliveryReviewView, m
     parts.push("Verification pending");
   }
   parts.push(inShort(pr));
+  if (checks.commit !== null) parts.push(`Checks: ${checksInWords(checks)}${checks.problem === null ? "" : ` (not read again since: ${checks.problem.why})`}`);
   return parts.join(" · ").slice(0, 500);
 }
 
 function inShort(pr: FactoryPullRequestReview): string {
   const why = (pr.reason ?? "see the Factory's timeline").slice(0, 140);
+  const state = pr.state ?? "open";
   switch (pr.status) {
     case "opened":
-      return `${pullRequestLabel(pr)} ready for review: ${pr.url}`;
+      return `${pullRequestLabel(pr)} is ${state === "open" && pr.draft ? "open as a draft" : state}: ${pr.url}`;
     case "pending_approval":
-      return `PR awaiting owner approval (${pr.approvalId ?? "pending"})`;
+      return "PR waits for your approval";
     case "opening":
       return "PR let go, Orbit Web is opening it";
     case "unknown":

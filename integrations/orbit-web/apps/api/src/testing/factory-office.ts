@@ -9,28 +9,39 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ActionKind } from "@orbit-web/governance-core";
-import type {
-  ApprovalView,
-  DeliveryTarget,
-  FactoryEffectView,
-  FactoryIntentDecision,
-  FactoryOrderView,
-  FactoryPullRequestReview,
-  FactoryReadinessView,
-  FactoryRequirementView,
-  FactoryTransferResult,
-  InboxItem,
-  ProjectBindingConfig,
-  ProjectBindingView,
-  RepositoryCatalogEntry,
-  RuntimeConnection,
+import {
+  FACTORY_CHECK_PROVIDER_OF,
+  type ApprovalView,
+  type DeliveryTarget,
+  type FactoryChecksReview,
+  type FactoryDeliveryReviewView,
+  type FactoryEffectView,
+  type FactoryIntentDecision,
+  type FactoryOrderView,
+  type FactoryPullRequestReview,
+  type FactoryReadinessView,
+  type FactoryRequirementView,
+  type FactoryTransferRequest,
+  type FactoryTransferResult,
+  type InboxItem,
+  type MissionDetail,
+  type ProjectBindingConfig,
+  type ProjectBindingView,
+  type ProjectRequiredWorkflow,
+  type RepositoryCatalogEntry,
+  type RuntimeConnection,
 } from "@orbit-web/contracts";
 import { AttemptInputs } from "../contexts/execution/application/attempt-inputs.js";
 import type { AttemptHandle, ExecRequest, ExecResult } from "../contexts/execution/application/sandbox.port.js";
 import { SANDBOX_PROVIDER } from "../contexts/execution/application/sandbox.port.js";
+import { DeliveryChecks } from "../contexts/factory/application/delivery-checks.service.js";
 import { EXTERNAL_EFFECT_FAULT, type ExternalCrashPoint } from "../contexts/factory/application/effect-driver.port.js";
 import { PullRequestWorker } from "../contexts/factory/application/pull-request-worker.js";
 import { JobQueue } from "../contexts/shared/infrastructure/jobs.js";
+import { AzureAuthService } from "../modules/azure-auth/azure-auth.service.js";
+import type { AzurePipelineThere, AzureRunThere } from "./fake-azure-pipelines.js";
+import type { GitHubRepo } from "./fake-github.js";
+import type { GitHubRunThere, GitHubWorkflowThere } from "./fake-github-actions.js";
 import { program, type Call } from "./fake-process.js";
 import { FakeSandboxProvider, scriptedEmployee, type ToolCaller } from "./fake-sandbox.js";
 import { GitRepository } from "./git-repository.js";
@@ -46,8 +57,10 @@ const FAST = {
   ORBIT_WEB_STOP_GRACE_MS: "300",
 };
 
-// What a small project is: something that adds, and the test of it.
+// What a small project is: something that adds, the test of it, and what its provider runs on a change of it.
 const PROJECT = {
+  ".github/workflows/ci.yml": "name: ci\non: [push, pull_request]\njobs: { test: { runs-on: ubuntu-latest, steps: [{ run: npm test }] } }\n",
+  "azure-pipelines.yml": "trigger: ['*']\nsteps: [{ script: npm test }]\n",
   "package.json": `${JSON.stringify({ name: "tools", type: "module", scripts: { test: "node --test" } }, null, 2)}\n`,
   "sum.mjs": "export const sum = (a, b) => a + b;\n",
   "sum.test.mjs": 'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { sum } from "./sum.mjs";\n\ntest("adds", () => assert.equal(sum(2, 3), 5));\n',
@@ -67,10 +80,14 @@ const CONFIG: ProjectBindingConfig = {
   environments: [],
   databaseConnectionIds: [],
   protectedPaths: [],
-  gateDefinitions: [],
+  requiredWorkflows: [],
   dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: false },
   maxSpendUsd: null,
 };
+
+// A project of the company's, and as a transfer names the one its work is of.
+export const makeProject = async (b: Browser, name: string, config: Partial<ProjectBindingConfig> = {}): Promise<ProjectBindingView> => ok(await b.send("POST", "/api/factory/bindings", { name, config: { ...CONFIG, ...config } }), 201);
+export const ofProject = (p: ProjectBindingView | null): Pick<FactoryTransferRequest, "projectBindingId" | "bindingRevision" | "bindingDigest"> => ({ projectBindingId: p?.id ?? null, bindingRevision: p?.revision ?? null, bindingDigest: p?.digest ?? null });
 
 // A pull request as its provider has it.
 export interface PullThere {
@@ -83,6 +100,16 @@ export interface PullThere {
   readonly headCommit: string;
   readonly base: string;
 }
+
+// Something that runs on the repository's changes there, as its provider names it.
+export interface CheckThere {
+  readonly workflowId: string;
+  readonly name: string;
+  readonly path: string;
+}
+// What a run of it was started for: a pull request, or the commit a branch stands at.
+export type RunFor = { readonly number: number } | { readonly branch: string };
+export type RunEnd = "passed" | "failed" | "cancelled" | "timed_out";
 
 // What becomes of a call of git's to the repository: it never gets there, or its answer never comes back.
 type Loss = "drop" | "lose";
@@ -128,13 +155,35 @@ export abstract class Place {
   // A pull request somebody opens there by hand, of a branch that is there.
   abstract openByHand(branch: string, base: string, title: string): number;
   abstract close(number: number): void;
+  // Somebody merges it there, and somebody has it go onto another branch.
+  abstract merges(number: number): string;
+  abstract retargets(number: number, branch: string): void;
+
+  // Something that runs on every change there, and one like it that is none of the project's.
+  abstract check(name: string, path?: string): CheckThere;
+  // Its provider starts a run of it; somebody has the same run tried again; it ends. (A run goes by its own id there.)
+  abstract starts(c: CheckThere, of: RunFor): string;
+  abstract again(run: string): void;
+  abstract ends(run: string, how: RunEnd): void;
+  // Its provider does not let it go on before somebody there says so.
+  abstract waits(run: string): void;
+  // What its provider tells of a run in a webhook, saying it ended so.
+  abstract tells(run: string, how: RunEnd): { event: string; body: Record<string, unknown> };
+  // The commit a branch stands at is green everywhere but where it counts: on another branch, in another repository, and in
+  // something of the same name that is not it.
+  abstract greenElsewhere(c: CheckThere, branch: string): void;
+  // How often that provider was asked anything, and how often where that pull request stands.
+  abstract asked(): number;
+  abstract looks(number: number): number;
   abstract fault(on: RegExp, what: Loss | { status: number; headers?: Record<string, string>; body?: unknown }, times?: number): void;
+  // Whatever was to go wrong there does not any more.
+  abstract answers(): void;
   // The next request like this waits there until it is let go on.
   abstract hold(on: (method: string, path: string) => boolean): Held;
   abstract writes(): string[];
 
   install(): void {
-    this.kit.fake.on((file, args) => program("git")(file, args) && args.includes(this.url), { run: (call) => this.ran(call) });
+    this.kit.fake.on((file, args) => program("git")(file, args) && args.includes(this.url), { run: (call) => this.sent(call) });
   }
 
   // The next call of git's like this (push, ls-remote, fetch) is lost so, or waits for this first.
@@ -146,14 +195,21 @@ export abstract class Place {
     return this.git.git("for-each-ref", "--format=%(refname:short)", "refs/heads").split("\n").filter(Boolean);
   }
 
-  tip = (branch: string): string | null => (this.branches().includes(branch) ? this.git.tip(branch) : null);
+  tip = (branch: string): string | null => this.git.tipOf(branch);
+
+  // A check that runs for a pull request or a branch, and ends so. Answers with its run.
+  ran(c: CheckThere, of: RunFor, how: RunEnd = "passed"): string {
+    const run = this.starts(c, of);
+    this.ends(run, how);
+    return run;
+  }
 
   // What is out there of one branch: how often it was pushed, where it stands, and the pull requests of it.
   out(branch: string): { pushes: number; tip: string | null; pulls: PullThere[] } {
     return { pushes: this.pushes.filter((args) => args.some((a) => a.endsWith(`:refs/heads/${branch}`))).length, tip: this.tip(branch), pulls: this.pulls().filter((p) => p.head === branch) };
   }
 
-  private async ran(call: Call): Promise<{ code: number | null; signal?: NodeJS.Signals; stdout: string; stderr: string }> {
+  private async sent(call: Call): Promise<{ code: number | null; signal?: NodeJS.Signals; stdout: string; stderr: string }> {
     const at = this.losses.findIndex((x) => call.args.includes(x.op));
     const loss = at < 0 ? null : (this.losses.splice(at, 1)[0]?.what ?? null);
     if (call.args.includes("push")) this.pushes.push(call.args);
@@ -182,7 +238,7 @@ export class OnGitHub extends Place {
     super(kit, git);
     this.robot = kit.github.person("orbit-robot", { name: "Orbit Robot" });
     this.there = kit.github.repository("acme/tools", { readers: [this.robot], writers: [this.robot], defaultBranch: this.base });
-    kit.github.work.tipOf = (r, branch) => (r === this.there ? this.tip(branch) : null);
+    kit.github.git = (r) => (r === this.there ? this.git : null);
   }
 
   get url(): string {
@@ -214,10 +270,71 @@ export class OnGitHub extends Place {
     return t.number;
   }
 
+  thread = (number: number) => this.kit.github.work.pullsOf(this.there).find((x) => x.number === number) ?? assert.fail(`no pull request ${number}`);
+
   close(number: number): void {
-    const t = this.kit.github.work.pullsOf(this.there).find((x) => x.number === number);
-    assert.ok(t !== undefined);
-    this.kit.github.work.close(t);
+    this.kit.github.work.close(this.thread(number));
+  }
+
+  merges(number: number): string {
+    const t = this.thread(number);
+    const commit = this.git.merge(t.pull.base.ref, t.pull.head.ref);
+    this.kit.github.work.close(t, true, commit);
+    return commit;
+  }
+
+  retargets(number: number, branch: string): void {
+    this.kit.github.work.retarget(this.thread(number), branch);
+  }
+
+  check(name: string, path = ".github/workflows/ci.yml"): CheckThere {
+    const w = this.kit.github.actions.workflow(this.there, name, path);
+    return { workflowId: String(w.id), name, path };
+  }
+
+  private workflow = (c: CheckThere): GitHubWorkflowThere => this.kit.github.actions.workflows.find((x) => String(x.id) === c.workflowId) ?? assert.fail(`no workflow ${c.workflowId}`);
+
+  // GitHub starts it for the commit alone: which merge it tries is not said.
+  starts(c: CheckThere, of: RunFor): string {
+    const branch = "branch" in of ? of.branch : this.thread(of.number).pull.head.ref;
+    return String(this.kit.github.actions.starts(this.workflow(c), "branch" in of ? "push" : "pull_request", { sha: this.tip(branch) ?? assert.fail(`no branch ${branch}`), branch }).id);
+  }
+
+  // (And in a fork, whose branch is called the same.)
+  greenElsewhere(c: CheckThere, branch: string): void {
+    const { actions } = this.kit.github;
+    const sha = this.tip(branch) ?? assert.fail(`no branch ${branch}`);
+    const [beside, fork] = ["acme/tools-mirror", "octo/tools"].map((name) => this.kit.github.repository(name, { readers: [this.robot], defaultBranch: this.base })) as [GitHubRepo, GitHubRepo];
+    const green = (w: GitHubWorkflowThere, head: { branch: string; repository?: GitHubRepo }): void => actions.ends(actions.starts(w, "push", { sha, ...head }), "success");
+    green(this.workflow(c), { branch: "elsewhere" });
+    green(this.workflow(c), { branch, repository: fork });
+    green(actions.workflow(this.there, c.name, ".github/workflows/other.yml"), { branch });
+    green(actions.workflow(beside, c.name, c.path), { branch });
+  }
+
+  asked = (): number => this.kit.github.exchanges.length;
+  looks = (number: number): number => this.kit.github.asked(new RegExp(`^GET api\\.github\\.com/repos/acme/tools/pulls/${number}$`)).length;
+  answers = (): void => this.kit.github.clearFaults();
+
+  private run = (id: string): GitHubRunThere => this.kit.github.actions.runs.find((x) => String(x.id) === id) ?? assert.fail(`no run ${id}`);
+
+  again(run: string): void {
+    this.kit.github.actions.again(this.run(run));
+  }
+
+  ends(run: string, how: RunEnd): void {
+    this.kit.github.actions.ends(this.run(run), { passed: "success", failed: "failure", cancelled: "cancelled", timed_out: "timed_out" }[how]);
+  }
+
+  // (GitHub says that such a run has ended.)
+  waits(run: string): void {
+    this.kit.github.actions.ends(this.run(run), "action_required");
+  }
+
+  tells(run: string, how: RunEnd): { event: string; body: Record<string, unknown> } {
+    const x = this.run(run);
+    const conclusion = how === "passed" ? "success" : "failure";
+    return { event: "workflow_run", body: { action: "completed", workflow_run: { id: x.id, run_attempt: x.attempt, head_sha: x.head.sha, status: "completed", conclusion }, repository: { id: this.there.id, full_name: "acme/tools" }, sender: { login: "octo" } } };
   }
 
   fault(on: RegExp, what: Loss | { status: number; headers?: Record<string, string>; body?: unknown }, times = 1): void {
@@ -254,7 +371,7 @@ export class InAzureRepos extends Place {
     this.project = kit.azure.project(this.organization, AZURE.project, { readers: [this.robot], repositories: [AZURE.name] });
     this.there = this.project.repositories.find((r) => r.name === AZURE.name) ?? assert.fail("no repository");
     this.there.id = AZURE.repositoryId;
-    kit.azure.work.tipOf = (r, branch) => (r === this.there ? this.tip(branch) : null);
+    kit.azure.git = (r) => (r === this.there ? this.git : null);
   }
 
   signIn(h: Harness): void {
@@ -281,10 +398,71 @@ export class InAzureRepos extends Place {
     return p.id;
   }
 
+  thread = (number: number) => this.kit.azure.work.pullsOf(this.there).find((x) => x.id === number) ?? assert.fail(`no pull request ${number}`);
+
   close(number: number): void {
-    const p = this.kit.azure.work.pullsOf(this.there).find((x) => x.id === number);
-    assert.ok(p !== undefined);
-    p.status = "abandoned";
+    this.thread(number).status = "abandoned";
+  }
+
+  merges(number: number): string {
+    const p = this.thread(number);
+    const commit = this.git.merge(p.base.ref, p.head.ref);
+    Object.assign(p, { status: "completed", mergedAs: commit });
+    return commit;
+  }
+
+  retargets(number: number, branch: string): void {
+    this.thread(number).base = { ref: branch, sha: this.tip(branch) ?? assert.fail(`no branch ${branch}`) };
+  }
+
+  check(name: string, path = "azure-pipelines.yml"): CheckThere {
+    const p = this.kit.azure.pipelines.pipeline(AZURE.organization, this.project, this.there, name, `/${path}`);
+    return { workflowId: String(p.id), name, path };
+  }
+
+  private pipeline = (c: CheckThere): AzurePipelineThere => this.kit.azure.pipelines.pipelines.find((x) => String(x.id) === c.workflowId) ?? assert.fail(`no pipeline ${c.workflowId}`);
+
+  // A pull request's own run builds the merge Azure Repos made of it, and says so.
+  starts(c: CheckThere, of: RunFor): string {
+    const { pipelines, work } = this.kit.azure;
+    if ("branch" in of) return String(pipelines.starts(this.pipeline(c), "individualCI", `refs/heads/${of.branch}`, this.tip(of.branch) ?? assert.fail(`no branch ${of.branch}`)).id);
+    return String(pipelines.starts(this.pipeline(c), "pullRequest", `refs/pull/${of.number}/merge`, work.mergeOf(this.thread(of.number))).id);
+  }
+
+  greenElsewhere(c: CheckThere, branch: string): void {
+    const { pipelines } = this.kit.azure;
+    const sha = this.tip(branch) ?? assert.fail(`no branch ${branch}`);
+    const beside = { ...this.there, id: randomUUID(), name: `${this.there.name}-mirror` };
+    const green = (p: AzurePipelineThere, of: string): void => pipelines.ends(pipelines.starts(p, "individualCI", `refs/heads/${of}`, sha), "succeeded");
+    green(this.pipeline(c), "elsewhere");
+    green(pipelines.pipeline(AZURE.organization, this.project, this.there, c.name, "/other.yml"), branch);
+    green(pipelines.pipeline(AZURE.organization, this.project, beside, c.name, `/${c.path}`), branch);
+    // (A pipeline may be pointed at another repository, and keeps its number.)
+    green({ ...this.pipeline(c), repository: beside }, branch);
+  }
+
+  asked = (): number => this.kit.azure.exchanges.length;
+  // (Azure DevOps is asked for those of its branch.)
+  looks = (number: number): number => this.kit.azure.asked(new RegExp(`^GET dev\\.azure\\.com/Fabrikam/.*/pullrequests\\?.*${encodeURIComponent(`refs/heads/${this.thread(number).head.ref}`)}`)).length;
+  answers = (): void => this.kit.azure.clearFaults();
+
+  private run = (id: string): AzureRunThere => this.kit.azure.pipelines.runs.find((x) => String(x.id) === id) ?? assert.fail(`no run ${id}`);
+
+  again(run: string): void {
+    this.kit.azure.pipelines.again(this.run(run));
+  }
+
+  ends(run: string, how: RunEnd): void {
+    this.kit.azure.pipelines.ends(this.run(run), { passed: "succeeded", failed: "failed", cancelled: "canceled", timed_out: "failed" }[how]);
+  }
+
+  waits(run: string): void {
+    this.run(run).status = "postponed";
+  }
+
+  tells(run: string, how: RunEnd): { event: string; body: Record<string, unknown> } {
+    const x = this.run(run);
+    return { event: "build.complete", body: { eventType: "build.complete", publisherId: "tfs", resource: { id: x.id, status: "completed", result: how === "passed" ? "succeeded" : "failed", definition: { id: x.pipeline.id } }, resourceContainers: { project: { id: this.project.id } } } };
   }
 
   fault(on: RegExp, what: Loss | { status: number; headers?: Record<string, string>; body?: unknown }, times = 1): void {
@@ -302,11 +480,18 @@ export class InAzureRepos extends Place {
 
 type Answer = Awaited<ReturnType<ToolCaller["call"]>>;
 
+interface OrderStatus {
+  stage: string;
+  readyForPullRequest: boolean;
+  pullRequest: Pick<FactoryPullRequestReview, "status" | "target" | "headBranch" | "baseBranch" | "number" | "url" | "state" | "reason">;
+  requiredChecks: { named: { name: string; file: string | null }[]; status: string; said: string; runs: { name: string; state: string; said: string | null; url: string | null; why: string | null }[] };
+  latestCheckpoint: { candidateTree: string | null; baseCommit: string | null; waitingReason: string | null } | null;
+}
+
 // The engineer at one work order: it does what it is told, and stays until it leaves.
 export class Engineer {
-  // The branch of its clone the change is on, and the one it was made from, where nobody gave it the clone.
+  // The branch of its clone the change is on.
   branch = "";
-  private base: string | undefined;
 
   constructor(
     private readonly office: FactoryOffice,
@@ -327,7 +512,7 @@ export class Engineer {
   }
 
   // What it is told about its order.
-  async order(): Promise<{ stage: string; readyForPullRequest: boolean; pullRequest: Pick<FactoryPullRequestReview, "status" | "target" | "headBranch" | "baseBranch" | "number" | "url" | "state" | "reason">; latestCheckpoint: { candidateTree: string | null; baseCommit: string | null; waitingReason: string | null } | null }> {
+  async order(): Promise<OrderStatus> {
     return JSON.parse(await this.did("factory_order_status"));
   }
 
@@ -340,16 +525,6 @@ export class Engineer {
 
   get clone(): string {
     return this.office.sandbox.clonePath(this.assignmentId, this.office.place.leaf);
-  }
-
-  // Work that names no project is given no clone: it brings one itself.
-  brings(): void {
-    mkdirSync(join(this.clone, ".."), { recursive: true });
-    const r = spawnSync("git", ["-c", "protocol.file.allow=always", "clone", "--quiet", "--branch", this.office.place.base, this.office.place.git.url, this.clone], { encoding: "utf8" });
-    assert.equal(r.status, 0, r.stderr);
-    this.git("config", "user.name", "Fae");
-    this.git("config", "user.email", "fae@example.com");
-    this.base = this.office.place.base;
   }
 
   // The files of a change, committed on its branch.
@@ -374,7 +549,7 @@ export class Engineer {
   // Another change on the same branch, verified.
   async verifiedAgain(files: Record<string, string> | null, message?: string): Promise<{ commit: string; tree: string; base: string }> {
     if (files !== null) this.commit(files, message);
-    const seen = JSON.parse(await this.did("factory_verify_candidate", { repositoryLeaf: this.office.place.leaf, headBranch: this.branch, baseBranch: this.base, checks: CHECKS })) as { candidateCommit: string; candidateTree: string; sourceCommit: string };
+    const seen = JSON.parse(await this.did("factory_verify_candidate", { repositoryLeaf: this.office.place.leaf, headBranch: this.branch, checks: CHECKS })) as { candidateCommit: string; candidateTree: string; sourceCommit: string };
     return { commit: seen.candidateCommit, tree: seen.candidateTree, base: seen.sourceCommit };
   }
 
@@ -410,13 +585,16 @@ export class FactoryOffice extends TodayKit {
   // The work of its orders, whose commands run for real.
   private readonly assignments = new Set<string>();
   private keys = 0;
+  // What every server of it is started with.
+  private started: HarnessOptions = {};
 
   async open(place: (kit: Stands) => Place, o: HarnessOptions = {}): Promise<Harness> {
+    this.started = o;
     this.place = place(this);
     this.place.git.commit(this.place.base, PROJECT, "The project");
     this.sandbox.exec_ = (req, handle) => this.shell(req, handle);
     this.sandbox.cli.on(program("claude"), { spawn: scriptedEmployee((t) => this.works(t)) });
-    const h = await this.serve(o);
+    const h = await this.serve();
     this.b = h.owner as Browser;
     await h.connect(this.b);
     ok(await this.b.send("POST", "/api/office/setup", { name: "Acme" }));
@@ -435,6 +613,8 @@ export class FactoryOffice extends TodayKit {
     this.sandbox.exec_ = (req, handle) => (this.assignments.has(this.sandbox.attempts.get(handle.dispatchKey)?.spec.assignmentId ?? "") ? this.shell(req, handle) : others(req, handle));
     this.place.install();
     this.place.signIn(this.h);
+    // This server has been running: what the Azure CLI said last of its sign-in it would go by for ten seconds more.
+    await this.h.app.get(AzureAuthService).connection(true);
     await this.hires();
   }
 
@@ -448,15 +628,16 @@ export class FactoryOffice extends TodayKit {
   }
 
   // The server this kit started, or -- of what one kept -- another start of it.
-  private async serve(o: HarnessOptions): Promise<Harness> {
-    const h = await this.start(this.own(o));
+  private async serve(): Promise<Harness> {
+    const h = await this.start(this.own());
     this.sandbox.readInput = (p) => h.app.get(AttemptInputs).read(p);
     this.place.install();
     this.place.signIn(h);
     return h;
   }
 
-  private own(o: HarnessOptions): HarnessOptions {
+  private own(more: HarnessOptions = {}): HarnessOptions {
+    const o = { ...this.started, ...more };
     const fault: CrashHere = (point, ctx) => this.crash?.(point, ctx);
     return { ...o, overrides: [[SANDBOX_PROVIDER, this.sandbox], [EXTERNAL_EFFECT_FAULT, fault], ...(o.overrides ?? [])], env: { ...FAST, ORBIT_WEB_GITHUB_URL: `file://${this.place.git.root}`, ORBIT_WEB_FACTORY_AUTO_PR: "true", ...o.env } };
   }
@@ -467,7 +648,7 @@ export class FactoryOffice extends TodayKit {
   }
 
   async again(): Promise<Harness> {
-    const h = await this.restart(this.own({}));
+    const h = await this.restart(this.own());
     this.sandbox.readInput = (p) => h.app.get(AttemptInputs).read(p);
     this.b = h.owner as Browser;
     return h;
@@ -509,9 +690,10 @@ export class FactoryOffice extends TodayKit {
 
   // ---- its work -----------------------------------------------------------------------------------------------------------------
 
-  async binding(config: Partial<ProjectBindingConfig> = {}, name = `Tools ${(this.keys += 1)}`): Promise<ProjectBindingView> {
-    return ok(await this.b.send("POST", "/api/factory/bindings", { name, config: { ...CONFIG, allowedRepositoryIds: [this.repositoryId], ...config } }), 201);
-  }
+  binding = (config: Partial<ProjectBindingConfig> = {}, name = `Tools ${(this.keys += 1)}`): Promise<ProjectBindingView> => makeProject(this.b, name, { allowedRepositoryIds: [this.repositoryId], ...config });
+
+  // A check of the place's, as a project requires it (`revision`: the one version of it the project trusts).
+  requires = (c: CheckThere, revision: string | null = null): ProjectRequiredWorkflow => ({ provider: FACTORY_CHECK_PROVIDER_OF[this.place.registered.source], repositoryId: this.repositoryId, workflowId: c.workflowId, name: c.name, path: c.path, revision });
 
   // A project's word, changed.
   async says(p: ProjectBindingView, config: Partial<ProjectBindingConfig>): Promise<void> {
@@ -528,9 +710,7 @@ export class FactoryOffice extends TodayKit {
     const body = {
       revisionId: taken.revisionId,
       requirementDigest: taken.digest,
-      projectBindingId: project?.id ?? null,
-      bindingRevision: project?.revision ?? null,
-      bindingDigest: project?.digest ?? null,
+      ...ofProject(project),
       deliveryTarget: target,
       expectedAssignee: { employeeId: ready.employeeId, appointmentId: ready.appointmentId, appointmentRevision: ready.slotRevision },
     };
@@ -543,7 +723,8 @@ export class FactoryOffice extends TodayKit {
 
   // The engineer, at an order of its own: what it was at before is called off.
   async engineer(o: { target?: DeliveryTarget; project?: ProjectBindingView | Partial<ProjectBindingConfig> | null; objective?: string } = {}): Promise<Engineer> {
-    for (const x of ok<FactoryOrderView[]>(await this.b.get("/api/factory/orders"))) if (x.missionState === "open") await this.callsOff(x.id);
+    const goesOn = (x: FactoryOrderView): boolean => x.missionState === "open" && x.assignmentState !== "CANCELLING" && x.assignmentState !== "CANCELLED";
+    for (const x of ok<FactoryOrderView[]>(await this.b.get("/api/factory/orders"))) if (goesOn(x)) await this.callsOff(x.id);
     const project = o.project === null ? null : o.project !== undefined && "revision" in o.project ? o.project : await this.binding(o.project);
     const order = await this.transfer(o.target ?? "PR_VERIFIED", project, o.objective);
     return this.engineerOf(order);
@@ -556,7 +737,10 @@ export class FactoryOffice extends TodayKit {
   }
 
   order = async (id: string): Promise<FactoryOrderView> => ok(await this.b.get(`/api/factory/orders/${id}`));
-  pull = async (id: string): Promise<FactoryPullRequestReview> => (await this.order(id)).deliveryReview.pullRequest;
+  delivery = async (id: string): Promise<FactoryDeliveryReviewView> => (await this.order(id)).deliveryReview;
+  pull = async (id: string): Promise<FactoryPullRequestReview> => (await this.delivery(id)).pullRequest;
+  checks = async (id: string): Promise<FactoryChecksReview> => (await this.delivery(id)).checks;
+  checksWhen = (id: string, is: (c: FactoryChecksReview) => boolean): Promise<FactoryChecksReview> => eventually(() => this.checks(id), is, 20_000);
   pullWhen = (id: string, is: (p: FactoryPullRequestReview) => boolean): Promise<FactoryPullRequestReview> => eventually(() => this.pull(id), is, 20_000);
 
   // The work is called off: the engineer is free for the next.
@@ -567,6 +751,17 @@ export class FactoryOffice extends TodayKit {
   }
 
   // ---- what a person decides ------------------------------------------------------------------------------------------------------
+
+  // The owner takes what was handed in as the delivery it says it is; or has more made of it.
+  accept = (orderId: string): Promise<Reply> => this.saysOfHandIn(orderId, "accept");
+  revise = (orderId: string, criteria: string): Promise<Reply> => this.saysOfHandIn(orderId, "request-revision", { criteria });
+
+  private async saysOfHandIn(orderId: string, what: "accept" | "request-revision", more: Record<string, unknown> = {}): Promise<Reply> {
+    const { missionId, rootAssignmentId } = await this.order(orderId);
+    const { handoffs, assignments } = ok<MissionDetail>(await this.b.get(`/api/missions/${missionId}`));
+    const version = assignments.find((a) => a.id === rootAssignmentId)?.version ?? assert.fail("no such work");
+    return this.b.send("POST", `/api/assignments/${rootAssignmentId}/${what}`, { handoffDigest: handoffs[0]?.digest, ...more }, ifMatch(version));
+  }
 
   approval = async (id: string | null): Promise<ApprovalView> => ok(await this.b.get(`/api/governance/approvals/${id ?? "none"}`));
 
@@ -626,8 +821,8 @@ export class FactoryOffice extends TodayKit {
 
   // ---- the time -------------------------------------------------------------------------------------------------------------------
 
-  // What is due of the pull requests by the clock is asked for.
-  tick = (...servers: Harness[]): Promise<unknown> => Promise.all((servers.length === 0 ? [this.h] : servers).map((h) => h.app.get(PullRequestWorker).tick()));
+  // What is due of the pull requests and of their checks by the clock is asked for.
+  tick = (...servers: Harness[]): Promise<unknown> => Promise.all((servers.length === 0 ? [this.h] : servers).flatMap((h) => [h.app.get(PullRequestWorker).tick(), h.app.get(DeliveryChecks).tick()]));
 
   // What is under way of them, and then what is due, done to its end.
   async turn(...servers: Harness[]): Promise<void> {

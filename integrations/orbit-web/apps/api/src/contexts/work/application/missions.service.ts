@@ -16,7 +16,7 @@
 //
 // RUN OUTCOMES (RunOutcomes, reported by Execution): Work decides what a run's end means for the assignment.
 import { SECURITY_HOLDS, type SecurityHolds } from "./security-holds.port.js";
-import { FACTORY_VERIFICATION_GATE, type FactoryVerificationGate } from "./factory-verification-gate.port.js";
+import { FACTORY_VERIFICATION_GATE, type FactoryRefusal, type FactoryVerificationGate } from "./factory-verification-gate.port.js";
 import type { AppConfig } from "../../../config/config.js";
 import { agingMinutesOf } from "../../../config/scheduling-config.js";
 import { cutText } from "../../../common/plain-text.js";
@@ -70,7 +70,7 @@ import { Assignment, type Pinned } from "../domain/assignment.js";
 import { Mission } from "../domain/mission.js";
 import { AUTOMATED_ORIGIN_KINDS, isAutomated, originFits, originRecord, type MissionOrigin, type TemplatePin } from "../domain/origin.js";
 import { MissionInputRepository } from "../infrastructure/mission-inputs.js";
-import { DecisionRepository } from "../infrastructure/decisions.js";
+import { acceptanceKey, DecisionRepository } from "../infrastructure/decisions.js";
 import { AssignmentRepository, HandoffRepository, MissionRepository } from "../infrastructure/repositories.js";
 import { SourcesCheck } from "../infrastructure/sources.check.js";
 import { AttemptDataService } from "./attempt-data.service.js";
@@ -91,6 +91,8 @@ export interface GivenInput {
   title?: string;
   confined?: Confinement;
 }
+
+const refusedBy = (r: FactoryRefusal): DomainError => new DomainError(r.kind, r.code, r.message, r.details);
 
 const canonical = (v: unknown): string => {
   if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
@@ -389,27 +391,21 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
 
   async accept(actor: Actor, id: string, body: unknown, expectedVersion: number): Promise<CommandResult> {
     const req = accepted(checkAccept(body));
+    // What stands outside Orbit Web is read for this very word, before anything is held for it.
+    const look = this.factoryGate === null || !isWorkforceId(id) ? null : await this.factoryGate.lookedAt(actor.command.orbitId, id, "acceptance");
     return this.onAssignment(actor, id, expectedVersion, "assignment.accept", async (a) => {
       this.reviewedByOwner(a);
       const h = await this.handoffs.latest(actor.command.orbitId, a.id);
       if (h === null || h.digest !== req.handoffDigest || h.status !== "submitted") throw conflictWith("stale_handoff", "The handoff you reviewed is no longer the one waiting for a decision: load the latest.", { current: h?.digest ?? null });
-      const gate = this.factoryGate === null ? null : await this.factoryGate.evaluateForAssignment(actor.command.orbitId, a.id);
-      if (gate !== null && gate.isFactoryOrder && !gate.ok) {
-        throw conflictWith(
-          "factory_verification_incomplete",
-          `Cannot accept Software Factory delivery: independent verification gate has not passed (${gate.problems.join(" ")}).`,
-          { orderId: gate.orderId, problems: gate.problems },
-        );
-      }
+      const delivery = this.factoryGate === null ? null : await this.factoryGate.judged(actor.command.orbitId, a.id, look);
+      if (delivery !== null && delivery.refusal !== null) throw refusedBy(delivery.refusal);
       const at = new Date().toISOString();
       // The attempt that handed in may still be ending: it is asked to stop (its workspace is published once it has).
       await this.runs.stop(actor.command.orbitId, a.id, "accepted");
       a.accept(h.revision, actor.command.actor, at);
       await this.handoffs.review(actor.command.orbitId, a.id, h.revision, "accepted", { by: actor.command.actor, at, note: req.note });
       await this.decisions.closeAllFor(actor.command.orbitId, a.id, "accepted");
-      if (gate !== null && gate.isFactoryOrder && gate.orderId !== null) {
-        await this.factoryGate!.markOrderAccepted(actor.command.orbitId, gate.orderId, at);
-      }
+      if (delivery !== null) await this.factoryGate?.wasAccepted(actor, delivery, at);
       if (a.data.parentId === null) {
         const m = await this.missions.get(actor.command.orbitId, a.data.missionId, true);
         if (m !== null && m.data.state === "open") {
@@ -433,7 +429,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       const at = new Date().toISOString();
       const fence = a.requestRevision(req.criteria, actor.command.actor, at);
       await this.handoffs.review(actor.command.orbitId, a.id, h.revision, "revision_requested", { by: actor.command.actor, at, note: req.criteria });
-      await this.decisions.close(actor.command.orbitId, `acceptance:${a.id}`, "resolved", "revision requested", actor.command.actor);
+      await this.decisions.close(actor.command.orbitId, acceptanceKey(a.id), "resolved", "revision requested", actor.command.actor);
       // One that let go of its employee waits in their queue: the scheduler claims it.
       return fence === null ? [] : [await this.requestRun(a, fence, "revision", "the person who gave the work asked for a revision")];
     });
@@ -494,6 +490,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     const req = accepted(checkHandOver(body));
     const orbitId = actor.command.orbitId;
     return this.governance.command(actor, "assignment.hand_over", id, async () => {
+      await this.governance.holdChain(actor);
       const a = isWorkforceId(id) ? await this.assignments.get(orbitId, id, true) : null;
       if (a === null) throw missing("Assignment");
       assertPerson(actor, "hands work over");
@@ -624,10 +621,12 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     }
   }
 
-  // One command on one assignment: authorized, the version the person read checked (If-Match), saved with its events.
+  // One command on one assignment: authorized, the version the person read checked (If-Match), saved with its events. (The
+  // account's chain is held before the assignment is: whoever records something of the work holds it, and names the work.)
   private async onAssignment(actor: Actor, id: string, expectedVersion: number, name: string, work: (a: Assignment) => Promise<RaisedEvent[]>): Promise<CommandResult> {
     const orbitId = actor.command.orbitId;
     return this.governance.command(actor, name, id, async () => {
+      await this.governance.holdChain(actor);
       const a = isWorkforceId(id) ? await this.assignments.get(orbitId, id, true) : null;
       if (a === null) throw missing("Assignment");
       assertPerson(actor, "decides on work in progress -- accepts it, asks for a revision, stops, resumes, retries, answers for it or re-pins it");
@@ -715,8 +714,26 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
 
   async handoff(actor: Actor, assignmentId: string, fence: number, h: SubmittedHandoff): Promise<{ revision: number; digest: string; missing: string[] }> {
     const orbitId = actor.command.orbitId;
-    const existing = await this.handoffs.bySubmission(orbitId, h.submissionKey);
-    if (existing !== null) return { revision: existing.revision, digest: existing.digest, missing: existing.missing };
+    const taken = async (): Promise<{ revision: number; digest: string; missing: string[] } | null> => {
+      const kept = await this.handoffs.bySubmission(orbitId, h.submissionKey);
+      return kept === null ? null : { revision: kept.revision, digest: kept.digest, missing: kept.missing };
+    };
+    const existing = await taken();
+    if (existing !== null) return existing;
+    // (What cannot be read outside Orbit Web holds no hand-in back: its owner is told, and it is read again.)
+    await this.factoryGate?.lookedAt(orbitId, assignmentId, "hand_in");
+    try {
+      return await this.takeIn(actor, assignmentId, fence, h);
+    } catch (err) {
+      // (Sent a second time while the first was still being looked at, it is the first, whatever became of the work since.)
+      const meanwhile = await taken();
+      if (meanwhile !== null) return meanwhile;
+      throw err;
+    }
+  }
+
+  private async takeIn(actor: Actor, assignmentId: string, fence: number, h: SubmittedHandoff): Promise<{ revision: number; digest: string; missing: string[] }> {
+    const orbitId = actor.command.orbitId;
     let out = { revision: 0, digest: "", missing: [] as string[] };
     await this.onRun(actor, assignmentId, fence, async (a) => {
       if (!a.acting(fence)) throw conflictWith("stale_fence", "This attempt has ended its work: its hand-in is not taken.");
@@ -739,20 +756,12 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         if (!missingNames.includes("independent_verification")) missingNames.push("independent_verification");
       }
       const factoryEnrichment =
-        gate !== null && gate.isFactoryOrder && this.factoryGate?.prepareHandoff
-          ? await this.factoryGate.prepareHandoff(orbitId, assignmentId, {
-              summary: h.summary,
-              missingNames,
-              diagnosticOnly: h.diagnosticOnly === true,
-            })
+        gate !== null && gate.isFactoryOrder && this.factoryGate !== null
+          ? await this.factoryGate.prepareHandoff(orbitId, assignmentId, { summary: h.summary, missingNames })
           : null;
-      if (factoryEnrichment !== null && factoryEnrichment.prProblem !== null) {
-        if (h.diagnosticOnly !== true) {
-          throw conflictWith("factory_pr_required", `Software Factory hand-in refused: ${factoryEnrichment.prProblem}`, {
-            orderId: gate?.orderId ?? null,
-          });
-        }
-        if (!missingNames.includes("pull_request")) missingNames.push("pull_request");
+      if (factoryEnrichment !== null && factoryEnrichment.refusal !== null) {
+        if (h.diagnosticOnly !== true) throw refusedBy(factoryEnrichment.refusal);
+        if (factoryEnrichment.lacks !== null && !missingNames.includes(factoryEnrichment.lacks)) missingNames.push(factoryEnrichment.lacks);
       }
       const confined = a.data.parentId === null && this.confined !== null && ((await this.missions.get(orbitId, a.data.missionId))?.data.confined ?? null) !== null;
       const keep = confined ? await this.confined?.answered(orbitId, a.data.missionId, h.artifacts) : undefined;
@@ -802,11 +811,16 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         waiting: actor.command.actor,
         deadline: a.data.deadline,
         pin: { assignmentVersion: a.nextVersion, handoffDigest: digest, deliveryId: null },
-        dedupKey: `acceptance:${assignmentId}`,
+        dedupKey: acceptanceKey(assignmentId),
       });
       out = { revision, digest, missing: missingNames };
-    }, false, true);
+    }, { admission: true });
     return out;
+  }
+
+  async handedIn(orbitId: string, assignmentId: string, runId: string): Promise<{ revision: number } | null> {
+    const kept = await this.handoffs.ofRun(orbitId, assignmentId, runId);
+    return kept === null ? null : { revision: kept.revision };
   }
 
   // A hand-in is a publication of the employee's work (artifact.publish), decided AS the employee, on its assignment,
@@ -917,7 +931,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       a.block(why, "owner", at);
       await this.openBlocked(actor.command.orbitId, a, why);
       return [];
-    }, true);
+    }, { endOfRun: true });
   }
 
   private async openBlocked(orbitId: string, a: Assignment, reason: string): Promise<void> {
@@ -1144,7 +1158,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       parts = units.length;
       engaged = plan.engaged;
       return plan.events;
-    });
+    }, { recorded: true });
     if (problems.length > 0) throw invalid("plan_refused", `The plan was not given: ${problems.join(" ")}`, { problems });
     return { parts, engaged };
   }
@@ -1160,8 +1174,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         text = r.text;
         return r.events;
       },
-      false,
-      true,
+      { admission: true },
     );
     return text;
   }
@@ -1171,10 +1184,12 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
   }
 
   // `admission`: a transaction that may make a review ready (a hand-in, a lead's decision) takes the admission fence first.
-  private async onRun(actor: Actor, assignmentId: string, fence: number, work: (a: Assignment) => Promise<void | RaisedEvent[]>, endOfRun = false, admission = false): Promise<void> {
+  // `recorded`: one that is decided on and recorded while the assignment is held (a plan) holds the account's chain before.
+  private async onRun(actor: Actor, assignmentId: string, fence: number, work: (a: Assignment) => Promise<void | RaisedEvent[]>, { endOfRun = false, admission = false, recorded = false } = {}): Promise<void> {
     const orbitId = actor.command.orbitId;
     await this.db.tx(async () => {
       if (admission) await this.runs.fence();
+      if (recorded) await this.governance.holdChain(actor);
       const a = await this.assignments.get(orbitId, assignmentId, true);
       if (a === null) throw missing("Assignment");
       const cancelling = endOfRun && a.state === "CANCELLING";

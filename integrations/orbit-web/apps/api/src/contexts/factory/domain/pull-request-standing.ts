@@ -80,7 +80,8 @@ const mayOf = (status: FactoryPullRequestStatus, p: ProposedPullRequest, of: Sta
   const open = p.proposal.cancelledAt === null;
   if (status === "unknown") return open ? ["look", "cancel"] : ["look"];
   if (status === "needs_you") return open && of.active ? ["look", "again", "stop"] : ["look", "stop"];
-  if (p.pull !== null) return [];
+  // (One that is open is read by itself, and sooner when somebody asks: it, and what its checks came to.)
+  if (p.pull !== null) return of.active ? ["look"] : [];
   if (p.proposal.state === "approval_requested" || (p.intent !== null && status === "opening")) return open ? ["cancel"] : [];
   // The same change may be put before its owner again while it is the one that is verified, and its branch is not out there.
   return status === "failed" && of.active && p.tree === of.tree && (p.intent?.branchAt ?? null) === null ? ["propose"] : [];

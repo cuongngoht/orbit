@@ -2088,7 +2088,7 @@ Every newly activated company automatically provisions one built-in, routing-iso
 - **Resources (`MAX_AUTHORIZED`)**: Computes the component-wise maximum within host headroom, account budget, model-plane overhead, and employee/department/order ceilings while preserving `HELD_FOR_REVIEWS`, fairness, and joint storage accounting.
 - **Unified Engine, image & runtimes**: Packages the read-only, hook-free Orbit Engine subset (`/opt/orbit/engine/manifest.json`) in the single unified `orbit-web` image (serving control plane, session sandboxes, tool planes, model planes and storage helper with plane-scoped runtime isolation) and exposes typed catalog commands across Claude Code, OpenAI Codex, and Google Antigravity without credential transfer.
 - **Governed databases & capabilities**: Extends `workforce.access_rules` with `database`, `pipeline`, and `environment`. PostgreSQL read access requires non-privileged role attestation and dialect-aware AST validation; external writes require a separate non-privileged write credential, `READ_WRITE` access, `database.external.write` approval, in-transaction preconditions, and `rowCount <= maxAffectedRows` rollback before `COMMIT`.
-- **Durable external effects & production safety**: Pull requests, merges, staging deploys, rollbacks, external DB writes, and production releases use one durable protocol (`factory.external_proposals` → `ApprovalService` `commitInConsume` → `factory.dispatch_intents` → leased `factory.external_attempts` → `UNKNOWN` readback reconciliation). Since 0.9.0 Orbit Web carries out the pull requests itself, at GitHub and in Azure Repos ([below](#a-pull-request-of-the-factorys)); for the other operations it ships no driver, and says so instead of pretending. By default the policy has a person approve each production deploy and each production migration (`deployment.production`, `database.production.migrate`: `require_approval`); set them to `deny` and `PRODUCTION_VERIFIED` is closed. `data.production.destroy` is denied, and no policy opens it.
+- **Durable external effects & production safety**: Pull requests, merges, staging deploys, rollbacks, external DB writes, and production releases use one durable protocol (`factory.external_proposals` → `ApprovalService` `commitInConsume` → `factory.dispatch_intents` → leased `factory.external_attempts` → `UNKNOWN` readback reconciliation). Since 0.9.0 Orbit Web carries out the pull requests itself, at GitHub and in Azure Repos ([below](#a-pull-request-of-the-factorys)); for the other operations it ships no driver, says so instead of pretending, and offers no work a target that needs one: `STAGING_VERIFIED` and `PRODUCTION_VERIFIED` are shown closed. By default the policy has a person approve each production deploy and each production migration (`deployment.production`, `database.production.migrate`: `require_approval`); set them to `deny` and `PRODUCTION_VERIFIED` is closed. `data.production.destroy` is denied, and no policy opens it.
 - **Disabling without losing records**: Use `POST /api/factory/suspend`, set specific policy actions to `deny`, revoke capabilities (`POST /api/factory/capabilities/:id/revoke`), or revoke database rules. All audit records, evidence, receipts, and read-only reconciliation (`POST /api/factory/intents/:id/reconcile`) remain intact. See [ADR 0065](../../docs/adr/0065-orbit-web-0-8-2-governed-software-factory.md) and [0.8.2-acceptance.md](docs/0.8.2-acceptance.md).
 
 ### A pull request of the Factory's
@@ -2100,11 +2100,11 @@ writes nothing outside.
 
 **Say what a project allows (Company settings → Integrations → Project bindings).** The binding names the repositories
 its work may use, the branches a change may go onto (none: each repository's default branch), what each new branch begins
-with, the files and folders held apart, the environments it may change, and two switches: *let a change touch what is held
-apart, and ask me each time*, and *open a verified pull request without asking me*. What decides how changes are built,
-checked and released -- workflows, pipelines, Dockerfiles, code owners -- is held apart always. A change of the binding is
-a revision of its own and counts at once, for work that is under way too. Work without a project goes to the default
-branch and always waits for a person.
+with, the checks that have to pass, the files and folders held apart, the environments it may change, and two switches:
+*let a change touch what is held apart, and ask me each time*, and *open a verified pull request without asking me*. What
+decides how changes are built, checked and released -- workflows, pipelines, Dockerfiles, code owners -- is held apart
+always. A change of the binding is a revision of its own and counts at once, for work that is under way too. **Work without
+a project goes no further than Local Verified**: the transfer asks for one before it hands over anything beyond.
 
 **When it waits for you.** Each pull request does, unless four things hold together: the account's policy allows
 `repository.pull_request`, the installation sets `ORBIT_WEB_FACTORY_AUTO_PR=1`, the project's binding has that second
@@ -2139,3 +2139,56 @@ to delete at the provider.
 **Switching it off.** `ORBIT_WEB_FACTORY_AUTO_PR=0` has each one asked for again. `repository.pull_request` set to `deny`
 in the account's policy stops them all, and *Suspend* on the Factory's card stops whatever has not begun; reading back
 what may have happened goes on either way, and no record is lost.
+
+### What checks a delivery
+
+A result whose target is `PR_VERIFIED` is accepted when its pull request stands at the commit that was verified and every
+check its project asks for passed on exactly that commit. Orbit Web reads this at the provider itself, with the sign-in the
+company's work uses. It only reads: it starts, stops and writes nothing there.
+
+**Name the checks (Company settings → Integrations → Project bindings → Checks that have to pass).** Each repository of the
+project lists what it has: the workflows under `.github/workflows` at GitHub, the pipelines of that repository in Azure
+DevOps. Choose those that have to pass. *Count only the version that is there now* holds one to its file (and, in Azure
+DevOps, its settings) as it is: when somebody changes it, it counts again once you choose the new version. **With no check
+named, no pull request of that project's work can be accepted.**
+
+**What counts.** A run that passed, and that tested the verified commit itself or a merge of exactly that commit onto the
+one it was verified on. The newest run of a check speaks: while it runs, or if it failed, was skipped, cancelled or timed
+out, an earlier one that passed says nothing. A run of another commit, branch, fork, repository or of another check with the
+same name never counts, and neither does anybody's word. What is entered by hand (`POST
+/api/factory/orders/:id/ci-receipts`) is a note beside the evidence.
+
+**Whose move it is.** The work order on its mission's page says it first, then each step apart: verified here, approved, its
+branch, its pull request, its checks, its acceptance, the company's record. The engineer hands the work in while checks run;
+until they are over it is the provider's move, and Orbit Today lists it under *Waiting*. A check that does not get going by
+itself is yours to look after. When you press **Accept…** the pull request and its checks are read once more. What you accept
+is that commit, and what happens to it later changes nothing of the record.
+
+**When it is read.** By itself from the moment it is open, a minute later at first and a quarter of an hour at most, once an
+hour when nothing is under way, for two weeks. **Read them now** does not wait. A webhook of an event source for that
+repository (Automation → Event sources: `workflow_run`, `check_suite`, `push`, `pull_request`; in Azure DevOps *Build
+completed*, *Code pushed* and the pull request events) has it read sooner. Behind a NAT with no webhook, everything works.
+When a provider asks to be left alone for a while, nothing is asked with that sign-in before the time is over, not even by
+you.
+
+| It says | What to do |
+|---|---|
+| *None named* | Name the checks on the project. What already ran counts at once |
+| *Not read yet* | Nothing: Orbit Web asks within a minute, or at once when you press **Read them now** |
+| *No run yet* | Nothing at first: a run takes a while to begin. After half an hour it says *Waits for somebody* |
+| *Waits for somebody* | What for stands under it. GitHub runs it once somebody there approved the run, its environment holds it, or its pipeline is paused: do that there. Nothing started it: it does not run for this branch or for pull requests, so change when it runs, or start it at the provider |
+| *Does not count: the branch it goes onto moved …* | Have the check run for the branch itself (`on: push`), or ask for a revision on the new base |
+| *Another version* | Its file changed since you held it to one: choose the version that is there now, if you trust it |
+| *Failed* | Before the hand-in the engineer mends it by themselves. After it, **Request revision** is filled in with what failed and where. A run that is started again at the provider counts, too |
+| *Not what was verified* | Somebody pushed to the branch, or it goes onto another: put it back, or ask for a revision |
+| *Nothing was accepted: … could not be read just now* | The provider did not answer. Accept again when it does; what is known is still shown, and since when |
+| *They could not be read since: …*, and it is your move | It does not pass by itself: the sign-in the company's work uses ended or may not read there, or the repository is another one now or was archived. Put that right (Settings → Connectors, Company settings → Repositories), then **Read them now** |
+
+**Staging and production.** `STAGING_VERIFIED` and `PRODUCTION_VERIFIED` ask for all of this and for a release of that very
+commit, or of the one that merged it as long as that changed nothing of it: approved, carried out, confirmed, seen to be well
+there by you (`POST /api/factory/releases/:id/verify`), and the last that was sent to that place, by whatever work. **Orbit
+Web ships nothing that deploys**, so on an installation as it comes neither can be chosen; the transfer dialog and `GET
+/api/factory/readiness` (`closedTargets`) say so. The Factory's writes to outside databases belong to the same two targets.
+They open with a deployment driver (`EXTERNAL_EFFECT_DRIVER`), which is code and not a setting. When that driver is taken
+away again, work that was given for one of the two stays what it is and can no longer be released: call it off, or bring the
+driver back.

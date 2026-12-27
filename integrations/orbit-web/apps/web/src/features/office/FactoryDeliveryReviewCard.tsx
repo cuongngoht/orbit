@@ -1,17 +1,25 @@
 // SOFTWARE FACTORY DELIVERY & REVIEW SUMMARY CARD:
-// Prominently presents authoritative control-plane Test & Verification Evidence (verdict, pass/fail/skip counts,
-// executed commands, exit codes, verified commit/tree SHA, acceptance criteria) alongside where its pull request stands
-// (FactoryPullRequest). Rendered both on Mission Overview (FactoryOrderTimeline) and right above hand-in review controls on
-// the Handoffs tab. All of it is the server's own summary of what is written down (`order.deliveryReview`).
-import { Badge, MessageBar, MessageBarBody, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
+// Prominently presents whose move is next and where each step stands (FactoryWay), where its pull request stands
+// (FactoryPullRequest), what checked it at its provider (FactoryChecks), and authoritative control-plane Test & Verification
+// Evidence (verdict, pass/fail/skip counts, executed commands, exit codes, verified commit/tree SHA, acceptance criteria).
+// Rendered both on Mission Overview (FactoryOrderTimeline) and right above hand-in review controls on the Handoffs tab. All of
+// it is the server's own summary of what is written down (`order.deliveryReview`).
+import { Badge, MessageBar, MessageBarBody, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { CheckmarkCircle16Regular } from "@fluentui/react-icons";
 import type { FactoryOrderView } from "@orbit-web/contracts";
+import { officeHref } from "../../hooks/useHashRoute";
+import type { Resource } from "../../hooks/useResource";
 import { useI18n } from "../../i18n";
-import { DELIVERY_TARGET_SHORT, useMissionOrder } from "./factoryApi";
+import { DELIVERY_TARGET_SHORT } from "./factoryApi";
+import { FactoryChecks } from "./FactoryChecks";
 import { FactoryPullRequest } from "./FactoryPullRequest";
+import { FactoryWay } from "./FactoryWay";
 import { useOfficeStyles } from "./parts";
 
 const useStyles = makeStyles({
+  whole: { display: "flex", flexDirection: "column", gap: "12px", minWidth: 0 },
+  // Beside its pull request where nothing else is; under the two where its checks are.
+  across: { gridColumnStart: 1, gridColumnEnd: -1 },
   grid: {
     display: "grid",
     gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
@@ -100,14 +108,16 @@ export function FactoryDeliveryReviewCard({ order, onChanged, standalone = false
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
-  const { testEvidence: te, pullRequest } = order.deliveryReview;
+  const { testEvidence: te, pullRequest, checks } = order.deliveryReview;
+  const checked = checks.status !== "not_applicable";
 
-  const content = (
+  const panels = (
     <div className={s.grid} role="region" aria-label="Test evidence and pull request review">
       <FactoryPullRequest review={pullRequest} onChanged={onChanged} />
+      {checked && <FactoryChecks review={checks} intentId={pullRequest.status === "opened" && pullRequest.may.includes("look") ? pullRequest.intentId : null} onChanged={onChanged} />}
 
       {/* Test & Verification Evidence */}
-      <div className={s.panel} aria-label="Test and verification evidence">
+      <div className={mergeClasses(s.panel, checked && s.across)} aria-label="Test and verification evidence">
         <div className={s.head}>
           <span className={s.titleRow}>
             <CheckmarkCircle16Regular aria-hidden />
@@ -210,6 +220,12 @@ export function FactoryDeliveryReviewCard({ order, onChanged, standalone = false
     </div>
   );
 
+  const content = (
+    <div className={s.whole}>
+      <FactoryWay review={order.deliveryReview} resultAt={standalone ? null : officeHref("mission", order.missionId, "handoffs")} />
+      {panels}
+    </div>
+  );
   if (!standalone) return content;
   return (
     <section className={o.card} aria-label="Software Factory delivery review summary">
@@ -235,8 +251,7 @@ export function OrderUnread({ error }: { error: string | null }) {
   );
 }
 
-export function FactoryMissionDeliveryReview({ missionId }: { missionId: string }) {
-  const order = useMissionOrder(missionId);
+export function FactoryMissionDeliveryReview({ order }: { order: Resource<FactoryOrderView | null> }) {
   if (order.data === null) return <OrderUnread error={order.error} />;
   return <FactoryDeliveryReviewCard order={order.data} onChanged={order.reload} standalone />;
 }

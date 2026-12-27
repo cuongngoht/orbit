@@ -67,6 +67,10 @@ export class ProviderEffectDriver implements ExternalEffectDriver {
     return operation === "pull_request";
   }
 
+  carries(operation: ExternalOperationKind): boolean {
+    return this.serves(operation);
+  }
+
   // ---- reading ---------------------------------------------------------------------------------------------------------------
 
   async checkPreconditions(p: ExternalProposalRecord, step: EffectStep = "branch"): Promise<Preconditions> {

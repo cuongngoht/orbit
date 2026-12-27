@@ -3,7 +3,7 @@
 // is a decision, a review or holds up work is what it IS; nothing here reads a title or guesses.
 import { NO_TODAY_PLAN, type InboxKind, type TodayItemKind, type TodayItemView, type TodayMission, type TodayNeed, type TodayPrepared, type TodayProvider, type TodayReason, type TodayRoundBasis, type TodayRoundEnding, type TodayTalk, type TodayTalkType } from "@orbit-web/contracts";
 import { dueAtProvider, dueInOrbit } from "./due.js";
-import type { EmployeeNamed, OrbitWork } from "./orbit-work.js";
+import type { Mover, OrbitWork } from "./orbit-work.js";
 import type { KeptPlan } from "./plan.js";
 
 export interface Entry {
@@ -134,9 +134,9 @@ export function isListed({ view: { done, talk, mission } }: Entry, since: number
 const HOLDS_UP: readonly InboxKind[] = ["information", "external_action", "reconciliation", "unschedulable", "blocked"];
 const holdsUp = (w: OrbitWork): boolean => w.kind === "approval" || (w.kind === "decision" && (HOLDS_UP as readonly string[]).includes(w.type));
 
-const person = (e: EmployeeNamed | null): TodayItemView["turn"] => (e === null ? null : { name: e.name, employeeId: e.id });
+const person = (e: Mover | null): TodayItemView["turn"] => (e === null ? null : { name: e.name, employeeId: e.id });
 
-// Orbit's own, all of it at once: a review names the decisions it needs, each listed by itself.
+// Orbit's own, all of it at once: what cannot be decided on before something else names that, each listed by itself.
 export function ofOrbitWork(list: readonly OrbitWork[], timezone: string): Entry[] {
   const named = new Map<string, TodayNeed>(list.map((w) => [w.key, { key: w.key, type: w.type, title: w.title }]));
   return list.map((w) => entryOf(w, w.needs.flatMap((k) => named.get(k) ?? []), timezone));

@@ -3,7 +3,8 @@
 // it is decided here:
 //   - what a person owes a decision (Needs me): a result to accept, a question, work that is blocked or can never start, a
 //     run or an outside effect to reconcile, a delivery or a publication that needs them -- and, apart, what was delivered
-//     to them to read;
+//     to them to read. (A result of the Factory's is theirs once it is what was asked for, or once it is short of that for
+//     good: until its provider has checked it, it waits.)
 //   - an approval asked of them that still can be given;
 //   - a result a LEAD reviews: the lead's to decide, and said so. What a person must do first for it is a decision of its
 //     own, and is named on it;
@@ -16,10 +17,11 @@ import { isWorkforceId, NOTICE_KINDS, type ApprovalView, type InboxItem, type Pe
 import { Db } from "../../../infra/db/db.js";
 import { ApprovalService } from "../../../modules/governance/approvals.service.js";
 import { OutboundRepository, type OutboundRecord } from "../../email/infrastructure/outbound.repository.js";
+import { DeliveryStanding } from "../../factory/application/delivery-standing.js";
 import { TeamsOutboundRepository, type OutboundRecord as TeamsOutboundRecord } from "../../teams/infrastructure/outbound.repository.js";
 import { PendingReviewsQueries } from "../../work/application/pending-reviews.queries.js";
 import { DecisionRepository } from "../../work/infrastructure/decisions.js";
-import { orbitKey, type MissionNamed, type OrbitWork } from "../domain/orbit-work.js";
+import { aheadOf, orbitKey, type MissionNamed, type OrbitWork } from "../domain/orbit-work.js";
 import { WorkPlacesReader, type WorkPlace } from "../infrastructure/work-places.reader.js";
 
 // How many of each are read: far more than a person can have open, and never without an end.
@@ -42,6 +44,7 @@ export class OrbitWorkReader {
     @Inject(ApprovalService) private readonly approvals: ApprovalService,
     @Inject(OutboundRepository) private readonly mail: OutboundRepository,
     @Inject(TeamsOutboundRepository) private readonly messages: TeamsOutboundRepository,
+    @Inject(DeliveryStanding) private readonly deliveries: DeliveryStanding,
     @Inject(WorkPlacesReader) private readonly places: WorkPlacesReader,
   ) {}
 
@@ -69,11 +72,14 @@ export class OrbitWorkReader {
   private async asDecisions(orbitId: string, items: readonly InboxItem[]): Promise<OrbitWork[]> {
     const places = await this.places.ofAssignments(orbitId, items.flatMap((d) => d.assignmentId ?? []));
     const missions = await this.places.missions(orbitId, items.map((d) => d.missionId));
-    return items.map((d) => this.decision(d, places.get(d.assignmentId ?? "") ?? null, missions.get(d.missionId) ?? null));
+    const deliveries = await this.deliveries.ofAssignments(orbitId, items.flatMap((d) => (d.kind === "acceptance" && d.state === "open" ? (d.assignmentId ?? []) : [])));
+    const settles = (d: InboxItem): string[] => items.filter((x) => x.kind === "reconciliation" && x.assignmentId === d.assignmentId).map((x) => orbitKey("decision", x.id));
+    return items.map((d) => this.decision(d, places.get(d.assignmentId ?? "") ?? null, missions.get(d.missionId) ?? null, d.kind === "acceptance" ? aheadOf(deliveries.get(d.assignmentId ?? ""), settles(d)) : aheadOf(undefined, [])));
   }
 
-  private decision(d: InboxItem, place: WorkPlace | null, mission: MissionNamed | null): OrbitWork {
+  private decision(d: InboxItem, place: WorkPlace | null, mission: MissionNamed | null, ahead: Pick<OrbitWork, "turn" | "needs">): OrbitWork {
     return {
+      ...ahead,
       key: orbitKey("decision", d.id),
       kind: "decision",
       type: d.kind,
@@ -81,9 +87,7 @@ export class OrbitWorkReader {
       reason: d.reason,
       mission,
       assignmentId: d.assignmentId,
-      turn: null,
       waiting: place?.employee ?? null,
-      needs: [],
       since: d.createdAt,
       dueAt: d.deadline,
       notice: NOTICE_KINDS.includes(d.kind),

@@ -313,7 +313,11 @@ export class ToolsService {
     if (run === null || run.state !== "running" || run.handle === null) throw refused("run_not_running", "This run is not running.");
     if (this.provider === null) throw refused("no_sandbox", "No sandbox provider is configured.");
     const cur = await this.outcomes.current(run.orbitId, run.assignmentId, run.fence);
-    if (cur === null || !cur.current) throw refused("attempt_replaced", "This attempt was replaced or stopped: its tools are closed.");
+    if (cur === null || !cur.current) {
+      const kept = name === "submit_handoff" ? await this.outcomes.handedIn(run.orbitId, run.assignmentId, run.id) : null;
+      if (kept !== null) return { text: `This attempt handed in already, as revision ${kept.revision}, and nothing is taken after it. Stop here: the reviewer decides next.`, isError: false };
+      throw refused("attempt_replaced", "This attempt was replaced or stopped: its tools are closed.");
+    }
     const h = run.handle;
     const scope = this.scopeOf(run, cur);
     // Reject duplicate tool name collisions before dispatch: a connector or generated capability may never shadow a built-in tool.

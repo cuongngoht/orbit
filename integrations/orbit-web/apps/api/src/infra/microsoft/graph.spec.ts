@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { systemClock } from "../../core/clock.js";
 import { json, routedHttp, scriptedHttp, type ScriptedHttp } from "../../testing/scripted-http.js";
 import type { HttpPort } from "../egress/https.js";
 import { EgressError } from "../egress/pinned-request.js";
@@ -15,7 +16,7 @@ const where = { host: "graph.microsoft.com", port: 443, address: null, code: nul
 
 function graphOver(port: HttpPort): { graph: GraphTransport; tokens: boolean[] } {
   const tokens: boolean[] = [];
-  return { graph: new GraphTransport(port, { accessToken: (_, { fresh }) => Promise.resolve(tokens.push(fresh) === 1 ? TOKEN : `${TOKEN}-${tokens.length}`) }), tokens };
+  return { graph: new GraphTransport(port, { accessToken: (_, { fresh }) => Promise.resolve(tokens.push(fresh) === 1 ? TOKEN : `${TOKEN}-${tokens.length}`) }, systemClock), tokens };
 }
 async function failure(work: Promise<unknown>): Promise<ProviderError> {
   try {

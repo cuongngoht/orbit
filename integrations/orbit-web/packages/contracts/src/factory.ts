@@ -2,6 +2,7 @@
 // permanent engineer setup and lifecycle, frozen requirements, owner-authorized transfers, project bindings,
 // delivery targets, checkpoints, evidence, verification receipts, and capability development.
 import { isRuntimeKind, RUNTIME_KINDS, type RuntimeKind } from "./ai-connections.js";
+import { requiredWorkflowsOf, type FactoryChecksReview, type FactoryDeliveryStepView, type FactoryNextView, type ProjectRequiredWorkflow } from "./factory-checks.js";
 import { checkResourceProfile, type ResourceProfile, type SandboxState } from "./resources.js";
 import { isBranchName, type Checked } from "./validate.js";
 import { isWorkforceId, type AppointmentState, type Deliverable, type Department, type Employment, type ExpectedAssignee } from "./workforce.js";
@@ -85,6 +86,16 @@ export const FACTORY_STAGES = [
 ] as const;
 export type FactoryStage = (typeof FACTORY_STAGES)[number];
 
+// What keeps a target closed to new work: nothing on this installation carries out what it asks for outside Orbit Web, or
+// the account's policy does not allow it.
+export const FACTORY_TARGET_CLOSED_BY = ["installation", "policy"] as const;
+export type FactoryTargetClosedBy = (typeof FACTORY_TARGET_CLOSED_BY)[number];
+
+export interface FactoryClosedTarget {
+  target: DeliveryTarget;
+  by: FactoryTargetClosedBy;
+}
+
 export interface FactoryReadinessBlocker {
   code: string;
   message: string;
@@ -119,6 +130,7 @@ export interface FactoryReadinessView {
   activeOrderId: string | null;
   queuedOrders: number;
   supportedTargets: DeliveryTarget[];
+  closedTargets: FactoryClosedTarget[];
   blockers: FactoryReadinessBlocker[];
   asOf: string;
 }
@@ -281,8 +293,9 @@ export interface ProjectBindingConfig {
   // Files and folders held apart, from the repository's root: a name covers what is beneath it; * is anything within one
   // name, ** any number of folders.
   protectedPaths: string[];
-  // Checks a work order of the project is given besides those of its delivery target.
-  gateDefinitions: string[];
+  // The workflows and pipelines that have to pass on the very commit of a pull request before the work is taken for what it
+  // is to deliver. None named for a repository: nothing says what has to pass there, so nothing passes.
+  requiredWorkflows: ProjectRequiredWorkflow[];
   dataExportPolicy: ProjectBindingExportPolicy;
   maxSpendUsd: number | null;
 }
@@ -430,12 +443,6 @@ export interface FactoryEffectView {
 export const FACTORY_ONE_STEP_OPERATIONS = ["git_merge", "staging_deploy", "db_external_write", "production_deploy", "production_migrate", "rollback"] as const;
 export type FactoryOneStepOperation = (typeof FACTORY_ONE_STEP_OPERATIONS)[number];
 
-export interface FactoryRequiredWorkflow {
-  workflowKey: string;
-  expectedProvider: string;
-  expectedWorkflowRevision?: string | null;
-}
-
 export interface FactoryProposalInput {
   operationKind: FactoryOneStepOperation;
   environment: string;
@@ -444,20 +451,17 @@ export interface FactoryProposalInput {
   preconditions?: Record<string, unknown>;
   summary?: string;
   ttlSeconds?: number;
-  requiredWorkflows?: FactoryRequiredWorkflow[];
 }
 
-const PROPOSAL_FIELDS = ["operationKind", "environment", "providerTarget", "payload", "preconditions", "summary", "ttlSeconds", "requiredWorkflows"];
-const WORKFLOWS = 50;
+const PROPOSAL_FIELDS = ["operationKind", "environment", "providerTarget", "payload", "preconditions", "summary", "ttlSeconds"];
 
 const isWord = (v: unknown, max: number): v is string => typeof v === "string" && v.trim() !== "" && v.length <= max;
-
-const isWorkflow = (v: unknown): v is FactoryRequiredWorkflow =>
-  isRecord(v) && unknownFields(v, ["workflowKey", "expectedProvider", "expectedWorkflowRevision"]).length === 0 && isWord(v.workflowKey, 200) && isWord(v.expectedProvider, 64) && ((v.expectedWorkflowRevision ?? null) === null || isWord(v.expectedWorkflowRevision, 128));
 
 export function checkFactoryProposal(v: unknown): Checked<FactoryProposalInput> {
   if (!isRecord(v)) return { ok: false, errors: ["body must be an object"] };
   const errors = unknownFields(v, PROPOSAL_FIELDS);
+  // (What has to pass before a merge is the project's to say, on its binding: nobody who asks for the merge says it.)
+  if (isRecord(v.payload) && "requiredWorkflows" in v.payload) errors.push("payload.requiredWorkflows is not a field of this request: the project's binding names the checks that have to pass");
   if (v.operationKind === "pull_request") errors.push("a pull request is proposed by the work order's own engineer, of the candidate that was verified");
   else if (!(FACTORY_ONE_STEP_OPERATIONS as readonly unknown[]).includes(v.operationKind)) errors.push(`operationKind is one of: ${FACTORY_ONE_STEP_OPERATIONS.join(", ")}`);
   if (!isWord(v.environment, 64)) errors.push("environment is required (at most 64 characters)");
@@ -466,7 +470,6 @@ export function checkFactoryProposal(v: unknown): Checked<FactoryProposalInput> 
   if (v.preconditions !== undefined && !isRecord(v.preconditions)) errors.push("preconditions must be an object");
   if (v.summary !== undefined && !isWord(v.summary, 1000)) errors.push("summary is text of at most 1000 characters");
   if (v.ttlSeconds !== undefined && !(typeof v.ttlSeconds === "number" && Number.isInteger(v.ttlSeconds) && v.ttlSeconds > 0)) errors.push("ttlSeconds is a whole number of seconds");
-  if (v.requiredWorkflows !== undefined && !(Array.isArray(v.requiredWorkflows) && v.requiredWorkflows.length <= WORKFLOWS && v.requiredWorkflows.every(isWorkflow))) errors.push(`requiredWorkflows lists at most ${WORKFLOWS} workflows, each with its provider and its key`);
   return checked(errors, () => v as unknown as FactoryProposalInput);
 }
 
@@ -496,6 +499,30 @@ export function checkFactoryCancelProposal(v: unknown): Checked<{ reason: string
   return checked(errors, () => ({ reason: typeof body.reason === "string" && body.reason.trim() !== "" ? body.reason.trim() : "Cancelled by its owner." }));
 }
 
+// POST /api/factory/releases/:id/verify -- what its owner saw where it was put, once it was carried out.
+export const FACTORY_MIGRATION_STATES = ["applied", "pending", "failed", "not_applicable"] as const;
+export type FactoryMigrationState = (typeof FACTORY_MIGRATION_STATES)[number];
+
+export interface FactoryReleaseObservation {
+  // What runs there (null: nobody could tell).
+  servingRevision: string | null;
+  servingArtifactDigest: string | null;
+  healthOk: boolean;
+  smokeOk: boolean;
+  migrationState?: FactoryMigrationState;
+}
+
+const OBSERVATION_FIELDS = ["servingRevision", "servingArtifactDigest", "healthOk", "smokeOk", "migrationState"];
+
+export function checkFactoryReleaseObservation(v: unknown): Checked<FactoryReleaseObservation> {
+  if (!isRecord(v)) return { ok: false, errors: ["body must be an object"] };
+  const errors = unknownFields(v, OBSERVATION_FIELDS);
+  for (const field of ["servingRevision", "servingArtifactDigest"]) if (v[field] !== null && !isWord(v[field], 200)) errors.push(`${field} is text of at most 200 characters, or null when nobody could tell`);
+  for (const field of ["healthOk", "smokeOk"]) if (typeof v[field] !== "boolean") errors.push(`${field} is true or false`);
+  if (v.migrationState !== undefined && !(FACTORY_MIGRATION_STATES as readonly unknown[]).includes(v.migrationState)) errors.push(`migrationState is one of: ${FACTORY_MIGRATION_STATES.join(", ")}`);
+  return checked(errors, () => v as unknown as FactoryReleaseObservation);
+}
+
 export interface FactoryDeliveryReviewView {
   orderId: string;
   deliveryTarget: DeliveryTarget;
@@ -503,6 +530,12 @@ export interface FactoryDeliveryReviewView {
   state: string;
   testEvidence: FactoryTestEvidenceSummary;
   pullRequest: FactoryPullRequestReview;
+  checks: FactoryChecksReview;
+  // What keeps it from being what its delivery target says, in words (none: it is, as far as anything out there says).
+  short: string[];
+  // Where each step of it stands, in the order they are taken; and whose move is next.
+  steps: FactoryDeliveryStepView[];
+  next: FactoryNextView;
 }
 
 export interface FactoryOrderView {
@@ -1036,7 +1069,7 @@ const BINDING_FIELDS: readonly (keyof ProjectBindingConfig)[] = [
   "environments",
   "databaseConnectionIds",
   "protectedPaths",
-  "gateDefinitions",
+  "requiredWorkflows",
   "dataExportPolicy",
   "maxSpendUsd",
 ];
@@ -1110,8 +1143,9 @@ function checkProjectBindingConfig(v: unknown, errors: string[]): ProjectBinding
       errors.push("config.maxSpendUsd must be a non-negative number or null");
     } else maxSpendUsd = v.maxSpendUsd;
   }
+  const allowedRepositoryIds = uuidList(v.allowedRepositoryIds, "allowedRepositoryIds");
   return {
-    allowedRepositoryIds: uuidList(v.allowedRepositoryIds, "allowedRepositoryIds"),
+    allowedRepositoryIds,
     baseBranches,
     branchPrefix: branchPrefix as string | null,
     automaticPullRequests: flag(v.automaticPullRequests, "automaticPullRequests"),
@@ -1119,7 +1153,7 @@ function checkProjectBindingConfig(v: unknown, errors: string[]): ProjectBinding
     environments: strList(v.environments, "environments"),
     databaseConnectionIds: uuidList(v.databaseConnectionIds, "databaseConnectionIds"),
     protectedPaths,
-    gateDefinitions: strList(v.gateDefinitions, "gateDefinitions"),
+    requiredWorkflows: requiredWorkflowsOf(v.requiredWorkflows, allowedRepositoryIds, errors),
     dataExportPolicy: { allowedProviders, allowRawDataExport },
     maxSpendUsd,
   };

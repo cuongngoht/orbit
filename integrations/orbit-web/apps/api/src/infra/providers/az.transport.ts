@@ -16,6 +16,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { isGuid } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
+import { CLOCK, type Clock } from "../../core/clock.js";
 import { APP_CONFIG, PROCESS_PORT } from "../../core/tokens.js";
 import { azureEnv } from "../process/env.js";
 import type { ProcessPort, RunResult } from "../process/process.port.js";
@@ -78,15 +79,18 @@ export const azNeedsSignIn = (stderr: string): boolean => NEEDS_SIGN_IN.test(azE
 @Injectable()
 export class AzTransport implements ProviderTransport {
   readonly provider = "azure_devops" as const;
-  private readonly lanes = new RequestLanes("azure_devops", AZURE_LANES);
+  private readonly lanes: RequestLanes;
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(PROCESS_PORT) private readonly process: ProcessPort,
-  ) {}
+    @Inject(CLOCK) clock: Clock,
+  ) {
+    this.lanes = new RequestLanes("azure_devops", AZURE_LANES, clock);
+  }
 
   send(profile: string, request: ProviderRequest): Promise<ProviderAnswer> {
-    return this.lanes.run(request, () => this.sent(profile, request));
+    return this.lanes.run(profile, request, () => this.sent(profile, request));
   }
 
   private async sent(profile: string, request: ProviderRequest): Promise<ProviderAnswer> {

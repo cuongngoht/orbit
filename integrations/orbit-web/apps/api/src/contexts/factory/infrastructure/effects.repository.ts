@@ -117,7 +117,6 @@ export interface FactoryPullRequest extends SeenPullRequest {
   readonly tree: string;
   readonly seenAt: string;
   readonly openedAt: string;
-  readonly replacedBy: string | null;
   readonly version: number;
 }
 
@@ -141,7 +140,6 @@ const pullRequestOf = (r: Row): FactoryPullRequest => ({
   tree: str(r.tree),
   seenAt: iso(r.seen_at),
   openedAt: iso(r.opened_at),
-  replacedBy: maybe(r.replaced_by),
   version: Number(r.version),
 });
 
@@ -241,9 +239,15 @@ export class EffectsRepository {
     return this.one(`SELECT * FROM factory.dispatch_intents WHERE account_id = $1 AND proposal_id = $2${lock ? " FOR UPDATE" : ""}`, [orbitId, proposalId], intentOf);
   }
 
-  // Those Orbit Web takes up now, whoever's they are, the one that has waited longest first.
+  // Those Orbit Web takes up now, whoever's they are, the one that has waited longest first. (Those of an account that was
+  // suspended wait until it goes on: nothing is written for it, and nothing read.)
   async due(now: string, limit: number): Promise<{ orbitId: string; id: string }[]> {
-    return (await this.db.query("SELECT account_id, id FROM factory.dispatch_intents WHERE due_at <= $1 ORDER BY due_at, id LIMIT $2", [now, limit])).map((r) => ({ orbitId: str(r.account_id), id: str(r.id) }));
+    const rows = await this.db.query(
+      `SELECT i.account_id, i.id FROM factory.dispatch_intents i JOIN app.accounts a ON a.id = i.account_id AND a.status = 'active'
+        WHERE i.due_at <= $1 ORDER BY i.due_at, i.id LIMIT $2`,
+      [now, limit],
+    );
+    return rows.map((r) => ({ orbitId: str(r.account_id), id: str(r.id) }));
   }
 
   // A change of one as it was read. Null: somebody changed it since, and nothing is written.
@@ -290,14 +294,13 @@ export class EffectsRepository {
 
   // ---- pull requests -------------------------------------------------------------------------------------------------------------
 
-  async insertPullRequest(orbitId: string, p: Omit<FactoryPullRequest, "replacedBy" | "version">, at: string): Promise<void> {
+  // (It is read at once: what is said of it from now on is what was seen of it.)
+  async insertPullRequest(orbitId: string, p: Omit<FactoryPullRequest, "version">, at: string): Promise<void> {
     await this.db.run(
-      `INSERT INTO factory.pull_requests (id, account_id, order_id, proposal_id, intent_id, repository_id, provider, provider_repository, number, url, head_branch, base_branch, head_commit, base_commit, tree, draft, state, seen_head, seen_at, opened_at, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $21)`,
+      `INSERT INTO factory.pull_requests (id, account_id, order_id, proposal_id, intent_id, repository_id, provider, provider_repository, number, url, head_branch, base_branch, head_commit, base_commit, tree, draft, state, seen_head, seen_at, opened_at, check_due_at, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $20, $21, $21)`,
       [p.id, orbitId, p.orderId, p.proposalId, p.intentId, p.repositoryId, p.provider, p.providerRepository, p.number, p.url, p.headBranch, p.baseBranch, p.pinnedCommit, p.baseCommit, p.tree, p.draft, p.state, p.headCommit, p.seenAt, p.openedAt, at],
     );
-    // The earlier ones of the same work and repository have this one in their place now.
-    await this.db.run("UPDATE factory.pull_requests SET replaced_by = $4, updated_at = $5, version = version + 1 WHERE account_id = $1 AND order_id = $2 AND repository_id = $3 AND id <> $4 AND replaced_by IS NULL", [orbitId, p.orderId, p.repositoryId, p.id, at]);
   }
 
   async pullRequestsOf(orbitId: string, orderId: string): Promise<FactoryPullRequest[]> {

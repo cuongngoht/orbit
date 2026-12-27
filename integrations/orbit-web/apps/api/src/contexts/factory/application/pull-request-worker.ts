@@ -15,6 +15,7 @@ import { isWorkforceId } from "@orbit-web/contracts";
 import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { Db } from "../../../infra/db/db.js";
+import { ProviderError } from "../../../infra/providers/transport.js";
 import { redactSecrets } from "../../../infra/security/redact.js";
 import { conflictWith, DomainError, missing } from "../../shared/domain.js";
 import { JobQueue } from "../../shared/infrastructure/jobs.js";
@@ -46,6 +47,8 @@ const MOVES = 8;
 
 const iso = (at: number): string => new Date(at).toISOString();
 const brief = (err: unknown): string => redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 400);
+// How long whoever could not be asked wants to be left alone (0: that was not said).
+const asksToWait = (err: unknown): number => (err instanceof ProviderError ? (err.retryAfterMs ?? 0) : 0);
 
 const STOPPED = "Orbit Web stopped while it was being sent, so it may have been made.";
 
@@ -173,7 +176,7 @@ export class PullRequestWorker implements OnModuleInit, OnApplicationBootstrap, 
       if (done !== undefined) return await this.settled(read, (h) => this.there(h, null, done));
       prepared = (await this.driver.prepare?.(p, i.step)) ?? null;
     } catch (err) {
-      return this.settled(read, (h) => this.notNow(h, null, `${p.providerTarget} could not be asked: ${brief(err)}`, 0));
+      return this.settled(read, (h) => this.notNow(h, null, `${p.providerTarget} could not be asked: ${brief(err)}`, asksToWait(err)));
     }
     if (prepared !== null && "refused" in prepared) return this.fitsNoMore(read, { ok: false, reason: prepared.refused, ...(prepared.moved === true ? { moved: true } : {}) });
     try {
@@ -297,16 +300,16 @@ export class PullRequestWorker implements OnModuleInit, OnApplicationBootstrap, 
     try {
       seen = await this.driver.readback({ proposal, intent, latestAttempt: a });
     } catch (err) {
-      return this.settled(read, (h) => this.notRead(h, brief(err)));
+      return this.settled(read, (h) => this.notRead(h, brief(err), asksToWait(err)));
     }
     return this.settled(read, (h) => this.concluded(h, a, seen));
   }
 
-  private async notRead(h: HeldIntent, why: string): Promise<boolean> {
+  private async notRead(h: HeldIntent, why: string, waitMs: number): Promise<boolean> {
     const tries = h.intent.tries + 1;
     const said = `Whether it was made is not known, and ${h.proposal.providerTarget} could not be read: ${why}`;
     if (tries >= WAITS) await this.record.needsAPerson(h, null, sentence(said));
-    else await this.record.later(h, sentence(said), this.record.now() + waitAfter(tries - 1), { tries });
+    else await this.record.later(h, sentence(said), this.record.now() + Math.max(waitMs, waitAfter(tries - 1)), { tries });
     return false;
   }
 

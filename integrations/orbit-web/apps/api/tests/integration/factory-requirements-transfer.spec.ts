@@ -21,6 +21,7 @@ import type {
   RevisionView,
 } from "@orbit-web/contracts";
 import type { Constitution } from "@orbit-web/governance-core";
+import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER } from "../../src/contexts/factory/application/effect-driver.port.js";
 import { FACTORY_TRANSFER_FAULT, type FactoryTransferFault } from "../../src/contexts/factory/application/factory-requirements.service.js";
 import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
@@ -39,6 +40,13 @@ const draftPayload = (objective: string, extra: Record<string, unknown> = {}) =>
   ...extra,
 });
 
+// An installation that deploys: what keeps a target closed there is its account's policy alone.
+class Deploying extends DefaultExternalEffectDriver {
+  override carries(): boolean {
+    return true;
+  }
+}
+
 describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollback, and drift", () => {
   let h: Harness;
   let b: Browser;
@@ -47,7 +55,12 @@ describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollbac
   const fault: FactoryTransferFault = {};
 
   before(async () => {
-    h = await startHarness({ overrides: [[FACTORY_TRANSFER_FAULT, fault]] });
+    h = await startHarness({
+      overrides: [
+        [FACTORY_TRANSFER_FAULT, fault],
+        [EXTERNAL_EFFECT_DRIVER, new Deploying()],
+      ],
+    });
     b = h.owner as Browser;
     accountId = (h.user as { accountId: string }).accountId;
     await b.send("POST", "/api/office/setup", { name: "Transfer Co" });
@@ -253,6 +266,8 @@ describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollbac
     );
     assert.equal(prodBlocked.status, 409, JSON.stringify(prodBlocked.body));
     assert.equal(codeOf(prodBlocked), "delivery_target_not_supported");
+    const { details } = (prodBlocked.body as { error: { details: unknown } }).error;
+    assert.deepEqual(details, { deliveryTarget: "PRODUCTION_VERIFIED", supportedTargets: ["LOCAL_VERIFIED", "PR_VERIFIED", "STAGING_VERIFIED"], closedBy: "policy" });
 
     // Stale expectedAssignee slotRevision -> 409 target_changed.
     const staleSlot = await b.send(

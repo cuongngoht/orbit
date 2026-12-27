@@ -74,11 +74,19 @@ const toProject = async (page) => {
   if ((await page.getByRole("form", { name: "Change Tools" }).count()) === 0) await projects.getByRole("button", { name: "Change Tools" }).click();
   await projects.evaluate((el) => el.scrollIntoView({ block: "start" }));
 };
-const toPullRequest = async (page) => {
-  const pull = page.getByRole("region", { name: "Pull request", exact: true }).first();
-  await pull.waitFor();
-  await pull.evaluate((el) => el.scrollIntoView({ block: "center" }));
+const toProjectChecks = async (page) => {
+  await toProject(page);
+  const checks = page.getByRole("form", { name: "Change Tools" }).getByRole("group", { name: "Checks in acme/tools" });
+  await checks.getByRole("checkbox", { name: /^Lint/ }).waitFor();
+  await checks.evaluate((el) => el.scrollIntoView({ block: "center" }));
 };
+// A part of what a delivery stands at.
+const toPart = (name, block) => async (page) => {
+  const part = page.getByRole("region", { name, exact: true }).first();
+  await part.waitFor();
+  await part.evaluate((el, at) => el.scrollIntoView({ block: at }), block);
+};
+const toPullRequest = toPart("Pull request", "center");
 const toItsApp = async (page) => {
   await teams(page).getByRole("button", { name: "Manage the Microsoft app" }).click();
   await toTeams(page);
@@ -87,8 +95,8 @@ const toItsApp = async (page) => {
 // Every screen of the release's acceptance, by the hash it opens (`since`: the release that first has it).
 //
 // `who`: whose page it is -- the acceptance organization's owner, who set this Orbit Web up (the default); Ann, whose own
-// day lib/today.mjs is; Kim or Lee, whose companies have a Software Factory at work (lib/factory.mjs); or nobody's, before
-// anybody signed in.
+// day lib/today.mjs is; Kim, Mia or Lee, whose companies have a Software Factory at work (lib/factory.mjs); or nobody's,
+// before anybody signed in.
 // `when`: at which moment it is taken, at every size, before the next -- "certificate" (the Microsoft app is entered and
 // waits for its certificate), then most of them, then "opened" (opening it changes what Ann's list says: that was seen,
 // this was read).
@@ -148,17 +156,22 @@ const SCREENS = [
   { id: "automation-teams", hash: () => "#/office/automation/sources", since: "0.9.0", who: "ann", act: toTeamsSource },
   { id: "approval-teams", hash: (_, d, m) => `#/governance/approvals/${m.answering.approval}`, since: "0.9.0", who: "ann" },
   { id: "settings-teams-messages", hash: () => "#/?settings=connections", since: "0.9.0", who: "ann", act: toProposed },
-  // The Factory's pull requests (0.9.0): what a project lets its work do, one that waits for its owner and the approval that
-  // asks, one that is open, and one nobody can tell the fate of, with where it is asked about.
+  // The Factory's pull requests (0.9.0): what a project lets its work do and which checks have to pass, one that waits for its
+  // owner and the approval that asks, one that passed its checks and was accepted, one a check of which failed after it was
+  // handed in, and one nobody can tell the fate of, with where it is asked about.
   { id: "factory-projects", hash: () => "#/office/company/integrations", since: "0.9.0", who: "kim", act: toProject },
+  { id: "factory-project-checks", hash: () => "#/office/company/integrations", since: "0.9.0", who: "kim", act: toProjectChecks },
   { id: "factory-waiting", hash: (_s, _d, _m, f) => `#/office/mission/${f.kim.waiting}/handoffs`, since: "0.9.0", who: "kim", act: toPullRequest },
-  { id: "factory-opened", hash: (_s, _d, _m, f) => `#/office/mission/${f.kim.opened}`, since: "0.9.0", who: "kim", act: toPullRequest },
+  { id: "factory-opened", hash: (_s, _d, _m, f) => `#/office/mission/${f.kim.opened}`, since: "0.9.0", who: "kim", act: toPart("Where it stands", "start") },
+  { id: "factory-checks", hash: (_s, _d, _m, f) => `#/office/mission/${f.mia.failed}/handoffs`, since: "0.9.0", who: "mia", act: toPart("Checks", "center") },
   { id: "approval-pull-request", hash: (_s, _d, _m, f) => `#/governance/approvals/${f.kim.approval}`, since: "0.9.0", who: "kim" },
   { id: "factory-unsure", hash: (_s, _d, _m, f) => `#/office/mission/${f.lee.unsure}`, since: "0.9.0", who: "lee", act: toPullRequest },
   { id: "needs-me-unsure", hash: () => "#/office/inbox", since: "0.9.0", who: "lee" },
   { id: "sign-in", hash: () => "#/", since: "0.9.0", who: "nobody" },
 ];
 const MOMENTS = ["certificate", undefined, "opened"];
+// The owners of the companies that have one.
+const FACTORIES = ["kim", "mia", "lee"];
 
 const out = resolve(arg("out", "tests/ui/results/latest"));
 const release = arg("release", "0.9.0");
@@ -278,8 +291,8 @@ let browser = null;
 try {
   const of = (who) => screens.filter((s) => (s.who ?? "owner") === who);
   const microsoft = screens.some((s) => /microsoft|teams|sign-in|connections|^today(-conversation)?$/.test(s.id));
-  // The two Factories first: what happened there is over before Ann's day begins.
-  const factories = of("kim").length + of("lee").length === 0 ? null : await seedFactories(ctx);
+  // The Factories first: what happened there is over before Ann's day begins.
+  const factories = FACTORIES.flatMap(of).length === 0 ? null : await seedFactories(ctx);
   // Ann's day then: her employees run before the acceptance organization's wait fills the host they share.
   const day = of("ann").length === 0 && !microsoft ? null : await seedToday(ctx);
   const its = microsoft ? await seedMicrosoft(ctx, day) : null;
@@ -289,12 +302,12 @@ try {
   browser = await chromium.launch();
   const axe = axeSource();
   const ann = day === null ? null : await ctx.h.account(day.username);
-  const [kim, lee] = factories === null ? [null, null] : await Promise.all([factories.kim, factories.lee].map((x) => ctx.h.account(x.username)));
+  const factoryOwners = [];
+  if (factories !== null) for (const who of FACTORIES) factoryOwners.push({ user: await ctx.h.account(factories[who].username), screens: of(who) });
   const people = [
     { open: (o) => signedInPage(browser, ctx.h, o), screens: of("owner") },
     { open: (o) => signedInPage(browser, ctx.h, { ...o, user: ann }), screens: of("ann") },
-    { open: (o) => signedInPage(browser, ctx.h, { ...o, user: kim }), screens: of("kim") },
-    { open: (o) => signedInPage(browser, ctx.h, { ...o, user: lee }), screens: of("lee") },
+    ...factoryOwners.map(({ user, screens: theirs }) => ({ open: (o) => signedInPage(browser, ctx.h, { ...o, user }), screens: theirs })),
     { open: (o) => openPage(browser, o), screens: of("nobody") },
   ];
   // Each moment at every size and theme before the next one comes.
@@ -323,7 +336,7 @@ try {
     }
     await context.close();
   }
-  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs) , on a person's own day (tests/ui/lib/today.mjs) and on two companies with a Software Factory (tests/ui/lib/factory.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Controls out of use | Regions wider than shown |", "|---|---|---|---|---|---|---|"];
+  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs) , on a person's own day (tests/ui/lib/today.mjs) and on three companies with a Software Factory (tests/ui/lib/factory.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Controls out of use | Regions wider than shown |", "|---|---|---|---|---|---|---|"];
   const cell = (items) => (items.length === 0 ? "0" : items.map((e) => e.replaceAll("|", "\\|").slice(0, 160)).join("<br>"));
   for (const r of rows) lines.push(`| ${r.screen} | ${r.viewport} | ${r.theme} | ${r.axe === null ? "not run" : r.axe.length === 0 ? "0" : r.axe.map((v) => `${v.id} (${v.nodes})`).join(", ")} | ${cell(r.errors)} | ${cell(r.header)} | ${cell(r.wider)} |`);
   writeFileSync(join(out, "REPORT.md"), `${lines.join("\n")}\n`);

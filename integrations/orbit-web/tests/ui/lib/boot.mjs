@@ -50,6 +50,7 @@ export async function boot(o = {}) {
   const { ConversationListener } = await load("src/contexts/teams/application/conversation-listener.js");
   const { OutboundSender } = await load("src/contexts/teams/application/outbound-sender.js");
   const { PullRequestWorker } = await load("src/contexts/factory/application/pull-request-worker.js");
+  const { DeliveryChecks } = await load("src/contexts/factory/application/delivery-checks.service.js");
   const { GitRepository } = await load("src/testing/git-repository.js");
   const { TodaySyncRunner } = await load("src/contexts/today/application/sync-runner.js");
   const sandbox = new FakeSandboxProvider();
@@ -94,7 +95,7 @@ export async function boot(o = {}) {
   const minute = async () => {
     for (let i = 0; i < 2; i += 1) await h.app.get(TodayDayKeeper).tick();
     await h.app.get(JobQueue).drained(30_000);
-    for (let i = 0; i < 2; i += 1) await Promise.all([h.app.get(ConversationListener).tick(), h.app.get(OutboundSender).tick(), h.app.get(PullRequestWorker).tick()]);
+    for (let i = 0; i < 2; i += 1) await Promise.all([h.app.get(ConversationListener).tick(), h.app.get(OutboundSender).tick(), h.app.get(PullRequestWorker).tick(), h.app.get(DeliveryChecks).tick()]);
     await h.app.get(JobQueue).drained(30_000);
     for (let i = 0; i < 2; i += 1) {
       await h.app.get(PullReviewKeeper).tick();

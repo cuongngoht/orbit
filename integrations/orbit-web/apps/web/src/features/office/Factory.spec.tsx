@@ -5,12 +5,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import type { ApprovalView, FactoryOrderView, FactoryReadinessView, FactoryRequirementView, ResourceSummary } from "@orbit-web/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
-import { deliveryReview, factoryEffect, projectBinding, pullRequest, registeredRepository } from "../../testing/factoryFixtures";
+import { NO_CHECKS, deliveryReview, factoryEffect, projectBinding, pullRequest, registeredRepository, requiredWorkflow } from "../../testing/factoryFixtures";
 import { FactoryTransferDialog } from "../executive/FactoryTransferDialog";
 import { ApprovalCard } from "../governance/ApprovalCard";
 import { FactoryOfficeCard } from "./FactoryCard";
 import { FactoryMissionDeliveryReview } from "./FactoryDeliveryReviewCard";
 import { FactoryGovernancePanel } from "./FactoryGovernancePanel";
+import { useMissionOrder } from "./factoryApi";
 import { deriveStageStates, FactoryOrderTimeline } from "./FactoryOrderTimeline";
 import { FactorySetupDialog } from "./FactorySetupDialog";
 
@@ -53,9 +54,15 @@ const READY_FACTORY: FactoryReadinessView = {
   activeOrderId: null,
   queuedOrders: 0,
   supportedTargets: ["LOCAL_VERIFIED", "PR_VERIFIED", "STAGING_VERIFIED"],
+  closedTargets: [{ target: "PRODUCTION_VERIFIED", by: "policy" }],
   blockers: [],
   asOf: "2026-12-15T16:00:00.000Z",
 };
+
+// What stands above a mission's hand-ins, read as its page reads it.
+function OfMission({ missionId }: { missionId: string }) {
+  return <FactoryMissionDeliveryReview order={useMissionOrder(missionId)} />;
+}
 
 const SAMPLE_ORDER: FactoryOrderView = {
   id: "ord-1",
@@ -139,7 +146,7 @@ const SAMPLE_ORDER: FactoryOrderView = {
   ],
   evidence: [],
   actions: [factoryEffect({ proposalId: "prop-1", intentId: "int-1" })],
-  deliveryReview: deliveryReview({ orderId: "ord-1", deliveryTarget: "LOCAL_VERIFIED", stage: "VERIFICATION", pullRequest: pullRequest({ status: "not_applicable", target: null, title: null, headBranch: null, baseBranch: null, headCommit: null, baseCommit: null, tree: null, approvalId: null, proposalId: null, may: [] }) }),
+  deliveryReview: deliveryReview({ orderId: "ord-1", deliveryTarget: "LOCAL_VERIFIED", stage: "VERIFICATION", pullRequest: pullRequest({ status: "not_applicable", target: null, title: null, headBranch: null, baseBranch: null, headCommit: null, baseCommit: null, tree: null, approvalId: null, proposalId: null, may: [] }), checks: NO_CHECKS, short: [], next: { whose: "engineer", move: "hand_in" } }),
   publicationState: "published",
   createdBy: "owner",
   createdAt: "2026-12-15T16:00:00.000Z",
@@ -533,6 +540,21 @@ describe("F11 Software Factory UX & Accessibility", () => {
     expect(screen.getByRole("button", { name: "New binding" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Register database" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Register pipeline" })).toBeTruthy();
+    expect(screen.getByText(/^No deployment pipelines registered yet\./)).toBeTruthy();
+  });
+
+  it("says that no release goes through a pipeline where nothing on the installation deploys", async () => {
+    const closedTargets: FactoryReadinessView["closedTargets"] = [{ target: "STAGING_VERIFIED", by: "installation" }, { target: "PRODUCTION_VERIFIED", by: "installation" }];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/readiness")) return jsonResponse({ ...READY_FACTORY, supportedTargets: ["LOCAL_VERIFIED", "PR_VERIFIED"], closedTargets });
+      if (url.endsWith("/api/company/access")) return jsonResponse({ repositories: [] });
+      return jsonResponse(/\/api\/factory\/(bindings|capabilities|pipelines|databases)$/.test(url) ? [] : {});
+    });
+
+    wrap(<FactoryGovernancePanel />);
+    expect(await screen.findByText("Nothing on this installation deploys: a pipeline can be registered here, and no release goes through it. No work can be brought to Staging Verified or Production Verified.")).toBeTruthy();
+    expect(screen.queryByText(/^No deployment pipelines registered yet\./)).toBeNull();
   });
 
   it("renders FactoryGovernancePanel capability registry, pipelines & DB attestation", async () => {
@@ -859,7 +881,7 @@ describe("F11 Software Factory UX & Accessibility", () => {
   });
 
   it("auto-selects a single Project Binding and forwards cited sourceRecordIds unless unchecked", async () => {
-    const singleBinding = projectBinding({ baseBranches: ["main"], environments: ["local"], gateDefinitions: ["build", "test"] }, { id: "bind-1", name: "Coffee" });
+    const singleBinding = projectBinding({ baseBranches: ["main"], environments: ["local"], requiredWorkflows: [requiredWorkflow()] }, { id: "bind-1", name: "Coffee" });
     const acceptedReq: FactoryRequirementView = {
       id: "req-100",
       state: "accepted",
@@ -947,7 +969,7 @@ describe("F11 Software Factory UX & Accessibility", () => {
       if (url.endsWith("/api/factory/orders?mission=msn-1")) return jsonResponse([delivered]);
       return jsonResponse([]);
     });
-    const { unmount } = wrap(<FactoryMissionDeliveryReview missionId="msn-1" />);
+    const { unmount } = wrap(<OfMission missionId="msn-1" />);
     expect(await screen.findByText(/Software Factory Delivery & Review Evidence/i)).toBeTruthy();
     expect(screen.getByText(/435 passed · 0 failed · 0 skipped/i)).toBeTruthy();
     for (const id of ["AC-1", "AC-2"]) expect(screen.getByText(id)).toBeTruthy();
@@ -958,14 +980,14 @@ describe("F11 Software Factory UX & Accessibility", () => {
     expect(within(pull).getByText("acme/tools · orbit/totals onto main")).toBeTruthy();
     unmount();
 
-    const ordinary = wrap(<FactoryMissionDeliveryReview missionId="msn-ordinary" />);
+    const ordinary = wrap(<OfMission missionId="msn-ordinary" />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/factory/orders?mission=msn-ordinary"), expect.anything()));
     await waitFor(() => expect(ordinary.container.textContent).toBe(""));
   });
 
   it("a work order that could not be read is said to be that -- never shown as a mission without one", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({ error: { code: "unavailable", message: "The database is restarting." } }, 503));
-    wrap(<FactoryMissionDeliveryReview missionId="msn-1" />);
+    wrap(<OfMission missionId="msn-1" />);
     expect(await screen.findByText(/The database is restarting/)).toBeTruthy();
   });
 

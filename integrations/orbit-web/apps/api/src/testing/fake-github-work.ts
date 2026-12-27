@@ -4,7 +4,8 @@
 //   - a repository's issues include its pull requests;
 //   - whoever reviews is dropped from the request, and only the review says so;
 //   - an issue that was transferred answers as the one it became, and one that was deleted with 410;
-//   - a pull request is opened of a branch that is there, onto one that is there, and one alone of each such two.
+//   - a pull request is opened of a branch that is there, onto one that is there, and one alone of each such two;
+//   - while it is open GitHub makes a merge of the two to try it, and names that; once merged, the commit that merged it.
 import { randomBytes } from "node:crypto";
 import type { FakeGitHub, GitHubPerson, GitHubRepo, Route } from "./fake-github.js";
 import type { Asked, Told } from "./fake-provider.js";
@@ -20,6 +21,10 @@ export interface GitHubPull {
   teams: string[];
   draft: boolean;
   mergedAt: string | null;
+  // The commit that merged it (null: it is not merged, or nobody said which).
+  mergedAs: string | null;
+  // GitHub has made the merge it tries it with (it does so in a moment of its own).
+  tried: boolean;
   base: { ref: string; sha: string };
   // The repository its commits are in: its own, or a fork (null: deleted since).
   head: { ref: string; sha: string; repository: GitHubRepo | null };
@@ -84,8 +89,6 @@ export class GitHubWork {
   private readonly threads: GitHubThread[] = [];
   // Repositories whose issues are turned off.
   readonly issuesOff = new Set<GitHubRepo>();
-  // Where a branch of a repository stands: a test whose repositories are real ones says (null: there is no such branch).
-  tipOf: (r: GitHubRepo, branch: string) => string | null = () => null;
 
   constructor(private readonly at: FakeGitHub) {}
 
@@ -95,7 +98,7 @@ export class GitHubWork {
     ["GET", /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/events$/, (a, m, me) => this.one(m, me, (t) => this.at.paged(a, t.events))],
     ["GET", /^\/repos\/([^/]+)\/([^/]+)\/pulls$/, (a, m, me) => this.at.inRepository(m, me, (r) => this.at.paged(a, this.listed(a, r).filter(isPull).filter((t) => fromHead(a, t)).map((t) => this.pullBody(t))))],
     ["POST", /^\/repos\/([^/]+)\/([^/]+)\/pulls$/, (a, m, me) => this.at.inRepository(m, me, (r) => this.opened(a, r, me))],
-    ["GET", /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)$/, (_a, m, me) => this.one(m, me, (t) => (isPull(t) ? { status: 200, body: { ...this.pullBody(t), merged: t.pull.mergedAt !== null, mergeable: null } } : NOT_FOUND))],
+    ["GET", /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)$/, (_a, m, me) => this.one(m, me, (t) => (isPull(t) ? { status: 200, body: { ...this.pullBody(t), merged: t.pull.mergedAt !== null, mergeable: t.pull.tried ? true : null } } : NOT_FOUND))],
     ["GET", /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/reviews$/, (a, m, me) => this.one(m, me, (t) => (isPull(t) ? this.at.paged(a, t.pull.reviews) : NOT_FOUND))],
   ];
 
@@ -110,7 +113,7 @@ export class GitHubWork {
   }
 
   pullRequest(repository: GitHubRepo, title: string, o: NewPull = {}): GitHubPullThread {
-    const pull: GitHubPull = { reviewers: new Set(), teams: o.teams ?? [], draft: o.draft ?? false, mergedAt: null, base: { ref: o.base ?? repository.defaultBranch, sha: commit() }, head: { ref: `change-${this.threads.length + 1}`, sha: o.head ?? commit(), repository: o.fork ?? repository }, reviews: [] };
+    const pull: GitHubPull = { reviewers: new Set(), teams: o.teams ?? [], draft: o.draft ?? false, mergedAt: null, mergedAs: null, tried: true, base: { ref: o.base ?? repository.defaultBranch, sha: commit() }, head: { ref: `change-${this.threads.length + 1}`, sha: o.head ?? commit(), repository: o.fork ?? repository }, reviews: [] };
     const t = Object.assign(this.issue(repository, title, o), { pull });
     for (const p of o.reviewers ?? []) this.request(t, p);
     return t;
@@ -158,14 +161,15 @@ export class GitHubWork {
 
   retarget(t: GitHubPullThread, branch: string): void {
     t.pull.base = { ref: branch, sha: commit() };
-    this.touched(t);
+    this.happened(t, "base_ref_changed", t.by);
   }
 
-  close(t: GitHubThread, merged = false): void {
+  // (`as`: the commit that merged it.)
+  close(t: GitHubThread, merged = false, as: string | null = null): void {
     t.open = false;
     this.happened(t, "closed", t.by);
     if (merged && isPull(t)) {
-      t.pull.mergedAt = t.updatedAt;
+      Object.assign(t.pull, { mergedAt: t.updatedAt, mergedAs: as });
       this.happened(t, "merged", t.by);
     }
   }
@@ -196,7 +200,7 @@ export class GitHubWork {
 
   private opened(a: Asked, r: GitHubRepo, me: GitHubPerson): Told {
     const { title, body, head, base, draft } = a.body as { title: string; body?: string; head: string; base: string; draft?: boolean };
-    const [headAt, baseAt] = [this.tipOf(r, head), this.tipOf(r, base)];
+    const [headAt, baseAt] = [head, base].map((branch) => this.at.git(r)?.tipOf(branch) ?? null) as [string | null, string | null];
     if (headAt === null) return invalid({ field: "head", code: "invalid" });
     if (baseAt === null) return invalid({ field: "base", code: "invalid" });
     if (headAt === baseAt) return invalid({ code: "custom", message: `No commits between ${base} and ${head}` });
@@ -266,9 +270,18 @@ export class GitHubWork {
     return { ...this.common(t, "issues"), repository_url: url, comments: 0, ...(t.type === null ? {} : { type: { id: 1, name: t.type } }), ...(isPull(t) ? { pull_request: { url: `${url}/pulls/${t.number}`, merged_at: t.pull.mergedAt } } : {}) };
   }
 
+  // The merge GitHub names of it. (What it says of the branch it goes onto may be a moment old; its own commit is not.)
+  private mergeOf(t: GitHubPullThread): string | null {
+    const [git, p] = [this.at.git(t.repository), t.pull];
+    if (p.mergedAt !== null) return p.mergedAs;
+    const base = git?.tipOf(p.base.ref) ?? null;
+    return git === null || base === null || !t.open || !p.tried ? null : git.triedAs(base, p.head.sha);
+  }
+
   private pullBody(t: GitHubPullThread): Record<string, unknown> {
+    if (t.open && t.pull.head.repository === t.repository) t.pull.head.sha = this.at.git(t.repository)?.tipOf(t.pull.head.ref) ?? t.pull.head.sha;
     const side = (ref: string, sha: string, r: GitHubRepo | null): Record<string, unknown> => ({ label: `${r?.owner ?? "unknown"}:${ref}`, ref, sha, repo: r === null ? null : { id: r.id, name: r.name, full_name: `${r.owner}/${r.name}`, fork: r !== t.repository } });
     const { base, head, reviewers, teams, draft, mergedAt } = t.pull;
-    return { ...this.common(t, "pull"), draft, merged_at: mergedAt, merge_commit_sha: null, requested_reviewers: [...reviewers].map(user), requested_teams: teams.map((name) => ({ id: 1, name, slug: name })), base: side(base.ref, base.sha, t.repository), head: side(head.ref, head.sha, head.repository) };
+    return { ...this.common(t, "pull"), draft, merged_at: mergedAt, merge_commit_sha: this.mergeOf(t), requested_reviewers: [...reviewers].map(user), requested_teams: teams.map((name) => ({ id: 1, name, slug: name })), base: side(base.ref, base.sha, t.repository), head: side(head.ref, head.sha, head.repository) };
   }
 }

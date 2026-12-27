@@ -181,12 +181,12 @@ export class PullRequestProposals {
 
   // The repository as the company registered it, and the branch the change goes onto: the one that was asked for, or where
   // the project's work starts, or the repository's default one.
-  private async wanted(w: Work, ask: PullRequestAsk, verified: Verified, rules: ProjectRules | null): Promise<Wanted> {
+  private async wanted(w: Work, ask: PullRequestAsk, verified: Verified, rules: ProjectRules): Promise<Wanted> {
     const map = (await this.access.ofEmployee(w.orbitId, w.employeeId))?.map;
     const held = map === undefined ? null : repositoryNamed(map, ask.connector, { owner: ask.owner, project: ask.project, name: ask.repository });
     if (map === undefined || held === null) throw refused("repository_not_registered", `${repositoryWords(ask)} is not among the company's repositories you may use.`);
     const { entry } = held;
-    const baseBranch = ask.baseBranch ?? rules?.config.baseBranches[0] ?? entry.defaultBranch;
+    const baseBranch = ask.baseBranch ?? rules.config.baseBranches[0] ?? entry.defaultBranch;
     if (baseBranch === null) throw invalid("base_branch_unknown", `Name the branch the change goes onto (baseBranch): ${entry.fullName} names no default one.`);
     const { headBranch, title, body, commitMessage, draft, connector } = ask;
     const bad = misnamed({ headBranch, baseBranch });
@@ -299,7 +299,7 @@ export class PullRequestProposals {
   // ---- what both come to ---------------------------------------------------------------------------------------------------------
 
   // The change as its repository would take it now: everything out there that is asked before a proposal is made of it.
-  private async workedOut(order: FactoryOrderStanding, wanted: Wanted, rules: ProjectRules | null, patch: string): Promise<Worked> {
+  private async workedOut(order: FactoryOrderStanding, wanted: Wanted, rules: ProjectRules, patch: string): Promise<Worked> {
     const words = repositoryWords(wanted);
     const { connector, externalId, headBranch, baseBranch } = wanted;
     const { repository, names, remote, tips } = await this.outside(words, async () => {

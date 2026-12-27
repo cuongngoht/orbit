@@ -117,10 +117,10 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
   const receipts = order.verificationReceipts ?? [];
   const evidence = order.evidence ?? [];
   const latestCp = order.checkpoints[0] ?? null;
-  // (Where its pull request stands is said in its own panel.)
+  // (What its pull request waits for is said in its own panel, and whose move it is above that.)
   const leftOpen = order.actions.filter(isLeftOpen).length;
-  const waitsFor = latestCp?.waitingReason ?? null;
-  const saidOfPull = waitsFor !== null && waitsFor === order.deliveryReview.pullRequest.reason;
+  const { pullRequest } = order.deliveryReview;
+  const saidOfPull = latestCp !== null && ((latestCp.waitingReason !== null && latestCp.waitingReason === pullRequest.reason) || (latestCp.pendingDecisionKey !== null && latestCp.pendingDecisionKey === pullRequest.approvalId));
   const canSwitchRuntime = order.state !== "ACCEPTED" && order.state !== "CANCELLED" && order.state !== "DELIVERED";
 
   const lookAgain = async (e: FactoryEffectView & { intentId: string }) => {
@@ -169,7 +169,6 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
             {t("factory.order.target", { target: DELIVERY_TARGET_SHORT[order.deliveryTarget] })}
           </Badge>
           <Badge appearance="outline">{order.state}</Badge>
-          {order.publicationState !== null && <Badge appearance="tint">Record: {order.publicationState}</Badge>}
           {canSwitchRuntime && (
             <Button size="small" appearance="outline" icon={<ArrowSwap16Regular />} className={s.touch} onClick={() => setSwitchOpen((v) => !v)}>
               Switch runtime

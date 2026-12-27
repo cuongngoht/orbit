@@ -174,6 +174,11 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     }
   });
 
+  // What tells a database of an earlier build of 0.9.0 is that line alone, once a migration was added after it was made.
+  test("the line that refuses an earlier build's database names as many migrations as this one has", () => {
+    assert.match(MIGRATIONS[0]?.sql.trimStart() ?? "", new RegExp(`^-- Orbit Web 0\\.9\\.0 starts from an empty database: [^\\n]*\\(before it had ${MIGRATIONS.length} migrations\\)`));
+  });
+
   test("a record's files keep their bytes: the blob a record names cannot be deleted, and a record is never deleted or rewritten", async () => {
     const rule = await db.one(
       `SELECT c.confdeltype AS del FROM pg_constraint c WHERE c.conrelid = 'records.files'::regclass AND c.conname = 'record_file_blob'`,

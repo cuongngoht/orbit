@@ -10,12 +10,12 @@ import { ProviderError, type ProviderAnswer, type ProviderRequest } from "./tran
 type Json = Record<string, unknown>;
 
 export const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-const text = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
-const id = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);
-const instant = (v: unknown): string | null => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
-const sha = (v: unknown): string | null => (typeof v === "string" && /^[0-9a-f]{40,64}$/.test(v) ? v : null);
+export const text = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+export const id = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);
+export const instant = (v: unknown): string | null => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
+export const sha = (v: unknown): string | null => (typeof v === "string" && /^[0-9a-f]{40,64}$/.test(v) ? v : null);
 
-const unreadable = (what: string): ProviderError => new ProviderError("github", `GitHub's answer about ${what} could not be read`, { problem: "invalid_answer" });
+export const unreadable = (what: string): ProviderError => new ProviderError("github", `GitHub's answer about ${what} could not be read`, { problem: "invalid_answer" });
 
 export interface GitHubUser {
   id: number;
@@ -85,6 +85,9 @@ export interface GitHubPullRequest {
   base: { ref: string; sha: string; repositoryId: number };
   // The repository its commits are in (null: a fork that was deleted).
   head: { ref: string; sha: string; repositoryId: number | null };
+  // Merged: the commit that merged it. Open: the one GitHub made to try the merge, which its own checks run on (null: it
+  // has made none yet, or none can be made).
+  mergeCommit: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -195,6 +198,7 @@ export function parseGitHubPullRequest(v: unknown): GitHubPullRequest | null {
     milestone: milestoneOf(v.milestone),
     base: { ...base, repositoryId: base.repositoryId },
     head,
+    mergeCommit: sha(v.merge_commit_sha),
     createdAt,
     updatedAt,
   };
@@ -222,10 +226,12 @@ const linkedPage = (link: string | undefined, rel: string): number | null => {
 export const nextPageOf = (link: string | undefined): number | null => linkedPage(link, "next");
 export const lastPageOf = (link: string | undefined): number | null => linkedPage(link, "last");
 
-// A list's page: every entry must be what it says it is.
-export function pageOf<T>(answer: ProviderAnswer, what: string, parse: (v: unknown) => T | null): GitHubPage<T> {
-  if (!Array.isArray(answer.body)) throw unreadable(what);
-  const values = answer.body.map(parse);
+// A list's page: every entry must be what it says it is. (`within`: the field of the answer the list is in, where GitHub
+// says how many there are beside it.)
+export function pageOf<T>(answer: ProviderAnswer, what: string, parse: (v: unknown) => T | null, within?: string): GitHubPage<T> {
+  const list = within === undefined ? answer.body : isRecord(answer.body) ? answer.body[within] : null;
+  if (!Array.isArray(list)) throw unreadable(what);
+  const values = list.map(parse);
   if (values.some((v) => v === null)) throw unreadable(what);
   const link = answer.headers.get("link");
   return { values: values as T[], next: nextPageOf(link), last: lastPageOf(link), etag: answer.headers.get("etag") ?? null };

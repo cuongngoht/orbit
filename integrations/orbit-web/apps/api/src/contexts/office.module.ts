@@ -232,6 +232,10 @@ import { FactoryPrGateAdapter } from "./factory/application/factory-pr-gate.adap
 import { FactoryTransferredRecordsAdapter } from "./factory/application/factory-transferred-records.adapter.js";
 import { FactoryProvisioningService } from "./factory/application/factory-provisioning.service.js";
 import { FactoryRequirementsService, FACTORY_TRANSFER_FAULT } from "./factory/application/factory-requirements.service.js";
+import { CheckNotes } from "./factory/application/check-notes.service.js";
+import { DeliveryChecks } from "./factory/application/delivery-checks.service.js";
+import { DeliveryGate } from "./factory/application/delivery-gate.js";
+import { DeliveryStanding } from "./factory/application/delivery-standing.js";
 import { FactoryVerifierService } from "./factory/application/factory-verifier.service.js";
 import { FactoryWorkflowToolsService } from "./factory/application/factory-workflow-tools.service.js";
 import { ProposalApprovals } from "./factory/application/proposal-approvals.js";
@@ -245,6 +249,8 @@ import { ReleasePipelineService } from "./factory/application/release-pipeline.s
 import { RuntimeSelectorService } from "./factory/application/runtime-selector.service.js";
 import { WorkspacePatches } from "./factory/application/workspace-patch.js";
 import { CandidateGit } from "./factory/infrastructure/candidate-git.js";
+import { CheckHosts } from "./factory/infrastructure/check.hosts.js";
+import { DeliveryChecksRepository } from "./factory/infrastructure/delivery-checks.repository.js";
 import { EffectsRepository } from "./factory/infrastructure/effects.repository.js";
 import { FactoryRepository } from "./factory/infrastructure/factory.repository.js";
 import { ProviderEffectDriver } from "./factory/infrastructure/provider-effect.driver.js";
@@ -269,9 +275,11 @@ import { PullReviewsController } from "./pull-reviews/presentation/pull-reviews.
 import { ReviewRequestReader } from "./today/infrastructure/review-requests.reader.js";
 import { CONFINED_WORK } from "./work/application/confined-work.port.js";
 import { AzTransport } from "../infra/providers/az.transport.js";
+import { AzureChecksApi } from "../infra/providers/azure-checks.api.js";
 import { AzureDevOpsApi } from "../infra/providers/azure-devops.api.js";
 import { GhTransport } from "../infra/providers/gh.transport.js";
 import { GitHubApi } from "../infra/providers/github.api.js";
+import { GitHubChecksApi } from "../infra/providers/github-checks.api.js";
 import { ProviderProfiles } from "../infra/providers/profiles.js";
 import { TodayBoardService } from "./today/application/board.service.js";
 import { TodayBriefingMaker } from "./today/application/briefing-maker.js";
@@ -557,6 +565,12 @@ const PROVIDERS: Provider[] = [
   // engineer, let go by a person or the policy, made and read back by one worker with this installation's own sign-ins.
   EffectsRepository,
   CandidateGit,
+  CheckHosts,
+  DeliveryChecksRepository,
+  DeliveryStanding,
+  DeliveryChecks,
+  DeliveryGate,
+  CheckNotes,
   PullRequestHosts,
   ProviderEffectDriver,
   ProposalApprovals,
@@ -582,7 +596,9 @@ const PROVIDERS: Provider[] = [
   GhTransport,
   AzTransport,
   GitHubApi,
+  GitHubChecksApi,
   AzureDevOpsApi,
+  AzureChecksApi,
   ProviderProfiles,
   { provide: GRAPH_TOKENS, useExisting: TeamsAccess },
   GraphTransport,
@@ -686,7 +702,7 @@ export class OfficeModule {
       // A runtime security incident that needs a person holds its assignment from a Retry.
       ...(bound.has(SECURITY_HOLDS) ? [] : [{ provide: SECURITY_HOLDS, useExisting: SecurityRepository }]),
       // Independent verification gate enforced on both Factory handoffs and owner acceptances (ADR 0065 §§14, 17).
-      ...(bound.has(FACTORY_VERIFICATION_GATE) ? [] : [{ provide: FACTORY_VERIFICATION_GATE, useExisting: FactoryVerifierService }]),
+      ...(bound.has(FACTORY_VERIFICATION_GATE) ? [] : [{ provide: FACTORY_VERIFICATION_GATE, useExisting: DeliveryGate }]),
       // Governed staging of accepted Company Records explicitly transferred with a Software Work Order (ADR 0065 §6).
       ...(bound.has(FACTORY_TRANSFERRED_RECORDS) ? [] : [{ provide: FACTORY_TRANSFERRED_RECORDS, useExisting: FactoryTransferredRecordsAdapter }]),
       // What does the Factory's effects out there: pull requests at GitHub and Azure DevOps, and a plain refusal of any other
@@ -696,7 +712,7 @@ export class OfficeModule {
       // Where Orbit Today finds a person's work, by provider.
       ...(bound.has(TODAY_PROVIDER_PORTS) ? [] : [{ provide: TODAY_PROVIDER_PORTS, useFactory: (...ports: TodayProviderPort[]) => new Map(ports.map((p) => [p.provider, p])), inject: [GitHubTodayAdapter, AzureTodayAdapter, TeamsTodayAdapter] }]),
       // Who hears that something happened at GitHub or Azure DevOps, when a webhook the account set up says so.
-      ...(bound.has(PROVIDER_SIGNALS) ? [] : [{ provide: PROVIDER_SIGNALS, useFactory: (...listeners: ProviderSignalListener[]) => listeners, inject: [TodayProviderEvents] }]),
+      ...(bound.has(PROVIDER_SIGNALS) ? [] : [{ provide: PROVIDER_SIGNALS, useFactory: (...listeners: ProviderSignalListener[]) => listeners, inject: [TodayProviderEvents, DeliveryChecks] }]),
       // The mailbox providers Orbit Web is registered with here: by its operator, or Microsoft through the installation's one
       // app (a test binds fakes).
       ...(bound.has(EMAIL_PROVIDERS) ? [] : [{ provide: EMAIL_PROVIDERS, useFactory: (config: AppConfig, http: HttpPort, apps: MicrosoftApps) => new MailboxProviders(config, http, apps), inject: [APP_CONFIG, PUBLIC_HTTPS, MicrosoftApps] }]),

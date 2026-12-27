@@ -7,6 +7,7 @@
 //   5. Controlled rollback (`deployment.rollback`) refuses unverified targets, requires explicit DB compatibility check when a
 //      migration was present, and restores the known-good verified artifact cleanly.
 //   6. Conflicting active releases to the same target are serialized; late approvals for superseded candidates are rejected.
+//   7. A release that gave way to a later one is not sent, however far it had come; one that is refused takes nobody's place.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, describe, test } from "node:test";
@@ -14,6 +15,7 @@ import type {
   FactoryReadinessView,
   FactoryRequirementView,
   FactoryTransferResult,
+  ProjectBindingView,
   RuntimeConnection,
 } from "@orbit-web/contracts";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
@@ -31,6 +33,7 @@ import {
   type ReleaseRecordView,
 } from "../../src/contexts/factory/application/release-pipeline.service.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
+import { makeProject, ofProject } from "../../src/testing/factory-office.js";
 import { FakeSandboxProvider } from "../../src/testing/fake-sandbox.js";
 import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
@@ -48,8 +51,11 @@ class StagingPipelineDriver implements ExternalEffectDriver {
     providerPayload: { runId: 9001 },
   });
   nextReadback: () => DriverReadbackOutcome = () => ({ outcome: "not_found" });
+  // What happens there while it is asked whether a release still fits.
+  meanwhile: () => Promise<void> = async () => undefined;
 
   async checkPreconditions(): Promise<{ ok: boolean; reason?: string }> {
+    await this.meanwhile();
     return { ok: true };
   }
   async executeEffect(input: { proposal: ExternalProposalRecord }): Promise<DriverExecuteOutcome> {
@@ -69,6 +75,7 @@ describe("F9a + Scenario J (Staging): registered pipeline, pinned artifact, ambi
   let effects: ExternalEffectsService;
   let pipelines: ReleasePipelineService;
   let orderId: string;
+  let project: ProjectBindingView;
   let goodPipeline: PipelineRecord;
   let unsafePipeline: PipelineRecord;
   const KNOWN_GOOD_REV = "1111aaaa2222bbbb";
@@ -131,9 +138,7 @@ describe("F9a + Scenario J (Staging): registered pipeline, pinned artifact, ambi
       {
         revisionId: acc.revisionId,
         requirementDigest: acc.digest,
-        projectBindingId: null,
-        bindingRevision: null,
-        bindingDigest: null,
+        ...ofProject((project = await makeProject(owner, "Freight"))),
         deliveryTarget: "STAGING_VERIFIED",
         expectedAssignee: {
           departmentId: ready.departmentId,
@@ -204,7 +209,7 @@ describe("F9a + Scenario J (Staging): registered pipeline, pinned artifact, ambi
         artifactDigest: sha("img-v2.0.0-rc1"),
         rollbackPlan: { targetRevision: KNOWN_GOOD_REV, targetArtifactDigest: KNOWN_GOOD_ART, notes: "Revert to v1.0.0" },
       })
-    ).body as { release: ReleaseRecordView; approvalId: string; fingerprint: string };
+    ).body as { release: ReleaseRecordView; proposal: ExternalProposalRecord; approvalId: string; fingerprint: string };
 
     const propB = await post(`/api/factory/orders/${orderId}/releases/staging`, {
       pipelineId: goodPipeline.id,
@@ -214,10 +219,62 @@ describe("F9a + Scenario J (Staging): registered pipeline, pinned artifact, ambi
     });
     assert.equal(propB.status, 201, textOf(propB.body));
 
-    // Attempting to grant the superseded candidate A MUST fail with ACTION_NOT_CURRENT!
+    // Nobody is asked for the superseded candidate A any more, and it cannot be granted: nothing of it is let go!
+    const approvalOfA = async () => (await h.sql("SELECT state FROM governance.approvals WHERE account_id = $1 AND id = $2", [orbitId, propA.approvalId]))[0]?.state;
+    await eventually(approvalOfA, (state) => state === "expired");
     const lateGrant = await post(`/api/governance/approvals/${propA.approvalId}/grant`, { fingerprint: propA.fingerprint });
     assert.equal(lateGrant.status, 409);
-    assert.match(textOf(lateGrant.body), /superseded|action_not_current/);
+    assert.match(textOf(lateGrant.body), /"approval_expired".*Nobody is asked for this any more: A later release to staging:freight-api was proposed in its place\./);
+    assert.equal(await effects.getIntentByProposal(orbitId, propA.proposal.id), null);
+  });
+
+  test("a release that gave way to a later one is not sent, however far it had come; and one that is refused takes nobody's place", async () => {
+    type Proposed = { release: ReleaseRecordView; proposal: ExternalProposalRecord; approvalId: string; fingerprint: string };
+    const propose = (revision: string) => post(`/api/factory/orders/${orderId}/releases/staging`, { pipelineId: goodPipeline.id, revision, artifactDigest: sha(revision), rollbackPlan: { notes: "Revert" } });
+    const proposed = async (revision: string): Promise<Proposed> => {
+      const r = await propose(revision);
+      assert.equal(r.status, 201, textOf(r.body));
+      return r.body as Proposed;
+    };
+    const stands = async (p: Proposed): Promise<unknown[]> => {
+      const [approval] = await h.sql("SELECT state FROM governance.approvals WHERE account_id = $1 AND id = $2", [orbitId, p.approvalId]);
+      const release = ((await owner.get(`/api/factory/orders/${orderId}/releases`)).body as ReleaseRecordView[]).find((r) => r.id === p.release.id);
+      return [release?.state, (await effects.getProposal(orbitId, p.proposal.id))?.state, (await effects.getIntentByProposal(orbitId, p.proposal.id))?.state ?? null, approval?.state];
+    };
+
+    // It was approved, and is about to be sent, when a later one is proposed.
+    const first = await proposed("aaaa0001aaaa");
+    assert.equal((await post(`/api/governance/approvals/${first.approvalId}/grant`, { fingerprint: first.fingerprint })).status, 200);
+    const intent = (await effects.getIntentByProposal(orbitId, first.proposal.id))!;
+    let second!: Proposed;
+    driver.executeCalls = 0;
+    driver.meanwhile = async () => {
+      driver.meanwhile = async () => undefined;
+      second = await proposed("aaaa0002aaaa");
+    };
+    const late = await post(`/api/factory/intents/${intent.id}/dispatch`, {});
+    assert.deepEqual([late.status, driver.executeCalls], [409, 0], textOf(late.body));
+    assert.match(textOf(late.body), /proposal_cancelled.*superseded before dispatch/);
+    assert.deepEqual(await stands(first), ["superseded", "superseded", "cancelled", "consumed"]);
+
+    // A project that may not change staging any more refuses the next: what was proposed before it goes on as it was.
+    const says = async (environments: string[]): Promise<void> => {
+      const now = ((await owner.get("/api/factory/bindings")).body as ProjectBindingView[]).find((x) => x.id === project.id)!;
+      const r = await owner.send("PATCH", `/api/factory/bindings/${project.id}`, { config: { ...now.config, environments } }, ifMatch(now.version));
+      assert.equal(r.status, 200, textOf(r.body));
+    };
+    await says(["production"]);
+    const refusedOne = await propose("aaaa0003aaaa");
+    assert.equal(refusedOne.status, 403);
+    assert.match(textOf(refusedOne.body), /outside_project_binding/);
+    assert.deepEqual(await stands(second), ["proposed", "approval_requested", null, "pending"]);
+    await says([]);
+
+    // One nobody approved yet is not asked for any more, once another took its place.
+    const third = await proposed("aaaa0003aaaa");
+    await eventually(() => stands(second), (s) => s[3] !== "pending");
+    assert.deepEqual(await stands(second), ["superseded", "superseded", null, "expired"]);
+    assert.deepEqual(await stands(third), ["proposed", "approval_requested", null, "pending"]);
   });
 
   test("rehearses pinned staging deploy, timeout ambiguity readback, wrong revision/smoke failure, target lock & governed rollback", async () => {

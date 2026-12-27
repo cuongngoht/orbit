@@ -345,9 +345,10 @@ There is no second mission engine, approval ledger, scheduler or audit log.
   the lease is still theirs. A branch is only ever made, never moved, and never the default or a protected one. "The branch
   is there" and "the request is open" are recorded apart.
 - **What nobody answered is read, and not sent again.** For four minutes "nothing is there" proves nothing: it may still be
-  under way. (A request that waits two minutes for its turn is given up unsent, so nothing of it sets out later.) After that, the request is there and is taken for it, whoever pressed the button; or the branch is, at that very
-  commit, and the request alone is opened once everything was asked again; or neither is, or something else is, and a person
-  is asked in Needs me. They look, which only reads, go on, leave it, or call it off.
+  under way. (A request that waits two minutes for its turn is given up unsent, so nothing of it sets out later.) After
+  that, the request is there and is taken for it, whoever pressed the button; or the branch is, at that very commit, and the
+  request alone is opened once everything was asked again; or neither is, or something else is, and a person is asked in
+  Needs me. They look, which only reads, go on, leave it, or call it off.
 - **What it stood on is gone.** A base that moved and another candidate end a proposal, which says so, and the change is
   verified again on the new base. Work that is called off, an access taken away and a rule that no longer allows it end it too.
   While the Factory is suspended it waits. Reading back stays possible throughout, and nothing out there is ever removed: a
@@ -362,19 +363,84 @@ There is no second mission engine, approval ledger, scheduler or audit log.
 
 ### F8b. CI counts only for the exact revision
 
-- The owner keeps the required workflows or pipelines on the project binding, versioned, by provider, repository and
-  definition id. A caller cannot shorten the list, and an empty list never passes.
-- The server fetches the evidence and decides what is trusted. What a person types is a note.
-- A receipt is bound to the account, order, repository, pull request, head SHA, definition, run, attempt, status,
-  conclusion, times and URL. The newest **run** is chosen first and then its newest attempt; an attempt number is never
-  compared across runs. An older observation never replaces a newer one.
-- Two ways to match, and no third: the commit that was built is the head itself; or it is a merge whose two parents are
-  the pinned base and the head. Everything else is "not verified".
-- Only success counts. Pending, missing, skipped, cancelled, timed out, failed, unknown and stale do not.
-- The local gate (before a pull request) and the `PR_VERIFIED` gate (after it, with CI) are two gates, so neither waits
-  for the other. The second is asked again at the handoff and once more right before the owner's acceptance. A handoff
-  that is a diagnosis says so and never claims the target. A later commit rewrites no past acceptance.
-- The timeline, Today, Needs me and the delivery review read one state.
+- **The list is the owner's, on the project.** The checks that have to pass stand on the binding, each by its provider, its
+  repository and its own id there, chosen from what the repository has, and held to one version of its file where the owner
+  says so. One whose provider is not its repository's is refused as it is written. The current binding governs: what it asks
+  for from now on is asked of work under way, and what it asks for no longer is not held against it. A list a caller sends
+  along is no list at all, and an empty one never passes.
+- **The server reads, and nobody's word is evidence.** A look takes in the pull request, where its two branches stand, and
+  the runs of the very commit that was verified, on this branch of this repository. A webhook has a look come sooner, and
+  what it says of a run is never taken. What a person enters (`POST orders/:id/ci-receipts`) is a note beside what was read;
+  the body may not call itself trusted, and the table refuses a row that does. A look needs no right to write, and starts,
+  stops and writes nothing.
+- **A run proves something of what it ran on, and of nothing else.** Two ways, and no third: it built the verified head
+  itself; or a merge whose two parents are exactly the pinned base and that head. Azure DevOps names the commit it built,
+  and that commit is read. GitHub names only the head: its test merge is read, and counts when that pull request was the
+  branch's only one, has gone onto the branch it was verified for since before the run was started, and that branch still
+  stands where it stood. **What a run tested is settled once, one way or the other**: what is there after the branch moved
+  on, or after the pull request was put elsewhere and back, says nothing of what was there then. What nobody can tell any
+  more *does not count*, with why; a run of the branch itself settles it.
+- **The newest run speaks**: by its number, and within one run by its try. A number of tries is never compared across runs.
+  While the newest failed or has not ended, nothing older takes its place, whatever it ran on; a success that proves nothing
+  is passed over for the newest one before it that proves something. Only success counts.
+- **A look is whole, or it is nothing.** A page that cannot be read takes the whole look back, so an answer that is missing
+  is never taken for a run that is not there; a list too long to follow to its end is one that cannot be read. One that
+  began before the last that was kept is dropped. What could not be read is said beside what is known, and a check that the
+  last look did not ask for is *not read yet*, never *no run*, whatever an earlier one had found of it.
+- **Its time is kept with it.** From the moment it is open it is read again after as long as nothing has moved for, between
+  one minute and a quarter of an hour; once an hour when nothing is under way; and for two weeks. Whoever looks meanwhile
+  puts none of that off, and a try that came to nothing rests like one that worked. What a webhook says while a look is under
+  way has it read again at once. Whichever server comes next goes on where the last one stopped, and nothing is written for
+  it.
+- **A provider that asks to be left alone is.** It asks that of a sign-in, not of a page that wants to know something: until
+  the time is over nothing goes out with that sign-in, for the minute's round, a webhook, a person and an acceptance alike.
+  The rule stands where every request with a sign-in goes out, so it holds for Today, the reviews and Teams as well.
+- **Two gates, so neither waits for the other.** The independent verification lets a candidate be proposed, and what it ran
+  is told from its own record: one that calls itself so and was entered by anybody else is refused. A hand-in is held to a
+  pull request that stands for the work, and to no check that failed: that is the engineer's to mend. What still runs is not
+  theirs to wait for: the result is taken, and waits at its provider. A diagnosis is taken as one, says what it lacks, and
+  never claims the target.
+- **Read once more as it is accepted.** The pull request and its checks are read before the transaction, and it judges what
+  that very look brought. Short of its target it is refused with what is missing; not readable now, nothing is accepted
+  either. The order keeps the delivery as it was judged and the database lets nobody change it: a later commit, a later run,
+  a list that grew or a step of the engineer's that was still on its way rewrites no acceptance, and nobody follows that
+  pull request any more. A hand-in that is sent again is the one that was taken, and is told so.
+- **One standing, and whose move it is.** One pure function derives nine steps apart -- verification here, approval, branch,
+  pull request, reading back, checks, release, acceptance, company record -- with what is short of the target and who moves
+  next: the owner, the engineer, Orbit Web or the provider. The mission's page, the hand-in, Needs me and Today read that
+  one. In Today a result whose checks still run is the provider's move, and one whose pull request waits for its owner's
+  approval says to decide on that first. It is the provider's move only once Orbit Web has asked it for every check, and
+  only while each gets going by itself: one that waits there for somebody to let it run, and one that nothing has started
+  within half an hour, is the owner's to look after. A provider that does not answer is Orbit Web's to ask again; a sign-in
+  that is not let in, or a repository that is another now, is the owner's to put right. Which pull request stands for the
+  work follows from its candidate, so work that goes back to a change verified before goes back to that one's.
+- **A merge is held to the same thing**: the order's own pull request, at its commit, onto its branch, with its checks
+  passed. It is read again before the approval is spent and before it is sent.
+- **A release is what was carried out, not what is said of it.** `STAGING_VERIFIED` and `PRODUCTION_VERIFIED` ask for all of
+  the above and for a release of that commit that was approved, carried out and confirmed, and then seen to be well there by
+  its owner. The commit that merged it counts too, where its files are the very ones that were verified. What was sent to a
+  place last is what runs there, whether or not anybody looked since and whoever's work it was: a later release or a
+  rollback takes an earlier one's place, and the same release may be asked for again. (Work that goes on to production only
+  passes through staging: other work may follow it there.)
+- **A release that gives way does so with the one that takes its place.** Both are written down in one transaction, so one
+  that is refused takes nobody's place; and one that gave way is not sent, however far it had come.
+- **No work is given a target nothing here can bring it to.** Orbit Web ships a driver for pull requests, and none that
+  merges, deploys or migrates. So on an installation as it comes the two targets beyond a pull request are shown closed with
+  why, and a transfer that asks for one is refused; the Factory's writes to outside databases belong to those targets and
+  wait with them. A driver says itself what it carries out, and one that is bound opens them. Work that is to come to a pull
+  request names its project when it is transferred.
+- **What it cannot see.** GitHub does not say which merge a run tested: a base branch forced away and back between two looks
+  is noticed only if GitHub lists an event for it on the pull request, or tries its merge again. Azure DevOps names the
+  commit, so nothing has to be concluded there. What somebody does at the provider in the seconds between the last look and
+  the acceptance is not in it: the record says which commit, which runs and which revision of the project were judged. A run
+  that waits for a machine that never comes is under way as long as its provider says so, and so is one that was deleted
+  there before its end was read, until a newer one speaks. What was sent to a place without Orbit Web is not known here.
+- **What stays with one server.** A provider's wish to be left alone is remembered by the server that heard it: another
+  one beside it asks once more, and hears it itself. Which of two looks is the later goes by the clocks of the servers that
+  made them.
+- **What does not come back by itself.** Work that was given for staging or production while something here could carry a
+  release out, and nothing can any more, waits for a release nobody can make. Its owner is told so as they ask for one; it
+  ends with that work called off, or with a driver that is there again.
 
 ### F9. Microsoft Teams, through one app of the installation's own
 
@@ -558,13 +624,24 @@ Paths are under `integrations/orbit-web/apps/api/src/` unless they start with `p
 | The policy says `deny` | refused | refused |
 | The base branch moved | rebuilt on the old base and opened | the old decision is void; the candidate is verified again |
 | An answer lost after the push or after the request was made | an error; a retry is refused because the branch exists | `UNKNOWN`, read back, linked or finished under a new lease, or Needs me |
-| Work that names no project | opened at once | onto the default branch only, and always waits for a person |
+| Work that names no project | opened at once | goes no further than Local Verified: a target beyond it needs a project, and the transfer says so |
 | A project's protected paths | read from the patch's text, so a name git quotes was missed; `docker/**` matched nothing | read from git's trees, with `*` and `**`; what decides builds, checks and reviews is held apart always |
 | "Allowed environments" of a project | kept and signed, and nothing read it | a deployment, a rollback or a database write elsewhere is refused |
 | Suspending the Factory while its work is paused | refused | done |
-| `trusted` on a CI receipt | the client says | the server decides; what a person enters is a note |
-| `requiredWorkflows` | the caller of `propose` says | on the versioned binding, the owner's |
-| Accepting `PR_VERIFIED` | verification receipts only | the tree, the pull request and required CI, green on the current head, asked again right before |
+| `trusted` on a CI receipt | the client says | refused; what a person enters is a note, and the server reads the runs itself |
+| `requiredWorkflows` | the caller of `propose` says | on the versioned binding, the owner's (`gateDefinitions`, which nothing read, is gone) |
+| Accepting `PR_VERIFIED` | verification receipts only | the tree, the pull request and required CI, green on the verified commit, read again right before |
+| Accepting `STAGING_VERIFIED`, `PRODUCTION_VERIFIED` | verification receipts only | that, and a release of that commit that was carried out, seen to be well, and is the last that was sent there, by whatever work |
+| A release proposed after another of the same work | the earlier one gave way even when the new one was refused, and could still be sent when it had been approved | both or neither; one that gave way is not sent, and nobody is asked for it any more |
+| Choosing one of those two for new work | offered by the policy alone, though nothing on the installation could carry a release out | offered where a driver carries it out. Orbit Web ships none: both are closed, with why, and the Factory's writes to outside databases with them |
+| Saying that a release is well (`releases/:id/verify`) | any body, of any release | what was seen there, of one that was approved, carried out and confirmed |
+| Deploying the same again after something else took its place | refused as a duplicate, for ever | a new proposal, with an approval of its own |
+| A step recorded after the work was accepted or called off | set the work order back | refused (`order_over`) |
+| Handing in work whose pull request has a failed check | taken | refused with which one failed and where; a diagnosis is taken as one |
+| A hand-in sent again because its answer was lost | refused as another attempt's | told which revision it is |
+| Choosing a runtime for work that is over | the engineer's profile was changed for nothing | refused (`order_over`) |
+| An owner's decision on work, and a lead's plan | took the work before the account's audit chain, and could meet whoever records something of that work | the chain first, as ADR 0064 has it |
+| A `git_merge` | the caller's numbers | the order's own pull request, its commit and branch, its checks passed; read again before it is sent |
 | A pull request by a connector outside the Factory | `connector.write` | unchanged |
 | Signing in to Orbit Web | user name and password | the same; and with Microsoft, for an account its person let in with that password |
 | Connecting an Outlook mailbox | needs a registration in the server's environment (`ORBIT_WEB_EMAIL_MICROSOFT_*`) | goes through the installation's Microsoft app; a registration in the environment is still used where there is one |
@@ -581,10 +658,10 @@ Every tier is reported by itself; a fake's PASS is never called live.
 
 | Tier | What it proves | Where |
 |---|---|---|
-| Pure domain | keys, ordering, rounds, periods over daylight saving, digests, CI matching | `*.spec.ts` beside the code; `packages/*` |
+| Pure domain | keys, ordering, rounds, periods over daylight saving, digests, what a run proves and which run speaks | `*.spec.ts` beside the code; `packages/*` |
 | PostgreSQL | uniqueness, leases, two workers, restarts, retention, account isolation, refused databases | `apps/api/tests/integration`, on PostgreSQL 17 with pgvector |
 | Providers | paging, throttling, faults, a lost answer after a write | stateful fakes of GitHub and Azure DevOps behind the same `gh` and `az` commands |
-| Git | what a review's change is, however it was made; the commit of a proposal, a branch that is only ever made, foreign branches, a moved base | real temporary repositories; at both providers' stand-ins a pull request exists only for a branch that is really there |
+| Git | what a review's change is, however it was made; the commit of a proposal, a branch that is only ever made, foreign branches, a moved base; which commit a run tested | real temporary repositories; at both providers' stand-ins a pull request exists only for a branch that is really there, and a test merge is a merge git made |
 | Browser | the 08:00 journey, keyboard, deep links, sizes, accessibility; whole flows through the pages (`flows.mjs`) | `tests/ui`, Playwright and axe |
 | Sandbox | limits, inputs without credentials | `apps/api/tests/sandbox`, real containers |
 | Real CLIs | how the pinned `gh` and `az` answer | `gh api` and `az rest`, run for real |
@@ -598,7 +675,12 @@ What each phase must show is in [the acceptance report's matrix](../../integrati
 - An owner sees fewer pull requests open by themselves, and has to confirm more of them, until they opt in.
 - A busy base branch makes a Factory candidate be verified again more often. That is the price of a decision that means
   the exact revision.
-- A project with no required workflow configured cannot reach `PR_VERIFIED`. The page says what to configure.
+- A project with no required workflow configured cannot reach `PR_VERIFIED`, and work with no project cannot be asked to.
+  The page says what to configure.
+- Staging and production wait for somebody to bind a deployment driver, which is code and not a setting. That takes
+  something from what 0.8.2 showed, and nothing from what it did.
+- On GitHub a check that runs only for pull requests proves nothing once the base has moved before it was read: it has to
+  run for the branch too, or the change is verified again. A repository whose checks run on `push` never meets this.
 - Every request to a provider starts a CLI process, and `az` is the slower of the two. Calls are bounded and few; what
   they cost is measured in the acceptance report.
 - A GitHub sign-in made with `gh` carries the scopes GitHub CLI asks for, which include writing. Today shows that, and

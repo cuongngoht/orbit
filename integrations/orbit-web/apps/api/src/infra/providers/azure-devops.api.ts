@@ -13,11 +13,11 @@ import { ProviderError, type ProviderAnswer, type ProviderRequest } from "./tran
 type Json = Record<string, unknown>;
 
 export const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-const text = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
-const guid = (v: unknown): string | null => (isGuid(v) ? v.toLowerCase() : null);
-const id = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);
-const instant = (v: unknown): string | null => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
-const sha = (v: unknown): string | null => (typeof v === "string" && /^[0-9a-f]{40,64}$/i.test(v) ? v.toLowerCase() : null);
+export const text = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+export const guid = (v: unknown): string | null => (isGuid(v) ? v.toLowerCase() : null);
+export const id = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);
+export const instant = (v: unknown): string | null => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
+export const sha = (v: unknown): string | null => (typeof v === "string" && /^[0-9a-f]{40,64}$/i.test(v) ? v.toLowerCase() : null);
 const branch = (v: unknown): string | null => text(v)?.replace(/^refs\/heads\//, "") ?? null;
 
 export const unreadable = (what: string): ProviderError => new ProviderError("azure_devops", `Azure DevOps's answer about ${what} could not be read`, { problem: "invalid_answer" });
@@ -103,6 +103,8 @@ export interface AzurePullRequest {
   // The commits are those of its last merge attempt (null: none was made yet).
   base: { ref: string; sha: string | null };
   head: { ref: string; sha: string | null };
+  // What its last merge attempt made; completed: the commit that merged it.
+  mergeCommit: string | null;
   reviewers: AzureReviewer[];
   createdAt: string;
 }
@@ -190,6 +192,7 @@ export function parseAzurePullRequest(v: unknown): AzurePullRequest | null {
     repositoryId,
     base: { ref: target, sha: commit(v.lastMergeTargetCommit) },
     head: { ref: source, sha: commit(v.lastMergeSourceCommit) },
+    mergeCommit: commit(v.lastMergeCommit),
     reviewers: reviewers as AzureReviewer[],
     createdAt,
   };
@@ -375,7 +378,7 @@ export class AzureDevOpsApi {
 
   // A read of a resource that may still be in preview at 7.1: Azure DevOps says so of one that is, having done nothing, and
   // takes the same request with the flag.
-  private async versioned(profile: string, resource: string, organization: string, path: string, query: Record<string, string>, o: Omit<ProviderRequest, "target">): Promise<ProviderAnswer> {
+  async versioned(profile: string, resource: string, organization: string, path: string, query: Record<string, string>, o: Omit<ProviderRequest, "target">): Promise<ProviderAnswer> {
     const ask = (version: string): Promise<ProviderAnswer> => this.transport.send(profile, { target: organizationUrl(organization, path, { ...query, "api-version": version }), ...o });
     if (this.previews.has(resource)) return ask("7.1-preview");
     try {

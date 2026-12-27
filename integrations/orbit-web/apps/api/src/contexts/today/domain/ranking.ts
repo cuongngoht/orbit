@@ -39,9 +39,12 @@ export function momentOf(p: WorkDays, now: number): Moment {
 // work goes on as it is is theirs to say. (What somebody wrote since in a conversation just waits for them, as ever.)
 const isToSettle = ({ view: { mission, talk } }: Entry): boolean => talk === null && mission?.asks === true;
 
+// A decision that cannot be made before another one of the person's: that one is asked of them first.
+const comesAfter = (e: Entry): boolean => e.decides && e.view.needs.length > 0;
+
 function groupOf(e: Entry): TodayGroup {
   if (e.view.done !== null && !isToSettle(e)) return "done";
-  if (e.view.turn !== null || isPutOff(e)) return "waiting";
+  if (e.view.turn !== null || isPutOff(e) || comesAfter(e)) return "waiting";
   if (e.decides || isToSettle(e)) return "decide";
   return isGivenAway(e) && e.view.mission?.asks === false ? "delegated" : "today";
 }

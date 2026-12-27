@@ -6,6 +6,7 @@
 //   - WHAT IS WRONG (`problem`): sign in again, no access, gone, wait, try later, or a request that is wrong as it is;
 //   - WHETHER IT MAY HAVE HAPPENED (`mayHaveHappened`): a write that got no answer, or a server's error, is not known to
 //     have failed. Only a read of the provider settles it: it is never sent again on a guess.
+import type { Clock } from "../../core/clock.js";
 import { redactSecrets } from "../security/redact.js";
 
 export type ProviderName = "github" | "azure_devops" | "microsoft_teams";
@@ -26,7 +27,7 @@ export interface ProviderRequest {
   etag?: string | null;
   signal?: AbortSignal;
   timeoutMs?: number;
-  // Counts it, and refuses it once the provider asked for a pause (RequestMeter).
+  // Counts it, and is told what it asked for (RequestMeter).
   meter?: RequestMeter;
 }
 
@@ -74,9 +75,17 @@ export class ProviderError extends Error {
 
 export const providerName = (p: ProviderName): string => NAMES[p];
 
-// THE REQUESTS ONE PIECE OF WORK MAKES with a sign-in, counted -- and stopped once the provider asked for a pause: with a
-// refusal, or with an answer it accepted (Azure DevOps slows a sign-in down so before it refuses it; that answer is used).
-// Several of them under way at once stop together. Whoever holds the meter says the pause on the connection.
+// How long a provider asks whoever just made a request to wait (null: it does not): with a refusal, or with an answer it
+// accepted (Azure DevOps slows a sign-in down so before it refuses it; that answer is used).
+function pauseIn(back: ProviderAnswer | ProviderError): number | null {
+  const asked = !(back instanceof ProviderError) ? back.retryAfterMs : back.problem === "rate_limited" ? (back.retryAfterMs ?? MINUTE) : null;
+  return asked !== null && asked > 0 ? asked : null;
+}
+
+const waits = (provider: ProviderName, retryAfterMs: number | null, message = `${NAMES[provider]} asks to wait before the next request`): ProviderError => new ProviderError(provider, message, { problem: "rate_limited", retryAfterMs });
+
+// THE REQUESTS ONE PIECE OF WORK MAKES with a sign-in, counted, and the longest pause that was asked for meanwhile. Whoever
+// holds the meter says that on the connection.
 export class RequestMeter {
   calls = 0;
   // The pause that was asked for (null: none).
@@ -84,40 +93,78 @@ export class RequestMeter {
 
   constructor(private readonly provider: ProviderName) {}
 
-  // Before each request.
+  // Before each request that goes out.
   next(): void {
-    if (this.pauseMs !== null) throw this.pause();
     this.calls += 1;
   }
 
   // After each: the answer that was accepted, or the refusal.
   heard(back: ProviderAnswer | ProviderError): void {
-    const asked = !(back instanceof ProviderError) ? back.retryAfterMs : back.problem === "rate_limited" ? (back.retryAfterMs ?? MINUTE) : null;
-    if (asked !== null && asked > 0) this.pauseMs = Math.max(this.pauseMs ?? 0, asked);
+    const asked = pauseIn(back);
+    if (asked !== null) this.pauseMs = Math.max(this.pauseMs ?? 0, asked);
   }
 
   pause(): ProviderError {
-    return new ProviderError(this.provider, `${NAMES[this.provider]} asks to wait before the next request`, { problem: "rate_limited", retryAfterMs: this.pauseMs });
+    return waits(this.provider, this.pauseMs);
   }
 }
 
-// HOW MANY REQUESTS TO ONE PROVIDER ARE UNDER WAY AT ONCE, whoever's they are: each is a process of the provider's CLI on
-// this server, and both providers ask for few at a time. One that nobody waits for any more gives its place up unsent.
+// THE WAY OUT TO ONE PROVIDER, one for everybody who asks it for something.
+//
+// HOW MANY REQUESTS ARE UNDER WAY AT ONCE, whoever's they are: each is a process of the provider's CLI on this server, and
+// the providers ask for few at a time. One that nobody waits for any more gives its place up unsent.
+//
+// WHO WAS ASKED TO WAIT. It is a sign-in that a provider asks to wait, and not the one thing that was asked for with it. So
+// until that is over nothing goes out with that sign-in, whoever asks and whatever for: it is refused here, in the words the
+// provider refused the last one with. (Kept in this process alone: another server, or one that starts again, is told so by
+// the first request it makes.)
 export class RequestLanes {
   private readonly waiting: (() => void)[] = [];
+  // Until when each sign-in that was asked to waits, and in which words.
+  private readonly resting = new Map<string, { readonly until: number; readonly why: string }>();
 
   constructor(
     private readonly provider: ProviderName,
     private free: number,
+    private readonly clock: Clock,
   ) {}
 
-  async run<T>(request: ProviderRequest, send: () => Promise<T>): Promise<T> {
+  async run(profile: string, request: ProviderRequest, send: () => Promise<ProviderAnswer>): Promise<ProviderAnswer> {
     if (!(await this.enter(request.signal))) throw new ProviderError(this.provider, `Orbit Web stopped before it asked ${NAMES[this.provider]}`, { problem: "stopped" });
     try {
-      return await send();
+      this.assertMayAsk(profile, request);
+      const answer = await send();
+      this.heard(profile, answer);
+      return answer;
+    } catch (err) {
+      if (err instanceof ProviderError) this.heard(profile, err);
+      throw err;
     } finally {
       this.leave();
     }
+  }
+
+  // (One that waited for its place while another was told to wait goes unsent as well.)
+  private assertMayAsk(profile: string, request: ProviderRequest): void {
+    const rest = this.resting.get(profile);
+    if (rest === undefined) return;
+    const left = rest.until - this.clock.now().getTime();
+    if (left <= 0) {
+      this.resting.delete(profile);
+      return;
+    }
+    const refused = waits(this.provider, left, rest.why);
+    request.meter?.heard(refused);
+    throw refused;
+  }
+
+  // The longest wait it was asked for counts.
+  private heard(profile: string, back: ProviderAnswer | ProviderError): void {
+    const asked = pauseIn(back);
+    if (asked === null) return;
+    const until = this.clock.now().getTime() + asked;
+    if (until <= (this.resting.get(profile)?.until ?? 0)) return;
+    this.resting.set(profile, { until, why: (back instanceof ProviderError ? back : waits(this.provider, asked)).message });
   }
 
   // True once there is a place; false when the request was given up on first.

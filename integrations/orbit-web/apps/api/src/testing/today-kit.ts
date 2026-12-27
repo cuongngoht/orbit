@@ -29,6 +29,7 @@ import { CLOCK } from "../core/clock.js";
 import { PUBLIC_HTTPS } from "../core/tokens.js";
 import { JobQueue } from "../contexts/shared/infrastructure/jobs.js";
 import { DayPlanner } from "../contexts/executive/application/day-planner.js";
+import { DeliveryChecks } from "../contexts/factory/application/delivery-checks.service.js";
 import { PullRequestWorker } from "../contexts/factory/application/pull-request-worker.js";
 import { PullReviewKeeper } from "../contexts/pull-reviews/application/review-keeper.js";
 import { ConversationListener } from "../contexts/teams/application/conversation-listener.js";
@@ -93,7 +94,7 @@ export class TodayKit {
     for (let i = 0; i < 2; i += 1) await Promise.all(apps.map((a) => a.get(TodayDayKeeper).tick()));
     const drained = (): Promise<unknown> => Promise.all(apps.map((a) => a.get(JobQueue).drained(30_000)));
     await drained();
-    for (let i = 0; i < 2; i += 1) await Promise.all(apps.flatMap((a) => [a.get(ConversationListener).tick(), a.get(OutboundSender).tick(), a.get(PullRequestWorker).tick()]));
+    for (let i = 0; i < 2; i += 1) await Promise.all(apps.flatMap((a) => [a.get(ConversationListener).tick(), a.get(OutboundSender).tick(), a.get(PullRequestWorker).tick(), a.get(DeliveryChecks).tick()]));
     await drained();
     for (let i = 0; i < 2; i += 1) {
       await Promise.all(apps.map((a) => a.get(PullReviewKeeper).tick()));

@@ -3,31 +3,12 @@
 // commit -- is there as it is documented or the answer is refused: a half-read one would say somebody has nothing to do.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import type { AzTransport } from "./az.transport.js";
+import { problemOf, ScriptedTransport, without, type Json } from "../../testing/scripted-transport.js";
 import { AzureDevOpsApi, organizationUrl, parseAzurePullRequest, parseWorkItem, parseWorkItemType, type AzureRepository } from "./azure-devops.api.js";
-import type { GhTransport } from "./gh.transport.js";
 import { GitHubApi, lastPageOf, nextPageOf, parseGitHubEvent, parseGitHubIssue, parseGitHubPullRequest, parseGitHubReview } from "./github.api.js";
-import { ProviderError, type ProviderAnswer, type ProviderRequest } from "./transport.js";
-
-type Json = Record<string, unknown>;
-const without = (v: Json, key: string): Json => Object.fromEntries(Object.entries(v).filter(([k]) => k !== key));
-
-// A transport that answers each request in turn, and keeps what was asked.
-class Scripted {
-  readonly asked: ProviderRequest[] = [];
-
-  constructor(private readonly answers: (Partial<ProviderAnswer> | ProviderError)[]) {}
-
-  send(_profile: string, request: ProviderRequest): Promise<ProviderAnswer> {
-    this.asked.push(request);
-    const next = this.answers.shift();
-    if (next === undefined) return Promise.reject(new Error(`nothing is scripted for ${request.target}`));
-    return next instanceof ProviderError ? Promise.reject(next) : Promise.resolve({ status: 200, headers: new Map(), body: null, retryAfterMs: null, ...next });
-  }
-}
+import { ProviderError } from "./transport.js";
 
 const SHA = "a".repeat(40);
-const problem = (work: Promise<unknown>): Promise<string> => work.then(() => "answered", (err: unknown) => (err instanceof ProviderError ? err.problem : String(err)));
 
 describe("GitHub's issues and pull requests", () => {
   const issue: Json = {
@@ -91,33 +72,33 @@ describe("GitHub's issues and pull requests", () => {
   test("a page says which comes next and which is last, by the Link header alone; an unchanged one is none", async () => {
     const link = '<https://api.github.com/repositories/10/issues?per_page=100&page=3>; rel="next", <https://api.github.com/repositories/10/issues?per_page=100&page=9>; rel="last"';
     assert.deepEqual([nextPageOf(link), lastPageOf(link), nextPageOf(undefined)], [3, 9, null]);
-    const t = new Scripted([{ body: [issue], headers: new Map([["link", link], ["etag", 'W/"x"']]) }, { status: 304 }, { body: [issue, { number: 8 }] }, { body: { message: "no list" } }]);
-    const api = new GitHubApi(t as unknown as GhTransport);
+    const t = new ScriptedTransport([{ body: [issue], headers: new Map([["link", link], ["etag", 'W/"x"']]) }, { status: 304 }, { body: [issue, { number: 8 }] }, { body: { message: "no list" } }]);
+    const api = new GitHubApi(t.github);
     const app = { owner: "acme", name: "app" };
     const page = await api.issuesOf("/profile", app, "bob", 2, null);
     assert.deepEqual([page?.values.length, page?.next, page?.last, page?.etag], [1, 3, 9, 'W/"x"']);
     assert.equal(t.asked[0]?.target, "repos/acme/app/issues?state=open&assignee=bob&sort=created&direction=asc&per_page=100&page=2");
     assert.equal(await api.issuesOf("/profile", app, "bob", 2, 'W/"x"'), null);
     assert.equal(t.asked[1]?.etag, 'W/"x"');
-    assert.equal(await problem(api.issuesOf("/profile", app, "bob", 1, null)), "invalid_answer", "one entry that cannot be read refuses the page");
-    assert.equal(await problem(api.issuesOf("/profile", app, "bob", 1, null)), "invalid_answer");
+    assert.equal(await problemOf(api.issuesOf("/profile", app, "bob", 1, null)), "invalid_answer", "one entry that cannot be read refuses the page");
+    assert.equal(await problemOf(api.issuesOf("/profile", app, "bob", 1, null)), "invalid_answer");
   });
 
   test("the pull requests of a branch are those of the repository's own branch of that very name, whatever the list holds", async () => {
     // GitHub passes over a branch it cannot make out, and lists everybody's.
     const own = { ...pull, head: side("orbit/fix", 10) };
-    const t = new Scripted([{ body: [own, { ...own, number: 8, state: "closed" }, { ...own, number: 9, head: side("orbit/fix", 77) }, { ...own, number: 10, head: side("orbit/fix-2", 10) }, { ...own, number: 11, head: side("orbit/fix", null) }] }, { body: [{ number: 1 }] }]);
-    const api = new GitHubApi(t as unknown as GhTransport);
+    const t = new ScriptedTransport([{ body: [own, { ...own, number: 8, state: "closed" }, { ...own, number: 9, head: side("orbit/fix", 77) }, { ...own, number: 10, head: side("orbit/fix-2", 10) }, { ...own, number: 11, head: side("orbit/fix", null) }] }, { body: [{ number: 1 }] }]);
+    const api = new GitHubApi(t.github);
     const app = { owner: "acme", name: "app", id: 10 };
     assert.deepEqual((await api.pullRequestsFrom("/profile", app, "orbit/fix")).map((p) => [p.number, p.open]), [[7, true], [8, false]], "not a fork's of the same name, nor another branch's");
     assert.equal(t.asked[0]?.target, "repos/acme/app/pulls?state=all&head=acme%3Aorbit%2Ffix&sort=created&direction=desc&per_page=100");
     assert.equal(t.asked[0]?.method ?? "GET", "GET");
-    assert.equal(await problem(api.pullRequestsFrom("/profile", app, "orbit/fix")), "invalid_answer");
+    assert.equal(await problemOf(api.pullRequestsFrom("/profile", app, "orbit/fix")), "invalid_answer");
   });
 
   test("a pull request is opened of one branch onto another; an answer that cannot be read does not say it was not", async () => {
-    const t = new Scripted([{ status: 201, body: { ...pull, head: side("orbit/fix", 10) } }, { status: 201, body: { ok: true } }]);
-    const api = new GitHubApi(t as unknown as GhTransport);
+    const t = new ScriptedTransport([{ status: 201, body: { ...pull, head: side("orbit/fix", 10) } }, { status: 201, body: { ok: true } }]);
+    const api = new GitHubApi(t.github);
     const asked = { title: "Fix", body: "Why", head: "orbit/fix", base: "main", draft: true };
     assert.equal((await api.openPullRequest("/profile", { owner: "acme", name: "app" }, asked)).number, 7);
     assert.deepEqual([t.asked[0]?.method, t.asked[0]?.target, t.asked[0]?.body], ["POST", "repos/acme/app/pulls", asked]);
@@ -126,8 +107,8 @@ describe("GitHub's issues and pull requests", () => {
   });
 
   test("a name that is no repository's is refused before anything is asked", async () => {
-    const t = new Scripted([]);
-    assert.equal(await problem(Promise.resolve().then(() => new GitHubApi(t as unknown as GhTransport).issue("/profile", { owner: "acme", name: "../user" }, 1))), "refused");
+    const t = new ScriptedTransport([]);
+    assert.equal(await problemOf(Promise.resolve().then(() => new GitHubApi(t.github).issue("/profile", { owner: "acme", name: "../user" }, 1))), "refused");
     assert.equal(t.asked.length, 0);
   });
 });
@@ -188,35 +169,35 @@ describe("Azure DevOps's work items and pull requests", () => {
   });
 
   test("a project's work is asked for by its states, whatever they are called and quoted for the query", async () => {
-    const t = new Scripted([{ body: { workItems: [{ id: 102 }, { id: 105 }] } }, { body: { workItems: [{ id: "102" }] } }]);
-    const api = new AzureDevOpsApi(t as unknown as AzTransport);
+    const t = new ScriptedTransport([{ body: { workItems: [{ id: 102 }, { id: 105 }] } }, { body: { workItems: [{ id: "102" }] } }]);
+    const api = new AzureDevOpsApi(t.azure);
     assert.deepEqual(await api.workItemIds("/profile", "fabrikam", PROJECT, ["Đang làm", "Won't do yet"], 101), [102, 105]);
     assert.equal(t.asked[0]?.target, `https://dev.azure.com/fabrikam/${PROJECT}/_apis/wit/wiql?$top=200&api-version=7.1`);
     assert.deepEqual(t.asked[0]?.body, { query: "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.AssignedTo] = @Me AND [System.State] IN ('Đang làm', 'Won''t do yet') AND [System.Id] > 101 ORDER BY [System.Id]" });
-    assert.equal(await problem(api.workItemIds("/profile", "fabrikam", PROJECT, ["New"], 0)), "invalid_answer");
+    assert.equal(await problemOf(api.workItemIds("/profile", "fabrikam", PROJECT, ["New"], 0)), "invalid_answer");
   });
 
   test("a batch leaves out what the person cannot see -- as nothing, or as an entry of null -- and refuses one it cannot read", async () => {
-    const t = new Scripted([{ body: { value: [item, null] } }, { body: { value: [item] } }, { body: { value: [item, { id: 7 }] } }]);
-    const api = new AzureDevOpsApi(t as unknown as AzTransport);
+    const t = new ScriptedTransport([{ body: { value: [item, null] } }, { body: { value: [item] } }, { body: { value: [item, { id: 7 }] } }]);
+    const api = new AzureDevOpsApi(t.azure);
     const ids = async (asked: number[]): Promise<number[]> => (await api.workItems("/profile", "fabrikam", asked, [DUE])).map((w) => w.id);
     assert.deepEqual([await ids([101, 7]), await ids([101, 7])], [[101], [101]]);
     assert.equal((t.asked[0]?.body as Json).errorPolicy, "omit");
-    assert.equal(await problem(ids([101, 7])), "invalid_answer");
+    assert.equal(await problemOf(ids([101, 7])), "invalid_answer");
     assert.deepEqual(await ids([]), []);
     assert.equal(t.asked.length, 3, "nothing was asked about nothing");
   });
 
   test("a resource still in preview is asked for as such, once it said so -- and any other refusal is a refusal", async () => {
     const preview = new ProviderError("azure_devops", 'Azure DevOps refused the request (HTTP 400): The requested version "7.1" of the resource is under preview. The -preview flag must be supplied', { problem: "refused", status: 400 });
-    const t = new Scripted([preview, { body: { workItems: [] } }, { body: { workItems: [] } }, { body: { value: [] } }, new ProviderError("azure_devops", "TF51005: The query references a field that does not exist", { problem: "refused", status: 400 })]);
-    const api = new AzureDevOpsApi(t as unknown as AzTransport);
+    const t = new ScriptedTransport([preview, { body: { workItems: [] } }, { body: { workItems: [] } }, { body: { value: [] } }, new ProviderError("azure_devops", "TF51005: The query references a field that does not exist", { problem: "refused", status: 400 })]);
+    const api = new AzureDevOpsApi(t.azure);
     const wiql = (): Promise<number[]> => api.workItemIds("/profile", "fabrikam", PROJECT, ["New"], 0);
     await wiql();
     await wiql();
     await api.workItemTypes("/profile", "fabrikam", PROJECT);
     assert.deepEqual(t.asked.map((r) => /_apis\/wit\/(\w+)\?.*api-version=(.+)$/.exec(r.target.replace("types?", "types?&"))?.slice(1)), [["wiql", "7.1"], ["wiql", "7.1-preview"], ["wiql", "7.1-preview"], ["workitemtypes", "7.1"]]);
-    assert.equal(await problem(wiql()), "refused");
+    assert.equal(await problemOf(wiql()), "refused");
     assert.equal(t.asked.length, 5, "and is not asked again");
   });
 
@@ -224,15 +205,15 @@ describe("Azure DevOps's work items and pull requests", () => {
 
   test("the pull requests of a branch are those of the repository's own branch of that very name, whatever became of them", async () => {
     const own = { ...without(pull, "reviewers"), sourceRefName: "refs/heads/orbit/fix" };
-    const t = new Scripted([{ body: { value: [own, { ...own, pullRequestId: 6, status: "abandoned" }, { ...own, pullRequestId: 7, forkSource: { name: "refs/heads/orbit/fix" } }, { ...own, pullRequestId: 8, sourceRefName: "refs/heads/orbit/fix-2" }, { ...own, pullRequestId: 9, repository: { id: PROJECT } }] } }]);
-    const api = new AzureDevOpsApi(t as unknown as AzTransport);
+    const t = new ScriptedTransport([{ body: { value: [own, { ...own, pullRequestId: 6, status: "abandoned" }, { ...own, pullRequestId: 7, forkSource: { name: "refs/heads/orbit/fix" } }, { ...own, pullRequestId: 8, sourceRefName: "refs/heads/orbit/fix-2" }, { ...own, pullRequestId: 9, repository: { id: PROJECT } }] } }]);
+    const api = new AzureDevOpsApi(t.azure);
     assert.deepEqual((await api.pullRequestsFrom("/profile", "fabrikam", repository, "orbit/fix")).map((p) => [p.id, p.status]), [[5, "active"], [6, "abandoned"]]);
     assert.equal(t.asked[0]?.target, `https://dev.azure.com/fabrikam/${PROJECT}/_apis/git/repositories/${REPOSITORY}/pullrequests?searchCriteria.status=all&searchCriteria.sourceRefName=refs%2Fheads%2Forbit%2Ffix&$top=100&api-version=7.1`);
   });
 
   test("a pull request is opened of one branch onto another; an answer that cannot be read does not say it was not", async () => {
-    const t = new Scripted([{ status: 201, body: without(pull, "reviewers") }, { status: 201, body: { pullRequestId: 5 } }]);
-    const api = new AzureDevOpsApi(t as unknown as AzTransport);
+    const t = new ScriptedTransport([{ status: 201, body: without(pull, "reviewers") }, { status: 201, body: { pullRequestId: 5 } }]);
+    const api = new AzureDevOpsApi(t.azure);
     const asked = { title: "Sửa đăng nhập", description: "Vì sao", source: "orbit/fix", target: "main", draft: false };
     assert.equal((await api.openPullRequest("/profile", "fabrikam", repository, asked)).id, 5);
     assert.deepEqual([t.asked[0]?.method, t.asked[0]?.target], ["POST", `https://dev.azure.com/fabrikam/${PROJECT}/_apis/git/repositories/${REPOSITORY}/pullrequests?api-version=7.1`]);
@@ -242,8 +223,8 @@ describe("Azure DevOps's work items and pull requests", () => {
   });
 
   test("a repository is asked for by its ids; what is no organization's name is refused before anything is asked", async () => {
-    const t = new Scripted([{ body: { value: [pull] } }, { body: pull }]);
-    const api = new AzureDevOpsApi(t as unknown as AzTransport);
+    const t = new ScriptedTransport([{ body: { value: [pull] } }, { body: pull }]);
+    const api = new AzureDevOpsApi(t.azure);
     assert.equal((await api.pullRequestsOf("/profile", "fabrikam", repository, ANN, 100))[0]?.id, 5);
     assert.equal(t.asked[0]?.target, `https://dev.azure.com/fabrikam/${PROJECT}/_apis/git/repositories/${REPOSITORY}/pullrequests?searchCriteria.status=active&searchCriteria.reviewerId=${ANN}&$top=100&$skip=100&api-version=7.1`);
     assert.equal((await api.pullRequest("/profile", "fabrikam", repository, 5)).repositoryId, REPOSITORY);

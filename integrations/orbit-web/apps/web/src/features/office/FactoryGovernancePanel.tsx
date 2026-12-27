@@ -28,6 +28,7 @@ import { errorText } from "../../services/api";
 import { office } from "./api";
 import { FactoryBindings } from "./FactoryBindings";
 import {
+  eitherTarget,
   factoryApi,
   type FactoryCapabilityView,
   type FactoryDatabaseView,
@@ -128,6 +129,7 @@ export function FactoryGovernancePanel() {
   const readiness = useResource<FactoryReadinessView | null>((signal) => factoryApi.readinessOptional(signal), []);
   const isOff = readiness.data?.status === "UNPROVISIONED";
   const loadDetails = readiness.data !== null && !isOff;
+  const undeployed = (readiness.data?.closedTargets ?? []).filter((c) => c.by === "installation").map((c) => c.target);
 
   const bindings = useResource<ProjectBindingView[]>(loadDetails ? (signal) => factoryApi.bindings(signal) : null, [loadDetails]);
   const capabilities = useResource<FactoryCapabilityView[]>(loadDetails ? (signal) => factoryApi.listCapabilitiesOptional(signal) : null, [loadDetails]);
@@ -239,7 +241,7 @@ export function FactoryGovernancePanel() {
                 </Badge>
               </div>
               <Text size={200} block className={o.muted}>
-                Optional autonomous software engineering module with an isolated permanent engineer, verified pull requests, and controlled staging/production releases. Leave this off if your company only uses ordinary departments and CEO delegation.
+                {t("factory.off.about")}
               </Text>
             </div>
             <Button
@@ -658,10 +660,17 @@ export function FactoryGovernancePanel() {
               </div>
             )}
 
-            {pipes.length === 0 ? (
+            {undeployed.length > 0 && (
               <Text size={200} className={o.muted}>
-                No deployment pipelines registered yet. Register a pinned GitHub Actions or Azure DevOps workflow before targeting Staging or Production Verified deliveries.
+                {t("factory.pipelines.closed", { targets: eitherTarget(undeployed) })}
               </Text>
+            )}
+            {pipes.length === 0 ? (
+              undeployed.length === 0 && (
+                <Text size={200} className={o.muted}>
+                  {t("factory.pipelines.none")}
+                </Text>
+              )
             ) : (
               <div className={s.tableWrap}>
                 <table className={s.table} aria-label="Deployment pipelines">

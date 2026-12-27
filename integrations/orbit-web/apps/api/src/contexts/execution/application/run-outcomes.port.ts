@@ -191,6 +191,8 @@ export interface RunOutcomes {
   // Resolves an artifact from an authorized direct child's accepted hand-in so a lead can attach it verbatim by reference.
   resolveChildArtifact(orbitId: string, assignmentId: string, fence: number, partKey: string, artifactName: string): Promise<ResolvedChildArtifact>;
   handoff(actor: Actor, assignmentId: string, fence: number, h: SubmittedHandoff): Promise<{ revision: number; digest: string; missing: string[] }>;
+  // What this run handed in already (null: nothing). It hands in once: its answer may have been lost on the way to it.
+  handedIn(orbitId: string, assignmentId: string, runId: string): Promise<{ revision: number } | null>;
   question(actor: Actor, assignmentId: string, fence: number, question: string): Promise<void>;
   ended(actor: Actor, assignmentId: string, fence: number, end: RunEnd): Promise<void>;
   recovering(actor: Actor, assignmentId: string, fence: number, reason: string): Promise<void>;

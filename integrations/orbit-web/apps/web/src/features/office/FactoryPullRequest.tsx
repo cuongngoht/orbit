@@ -63,7 +63,7 @@ const sayOf = (pr: FactoryPullRequestReview): MessageKey => {
 
 // An address is a link only at the provider's own.
 const HOSTS: Readonly<Record<string, "github" | "azure">> = { "github.com": "github", "dev.azure.com": "azure" };
-function placeOf(url: string | null): { url: string; at: "github" | "azure" } | null {
+export function placeOf(url: string | null): { url: string; at: "github" | "azure" } | null {
   if (url === null || !URL.canParse(url)) return null;
   const { protocol, host } = new URL(url);
   const at = HOSTS[host];
@@ -98,6 +98,9 @@ function act(what: FactoryPullRequestAct, pr: FactoryPullRequestReview, why: str
   return what === "propose" ? factoryApi.proposeAgain(proposal) : factoryApi.decide(intent, what);
 }
 
+// One that is open is read together with what checks it, and that is asked for there (FactoryChecks).
+const offered = (pr: FactoryPullRequestReview): readonly FactoryPullRequestAct[] => (pr.status === "opened" ? pr.may.filter((what) => what !== "look") : pr.may);
+
 const earlierText = (state: FactoryPullRequestReview["earlier"][number]["state"], t: I18nContextValue["t"]): string => t(state === "open" ? "factory.pr.state.opened" : `factory.pr.state.${state}`).toLowerCase();
 
 export function FactoryPullRequest({ review: pr, onChanged }: { review: FactoryPullRequestReview; onChanged: () => Promise<void> }) {
@@ -112,6 +115,7 @@ export function FactoryPullRequest({ review: pr, onChanged }: { review: FactoryP
   const title = useRef<HTMLSpanElement>(null);
   const goesOn = useGoesOn(() => title.current);
   const word = wordOf(pr);
+  const may = offered(pr);
   const go = async (what: FactoryPullRequestAct): Promise<void> => {
     setSaid(null);
     const done = await run(async () => {
@@ -205,9 +209,9 @@ export function FactoryPullRequest({ review: pr, onChanged }: { review: FactoryP
       )}
       <div role="status">{said !== null && <Text size={200}>{said}</Text>}</div>
       {asked === null && <ProblemBar problem={problem} />}
-      {pr.may.length > 0 && (
+      {may.length > 0 && (
         <div className={s.acts}>
-          {pr.may.map((what) => (
+          {may.map((what) => (
             <Button
               key={what}
               size="small"

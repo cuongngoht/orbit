@@ -152,7 +152,7 @@ describe("F10b + Scenarios L & V: full tenant isolation, learning separation, op
           environments: ["staging"],
           databaseConnectionIds: [],
           protectedPaths: ["secrets/"],
-          gateDefinitions: ["unit"],
+          requiredWorkflows: [],
           dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: false },
           maxSpendUsd: null,
         },
@@ -180,7 +180,7 @@ describe("F10b + Scenarios L & V: full tenant isolation, learning separation, op
         projectBindingId: bindingA.id,
         bindingRevision: bindingA.revision,
         bindingDigest: bindingA.digest,
-        deliveryTarget: "PR_VERIFIED",
+        deliveryTarget: "LOCAL_VERIFIED",
         expectedAssignee: {
           departmentId: readyA.departmentId,
           employeeId: readyA.employeeId,
@@ -274,7 +274,7 @@ describe("F10b + Scenarios L & V: full tenant isolation, learning separation, op
     });
     assert.equal(proposed.status, 201, textOf(proposed.body));
     const propA = proposed.body as { proposal: ExternalProposalRecord; approvalId: string; fingerprint: string };
-    await target("PR_VERIFIED");
+    await target("LOCAL_VERIFIED");
 
     const pipeA = (
       await post(ownerA, "/api/factory/pipelines", {

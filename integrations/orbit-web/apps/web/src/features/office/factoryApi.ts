@@ -19,10 +19,12 @@ import type {
   FactoryTransferResult,
   FactoryUpdateEngineerRequest,
   ProjectBindingView,
+  RepositoryWorkflowsView,
   ResourceStrategy,
   RuntimeKind,
   UpdateProjectBindingRequest,
 } from "@orbit-web/contracts";
+import { useEffect } from "react";
 import type { Resource } from "../../hooks/useResource";
 import { get, idempotent, ifMatch, send } from "../../services/api";
 import { useOfficeRead } from "./api";
@@ -185,6 +187,9 @@ export const DELIVERY_TARGET_SHORT: Record<DeliveryTarget, string> = {
   PRODUCTION_VERIFIED: "Production Verified",
 };
 
+// "Staging Verified or Production Verified"
+export const eitherTarget = (targets: readonly DeliveryTarget[]): string => new Intl.ListFormat("en", { type: "disjunction" }).format(targets.map((t) => DELIVERY_TARGET_SHORT[t]));
+
 export const DELIVERY_TARGET_DESCRIPTIONS: Record<DeliveryTarget, string> = {
   LOCAL_VERIFIED: "Isolated local candidate patch and independent test verification — zero remote writes.",
   PR_VERIFIED: "All local gates plus a governed remote branch, pull request, and required CI checks (no merge).",
@@ -252,6 +257,8 @@ export const factoryApi = {
   bindings: (signal?: AbortSignal) => get<ProjectBindingView[]>("/api/factory/bindings", signal),
   createBinding: (body: CreateProjectBindingRequest) => send<ProjectBindingView>("POST", "/api/factory/bindings", body),
   updateBinding: (b: Pick<ProjectBindingView, "id" | "version">, body: UpdateProjectBindingRequest) => send<ProjectBindingView>("PATCH", `/api/factory/bindings/${encodeURIComponent(b.id)}`, body, ifMatch(b.version)),
+  // What checks changes in one of the company's repositories, as its provider lists it now.
+  workflowsOf: (repositoryId: string, signal?: AbortSignal) => get<RepositoryWorkflowsView>(`/api/factory/repositories/${encodeURIComponent(repositoryId)}/workflows`, signal),
   listRequirementsOptional: async (signal?: AbortSignal): Promise<FactoryRequirementView[]> => {
     try {
       const out = await get<FactoryRequirementView[]>("/api/factory/requirements", signal);
@@ -335,5 +342,23 @@ export const factoryApi = {
   attestDatabase: (id: string) => send<unknown>("POST", `/api/factory/databases/${encodeURIComponent(id)}/attest`, {}),
 };
 
-// The work order of a mission, read again as the mission moves: a pull request goes on by itself.
-export const useMissionOrder = (missionId: string): Resource<FactoryOrderView | null> => useOfficeRead<FactoryOrderView | null>((signal) => factoryApi.orderOf(missionId, signal), [missionId], [], missionId, { keepPrevious: false });
+// The next thing a page says Orbit Web does by itself, and when (null: nothing).
+const nextOf = (o: FactoryOrderView | null): string | null => (o === null ? null : ([o.deliveryReview.pullRequest.nextAt, o.deliveryReview.checks.nextAt].filter((x) => x !== null).sort()[0] ?? null));
+// How long after that time it is read again, so that it was done by then -- and, as long as it was not, how often.
+const GRACE_MS = 15_000;
+const LONGEST_MS = 60 * 60_000;
+
+// The work order of a mission, read again as the mission moves -- a pull request goes on by itself -- and once the time has
+// come the page itself gives for what comes next.
+export function useMissionOrder(missionId: string): Resource<FactoryOrderView | null> {
+  const read = useOfficeRead<FactoryOrderView | null>((signal) => factoryApi.orderOf(missionId, signal), [missionId], [], missionId, { keepPrevious: false });
+  const { reload, loadedAt } = read;
+  const next = nextOf(read.data);
+  useEffect(() => {
+    if (next === null) return undefined;
+    const wait = Math.min(Math.max(Date.parse(next) - Date.now(), 0) + GRACE_MS, LONGEST_MS);
+    const timer = setTimeout(() => void reload(), wait);
+    return () => clearTimeout(timer);
+  }, [next, loadedAt, reload]);
+  return read;
+}

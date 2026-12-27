@@ -2,9 +2,10 @@
 // revision; accepted by one press and transferred by another; and gone on with where it was left.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { FactoryReadinessView, FactoryRequirementView } from "@orbit-web/contracts";
+import type { DeliveryTarget, FactoryClosedTarget, FactoryReadinessView, FactoryRequirementView, FactoryTargetClosedBy } from "@orbit-web/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
+import { BINDING_ID, REPOSITORY_ID, projectBinding, requiredWorkflow } from "../../testing/factoryFixtures";
 import { fakeApi, withStatus, type FakeApi } from "../../testing/fakeApi";
 import { authSession } from "../../testing/fixtures";
 import { renderLive } from "../../testing/render";
@@ -13,7 +14,7 @@ import { FactoryTransferDialog, type FactoryTransferDialogProps } from "./Factor
 beforeEach(() => rememberSession(authSession()));
 afterEach(() => rememberSession(null));
 
-const READY = { status: "READY", departmentId: "d-sf", employeeId: "e-sf", employeeName: "Factory Engineer", appointmentId: "a-sf", slotRevision: 2, suspended: false, resourceStrategy: "MAX_AUTHORIZED", supportedTargets: ["LOCAL_VERIFIED"], blockers: [], activeOrderId: null } as unknown as FactoryReadinessView;
+const READY = { status: "READY", departmentId: "d-sf", employeeId: "e-sf", employeeName: "Factory Engineer", appointmentId: "a-sf", slotRevision: 2, suspended: false, resourceStrategy: "MAX_AUTHORIZED", supportedTargets: ["LOCAL_VERIFIED"], closedTargets: [], blockers: [], activeOrderId: null } as unknown as FactoryReadinessView;
 
 // The requirement as the server keeps it: each revision with a digest of its own.
 function requirement(n: number, over: Partial<FactoryRequirementView["current"]> = {}, state: FactoryRequirementView["state"] = "draft"): FactoryRequirementView {
@@ -22,9 +23,10 @@ function requirement(n: number, over: Partial<FactoryRequirementView["current"]>
   return { id: "req-1", state, version: n + (state === "accepted" ? 1 : 0), revisionId: current.id, revisionNo: n, digest, current, createdAt: "", updatedAt: "" } as unknown as FactoryRequirementView;
 }
 
-function open(over: Partial<FactoryTransferDialogProps> = {}) {
+// (`has`: what is there to be read when it opens.)
+function open(over: Partial<FactoryTransferDialogProps> = {}, has: { readiness?: unknown; bindings?: unknown } = {}) {
   const onClose = vi.fn();
-  const a = fakeApi().on("GET", "/api/factory/readiness", () => READY).on("GET", "/api/factory/bindings", () => []);
+  const a = fakeApi().on("GET", "/api/factory/readiness", () => has.readiness ?? READY).on("GET", "/api/factory/bindings", () => has.bindings ?? []);
   renderLive(<FactoryTransferDialog open initialObjective="Keep the session over a redirect" onClose={onClose} {...over} />);
   return { a, onClose, dialog: within(screen.getByRole("dialog")) };
 }
@@ -99,6 +101,60 @@ describe("a software requirement", () => {
     await press(dialog, "Accept Requirement");
     expect(await dialog.findByText(/^Requirement accepted \(rev 2\)/)).toBeInTheDocument();
     expect(sent(a).map((c) => c.path)).toEqual(["/api/factory/requirements/req-1/revisions", "/api/factory/requirements/req-1/accept"]);
+  });
+
+  // ---- what goes to a repository's provider ---------------------------------------------------------------------------------
+
+  const PULLS = { ...READY, supportedTargets: ["LOCAL_VERIFIED", "PR_VERIFIED"] };
+  const CONFIRM = "Confirm Transfer to Software Factory";
+
+  const closed = (target: DeliveryTarget, by: FactoryTargetClosedBy): FactoryClosedTarget => ({ target, by });
+  test("a target nothing on the installation can bring work to is closed, and it is said that it is this installation's", async () => {
+    const { dialog } = open({ drafted: requirement(1, {}, "accepted") }, { readiness: { ...PULLS, closedTargets: [closed("STAGING_VERIFIED", "installation"), closed("PRODUCTION_VERIFIED", "installation")] } });
+    expect(await dialog.findByText("Nothing on this installation deploys, so no work can be brought to Staging Verified or Production Verified.")).toBeInTheDocument();
+    for (const name of ["Staging Verified (STAGING_VERIFIED) — Not on this installation", "Production Verified (PRODUCTION_VERIFIED) — Not on this installation"]) expect(dialog.getByRole("radio", { name })).toBeDisabled();
+    expect(dialog.queryByRole("link", { name: "Review Company Governance Policies" })).toBeNull();
+  });
+
+  test("one the account's policy closes leads to that policy", async () => {
+    const { dialog } = open({ drafted: requirement(1, {}, "accepted") }, { readiness: { ...PULLS, supportedTargets: ["LOCAL_VERIFIED", "PR_VERIFIED", "STAGING_VERIFIED"], closedTargets: [closed("PRODUCTION_VERIFIED", "policy")] } });
+    expect(await dialog.findByText(/^This account's policy denies deployments to production, so no work can be brought to Production Verified\./)).toBeInTheDocument();
+    expect(dialog.getByRole("radio", { name: "Production Verified (PRODUCTION_VERIFIED) — Policy closed" })).toBeDisabled();
+    expect(dialog.getByRole("radio", { name: "Staging Verified (STAGING_VERIFIED)" })).toBeEnabled();
+    expect(dialog.getByRole("link", { name: "Review Company Governance Policies" })).toHaveAttribute("href", "#/office/company/policies");
+  });
+
+  test("a target beyond this machine needs a project: without one it is said, and nothing can be transferred", async () => {
+    const { dialog } = open({ drafted: requirement(1, {}, "accepted") }, { readiness: PULLS });
+    const local = await dialog.findByRole("radio", { name: /^Local Verified/ });
+    await waitFor(() => expect(dialog.getByRole("radio", { name: /^PR & CI Verified/ })).toBeEnabled());
+    await userEvent.click(dialog.getByRole("radio", { name: /^PR & CI Verified/ }));
+    expect(dialog.getByText(/^PR & CI Verified needs a project: it says which repositories and branches the work goes to, and which checks have to pass\./)).toBeInTheDocument();
+    expect(dialog.getByText("Needs a project")).toBeInTheDocument();
+    expect(dialog.getByRole("link", { name: "Open the projects" })).toHaveAttribute("href", "#/office/company/integrations");
+    expect(dialog.getByRole("button", { name: CONFIRM })).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(local);
+    expect(dialog.queryByText(/needs a project/i)).toBeNull();
+    expect(dialog.getByRole("button", { name: CONFIRM })).not.toHaveAttribute("aria-disabled");
+  });
+
+  test("the projects could not be read: that is said, and not that one is missing", async () => {
+    const { dialog } = open({ drafted: requirement(1, {}, "accepted") }, { readiness: PULLS, bindings: withStatus(503, { error: { code: "unavailable", message: "The database is restarting." } }) });
+    await waitFor(() => expect(dialog.getByRole("radio", { name: /^PR & CI Verified/ })).toBeEnabled());
+    await userEvent.click(dialog.getByRole("radio", { name: /^PR & CI Verified/ }));
+    expect(await dialog.findByText("The project bindings could not be read: The database is restarting.")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: CONFIRM })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  const SITE = "f0000000-0000-4000-8000-000000000007";
+  test.each<[string, Parameters<typeof projectBinding>[0], RegExp]>([
+    ["names them", { requiredWorkflows: [requiredWorkflow(), requiredWorkflow({ workflowId: "502", name: "Lint" })] }, /They are: CI, Lint\.$/],
+    ["names them for one of its repositories", { allowedRepositoryIds: [REPOSITORY_ID, SITE], requiredWorkflows: [requiredWorkflow()] }, /They are: CI\. In 1 of its repositories Tools names none: a pull request there cannot be accepted until it does\.$/],
+    ["names none", {}, /Tools names no check yet: its pull request cannot be accepted until it does\.$/],
+  ])("which checks have to pass is said before the transfer: the project %s", async (_, config, says) => {
+    const { dialog } = open({ drafted: requirement(1, { projectBindingId: BINDING_ID }, "accepted") }, { readiness: PULLS, bindings: [projectBinding(config)] });
+    expect(await dialog.findByText(says)).toBeInTheDocument();
+    await waitFor(() => expect(dialog.getByRole("button", { name: CONFIRM })).not.toHaveAttribute("aria-disabled"));
   });
 
   test("no answer to a transfer: pressed again it is the same one time, so no second order can come of it", async () => {

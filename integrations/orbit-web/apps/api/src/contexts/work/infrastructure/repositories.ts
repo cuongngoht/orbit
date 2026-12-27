@@ -269,6 +269,12 @@ export class HandoffRepository {
     return row === null ? null : handoffOf(row);
   }
 
+  // The last one a run handed in.
+  async ofRun(orbitId: string, assignmentId: string, runId: string): Promise<HandoffRecord | null> {
+    const row = await this.db.one("SELECT * FROM workforce.handoffs WHERE account_id = $1 AND assignment_id = $2 AND run_id = $3 ORDER BY revision DESC LIMIT 1", [orbitId, assignmentId, runId]);
+    return row === null ? null : handoffOf(row);
+  }
+
   async bySubmission(orbitId: string, key: string): Promise<HandoffRecord | null> {
     const row = await this.db.one("SELECT * FROM workforce.handoffs WHERE account_id = $1 AND submission_key = $2", [orbitId, key]);
     return row === null ? null : handoffOf(row);

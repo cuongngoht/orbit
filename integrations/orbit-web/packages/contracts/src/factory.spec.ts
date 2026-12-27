@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { checkCreateProjectBinding, checkFactoryCancelProposal, checkFactoryIntentDecision, checkFactoryProposal, checkUpdateProjectBinding, FACTORY_ONE_STEP_OPERATIONS, isPathRule, type ProjectBindingConfig } from "./factory.js";
+import { checkCreateProjectBinding, checkFactoryCancelProposal, checkFactoryIntentDecision, checkFactoryProposal, checkFactoryReleaseObservation, checkUpdateProjectBinding, FACTORY_ONE_STEP_OPERATIONS, isPathRule, type ProjectBindingConfig } from "./factory.js";
 
 const REPOSITORY = "3f0c2a52-8a5c-4b57-9b1a-2f1d7a6f0c11";
 const config = (over: Record<string, unknown> = {}): Record<string, unknown> => ({ allowedRepositoryIds: [REPOSITORY], ...over });
@@ -63,11 +63,10 @@ describe("what is asked to be done outside Orbit Web", () => {
     assert.equal(checkFactoryProposal(null).ok, false);
   });
 
-  test("a workflow a caller counts on is named with its provider, and nothing else is taken for one", () => {
-    const flow = { workflowKey: "ci.yml", expectedProvider: "github", expectedWorkflowRevision: null };
-    assert.equal(why({ requiredWorkflows: [flow, { ...flow, expectedWorkflowRevision: "abc" }] }), "");
-    for (const bad of [{ ...flow, workflowKey: "" }, { workflowKey: "ci.yml" }, { ...flow, trusted: true }, "ci.yml"]) assert.match(why({ requiredWorkflows: [bad] }), /requiredWorkflows lists/);
-    assert.match(why({ requiredWorkflows: Array.from({ length: 51 }, () => flow) }), /at most 50/);
+  test("whoever asks for a merge does not say what has to pass before it: the project's binding does", () => {
+    const flow = { workflowKey: "ci.yml", expectedProvider: "github" };
+    assert.match(why({ operationKind: "git_merge", requiredWorkflows: [flow] }), /requiredWorkflows is not a field/);
+    assert.match(why({ operationKind: "git_merge", payload: { prNumber: 12, requiredWorkflows: [] } }), /payload\.requiredWorkflows is not a field.*the project's binding names the checks that have to pass/);
   });
 
   test("a person says again or stop, and why they call one off", () => {
@@ -76,5 +75,21 @@ describe("what is asked to be done outside Orbit Web", () => {
     assert.deepEqual(checkFactoryCancelProposal({ reason: "  not now " }), { ok: true, value: { reason: "not now" } });
     for (const v of [undefined, {}, { reason: " " }]) assert.deepEqual(checkFactoryCancelProposal(v), { ok: true, value: { reason: "Cancelled by its owner." } });
     for (const v of [{ reason: 1 }, { reason: "x".repeat(501) }, { why: "x" }, []]) assert.equal(checkFactoryCancelProposal(v).ok, false);
+  });
+
+  test("what a person saw where a release was put is said whole: what runs there, and whether it is well", () => {
+    const seen = { servingRevision: "f".repeat(40), servingArtifactDigest: `sha256:${"7".repeat(64)}`, healthOk: true, smokeOk: true };
+    const not = (over: Record<string, unknown>): string => {
+      const r = checkFactoryReleaseObservation({ ...seen, ...over });
+      return r.ok ? "" : r.errors.join("; ");
+    };
+    assert.deepEqual(checkFactoryReleaseObservation(seen), { ok: true, value: seen });
+    assert.equal(not({ servingRevision: null, servingArtifactDigest: null, healthOk: false, smokeOk: false }), "", "nobody could tell what runs there: that is an answer too");
+    assert.equal(not({ migrationState: "applied" }), "");
+    assert.match(not({ servingRevision: undefined, servingArtifactDigest: " " }), /servingRevision is text.*servingArtifactDigest is text/);
+    assert.match(not({ healthOk: "yes", smokeOk: undefined }), /healthOk is true or false.*smokeOk is true or false/);
+    assert.match(not({ migrationState: "done" }), /migrationState is one of: applied, pending, failed, not_applicable/);
+    assert.match(not({ verified: true }), /verified is not a field/);
+    for (const v of [null, undefined, [], "ok"]) assert.equal(checkFactoryReleaseObservation(v).ok, false);
   });
 });

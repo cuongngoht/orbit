@@ -44,6 +44,7 @@ import {
   type ReleaseRecordView,
 } from "../../src/contexts/factory/application/release-pipeline.service.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
+import { makeProject, ofProject } from "../../src/testing/factory-office.js";
 import { FakeSandboxProvider } from "../../src/testing/fake-sandbox.js";
 import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
@@ -108,9 +109,7 @@ describe("F9b + Scenario J (Production) + Scenario U (Delivery Target Matrix)", 
       {
         revisionId: acc.revisionId,
         requirementDigest: acc.digest,
-        projectBindingId: null,
-        bindingRevision: null,
-        bindingDigest: null,
+        ...ofProject(target === "LOCAL_VERIFIED" ? null : await makeProject(owner, title)),
         deliveryTarget: target,
         expectedAssignee: {
           departmentId: ready.departmentId,

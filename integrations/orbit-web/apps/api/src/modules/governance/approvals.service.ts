@@ -98,6 +98,9 @@ const REFUSALS: Record<string, string> = {
   FINGERPRINT_MISMATCH: "The action is no longer the one that was approved: what it would do changed since it was asked for (a push's commit, branch or remote moved; a mail's recipients or text changed).",
   ACTION_NOT_CURRENT: "The approved action may no longer run as it stands now",
 };
+// One that was taken back did not run out of time: what it was about ended first, and it says why (`withdraw`).
+const takenBack = (a: ApprovalRecord, refusal: string): string | null => (refusal === "APPROVAL_EXPIRED" && a.outcome !== null ? `Nobody is asked for this any more: ${a.outcome}` : null);
+const notDecided = (a: ApprovalRecord, refusal: string): string => takenBack(a, refusal) ?? (refusal === "APPROVAL_EXPIRED" ? "This request ran out of time: it is asked for again." : "This approval was already decided.");
 
 @Injectable()
 export class ApprovalService {
@@ -217,7 +220,7 @@ export class ApprovalService {
     await this.db.tx(async () => {
       if (a.fingerprint !== fingerprint) throw conflict("fingerprint_mismatch", "This is not the action you read: read the approval again.");
       const refusal = decideRefusal(a, now, decider);
-      if (refusal !== null) throw conflict(refusal.toLowerCase(), refusal === "APPROVAL_EXPIRED" ? "This request ran out of time: it is asked for again." : "This approval was already decided.");
+      if (refusal !== null) throw conflict(refusal.toLowerCase(), notDecided(a, refusal));
       if (!(await this.store.transition(accountId, id, "pending", to, { decidedBy: labelOf(ctx.principal), decidedByType: "human", decidedAt: now }))) throw conflict("approval_decided", "This approval was already decided.");
       await this.audit.record(ctx, { type: to === "granted" ? "approval.granted" : "approval.rejected", outcome: to, accountId, decisionId: a.decisionId, workspaceId: a.workspaceId, agentId: a.agentId, runId: a.runId, data: { approvalId: id, fingerprint: a.fingerprint } });
       if (to === "rejected") await this.settled(a, "rejected", labelOf(ctx.principal));
@@ -308,7 +311,7 @@ export class ApprovalService {
   // says why it may not run.
   private async consume(ctx: GovernanceContext, accountId: string, id: string, before: { fingerprint: string | null; why: string | null } | null, unfit: string | null, executor: Executor): Promise<{ approval: ApprovalRecord; result: ExecutionResult | null }> {
     const at = new Date().toISOString();
-    const outcome = await this.db.tx(async (): Promise<{ approval: ApprovalRecord; result: ExecutionResult | null } | { refused: string; why: string | null }> => {
+    const outcome = await this.db.tx(async (): Promise<{ approval: ApprovalRecord; result: ExecutionResult | null } | { refused: string; why: string | null; over: string | null }> => {
       const a = await this.existing(accountId, id);
       const about = this.about(a);
       const now = before ?? (await this.current(executor, a));
@@ -316,11 +319,11 @@ export class ApprovalService {
       const refusal = consumeRefusal(a, now.fingerprint, at, notNow === null);
       if (refusal !== null) {
         await this.audit.record(ctx, { type: "approval.consume.refused", outcome: "refused", ...about, data: { approvalId: id, fingerprint: a.fingerprint, cause: refusal } });
-        return { refused: refusal, why: notNow };
+        return { refused: refusal, why: notNow, over: takenBack(a, refusal) };
       }
       if (!(await this.store.transition(accountId, id, "granted", "consumed", { consumedAt: at }))) {
         await this.audit.record(ctx, { type: "approval.consume.refused", outcome: "refused", ...about, data: { approvalId: id, fingerprint: a.fingerprint, cause: "APPROVAL_CONSUMED" } });
-        return { refused: "APPROVAL_CONSUMED", why: null };
+        return { refused: "APPROVAL_CONSUMED", why: null, over: null };
       }
       await this.audit.record(ctx, { type: "approval.consumed", outcome: "consumed", ...about, data: { approvalId: id, fingerprint: a.fingerprint } });
       const consumed: ApprovalRecord = { ...a, state: "consumed", consumedAt: at };
@@ -339,7 +342,7 @@ export class ApprovalService {
     });
     if ("refused" in outcome) {
       const why = outcome.refused === "ACTION_NOT_CURRENT" && outcome.why !== null ? `: ${outcome.why.replace(/\.$/, "")}.` : "";
-      throw new ApiError(HttpStatus.CONFLICT, outcome.refused.toLowerCase(), `${REFUSALS[outcome.refused] ?? "This approval cannot be spent."}${why}`);
+      throw new ApiError(HttpStatus.CONFLICT, outcome.refused.toLowerCase(), outcome.over ?? `${REFUSALS[outcome.refused] ?? "This approval cannot be spent."}${why}`);
     }
     return outcome;
   }

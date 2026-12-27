@@ -141,11 +141,32 @@ at start and left exactly as it is, with how to back up and start afresh.
   0.8.2 it opened at once**, under `connector.write`, also where the policy asked for an approval; the setting was on when
   unset. The approval shows why you are asked, the files held apart, the description and the change itself.
 - **A project says what its work may do.** The form under **Company settings → Integrations** has the branches a change may
-  go onto, what a new branch begins with, the files held apart, the environments it may change and the two switches; each
-  change of it is kept as a revision. **The binding's contract changed**: `allowedBranches` is `baseBranches` and
-  `branchPrefix` now, and eight fields 0.8.2 kept without anything reading them are refused (`permittedApis`,
-  `mcpServerIds`, `observabilityResources`, `dependencySources`, `pipelineIds`, `deploymentTargets`,
-  `rollbackConstraints`, `maxDurationMinutes`).
+  go onto, what a new branch begins with, the checks that have to pass, the files held apart, the environments it may change
+  and the two switches; each change of it is kept as a revision. **The binding's contract changed**: `allowedBranches` is
+  `baseBranches` and `branchPrefix` now, `requiredWorkflows` takes the place of `gateDefinitions`, and eight fields 0.8.2
+  kept without anything reading them are refused (`permittedApis`, `mcpServerIds`, `observabilityResources`,
+  `dependencySources`, `pipelineIds`, `deploymentTargets`, `rollbackConstraints`, `maxDurationMinutes`). **Work beyond Local
+  Verified needs a project.**
+- **A result is accepted for what its target says, or not at all.** Orbit Web reads GitHub Actions and Azure Pipelines
+  itself and holds a delivery to the checks its project names. A check counts when it passed on the verified commit, or on a
+  merge of exactly that commit onto the one it was verified on; the newest run speaks; and green for another commit, branch,
+  fork or a check of the same name is nothing. The pull request and its checks are read once more as you press **Accept…**,
+  and what you accept is kept as it was judged. In 0.8.2 `PR_VERIFIED` asked for no pull request and no check.
+- **Each delivery says whose move it is**: yours, the engineer's, Orbit Web's or the provider's, with every step apart and
+  what is short of the target. A result whose checks still run is handed in and waits at its provider, in Today under
+  *Waiting*; one that failed goes back with which check it was, on which commit, and where it says why. A hand-in is refused
+  to an engineer whose pull request has a failed check, and tells them which. A check that does not get going by itself --
+  somebody has to let it run there, or nothing starts it -- is yours to look after, and says so. A provider that does not
+  answer is asked again; one that no longer lets Orbit Web in is yours to put right, and the page says where.
+- **Only a target that can be reached is offered.** Orbit Web opens pull requests and ships nothing that deploys, so
+  **Staging Verified** and **Production Verified** are closed on an installation as it comes, with why, and a transfer that
+  asks for one is refused (`delivery_target_not_supported`; `closedTargets` on `GET /api/factory/readiness`). In 0.8.2 such
+  work was taken, and nothing could ever carry its release out. The Factory's writes to outside databases belong to those two
+  targets and are closed with them. A deployment driver, which is code, opens them.
+- **What anybody sends about CI is a note.** `POST /api/factory/orders/:id/ci-receipts` refuses `trusted` and opens
+  nothing. `GET /api/factory/repositories/:id/workflows` lists what a repository has to choose from. A webhook has a
+  delivery read sooner and is never believed; without one it is read by itself, less and less often while nothing moves, and
+  goes on after a restart.
 - **One place to deal with it.** The work order stands first on its mission's page and says where its pull request is, at
   which commit, what it waits for, when Orbit Web goes on by itself and what you can do: approve it, look, go on, leave it,
   call it off, have the same one put before you again (`POST /api/factory/proposals/:id/cancel` and `…/again`, `POST
@@ -163,6 +184,23 @@ at start and left exactly as it is, with how to back up and start afresh.
   signed, and the work order never got its candidate.
 - **A verification that fails counts, also after one that passed.** On the very same tree the earlier pass went on being
   what a pull request and a hand-in were let go by.
+- **A merge is of the pull request it says it is.** `git_merge` could be proposed with any number and commit. It is held to
+  the work order's own pull request, at its commit, with its checks passed.
+- **A release is not well because somebody says so.** `POST /api/factory/releases/:id/verify` took any body for any release.
+  It takes what was seen there, and only of a release that was approved, carried out and confirmed; what was sent to a place
+  last is what runs there. And the same deployment can be asked for again once something else took its place: it was refused
+  as a duplicate for ever.
+- **A release that was replaced is not sent.** One that had been approved could still go out after a later one took its place,
+  and one that was refused took the place of the one before it all the same. Nobody is asked to approve one any more that
+  gave way.
+- **What the independent verification ran is told from its own record.** A note that called itself one could stand in its place
+  on the result.
+- **What is accepted stays accepted.** A step of the engineer's that was still on its way set the stage of finished work back,
+  and a runtime chosen for it changed the engineer for nothing.
+- **A hand-in whose answer was lost is one that was taken.** The engineer who sent it again heard that another attempt had
+  taken their place.
+- **Accepting work, sending it back, handing it over or calling it off can no longer lock up with what its employee records at
+  that moment**, nor a lead's plan with either. The person was told that something went wrong.
 - **A branch's name is held to git's rules in each of its parts**, wherever Orbit Web takes one: `feat/.x` and `a.lock/b` were
   let through, and failed at git.
 - **The Factory, or any employee, can be suspended while their work is paused.** It was refused.

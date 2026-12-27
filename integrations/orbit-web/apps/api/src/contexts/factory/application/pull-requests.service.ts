@@ -1,14 +1,16 @@
 // WHAT A PERSON DOES ABOUT A PULL REQUEST OF THE FACTORY'S (Factory context, application; ADR 0067 F8): call it off, look at
 // what is out there, say what becomes of one nobody else can settle, or have one that came to nothing proposed again.
 //
-// Looking is only that: what is found is written down, and nothing is sent because of it. Only "go on" has anything written
-// out there again, and then everything it needs is asked again first.
+// Looking is only that: what is found is written down, and nothing is sent because of it. Of one that is open it is where it
+// and its checks stand (delivery-checks.service.ts). Only "go on" has anything written out there again, and then everything
+// it needs is asked again first.
 import { Inject, Injectable } from "@nestjs/common";
 import { isWorkforceId, type FactoryIntentDecision } from "@orbit-web/contracts";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, missing } from "../../shared/domain.js";
 import type { ExternalProposalRecord } from "../domain/external-effects.js";
 import { EffectsRepository } from "../infrastructure/effects.repository.js";
+import { DeliveryChecks } from "./delivery-checks.service.js";
 import { PullRequestProposals } from "./pull-request-proposals.service.js";
 import { PullRequestRecord, type HeldIntent } from "./pull-request-record.js";
 import { PullRequestWorker } from "./pull-request-worker.js";
@@ -22,6 +24,7 @@ export class PullRequestsService {
     @Inject(PullRequestRecord) private readonly record: PullRequestRecord,
     @Inject(PullRequestWorker) private readonly worker: PullRequestWorker,
     @Inject(PullRequestProposals) private readonly proposals: PullRequestProposals,
+    @Inject(DeliveryChecks) private readonly checks: DeliveryChecks,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
   ) {}
 
@@ -53,7 +56,7 @@ export class PullRequestsService {
     const orbitId = actor.command.orbitId;
     const p = await this.found(orbitId, { intentId });
     if (p === null) throw missing("The pull request");
-    return { orderId: p.orderId, ...(await this.worker.lookNow(orbitId, intentId, actor.command.actor)) };
+    return { orderId: p.orderId, ...(p.state === "completed" ? await this.checks.lookNow(orbitId, p.id) : await this.worker.lookNow(orbitId, intentId, actor.command.actor)) };
   }
 
   // One nobody but a person can settle: Orbit Web goes on with it, or it ends where it is.

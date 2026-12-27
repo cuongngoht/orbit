@@ -103,11 +103,11 @@ export class CandidateGit {
   ) {}
 
   // Where the repository's branches stand now, asked once: its default branch, and those of `branches` that are there.
-  // Throws when it could not be asked.
-  async tips(remote: GitRemote, branches: readonly string[]): Promise<Tips> {
+  // Throws when it could not be asked (`signal`: or not in the time there is).
+  async tips(remote: GitRemote, branches: readonly string[], signal?: AbortSignal): Promise<Tips> {
     await mkdir(this.root(), { recursive: true, mode: 0o700 });
     const refs = branches.map((b) => `refs/heads/${b}`);
-    const r = await this.git(this.root(), [...remote.helper, ...SAFE_FETCH, ...transportOf(remote.url), "ls-remote", "--symref", "--", remote.url, "HEAD", ...refs], { env: remote.env });
+    const r = await this.git(this.root(), [...remote.helper, ...SAFE_FETCH, ...transportOf(remote.url), "ls-remote", "--symref", "--", remote.url, "HEAD", ...refs], { env: remote.env, signal });
     if (!succeeded(r)) throw new Error(`the repository could not be read: ${gitSaid(r)}`);
     const lines = r.stdout.split("\n").map((l) => l.split("\t"));
     const head = lines.find(([what, name]) => name === "HEAD" && what?.startsWith("ref: refs/heads/"))?.[0];
@@ -210,8 +210,9 @@ export class CandidateGit {
     return gitEnv(this.config, controlEnv(this.config));
   }
 
-  private git(cwd: string, args: string[], o: { env?: Record<string, string>; input?: string; timeoutMs?: number } = {}): Promise<RunResult> {
-    return this.process.run(this.config.binaries.git, [...GIT_HARDENING, ...args], { cwd, env: o.env ?? this.plainEnv(), timeoutMs: o.timeoutMs ?? this.config.limits.commandTimeoutMs, maxOutputBytes: OUTPUT_BYTES, ...(o.input === undefined ? {} : { input: o.input }) });
+  private git(cwd: string, args: string[], o: { env?: Record<string, string>; input?: string; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<RunResult> {
+    const { env = this.plainEnv(), timeoutMs = this.config.limits.commandTimeoutMs, input, signal } = o;
+    return this.process.run(this.config.binaries.git, [...GIT_HARDENING, ...args], { cwd, env, timeoutMs, maxOutputBytes: OUTPUT_BYTES, ...(input === undefined ? {} : { input }), ...(signal === undefined ? {} : { signal }) });
   }
 
   // One that must work: a step in a repository of Orbit Web's own.

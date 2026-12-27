@@ -3,8 +3,9 @@
 // (pull-request-worker.ts, external-effects.service.ts); a driver reads what is out there, makes one write when it is told
 // to, and says what it saw.
 //
-// A driver that carries an operation out by itself says so (`serves`): its steps are then the worker's. What no driver serves
-// is refused, by name, and never made up.
+// A driver that carries an operation out by itself says so (`serves`): its steps are then the worker's. What a driver cannot
+// carry out at all it says too (`carries`), so that no work is given that asks for it; and it is refused, by name, and never
+// made up.
 import type { DispatchIntentRecord, EffectStep, ExternalAttemptRecord, ExternalOperationKind, ExternalProposalRecord } from "../domain/external-effects.js";
 import type { SeenPullRequest } from "../domain/pull-request.js";
 
@@ -63,6 +64,8 @@ export interface Prepared {
 
 export interface ExternalEffectDriver {
   serves?(operation: ExternalOperationKind): boolean;
+  // (One that does not say carries everything out.)
+  carries?(operation: ExternalOperationKind): boolean;
   // Reads only. One that throws could not be asked now.
   checkPreconditions(proposal: ExternalProposalRecord, step?: EffectStep): Promise<Preconditions>;
   // Everything heavy of a step, before anything of it is sent: or why it cannot be done.
@@ -87,6 +90,10 @@ const notConfigured = (p: ExternalProposalRecord): string => `External provider 
 
 // Nothing carries it out: refused, and said so.
 export class DefaultExternalEffectDriver implements ExternalEffectDriver {
+  carries(): boolean {
+    return false;
+  }
+
   async checkPreconditions(): Promise<Preconditions> {
     return { ok: true };
   }

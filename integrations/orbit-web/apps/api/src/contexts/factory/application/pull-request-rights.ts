@@ -18,6 +18,7 @@ import { contextOf, type GovernanceContext } from "../../../modules/auth/princip
 import { writeRefusal, type WriteAsk } from "../../../modules/employee-access/connector-access.js";
 import { EffectiveAccessService } from "../../../modules/employee-access/effective-access.service.js";
 import { PolicyService, type Decision, type PolicyAsk } from "../../../modules/governance/policy.service.js";
+import { conflictWith } from "../../shared/domain.js";
 import { fingerprintParamsFor, type ExternalProposalRecord } from "../domain/external-effects.js";
 import { judge, type ProjectRules } from "../domain/project-rules.js";
 import { pinsOf, resourceOf, type PullRequestPins } from "../domain/pull-request.js";
@@ -109,12 +110,14 @@ export class PullRequestRights {
     return gate.ok ? null : no("superseded", `its change does not count as verified any more: ${gate.problems.join(" ")}`);
   }
 
-  // The project's word on it now (null: the work names none).
-  async rulesOf(orbitId: string, order: Pick<FactoryOrderStanding, "projectBindingId">): Promise<ProjectRules | null> {
-    return order.projectBindingId === null ? null : this.factory.getBinding(orbitId, order.projectBindingId);
+  // The project's word on it now. (Work that is to come to a pull request was given to the Factory for one.)
+  async rulesOf(orbitId: string, order: Pick<FactoryOrderStanding, "projectBindingId">): Promise<ProjectRules> {
+    const project = order.projectBindingId === null ? null : await this.factory.getBinding(orbitId, order.projectBindingId);
+    if (project === null) throw conflictWith("project_binding_required", "This work names no project, and nothing says what a pull request of it may be.");
+    return project;
   }
 
-  private async decided(orbitId: string, p: AskedFor, pins: PullRequestPins, of: { order: FactoryOrderStanding; rules: ProjectRules | null; guarded: readonly string[] }, decide: boolean): Promise<Standing> {
+  private async decided(orbitId: string, p: AskedFor, pins: PullRequestPins, of: { order: FactoryOrderStanding; rules: ProjectRules; guarded: readonly string[] }, decide: boolean): Promise<Standing> {
     const runId = p.runId ?? null;
     const binding = runId === null ? null : await this.bindings.get(orbitId, runId);
     if (binding === null || !isTheirs(binding, orbitId, of.order.employeeId)) return no("failed", "the attempt that proposed it is not known any more");
@@ -137,10 +140,9 @@ export class PullRequestRights {
     return { verdict: d.verdict, decision: d, said: ` (${d.reasonCodes.join(", ") || d.verdict}; decision ${d.decisionId})` };
   }
 
-  private asksWhy(rules: ProjectRules | null, guarded: readonly string[], verdict: string): string | null {
+  private asksWhy(rules: ProjectRules, guarded: readonly string[], verdict: string): string | null {
     if (verdict !== "allow") return "the account's policy asks a person to approve it";
     if (!this.config.factory.automaticPullRequests) return "this installation opens none without a person's approval";
-    if (rules === null) return "its work names no project whose binding would let it go without a person's approval";
     if (!rules.config.automaticPullRequests) return `the project ${rules.name} does not let one go without a person's approval`;
     return guarded.length > 0 ? `it touches ${pathWords(guarded)}` : null;
   }

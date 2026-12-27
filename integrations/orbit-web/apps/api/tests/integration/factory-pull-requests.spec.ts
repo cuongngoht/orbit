@@ -682,6 +682,20 @@ for (const [where, place] of PLACES) {
       await rested(one);
       await madeOnce(one);
 
+      // The same where it was only to be read: nothing at all is asked of it meanwhile.
+      const asks = await proposed("feat/limit-read");
+      there.fault(there.lists, { status: 429, headers: { "retry-after": "1200" }, body: { message: "Slow down" } });
+      ok(await office.approve(asks.p.approvalId));
+      const left = await rested(asks);
+      assert.deepEqual([left.status, left.branchOut, Date.parse(left.nextAt ?? "") - office.now().getTime() > 19 * 60_000], ["opening", true, true], `taken up again at ${left.nextAt}`);
+      const asked = there.asked();
+      office.later(10);
+      await office.turn();
+      assert.equal(there.asked(), asked);
+      office.later(11);
+      await rested(asks);
+      await madeOnce(asks);
+
       // The sign-in may not write there any more.
       const two = await proposed("feat/closed");
       there.mayWrite(false);
@@ -693,18 +707,13 @@ for (const [where, place] of PLACES) {
       await madeOnce(two);
     });
 
-    test("work that names no project goes to the default branch, and always waits for a person", async () => {
-      const fae = await office.engineer({ project: null });
-      fae.brings();
-      await fae.verified("feat/free", { ".github/workflows/ci.yml": "on: push\n", "free.mjs": "export const free = 1;\n" });
-      const said = await fae.propose();
-      assert.match(said.text, /because this|because its work names no project/, said.text);
-      const p = await office.pull(fae.orderId);
-      assert.deepEqual([p.baseBranch, p.status], [there.base, "pending_approval"]);
-      assert.equal((await office.approval(p.approvalId)).params.guardedPaths, ".github/workflows/ci.yml");
-      ok(await office.approve(p.approvalId));
-      await office.pullWhen(fae.orderId, (x) => x.status === "opened");
-      assert.deepEqual([there.out("feat/free").pushes, there.out("feat/free").pulls.length], [1, 1]);
+    test("work is given no target that nothing here can bring it to: this installation opens pull requests, and releases nothing", async () => {
+      const { supportedTargets, closedTargets } = await office.readiness();
+      assert.deepEqual([supportedTargets, closedTargets], [["LOCAL_VERIFIED", "PR_VERIFIED"], (["STAGING_VERIFIED", "PRODUCTION_VERIFIED"] as const).map((target) => ({ target, by: "installation" }))]);
+      const project = await office.binding();
+      for (const target of ["STAGING_VERIFIED", "PRODUCTION_VERIFIED"] as const) await assert.rejects(office.transfer(target, project), /"delivery_target_not_supported".*nothing on this installation carries out what it asks for/, target);
+      const opens = await office.transfer("PR_VERIFIED", project);
+      await office.callsOff(opens.id);
     });
   });
 }

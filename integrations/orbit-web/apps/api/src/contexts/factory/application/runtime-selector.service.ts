@@ -19,6 +19,7 @@ import {
   type RuntimeCandidate,
   type RuntimeSelectionMode,
 } from "../domain/runtime-selection.js";
+import { endOf } from "../domain/order-end.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 import { FactoryProvisioningService } from "./factory-provisioning.service.js";
 import { FactoryOrchestratorService } from "./factory-orchestrator.service.js";
@@ -81,20 +82,7 @@ export class RuntimeSelectorService {
     const orbitId = actor.command.orbitId;
     const order = await this.factory.getOrder(orbitId, orderId);
     if (order === null) throw missing("Software Work Order");
-
-    // NEVER mutate a currently executing attempt!
-    const liveRun = await this.db.one(
-      `SELECT id, state FROM workforce.runs
-        WHERE account_id = $1 AND assignment_id = $2 AND state IN ('admitted', 'starting', 'running')
-        LIMIT 1`,
-      [orbitId, order.rootAssignmentId],
-    );
-    if (liveRun !== null) {
-      throw conflictWith(
-        "runtime_change_while_executing",
-        `Cannot change runtime while attempt ${String(liveRun.id)} is ${String(liveRun.state)}; settle or park the active attempt first.`,
-      );
-    }
+    await this.assertBetweenAttempts(orbitId, order.id);
 
     const emp = await this.employees.get(orbitId, order.employeeId);
     if (emp === null) throw missing("Software Factory Engineer");
@@ -181,6 +169,7 @@ export class RuntimeSelectorService {
 
     await this.governance.command(actor, "factory.runtime.select", order.id, async () => {
       await this.governance.authorize(actor, "factory.manage", order.id, { account: orbitId, order: order.id });
+      await this.assertBetweenAttempts(orbitId, order.id);
       const at = new Date().toISOString();
       const updatedEmp = await this.employees.get(orbitId, emp.id);
       const pinnedExec = {
@@ -242,6 +231,16 @@ export class RuntimeSelectorService {
     });
 
     return saved;
+  }
+
+  // A runtime is chosen for an attempt that is still to come: NEVER for one that is executing, nor for work that is over.
+  private async assertBetweenAttempts(orbitId: string, orderId: string): Promise<void> {
+    const order = await this.factory.orderById(orbitId, orderId);
+    if (order === null) throw missing("Software Work Order");
+    const end = endOf(order);
+    if (end !== null) throw conflictWith("order_over", `No further attempt is made of this work order: ${end}.`);
+    const live = await this.db.one("SELECT id, state FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state IN ('admitted', 'starting', 'running') LIMIT 1", [orbitId, order.rootAssignmentId]);
+    if (live !== null) throw conflictWith("runtime_change_while_executing", `Cannot change runtime while attempt ${String(live.id)} is ${String(live.state)}; settle or park the active attempt first.`);
   }
 
   private rowToView(r: Row): RuntimeSelectionView {

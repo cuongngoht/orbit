@@ -1,4 +1,5 @@
-// GIT PATCHES, BRANCHES & TRUSTED CI BINDING RULES (Factory domain, pure; ADR 0065 §15, ADR 0067 F8).
+// WHICH PATCHES AND WHICH BRANCHES A PROPOSAL MAY NAME (Factory domain, pure; ADR 0065 §15, ADR 0067 F8). What a check came to is
+// decided in checks.ts.
 import { isBranchName } from "@orbit-web/contracts";
 
 export interface PatchFidelityResult {
@@ -73,78 +74,4 @@ export function validateBranchTarget(b: BranchRules): { ok: true } | { ok: false
   if ([...NEVER, ...b.protectedBranches, ...(b.defaultBranch === null ? [] : [b.defaultBranch])].some(same)) return no("protected_branch_forbidden", `Cannot push directly to protected branch "${head}".`);
   if (b.branchPrefix !== null && !head.startsWith(b.branchPrefix)) return no("branch_outside_binding", `A branch of this project's work begins with "${b.branchPrefix}": "${head}" does not.`);
   return { ok: true };
-}
-
-export interface CiReceiptRecord {
-  readonly headSha: string;
-  readonly trustedProvider: string;
-  readonly workflowKey: string;
-  readonly workflowRevision: string;
-  readonly runKey: string;
-  readonly attemptNo: number;
-  readonly conclusion: "success" | "failure" | "cancelled" | "timed_out" | "pending" | "skipped";
-  readonly trusted: boolean;
-}
-
-export interface RequiredWorkflowSpec {
-  readonly workflowKey: string;
-  readonly expectedProvider: string;
-  readonly expectedWorkflowRevision?: string | null;
-}
-
-export interface CiGateEvaluation {
-  readonly ok: boolean;
-  readonly satisfiedWorkflows: string[];
-  readonly missingWorkflows: string[];
-  readonly problems: string[];
-}
-
-// Evaluates trusted CI receipts strictly against the EXACT remote head SHA, trusted provider, and expected workflow
-// definition. Rejects stale green checks from prior commits, untrusted status names, unrelated green checks, and pending runs.
-export function evaluateTrustedCi(input: {
-  expectedHeadSha: string;
-  requiredWorkflows: readonly RequiredWorkflowSpec[];
-  receipts: readonly CiReceiptRecord[];
-}): CiGateEvaluation {
-  const problems: string[] = [];
-  const satisfied: string[] = [];
-  const missing: string[] = [];
-
-  if (input.requiredWorkflows.length === 0) {
-    return { ok: false, satisfiedWorkflows: [], missingWorkflows: [], problems: ["At least one required trusted CI workflow must be specified."] };
-  }
-
-  for (const req of input.requiredWorkflows) {
-    const matching = input.receipts.filter(
-      (r) =>
-        r.workflowKey === req.workflowKey &&
-        r.headSha === input.expectedHeadSha &&
-        r.trustedProvider === req.expectedProvider &&
-        r.trusted === true &&
-        (req.expectedWorkflowRevision === undefined || req.expectedWorkflowRevision === null || r.workflowRevision === req.expectedWorkflowRevision),
-    );
-    if (matching.length === 0) {
-      missing.push(req.workflowKey);
-      const staleOnOtherSha = input.receipts.some((r) => r.workflowKey === req.workflowKey && r.headSha !== input.expectedHeadSha && r.conclusion === "success");
-      const untrusted = input.receipts.some((r) => r.workflowKey === req.workflowKey && r.headSha === input.expectedHeadSha && (!r.trusted || r.trustedProvider !== req.expectedProvider));
-      if (untrusted) {
-        problems.push(`Workflow "${req.workflowKey}" on ${input.expectedHeadSha.slice(0, 12)} was reported by an untrusted provider and rejected.`);
-      } else if (staleOnOtherSha) {
-        problems.push(`Workflow "${req.workflowKey}" has only a stale green check on a different commit SHA (requires ${input.expectedHeadSha.slice(0, 12)}).`);
-      } else {
-        problems.push(`Missing trusted CI success for required workflow "${req.workflowKey}" on head ${input.expectedHeadSha.slice(0, 12)}.`);
-      }
-      continue;
-    }
-    // Evaluate latest attempt (highest attemptNo) so a failing rerun invalidates an earlier green attempt!
-    const latest = [...matching].sort((a, b) => b.attemptNo - a.attemptNo)[0]!;
-    if (latest.conclusion !== "success") {
-      missing.push(req.workflowKey);
-      problems.push(`Latest attempt (#${latest.attemptNo}) of "${req.workflowKey}" on ${input.expectedHeadSha.slice(0, 12)} has conclusion "${latest.conclusion}", not "success".`);
-      continue;
-    }
-    satisfied.push(req.workflowKey);
-  }
-
-  return { ok: missing.length === 0 && problems.length === 0, satisfiedWorkflows: satisfied, missingWorkflows: missing, problems };
 }

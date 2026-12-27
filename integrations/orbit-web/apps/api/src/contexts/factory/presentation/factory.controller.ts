@@ -23,14 +23,19 @@
 //   POST   /api/factory/proposals/:id/cancel           Call one off
 //   POST   /api/factory/proposals/:id/again            (0.9.0) Propose a pull request that came to nothing again, as it was
 //   POST   /api/factory/intents/:id/dispatch           Carry a one-step effect out (Orbit Web opens pull requests by itself)
-//   POST   /api/factory/intents/:id/reconcile          Read back what is out there; it writes nothing out there
+//   POST   /api/factory/intents/:id/reconcile          Read back what is out there; it writes nothing out there. (0.9.0) Of
+//                                                      a pull request that is open: where it and its checks stand now
 //   POST   /api/factory/intents/:id/decision           (0.9.0) What becomes of a pull request only a person can settle
+//   GET    /api/factory/repositories/:id/workflows     (0.9.0) The checks a repository has, for a project to require
+//   GET    /api/factory/orders/:id/ci-receipts         What a person noted of its checks
+//   POST   /api/factory/orders/:id/ci-receipts         Note what a check came to (0.9.0: a note alone, it opens no gate)
 import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Put, Query, Req, Res } from "@nestjs/common";
 import {
   checkFactoryCancelProposal,
   checkFactoryIntentDecision,
   checkFactoryProposal,
   IDEMPOTENCY_HEADER,
+  type FactoryCheckNoteView,
   type FactoryEffectView,
   type FactoryEngineStatusView,
   type FactoryEvidenceRecordView,
@@ -40,14 +45,17 @@ import {
   type FactoryReadinessView,
   type FactoryRequirementView,
   type ProjectBindingView,
+  type RepositoryWorkflowsView,
 } from "@orbit-web/contracts";
 import type { Request, Response } from "express";
 import { accepted } from "../../../common/errors.js";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
 import { CapabilityFactoryService, type CapabilityRecordView, type DraftCapabilityInput } from "../application/capability-factory.service.js";
+import { CheckNotes } from "../application/check-notes.service.js";
+import { DeliveryChecks } from "../application/delivery-checks.service.js";
 import { EngineToolsService } from "../application/engine-tools.service.js";
-import { ExternalEffectsService, type RecordCiReceiptInput } from "../application/external-effects.service.js";
+import { ExternalEffectsService } from "../application/external-effects.service.js";
 import { FactoryMetricsService, type FactoryOperationalMetricsView } from "../application/factory-metrics.service.js";
 import { FactoryOrchestratorService } from "../application/factory-orchestrator.service.js";
 import { FactoryProvisioningService } from "../application/factory-provisioning.service.js";
@@ -59,7 +67,6 @@ import {
   type ProposeReleaseInput,
   type ProposeRollbackInput,
   type RegisterPipelineInput,
-  type VerifyReleaseInput,
 } from "../application/release-pipeline.service.js";
 import { RuntimeSelectorService, type RuntimeSelectionView, type SelectNextAttemptRuntimeRequest } from "../application/runtime-selector.service.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
@@ -76,6 +83,8 @@ export class FactoryController {
     @Inject(RuntimeSelectorService) private readonly runtimeSelector: RuntimeSelectorService,
     @Inject(ExternalEffectsService) private readonly externalEffects: ExternalEffectsService,
     @Inject(PullRequestsService) private readonly pullRequests: PullRequestsService,
+    @Inject(DeliveryChecks) private readonly checks: DeliveryChecks,
+    @Inject(CheckNotes) private readonly notes: CheckNotes,
     @Inject(FactoryRepository) private readonly factory: FactoryRepository,
     @Inject(ReleasePipelineService) private readonly pipelines: ReleasePipelineService,
     @Inject(FactoryMetricsService) private readonly metrics: FactoryMetricsService,
@@ -256,7 +265,7 @@ export class FactoryController {
     return this.capabilities.revokeCapability(ownerActor(), id, body?.reason ?? "Revoked by owner", body?.state ?? "revoked");
   }
 
-  // ---- durable external-effect protocol, governed Git/PR & trusted CI/merge (ADR 0065 §§15, 16.1) -----------------
+  // ---- effects outside Orbit Web, pull requests and the checks that ran on them (ADR 0065 §§15, 16.1; ADR 0067 F8) --
 
   @Get("orders/:id/proposals")
   async listOrderProposals(@Param("id") id: string): Promise<FactoryEffectView[]> {
@@ -307,15 +316,20 @@ export class FactoryController {
     return { order: await this.requirements.getOrder(ownerActor().command.orbitId, done.orderId), said: done.said ?? null };
   }
 
+  @Get("repositories/:id/workflows")
+  workflowsOf(@Param("id") id: string): Promise<RepositoryWorkflowsView> {
+    return this.checks.workflowsOf(ownerActor().command.orbitId, id);
+  }
+
   @Get("orders/:id/ci-receipts")
-  listCiReceipts(@Param("id") id: string) {
-    return this.externalEffects.listCiReceipts(ownerActor().command.orbitId, id);
+  checkNotes(@Param("id") id: string): Promise<FactoryCheckNoteView[]> {
+    return this.notes.ofOrder(ownerActor().command.orbitId, id);
   }
 
   @Post("orders/:id/ci-receipts")
   @HttpCode(HttpStatus.CREATED)
-  recordCiReceipt(@Param("id") id: string, @Body() body: RecordCiReceiptInput) {
-    return this.externalEffects.recordCiReceipt(ownerActor(), id, body);
+  noteCheck(@Param("id") id: string, @Body() body: unknown): Promise<FactoryCheckNoteView> {
+    return this.notes.noted(ownerActor(), id, body);
   }
 
   // ---- registered pipelines, staging/production releases, verification & rollback (ADR 0065 §§16.2–16.4) ---------
@@ -362,7 +376,7 @@ export class FactoryController {
 
   @Post("releases/:id/verify")
   @HttpCode(HttpStatus.OK)
-  verifyRelease(@Param("id") id: string, @Body() body: VerifyReleaseInput) {
+  verifyRelease(@Param("id") id: string, @Body() body: unknown) {
     return this.pipelines.verifyRelease(ownerActor(), id, body);
   }
 }

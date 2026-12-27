@@ -1,6 +1,7 @@
 // A REAL GIT REPOSITORY in a folder of the moment, standing for one at its provider: what is fetched from it is fetched with
-// git, over file://. Its commits are made one by one, and its branches are whatever a test points them at.
-import { execFileSync } from "node:child_process";
+// git, over file://. Its commits are made one by one, and its branches are whatever a test points them at. A provider that
+// stands before it asks it what its branches, its commits and its files are.
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,6 +9,16 @@ import { pathToFileURL } from "node:url";
 
 // A file's text, a symbolic link's target, or nothing (the file goes).
 export type FileNow = string | Buffer | { link: string } | null;
+
+// What stands at a path of a commit.
+export interface GitEntry {
+  path: string;
+  blob: string;
+  folder: boolean;
+}
+
+// What a fake provider asks of the repository it stands before (null: there is no such thing).
+export type GitThere = Pick<GitRepository, "tipOf" | "commitOf" | "triedAs" | "contentAt">;
 
 const ENV = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "Rob", GIT_AUTHOR_EMAIL: "rob@example.com", GIT_COMMITTER_NAME: "Rob", GIT_COMMITTER_EMAIL: "rob@example.com" };
 
@@ -81,6 +92,37 @@ export class GitRepository {
     rmSync(this.root, { recursive: true, force: true });
   }
 
+  // ---- what a provider that stands before it asks ------------------------------------------------------------------------------
+
+  tipOf(branch: string): string | null {
+    return this.said("rev-parse", "--verify", `refs/heads/${branch}^{commit}`);
+  }
+
+  commitOf(id: string): { tree: string; parents: string[] } | null {
+    const all = this.said("rev-list", "--parents", "--max-count=1", id);
+    return all === null ? null : { tree: this.git("rev-parse", `${id}^{tree}`), parents: all.split(" ").slice(1) };
+  }
+
+  // The merge a provider makes to try one commit on top of another, the same one each time (null: they do not go together).
+  triedAs(base: string, head: string): string | null {
+    const tree = this.said("merge-tree", "--write-tree", base, head);
+    if (tree === null) return null;
+    const at = { GIT_AUTHOR_DATE: "2026-01-05T08:00:00Z", GIT_COMMITTER_DATE: "2026-01-05T08:00:00Z" };
+    return execFileSync("git", ["commit-tree", tree, "-p", base, "-p", head, "-m", `Merge ${head} into ${base}`], { cwd: this.path, env: { ...ENV, ...at }, encoding: "utf8" }).trim();
+  }
+
+  // A file, or everything right under a folder.
+  contentAt(ref: string, path: string): GitEntry | GitEntry[] | null {
+    const entries = (of: string): GitEntry[] => (this.said("ls-tree", ref, "--", of) ?? "").split("\n").filter(Boolean).map(entryOf);
+    const [one] = entries(path);
+    return one === undefined ? null : one.folder ? entries(`${path}/`) : one;
+  }
+
+  private said(...args: string[]): string | null {
+    const r = spawnSync("git", args, { cwd: this.path, env: ENV, encoding: "utf8" });
+    return r.status === 0 ? r.stdout.trim() : null;
+  }
+
   private to(branch: string, from?: string): void {
     const known = this.git("for-each-ref", "--format=%(refname:short)", `refs/heads/${branch}`) !== "";
     if (known) this.git("checkout", "--quiet", "--force", branch);
@@ -88,4 +130,10 @@ export class GitRepository {
     else if (this.git("for-each-ref", "refs/heads") !== "") this.git("checkout", "--quiet", "--orphan", branch);
     else this.git("symbolic-ref", "HEAD", `refs/heads/${branch}`);
   }
+}
+
+function entryOf(line: string): GitEntry {
+  const [what = "", path = ""] = line.split("\t");
+  const [, type = "", blob = ""] = what.split(" ");
+  return { path, blob, folder: type === "tree" };
 }

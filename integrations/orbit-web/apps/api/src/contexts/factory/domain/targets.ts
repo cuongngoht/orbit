@@ -1,7 +1,19 @@
 // PURE DELIVERY TARGET CHECK SETS & STAGE EXCLUSIONS (Factory domain, ADR 0065 §7):
 // Each delivery target freezes its mandatory check set and explicitly records inapplicable stages with a reason.
-// Never silently downgrade a blocked target to a lower target.
+// Never silently downgrade a blocked target to a lower target. (Which workflows out there have to pass is the project's to
+// say, on its binding: checks.ts.)
 import type { DeliveryTarget, FactoryStage } from "@orbit-web/contracts";
+import type { ExternalOperationKind } from "./external-effects.js";
+
+// What has to be done outside Orbit Web before a delivery is what its target says. Work is given no target that asks for
+// something nothing here carries out: it could never be reached.
+const ASKS_FOR: Record<DeliveryTarget, readonly ExternalOperationKind[]> = {
+  LOCAL_VERIFIED: [],
+  PR_VERIFIED: ["pull_request"],
+  STAGING_VERIFIED: ["pull_request", "staging_deploy"],
+  PRODUCTION_VERIFIED: ["pull_request", "staging_deploy", "production_deploy"],
+};
+export const asksFor = (target: DeliveryTarget): readonly ExternalOperationKind[] => ASKS_FOR[target];
 
 export interface TargetSpecification {
   readonly target: DeliveryTarget;
@@ -42,12 +54,11 @@ const PRODUCTION_CHECKS = [
   "production_smoke_tests",
 ] as const;
 
-export function targetSpecification(target: DeliveryTarget, extraGates: readonly string[] = []): TargetSpecification {
-  const withExtra = (base: readonly string[]): string[] => [...new Set([...base, ...extraGates])];
+export function targetSpecification(target: DeliveryTarget): TargetSpecification {
   if (target === "LOCAL_VERIFIED") {
     return {
       target,
-      mandatoryChecks: withExtra(LOCAL_CHECKS),
+      mandatoryChecks: LOCAL_CHECKS,
       excludedStages: [
         { stage: "PR_AND_CI", reason: "Delivery target is LOCAL_VERIFIED (no remote write authorized)." },
         { stage: "RELEASE", reason: "Delivery target is LOCAL_VERIFIED (no deployment authorized)." },
@@ -58,7 +69,7 @@ export function targetSpecification(target: DeliveryTarget, extraGates: readonly
   if (target === "PR_VERIFIED") {
     return {
       target,
-      mandatoryChecks: withExtra(PR_CHECKS),
+      mandatoryChecks: PR_CHECKS,
       excludedStages: [
         { stage: "RELEASE", reason: "Delivery target is PR_VERIFIED (no merge or deployment authorized)." },
         { stage: "POST_RELEASE_VERIFICATION", reason: "Delivery target is PR_VERIFIED (no deployment authorized)." },
@@ -68,13 +79,13 @@ export function targetSpecification(target: DeliveryTarget, extraGates: readonly
   if (target === "STAGING_VERIFIED") {
     return {
       target,
-      mandatoryChecks: withExtra(STAGING_CHECKS),
+      mandatoryChecks: STAGING_CHECKS,
       excludedStages: [],
     };
   }
   return {
     target,
-    mandatoryChecks: withExtra(PRODUCTION_CHECKS),
+    mandatoryChecks: PRODUCTION_CHECKS,
     excludedStages: [],
   };
 }

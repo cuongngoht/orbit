@@ -6,6 +6,7 @@
 // A TOKEN REFUSED BEFORE ITS TIME says that something about the sign-in changed: a password, an administrator who ended it.
 // Another is asked for, once: Microsoft then says whether the sign-in still stands, and the request is made again with it.
 import { Inject, Injectable } from "@nestjs/common";
+import { CLOCK, type Clock } from "../../core/clock.js";
 import { PUBLIC_HTTPS } from "../../core/tokens.js";
 import type { HttpAnswer, HttpPort } from "../egress/https.js";
 import { EgressError } from "../egress/pinned-request.js";
@@ -33,16 +34,19 @@ const plainly = (body: unknown): unknown => (isRecord(body) && isRecord(body.err
 @Injectable()
 export class GraphTransport implements ProviderTransport {
   readonly provider = TEAMS;
-  private readonly lanes = new RequestLanes(TEAMS, GRAPH_LANES);
+  private readonly lanes: RequestLanes;
 
   constructor(
     @Inject(PUBLIC_HTTPS) private readonly http: HttpPort,
     @Inject(GRAPH_TOKENS) private readonly tokens: GraphTokens,
-  ) {}
+    @Inject(CLOCK) clock: Clock,
+  ) {
+    this.lanes = new RequestLanes(TEAMS, GRAPH_LANES, clock);
+  }
 
   // `target`: the path after https://graph.microsoft.com/v1.0/.
   send(handle: string, request: ProviderRequest): Promise<ProviderAnswer> {
-    return this.lanes.run(request, async () => {
+    return this.lanes.run(handle, request, async () => {
       try {
         return await this.sent(request, await this.tokens.accessToken(handle, { fresh: false }));
       } catch (err) {

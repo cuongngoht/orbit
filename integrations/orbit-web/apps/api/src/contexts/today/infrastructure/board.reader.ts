@@ -5,6 +5,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import type {
   TodayHistoryEntry,
   TodayItemKind,
+  TodayPrepared,
   TodayProvider,
   TodayReason,
   TodayRoundBasis,
@@ -74,6 +75,7 @@ const recordOf = (r: Row): ItemRecord => ({
     },
     sources: r.source_ids as string[],
     mission: null,
+    prepared: maybe(r.prepared) as TodayPrepared | null,
   },
   baseRef: maybe(r.base_ref),
   headSha: maybe(r.head_sha),
@@ -99,11 +101,13 @@ export class TodayBoardReader {
 
   // The items that are the person's now, and those that ended since then or that a mission still works on, as far as one of
   // these sources finds them -- or, of one that ended, found it. What a connection's end took is not among them. `only`:
-  // these of them. A conversation says which account it was written to when the person has several.
+  // these of them. A conversation says which account it was written to when the person has several; a pull request, how the
+  // latest draft of its review stands (contexts/pull-reviews) -- one that came to nothing is none.
   async items(orbitId: string, sources: readonly string[], endedSince: string, only: readonly string[] | null = null): Promise<ItemRecord[]> {
     if (sources.length === 0 || only?.length === 0) return [];
     const rows = await this.db.query(
-      `SELECT i.*, r.reason, r.started_at, r.started_basis, r.ended_at, r.ended_reason, f.source_ids, f.watched_since, t.login AS account_login
+      `SELECT i.*, r.reason, r.started_at, r.started_basis, r.ended_at, r.ended_reason, f.source_ids, f.watched_since, t.login AS account_login,
+              CASE WHEN v.state IN ('ready', 'outdated') THEN v.state WHEN v.state IS NOT NULL THEN 'under_way' END AS prepared
          FROM today.items i
          JOIN today.rounds r ON r.account_id = i.account_id AND r.item_id = i.id AND r.number = i.round
          CROSS JOIN LATERAL (SELECT array_agg(DISTINCT m.source_id::text) AS source_ids, min(s.created_at) AS watched_since
@@ -111,6 +115,8 @@ export class TodayBoardReader {
                               WHERE m.account_id = i.account_id AND m.item_id = i.id AND m.source_id = ANY($2::uuid[]) AND (m.matching OR r.ended_at IS NOT NULL)) f
          LEFT JOIN LATERAL (SELECT max(c.login) FILTER (WHERE c.id = i.connection_id) AS login FROM today.connections c
                              WHERE c.account_id = i.account_id AND c.provider = 'microsoft_teams' AND c.state <> 'ended' HAVING count(*) > 1) t ON i.kind = 'conversation'
+         LEFT JOIN LATERAL (SELECT p.state FROM pull_reviews.reviews p WHERE p.account_id = i.account_id AND p.item_id = i.id AND p.state NOT IN ('stopped', 'let_go')
+                             ORDER BY p.created_at DESC, p.id DESC LIMIT 1) v ON i.kind = 'pull_request'
         WHERE i.account_id = $1 AND i.emptied_at IS NULL AND f.source_ids IS NOT NULL AND ($4::uuid[] IS NULL OR i.id = ANY($4))
           AND ((i.status IN ('open', 'unknown') AND r.ended_at IS NULL)
                OR (i.status <> 'access_lost' AND r.ended_reason <> 'connection_ended'
@@ -119,6 +125,13 @@ export class TodayBoardReader {
       [orbitId, sources, endedSince, only],
     );
     return rows.map(recordOf);
+  }
+
+  // The pull requests these missions prepare the draft of a review for (contexts/pull-reviews), by the mission.
+  async reviewsOf(orbitId: string, missionIds: readonly string[]): Promise<Map<string, string>> {
+    if (missionIds.length === 0) return new Map();
+    const rows = await this.db.query("SELECT mission_id, item_id FROM pull_reviews.reviews WHERE account_id = $1 AND mission_id = ANY($2::uuid[])", [orbitId, missionIds]);
+    return new Map(rows.map((r) => [String(r.mission_id), String(r.item_id)]));
   }
 
   // Those of these whose text is still kept, whether it may be shown or not.

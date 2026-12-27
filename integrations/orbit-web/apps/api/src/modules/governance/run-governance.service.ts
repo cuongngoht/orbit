@@ -99,6 +99,7 @@ interface Bound {
   missionId?: string | null;
   departmentId?: string | null;
   departmentRevision?: string | null;
+  confined?: boolean;
 }
 
 export const gatewayNote = (isolated: boolean, revision: number | null): string =>
@@ -211,8 +212,10 @@ export class RunGovernanceService implements OnApplicationBootstrap {
   // employee it works for (resource kind `employee`). Its token is the tool bridge's credential and the egress proxy's
   // (each connection decided as this run); it opens neither the agent gateway nor any owner route. Whether the account's
   // policy obliges isolation is returned: the worker holds the attempt to it once the sandbox's attestation is known.
+  // `confined`: the work is about something nobody here has approved. It searches nothing and its sandbox reaches nothing
+  // outside itself: what it was given may be a stranger's programs, and nothing they do may leave.
   async prepareAssignment(
-    subject: { accountId: string; employeeId: string; title: string; assignmentId: string; missionId?: string; departmentId?: string | null },
+    subject: { accountId: string; employeeId: string; title: string; assignmentId: string; missionId?: string; departmentId?: string | null; confined?: boolean },
     runId: string,
     o: { startedBy: Principal; startedByLabel?: string; webSearch: boolean; runtime?: RuntimeKind; model?: string },
   ): Promise<PreparedAssignment> {
@@ -231,7 +234,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
     await this.resources.ensure("employee", { accountId, id: employeeId, title: subject.title });
     return this.db.tx(async () => {
       const { binding, token } = await this.mint(
-        { kind: "assignment", accountId, resourceKind: "employee", resourceId: employeeId, researchSessionId: null, agentId: employeeAgent(employeeId), policyRevision: effective.record.id, startedBy: o.startedByLabel ?? labelOf(o.startedBy), workBranch: null, assignmentId: subject.assignmentId, missionId: subject.missionId ?? null, departmentId, departmentRevision: dept?.record.id ?? null },
+        { kind: "assignment", accountId, resourceKind: "employee", resourceId: employeeId, researchSessionId: null, agentId: employeeAgent(employeeId), policyRevision: effective.record.id, startedBy: o.startedByLabel ?? labelOf(o.startedBy), workBranch: null, assignmentId: subject.assignmentId, missionId: subject.missionId ?? null, departmentId, departmentRevision: dept?.record.id ?? null, confined: subject.confined === true },
         runId,
       );
       const agent: Principal = { kind: "agent", binding };
@@ -244,7 +247,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
         scope,
         binding,
         env: {},
-        webTools: o.webSearch ? (await decide("tool.web", { workspace: employeeId })).verdict === "allow" : false,
+        webTools: o.webSearch && subject.confined !== true ? (await decide("tool.web", { workspace: employeeId })).verdict === "allow" : false,
         execute: (await decide("workspace.execute", { workspace: employeeId })).verdict === "allow",
         connectors: [],
         isolated: true,
@@ -258,7 +261,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
         workspaceId: employeeId,
         data: { scope, runtime: AUDIT_RUNTIME[runtime], runtimeVersion: runtime === "claude" ? this.runtimeVersion : ((await this.toolchain.get()).versions[runtime] ?? null), mode: "employee", isolation: "per-attempt sandbox", startedBy: binding.startedBy, employeeId, assignmentId: subject.assignmentId, missionId: subject.missionId ?? null, departmentId },
       });
-      const network = composeEmployeeNetwork(effective.constitution, dept?.policy ?? null);
+      const network: EmployeeNetwork = subject.confined === true ? { mode: "RESTRICTED", allow: [] } : composeEmployeeNetwork(effective.constitution, dept?.policy ?? null);
       const runtimeSecurity = composeRuntimeSecurity(effective.constitution, dept?.policy ?? null, this.runtimeFloor());
       return { ok: true as const, plan, token, isolationRequired: effective.constitution.obligations.isolation === "required", network: { mode: network.mode, allow: network.allow }, runtimeSecurity };
     });

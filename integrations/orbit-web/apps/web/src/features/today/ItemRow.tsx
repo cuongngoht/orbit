@@ -12,6 +12,7 @@ import { SourceMark } from "../../components/SourceMark";
 import { hrefOf, officeHref, settingsHref, type OfficeGo } from "../../hooks/useHashRoute";
 import { useI18n, type I18nContextValue, type MessageKey } from "../../i18n";
 import { ProblemBar, useOfficeStyles } from "../office/parts";
+import { PREPARED } from "../reviews/words";
 import { DoneButton, useDone } from "./Conversation";
 import { PlanLine, PlanMenu, usePlan, type PinnedAt } from "./Planning";
 import { ago, endedText, exactly, MENTION, MISSION_STATE, originName, outside, PROVIDER_MARK, REASON, sinceText, talkText, TIER, untilText, whatItIs, type Moment } from "./words";
@@ -249,6 +250,11 @@ export function ItemRow({ item, m, pinnedAt, go, onChanged }: ItemRowProps) {
             </OfficeLink>
           </Text>
         ))}
+        {item.prepared !== null && (
+          <Text size={200} weight={item.prepared === "ready" ? "semibold" : "regular"}>
+            {t(PREPARED[item.prepared])}
+          </Text>
+        )}
         {mission !== null && (
           <Text size={200}>
             <OfficeLink to={["mission", mission.id]} go={go}>

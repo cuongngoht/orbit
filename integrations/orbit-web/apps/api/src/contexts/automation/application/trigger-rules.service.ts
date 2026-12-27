@@ -7,8 +7,9 @@
 // A rule is held to what it names whenever its document says something new and whenever it is to take events again: its
 // source takes events of those types, its template revision is there and its input mapped whole, and its grant is in
 // force and covers the source, the template and the department the template's missions are started in -- and, for an
-// email source, its missions go to one employee by name who is let read the folder the source watches. An event is held
-// to all of it again when it comes (the dispatch), since anything may have changed meanwhile.
+// email source, its missions go to one employee by name who is let read the folder the source watches; for reviews (0.9.0),
+// to whoever may read the repositories it is about. An event is held to all of it again when it comes (the dispatch), since
+// anything may have changed meanwhile.
 //
 // A SIMULATION says what a document would do with an event -- one recorded, or a sample -- and decides nothing: it writes
 // nothing, records nothing, and asks the account's policy without a decision.
@@ -45,6 +46,7 @@ import { AutomationOfficeReader } from "../infrastructure/office.reader.js";
 import { TriggerRuleRepository } from "../infrastructure/rules.repository.js";
 import { EventSourceRepository } from "../infrastructure/sources.repository.js";
 import { EMAIL_SOURCES, mailboxGap, type EmailSources } from "./email-sources.port.js";
+import { PULL_REVIEWS, type PullReviews } from "./pull-reviews.port.js";
 
 const RULE = "Trigger rule";
 const now = (): string => new Date().toISOString();
@@ -65,6 +67,7 @@ export class TriggerRulesService {
     @Inject(AutomationOfficeReader) private readonly office: AutomationOfficeReader,
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(EMAIL_SOURCES) private readonly mail: EmailSources,
+    @Inject(PULL_REVIEWS) private readonly reviews: PullReviews,
   ) {}
 
   // ---- reading ------------------------------------------------------------------------------------------------------
@@ -146,6 +149,10 @@ export class TriggerRulesService {
     if (gaps.length > 0) throw unprocessable("grant_scope", `The automation grant does not cover ${gapWords(gaps)}.`, { gaps });
     const mailbox = source.kind === "email" ? await mailboxGap(this.mail, orbitId, d.sourceId, revision.document.target) : null;
     if (mailbox !== null) throw unprocessable(mailbox.code, `Mail of ${source.name} cannot start this work: ${mailbox.words}.`);
+    if (d.review === null) return;
+    if (source.kind !== "internal") throw unprocessable("review_source_not_internal", `${source.name} is an outside system's: which reviews wait is known by Orbit Web alone, so a rule about them takes its events from an internal source.`);
+    const gap = await this.reviews.gap(orbitId, d.review, revision.document.target);
+    if (gap !== null) throw unprocessable(gap.code, `Reviews cannot be prepared there: ${gap.words}.`);
   }
 
   // ---- simulating (writes nothing) -----------------------------------------------------------------------------------
@@ -161,6 +168,7 @@ export class TriggerRulesService {
     const source = await this.sources.get(orbitId, d.sourceId, at);
     if (source === null) blockers.push("the event source is not this account's");
     else if (source.state !== "active") blockers.push(`the event source is ${source.state}`);
+    else if (source.settings.eventTypes.length > 0 && !source.settings.eventTypes.includes(event.type)) blockers.push(`the event source takes only ${source.settings.eventTypes.join(", ")}`);
     const revision = await this.templates.revision(orbitId, d.templateId, d.templateRevision);
     const template = revision === null ? null : await this.templates.get(orbitId, d.templateId);
     if (revision === null) blockers.push("the template revision is not this account's");
@@ -188,9 +196,13 @@ export class TriggerRulesService {
     }
     const mailbox = source?.kind === "email" && revision !== null ? await mailboxGap(this.mail, orbitId, d.sourceId, revision.document.target) : null;
     if (mailbox !== null) blockers.push(mailbox.words);
+    const gap = d.review === null || revision === null ? null : await this.reviews.gap(orbitId, d.review, revision.document.target);
+    if (gap !== null) blockers.push(gap.words);
     // What the policy in effect would say now, asked as the dispatch would ask -- recording nothing.
-    const policy = grant === null || departmentId === null ? null : await this.preview(orbitId, grant.id, departmentId);
+    const policy = grant === null || departmentId === null ? null : await this.policyNow(orbitId, grant.id, departmentId, "automation.execute");
     if (policy?.verdict === "deny") blockers.push(`the account's policy does not allow automation.execute (${policy.reasonCodes.join(", ")})`);
+    const prepare = d.review === null || grant === null || departmentId === null ? null : await this.policyNow(orbitId, grant.id, departmentId, "review.prepare");
+    if (prepare !== null && prepare.verdict !== "allow") blockers.push(`the account's policy does not allow review.prepare (${prepare.reasonCodes.join(", ")})`);
     return { event, typeMatched, conditionsHold: conditions.holds, matched: typeMatched && conditions.holds, trace: conditions.trace, input, mission, policy, blockers };
   }
 
@@ -206,8 +218,9 @@ export class TriggerRulesService {
     return { id: recorded.id, type: recorded.eventType, projection: recorded.projection };
   }
 
-  private async preview(orbitId: string, grantId: string, departmentId: string): Promise<RuleSimulation["policy"]> {
+  // What the account's policy says now of one of these done under a grant for a department. Nothing is decided by it.
+  async policyNow(orbitId: string, grantId: string, departmentId: string, action: "automation.execute" | "review.prepare"): Promise<RuleSimulation["policy"]> {
     const actor = automationActor(orbitId, grantId, departmentId, `simulation:${randomUUID()}`);
-    return this.policy.preview(actor.governance, { action: "automation.execute", resource: "simulation", scope: "ACCOUNT", grantDepartmentId: departmentId }, actor.principal);
+    return this.policy.preview(actor.governance, { action, resource: "simulation", scope: "ACCOUNT", grantDepartmentId: departmentId }, actor.principal);
   }
 }

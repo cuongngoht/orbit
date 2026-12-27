@@ -68,8 +68,8 @@ export class ContainerSandboxProvider implements SandboxProvider {
     return this.allocator.measure(ids);
   }
 
-  prepareWorkspace(ids: SandboxIds, assignmentId: string, scratchMiB: number): Promise<AreaState> {
-    return this.allocator.prepareWorkspace(ids, assignmentId, scratchMiB);
+  prepareWorkspace(ids: SandboxIds, assignmentId: string, scratchMiB: number, apart = false): Promise<AreaState> {
+    return this.allocator.prepareWorkspace(ids, assignmentId, scratchMiB, apart);
   }
 
   publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number, claim: number) {

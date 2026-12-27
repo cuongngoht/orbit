@@ -1,7 +1,7 @@
 // WHAT AN ATTEMPT MAY READ, read from Work's records and decided by `grantOf` (domain/data-authorization.ts): its sources
 // (with the labels the mission gave them, so a claim cites the same S1 at every level), the hand-ins it may read (their
 // summary and files), whether it brings the mission's repositories, and -- its root's, while the mission is open -- the
-// input a template's mission was given. Worked out again at every look -- staging, each
+// input a template's mission was given, and what a confined mission is about. Worked out again at every look -- staging, each
 // read of one of its inputs, the access watch -- so a share revoked or a part moved is seen at once. A lead's own sources
 // are its own grant, worked out the same way: a part of a part reads at most what its lead reads.
 import { Inject, Injectable, Optional } from "@nestjs/common";
@@ -10,11 +10,15 @@ import { Db } from "../../../infra/db/db.js";
 import type { AttemptData, GrantedHandoffInput } from "../../execution/application/run-outcomes.port.js";
 import { grantOf, type DataGrant, type ShareFact } from "../domain/data-authorization.js";
 import { SourcesCheck } from "../infrastructure/sources.check.js";
+import { CONFINED_WORK, type ConfinedWork } from "./confined-work.port.js";
 import { FACTORY_TRANSFERRED_RECORDS, type FactoryTransferredRecordsPort } from "./factory-transferred-records.port.js";
 
 interface AssignmentRow {
   id: string;
   missionId: string;
+  employeeId: string;
+  // Its mission is confined: it is about files Orbit Web laid out for it.
+  confined: boolean;
   // The mission's input (a template's mission), while the mission is open: its digest (null: none, or it ended).
   inputDigest: string | null;
   parentId: string | null;
@@ -30,6 +34,7 @@ export class AttemptDataService {
     @Inject(Db) private readonly db: Db,
     @Inject(SourcesCheck) private readonly sources: SourcesCheck,
     @Optional() @Inject(FACTORY_TRANSFERRED_RECORDS) private readonly transferredRecords: FactoryTransferredRecordsPort | null = null,
+    @Optional() @Inject(CONFINED_WORK) private readonly confined: ConfinedWork | null = null,
   ) {}
 
   async of(orbitId: string, assignmentId: string): Promise<AttemptData | null> {
@@ -50,7 +55,13 @@ export class AttemptDataService {
         : [];
     const seen = new Set(baseHandoffs.map((h) => h.handoffId));
     const handoffs = [...baseHandoffs, ...recordHandoffs.filter((h) => !seen.has(h.handoffId))];
-    return { sources, handoffs, repositories: grant.repositories, withheld: grant.withheld, input };
+    const laid = a.confined && this.confined !== null ? await this.confined.files(orbitId, a.missionId, a.employeeId) : { files: [], withheld: [] };
+    return { sources, handoffs, repositories: grant.repositories, withheld: [...grant.withheld, ...laid.withheld], input, files: laid.files };
+  }
+
+  async file(orbitId: string, missionId: string, name: string): Promise<Buffer> {
+    if (this.confined === null) throw new Error("nothing was laid out for this mission");
+    return this.confined.read(orbitId, missionId, name);
   }
 
   // Every artifact hash belonging to any hand-in (any status) of this assignment's direct parts: used by the access
@@ -70,7 +81,7 @@ export class AttemptDataService {
 
   private async row(orbitId: string, assignmentId: string): Promise<AssignmentRow | null> {
     const r = await this.db.one(
-      `SELECT a.id, a.mission_id, a.parent_id, a.brief, m.research_workspace_id, m.source_revision_ids,
+      `SELECT a.id, a.mission_id, a.employee_id, a.parent_id, a.brief, m.confined IS NOT NULL AS confined, m.research_workspace_id, m.source_revision_ids,
               (SELECT i.digest FROM workforce.mission_inputs i WHERE i.account_id = m.account_id AND i.mission_id = m.id AND m.state = 'open') AS input_digest
        FROM workforce.assignments a
        JOIN workforce.missions m ON m.account_id = a.account_id AND m.id = a.mission_id
@@ -81,6 +92,8 @@ export class AttemptDataService {
     return {
       id: String(r.id),
       missionId: String(r.mission_id),
+      employeeId: String(r.employee_id),
+      confined: r.confined === true,
       inputDigest: r.input_digest === null ? null : String(r.input_digest),
       parentId: r.parent_id === null ? null : String(r.parent_id),
       dependsOn: ((r.brief as { dependsOn?: string[] }).dependsOn ?? []).map(String),

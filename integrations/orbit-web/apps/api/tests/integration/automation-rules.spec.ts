@@ -80,6 +80,7 @@ describe("automation grants and trigger rules", () => {
     input: { ticket: { from: "ticket.title" }, severity: { from: "ticket.severity" } },
     grantId: grant.id,
     cooldownSeconds: 0,
+    review: null,
     ...o,
   });
   const newRule = (name: string, o: Partial<TriggerRuleDocument> = {}, state: "enabled" | "disabled" = "enabled") => b.send("POST", RULES, { name, description: "Severe tickets.", state, document: documentOf(o) });

@@ -21,7 +21,7 @@ const WEEK = { timezone: HCM, workDays: [1, 2, 3, 4, 5], daysOff: [] as string[]
 
 const item = (n: number, o: Partial<FoundItem> = {}, round: Partial<FoundItem["round"]> = {}): FoundItem => ({
   id: id(n), provider: "github", kind: "issue", label: `#${n}`, title: `A provider's title ${n}`, url: `https://github.com/acme/app/issues/${n}`, place: "acme/app", itemType: null, providerState: "open", draft: false, author: "lan", assignee: "ann",
-  dueAt: null, dueFrom: null, unsure: false, checkedAt: iso(NOW), firstSeenAt: LONG_AGO, watchedSince: LONG_AGO, talk: null, sources: [A], mission: null, ...o, round: { number: 1, reason: "assigned", startedAt: LONG_AGO, basis: "provider", ended: null, ...round },
+  dueAt: null, dueFrom: null, unsure: false, checkedAt: iso(NOW), firstSeenAt: LONG_AGO, watchedSince: LONG_AGO, talk: null, sources: [A], mission: null, prepared: null, ...o, round: { number: 1, reason: "assigned", startedAt: LONG_AGO, basis: "provider", ended: null, ...round },
 });
 const work = (n: number, o: Partial<OrbitWork> = {}): OrbitWork => ({
   key: orbitKey("decision", id(n)), kind: "decision", type: "delivery_channel", title: `Decision ${n}`, reason: null, mission: null, assignmentId: null, turn: null, waiting: null, needs: [], since: LONG_AGO, dueAt: null, notice: false, settled: null, ...o,

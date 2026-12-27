@@ -264,6 +264,7 @@ export const todayItem = (over: Partial<TodayItemView> = {}): TodayItemView => (
   checkedAt: MADE,
   unsure: false,
   mission: null,
+  prepared: null,
   look: { seen: true, changes: 0 },
   notice: false,
   plan: NO_TODAY_PLAN,

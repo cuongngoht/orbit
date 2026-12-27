@@ -15,7 +15,7 @@ export ORBIT_WEB_TEST_DATABASE_URL=…   # node scripts/test-db.mjs starts one i
 | Command | What it writes |
 |---|---|
 | `node tests/ui/capture.mjs --out=tests/ui/results/<label> [--release=<v>] [--screens=…] [--viewports=…] [--themes=…]` | every listed screen, as whom it names (`who`: Ann, nobody yet, or the acceptance organization's owner) and when (`when`), at 1440×900, 834×1112 and 390×844, light and dark (`screens/`), the browser's console errors, and axe-core's automated WCAG 2.x A/AA findings per screen (`axe/`, `REPORT.md`, `evidence.json`). axe is an evaluation aid: passing it is not conformance. |
-| `node tests/ui/flows.mjs [--only=teams,messages,delegation,ceo-day] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
+| `node tests/ui/flows.mjs [--only=teams,messages,delegation,ceo-day,reviews] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
 | `node tests/ui/floor-perf.mjs --out=… [--sizes=10,50,100,200] [--seconds=10]` | the Office overview's cost in a real Chromium at each office size: main-thread script/task/layout/style time per second (Chrome's own metrics), long tasks, frame times, DOM size (`FLOOR.md`, `floor.json`, a screenshot per size) |
 | `node tests/ui/upgrade-fixture.mjs --out=…` | the next release's upgrade fixture: a database as THIS release left it (run on the release's own tree) |
 
@@ -46,6 +46,9 @@ written past the routes. The seed checks how many things stand in each group bef
 
 An is her CEO, and she let An read what waits for her. An wrote a plan of the day from its briefing, which she has not
 taken yet, and answered *Which of my work already has a mission?* (`lib/ceo.mjs` writes what the CEO's AI would).
+
+A rule of hers has reviews prepared that waited four hours. Quynh, who is the department for that, prepared one: it found
+that a discount can be more than the cart is worth, and ran the project's tests (`lib/reviews.mjs`).
 
 ## Microsoft (`lib/microsoft.mjs`)
 
@@ -84,6 +87,19 @@ the day is named; the next morning, with no page open, one plan is written from 
 gives one thing to the department it named, leaves one out, moves a time into another, and takes the rest; asks a
 question from Today and has the afternoon planned in the conversation; limits the runs of the AI; disconnects GitHub, and
 everything written from it is gone; and takes the permission back.
+
+## A review prepared by a rule (`flows/reviews.mjs`)
+
+Ten steps on one long day: a review that waits says that a department could prepare it; the rule is written as one thing
+and says what it would do with the two that wait; made, it does nothing; enabled, the one that waited long enough is
+prepared; the draft names the line of the change; its person writes their own from it and copies that; a new commit makes
+it one of a version before, and the new version has its own; the other is prepared when its hours are over, with every page
+closed; the rule is switched off; the review is given at GitHub, and the work on it ends. Nothing is written at GitHub
+throughout.
+
+The repositories are real ones, in a folder of the moment that stands for GitHub (`boot().git`): no flow and no capture
+fetches from github.com. `minute()` lets a minute of the server's clock pass: what is done once a minute is done, and what
+that asked for has run.
 
 ## The floor organizations
 

@@ -7,3 +7,10 @@ export const TODAY_WRITINGS = Symbol("TODAY_WRITINGS");
 export interface TodayWritings {
   forget(orbitId: string, itemIds: readonly string[], at: string): Promise<void>;
 }
+
+// All who keep such words, told one after the other.
+export const everyWriting = (all: readonly TodayWritings[]): TodayWritings => ({
+  forget: async (orbitId, itemIds, at) => {
+    for (const w of all) await w.forget(orbitId, itemIds, at);
+  },
+});

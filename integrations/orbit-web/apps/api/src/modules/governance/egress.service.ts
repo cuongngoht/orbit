@@ -18,6 +18,9 @@
 // (ORBIT_WEB_ALLOWED_HOSTS -- the Enterprise API's public host among them), whatever its policy allows: a run reaches
 // Orbit Web through its own doors only, never as an external system. Refused before any decision, like a lost proof;
 // the loopback names are the addresses' to refuse, as before.
+//
+// Confined work (0.9.0): an attempt at work about something nobody here has approved may run what a stranger wrote. It reaches
+// nothing, whatever the policy allows its employee -- refused before any decision, and kept in the run's network log.
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from "@nestjs/common";
 import type { Server } from "node:http";
 import { protectionHolds } from "@orbit-web/contracts";
@@ -118,6 +121,7 @@ export class EgressService implements OnApplicationBootstrap, OnApplicationShutd
   // -- and, without a live one, as nobody (which is never granted anything, and is recorded on the deployment's chain).
   async decide(ask: EgressAsk): Promise<EgressVerdict> {
     const binding = ask.token === null ? null : await this.bindings.live(sha256(ask.token));
+    if (binding?.confined === true) return { allow: false, reason: "this connection is refused: this work is about something nobody here has approved, so nothing in its sandbox reaches the outside.", run: { id: binding.runId, accountId: binding.accountId, employee: true, limits: null } };
     const unprotected = binding?.kind === "assignment" ? await this.unprotected(binding) : null;
     if (binding !== null && unprotected !== null) return { allow: false, reason: unprotected, run: { id: binding.runId, accountId: binding.accountId, employee: true, limits: null } };
     if (binding !== null && this.ownNames.has(hostName(ask.host))) {

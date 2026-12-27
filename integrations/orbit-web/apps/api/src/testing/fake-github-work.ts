@@ -56,6 +56,8 @@ export interface NewPull extends NewThread {
   teams?: string[];
   draft?: boolean;
   base?: string;
+  // Its last commit (absent: one that is nowhere).
+  head?: string;
   // The fork its commits are in.
   fork?: GitHubRepo;
 }
@@ -94,7 +96,7 @@ export class GitHubWork {
   }
 
   pullRequest(repository: GitHubRepo, title: string, o: NewPull = {}): GitHubPullThread {
-    const pull: GitHubPull = { reviewers: new Set(), teams: o.teams ?? [], draft: o.draft ?? false, mergedAt: null, base: { ref: o.base ?? repository.defaultBranch, sha: commit() }, head: { ref: `change-${this.threads.length + 1}`, sha: commit(), repository: o.fork ?? repository }, reviews: [] };
+    const pull: GitHubPull = { reviewers: new Set(), teams: o.teams ?? [], draft: o.draft ?? false, mergedAt: null, base: { ref: o.base ?? repository.defaultBranch, sha: commit() }, head: { ref: `change-${this.threads.length + 1}`, sha: o.head ?? commit(), repository: o.fork ?? repository }, reviews: [] };
     const t = Object.assign(this.issue(repository, title, o), { pull });
     for (const p of o.reviewers ?? []) this.request(t, p);
     return t;
@@ -134,8 +136,8 @@ export class GitHubWork {
   }
 
   // Another commit on its branch. Returns it.
-  push(t: GitHubPullThread): string {
-    t.pull.head.sha = commit();
+  push(t: GitHubPullThread, sha = commit()): string {
+    t.pull.head.sha = sha;
     this.touched(t);
     return t.pull.head.sha;
   }

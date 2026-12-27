@@ -543,6 +543,7 @@ describe("Automation › Trigger rules", () => {
           input: { ticket: { from: "ticket.text" } },
           grantId: AUTO_GRANT,
           cooldownSeconds: 0,
+          review: null,
         },
       },
     ]);

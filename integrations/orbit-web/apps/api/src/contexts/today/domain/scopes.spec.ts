@@ -15,6 +15,7 @@ import {
   reasonOf,
   sourceTitle,
   sourceUrl,
+  streamOfObject,
   teamsChannelOf,
   teamsChannelScope,
   teamsChatKey,
@@ -69,6 +70,15 @@ test("an object is known by its number inside the scope that number is unique in
   assert.equal(objectKeyOf("work_item", azureProjectScope(org, project), 7), `azure:work_item:${org}:7`);
   assert.equal(objectNumberOf(`azure:work_item:${org}:7`), 7);
   assert.equal(githubUserOf(githubIdentity(99)), 99);
+});
+
+test("what an object is read among is said by its key: a pull request is never read as an issue of its repository", () => {
+  const org = "11111111-1111-4111-8111-111111111111";
+  const [project, repo] = ["22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"];
+  const channel = { tenant: org, teamId: project, channelId: "19:abc@thread.tacv2" };
+  const keys = [objectKeyOf("issue", githubRepositoryScope(41), 7), objectKeyOf("pull_request", githubRepositoryScope(41), 8), objectKeyOf("work_item", azureProjectScope(org, project), 7), objectKeyOf("pull_request", azureRepositoryScope(org, repo), 7), teamsChatKey(org, "19:abc@thread.v2"), teamsThreadKey(channel, "1700000000000")];
+  assert.deepEqual(keys.map(streamOfObject), ["issues", "reviews", "work_items", "reviews", "messages", "messages"]);
+  for (const other of ["", "github", "github:repo:41", "github:constructor:41:7"]) assert.throws(() => streamOfObject(other), /not the key/);
 });
 
 test("a conversation is read back from its key whatever its ids hold, and its address is built from them", () => {

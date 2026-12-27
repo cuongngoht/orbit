@@ -1,7 +1,7 @@
 // ONE THING ON A PERSON'S LIST (pure): what was found at a provider, and what waits inside Orbit, said in the same words --
 // and, beside what is shown of it, the few facts its place on the list is worked out from (ranking.ts). Whether something
 // is a decision, a review or holds up work is what it IS; nothing here reads a title or guesses.
-import { NO_TODAY_PLAN, type InboxKind, type TodayItemKind, type TodayItemView, type TodayMission, type TodayNeed, type TodayProvider, type TodayReason, type TodayRoundBasis, type TodayRoundEnding, type TodayTalk, type TodayTalkType } from "@orbit-web/contracts";
+import { NO_TODAY_PLAN, type InboxKind, type TodayItemKind, type TodayItemView, type TodayMission, type TodayNeed, type TodayPrepared, type TodayProvider, type TodayReason, type TodayRoundBasis, type TodayRoundEnding, type TodayTalk, type TodayTalkType } from "@orbit-web/contracts";
 import { dueAtProvider, dueInOrbit } from "./due.js";
 import type { EmployeeNamed, OrbitWork } from "./orbit-work.js";
 import type { KeptPlan } from "./plan.js";
@@ -53,6 +53,8 @@ export interface FoundItem {
   round: { number: number; reason: TodayReason; startedAt: string; basis: TodayRoundBasis; ended: { at: string; how: TodayRoundEnding } | null };
   sources: string[];
   mission: TodayMission | null;
+  // Of a pull request that waits for their review, how the draft of one stands that Orbit Web prepares (null: none).
+  prepared: TodayPrepared | null;
 }
 
 export const itemKey = (id: string): string => `item:${id}`;
@@ -98,6 +100,7 @@ export function ofItem(i: FoundItem, timezone: string): Entry {
       checkedAt: i.checkedAt,
       unsure: i.unsure,
       mission: i.mission,
+      prepared: i.prepared,
       notice: false,
       plan: NO_TODAY_PLAN,
       done: ended === null ? null : { ...ended, said: null },
@@ -166,6 +169,7 @@ function entryOf(w: OrbitWork, needs: TodayNeed[], timezone: string): Entry {
       checkedAt: null,
       unsure: false,
       mission: w.mission === null ? null : { ...w.mission, purpose: null, asks: false },
+      prepared: null,
       notice: w.notice,
       plan: NO_TODAY_PLAN,
       done: settled === null ? null : { at: settled.at, how: "settled", said: settled.how },

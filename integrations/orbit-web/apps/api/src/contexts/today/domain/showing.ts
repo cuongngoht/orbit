@@ -10,7 +10,7 @@ const LATE_AFTER = { readings: 2, ms: 10 * 60_000 };
 
 export type Watched = Pick<TodaySourceView, "state" | "lastSuccessAt" | "failures" | "trouble" | "syncMinutes">;
 
-export const proves = (s: Watched, connection: TodayConnectionState, now: number): boolean =>
+export const proves = (s: Pick<Watched, "state" | "lastSuccessAt">, connection: TodayConnectionState, now: number): boolean =>
   connection === "connected" && s.state === "active" && s.lastSuccessAt !== null && now - Date.parse(s.lastSuccessAt) <= TODAY_PROOF_HOURS * HOUR;
 
 // How a source stands. What the person did comes first, then what stops every reading of it, then how the last one went.

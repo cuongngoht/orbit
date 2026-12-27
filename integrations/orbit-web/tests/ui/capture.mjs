@@ -33,6 +33,20 @@ const toWhatIsGiven = async (page) => {
   await page.getByRole("button", { name: "See what is given" }).click();
   await page.getByRole("heading", { name: "This is what is given" }).waitFor();
 };
+// A rule about reviews as she would write one more, and what it would do now: nothing is made by looking.
+const reviewRule = (page) => page.getByRole("region", { name: "New rule about reviews" });
+const toReviewRule = async (page) => {
+  const form = reviewRule(page);
+  if ((await form.count()) === 0) await page.getByRole("button", { name: "New rule about reviews" }).click();
+  await form.getByRole("combobox", { name: "Department" }).selectOption({ label: "Code review" });
+};
+const toOutlook = async (page) => {
+  await toReviewRule(page);
+  await reviewRule(page).getByRole("button", { name: "See what it would do now" }).click();
+  await page.getByRole("list", { name: "Reviews that wait for you" }).waitFor();
+  await page.getByRole("region", { name: "What it would do now" }).evaluate((el) => el.scrollIntoView({ block: "end" }));
+};
+const toDraft = (page) => page.getByRole("region", { name: "Draft of the review" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
 const toItsApp = async (page) => {
   await teams(page).getByRole("button", { name: "Manage the Microsoft app" }).click();
   await toTeams(page);
@@ -68,13 +82,15 @@ const SCREENS = [
   { id: "governance", hash: () => "#/governance/overview" },
   { id: "settings", hash: () => "?settings=account#/" },
   // Orbit Today (0.9.0): the day, one thing at a provider, what would be given of it, one that was given away with the
-  // mission that came of it, a question inside Orbit, the day's briefing, the plan her CEO made of it; the person's own
-  // sign-ins with what is watched, how their day runs, and what their CEO is given; and CEO Chat, asked about the day.
+  // mission that came of it, a review with the draft that was prepared of it, a question inside Orbit, the day's briefing, the
+  // plan her CEO made of it; the person's own sign-ins with what is watched, how their day runs, and what their CEO is given;
+  // CEO Chat, asked about the day; and the rule that has reviews prepared, written, tried and at work.
   { id: "today", hash: () => "#/office/today", since: "0.9.0", who: "ann" },
   { id: "today-item", hash: (_, d) => `#/office/today/${encodeURIComponent(d.item)}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "today-give", hash: (_, d) => `#/office/today/${encodeURIComponent(d.item)}`, since: "0.9.0", who: "ann", when: "opened", act: toWhatIsGiven },
   { id: "today-given", hash: (_, d) => `#/office/today/${encodeURIComponent(d.given.key)}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "today-mission", hash: (_, d) => `#/office/mission/${d.given.mission}`, since: "0.9.0", who: "ann", when: "opened" },
+  { id: "today-review", hash: (_, d) => `#/office/today/${encodeURIComponent(d.review)}`, since: "0.9.0", who: "ann", when: "opened", act: toDraft },
   { id: "today-question", hash: (_, d) => `#/office/today/${encodeURIComponent(d.question)}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "today-conversation", hash: (_, d, m) => `#/office/today/${encodeURIComponent(m.conversation)}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "today-briefing", hash: (_, d) => `#/office/today/${encodeURIComponent(d.briefing)}`, since: "0.9.0", who: "ann", when: "opened" },
@@ -82,6 +98,9 @@ const SCREENS = [
   { id: "settings-connections", hash: () => "#/?settings=connections", since: "0.9.0", who: "ann" },
   { id: "settings-today", hash: () => "#/?settings=today", since: "0.9.0", who: "ann" },
   { id: "settings-ceo", hash: () => "#/?settings=ceo", since: "0.9.0", who: "ann" },
+  { id: "automation-reviews", hash: () => "#/office/automation/rules", since: "0.9.0", who: "ann" },
+  { id: "automation-review-rule", hash: () => "#/office/automation/rules", since: "0.9.0", who: "ann", act: toReviewRule },
+  { id: "automation-review-outlook", hash: () => "#/office/automation/rules", since: "0.9.0", who: "ann", act: toOutlook },
   { id: "ceo-home", hash: () => "#/ceo", since: "0.9.0", who: "ann" },
   { id: "ceo-asked", hash: (_, d) => `#/ceo/${d.conversation}`, since: "0.9.0", who: "ann", when: "opened" },
   // Microsoft (0.9.0): the installation's app while its certificate waits, and once it works; a person's own accounts; and

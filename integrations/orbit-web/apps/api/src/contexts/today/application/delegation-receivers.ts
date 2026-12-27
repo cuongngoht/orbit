@@ -18,7 +18,6 @@ import { itemKey } from "../domain/entry.js";
 import type { ShownItem } from "./board.service.js";
 
 type Office = Awaited<ReturnType<OfficeService["everyone"]>>;
-type Department = Office["departments"][number];
 
 // Where an item is, as the company names places: as the source that finds it does (null: a conversation).
 export function placeOfItem({ record, sources }: ShownItem): CompanyPlace | null {
@@ -73,7 +72,7 @@ export class TodayReceivers {
         id: d.id,
         name: d.name,
         responsibilities: d.responsibilities,
-        ...(await this.receiving(orbitId, d)),
+        ...(await this.receiving(orbitId, d.id)),
         fit: {
           reads: place === null ? null : map !== undefined && mayRead(map, place),
           open: d.counts.openMissions,
@@ -87,8 +86,8 @@ export class TodayReceivers {
   }
 
   // Who receives a department's work now, or why nobody does: as giving it finds out.
-  private async receiving(orbitId: string, d: Department): Promise<Pick<TodayDepartmentChoice, "manager" | "closed">> {
-    const target: MissionTarget = { kind: "department", departmentId: d.id };
+  async receiving(orbitId: string, departmentId: string): Promise<Pick<TodayDepartmentChoice, "manager" | "closed">> {
+    const target: MissionTarget = { kind: "department", departmentId };
     const slot = await this.org.slot(orbitId, target, false);
     const to = resolveMissionTarget(target, slot);
     return { manager: slot.incumbent === null ? null : { employeeId: slot.incumbent.employeeId, name: slot.incumbent.employeeName }, closed: "code" in to ? to : null };
@@ -98,7 +97,7 @@ export class TodayReceivers {
     const d = office.departments.find((x) => x.systemKind === FACTORY_SYSTEM_KIND);
     if (d === undefined) return { ready: false, reads: false };
     const map = await this.access.ofDepartment(orbitId, d.id);
-    return { ready: (await this.receiving(orbitId, d)).closed === null, reads: place !== null && map !== null && mayRead(map, place) };
+    return { ready: (await this.receiving(orbitId, d.id)).closed === null, reads: place !== null && map !== null && mayRead(map, place) };
   }
 }
 

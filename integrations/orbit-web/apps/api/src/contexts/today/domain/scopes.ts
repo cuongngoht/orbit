@@ -54,6 +54,15 @@ export function objectKeyOf(kind: TodayItemKind, scopeKey: string, number: numbe
 
 export const objectNumberOf = (objectKey: string): number => Number(objectKey.split(":").at(-1));
 
+const STREAM_OF: ReadonlyMap<string | undefined, TodayStream> = new Map([["issue", "issues"], ["pull", "reviews"], ["work_item", "work_items"], ["chat", "messages"], ["thread", "messages"]]);
+// What an object is read among, by its key: a provider asked for a pull request as if it were an issue answers for it all
+// the same (GitHub does), and says nothing of its branch, its commit or who is asked to review it.
+export function streamOfObject(objectKey: string): TodayStream {
+  const stream = STREAM_OF.get(objectKey.split(":")[1]);
+  if (stream === undefined) throw new Error("not the key of an object at a provider");
+  return stream;
+}
+
 // ---- at Microsoft Teams ----------------------------------------------------------------------------------------------------
 
 const CHANNEL = new RegExp(`^teams:channel:([0-9a-f-]{36}):([0-9a-f-]{36}):(${TEAMS_ID})$`);

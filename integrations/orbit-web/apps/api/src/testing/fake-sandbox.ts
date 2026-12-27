@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { AllocatorError, CHANGED_PATHS, checkBranch, checkCommitter, checkExperienceContent, checkExperienceIds, checkPromotion, checkRepositoryClones, checkToolPath, checkTransfer, clonedOf, experienceRefused, FILE_ROOTS, FROZEN_REPOSITORIES, promotedOf, promotionRefused, promotionRefusalOf, syncedOf, syncRefused, syncRefusalOf, toolPath, cutShort, failedPublish, frozenDesk, movedSince, unreadableTree, type PublishRefusal, type PublishResult } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
+import { AllocatorError, CHANGED_PATHS, checkBranch, checkCommitter, checkExperienceContent, checkExperienceIds, checkPromotion, checkRepositoryClones, checkToolPath, checkTransfer, clonedOf, experienceRefused, FILE_ROOTS, FROZEN_REPOSITORIES, promotedOf, promotionRefused, promotionRefusalOf, syncedOf, syncRefused, syncRefusalOf, toolPath, cutShort, failedPublish, frozenDesk, KEPT_APART, movedSince, unreadableTree, type PublishRefusal, type PublishResult } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 import { checkId } from "../contexts/execution/infrastructure/sandbox/ids.js";
 import { nodeScript, repositoryScript } from "../allocator/scripts/node-scripts.js";
 import type { RuntimePull } from "../contexts/execution/infrastructure/sandbox/runtime-security-wire.js";
@@ -72,6 +72,8 @@ export class FakeSandboxProvider implements SandboxProvider {
   readonly seeds = new Map<string, number>();
   // By assignment id: the sandbox its workspace belongs to (a clean is refused while one of the employee's is there).
   readonly workspaceOf = new Map<string, string>();
+  // The workspaces of confined work, by assignment id: made empty, never published.
+  readonly apart = new Set<string>();
   // By sandbox id: the quotas it was provisioned with, and what the cache holds (bytes).
   readonly quotas = new Map<string, { deskMiB: number; cacheMiB: number }>();
   readonly caches = new Map<string, number>();
@@ -187,11 +189,13 @@ export class FakeSandboxProvider implements SandboxProvider {
     ];
   }
 
-  async prepareWorkspace(ids: SandboxIds, assignmentId: string, scratchMiB: number): Promise<AreaState> {
+  async prepareWorkspace(ids: SandboxIds, assignmentId: string, scratchMiB: number, apart = false): Promise<AreaState> {
+    if (this.workspaces.has(assignmentId) && this.apart.has(assignmentId) !== apart) throw new AllocatorError("conflict", "the assignment's workspace was made otherwise");
     if (!this.workspaces.has(assignmentId)) {
+      if (apart) this.apart.add(assignmentId);
       const desk = this.desks.get(ids.sandboxId);
       const files = new Map<string, Buffer>();
-      for (const [p, b] of desk?.files ?? []) files.set(`/${p}`, Buffer.from(b));
+      if (!apart) for (const [p, b] of desk?.files ?? []) files.set(`/${p}`, Buffer.from(b));
       this.workspaces.set(assignmentId, files);
       this.workspaceOf.set(assignmentId, ids.sandboxId);
       this.seeds.set(assignmentId, desk?.version ?? 0);
@@ -233,6 +237,7 @@ export class FakeSandboxProvider implements SandboxProvider {
     const ws = this.workspaces.get(assignmentId);
     const seeded = this.seeds.get(assignmentId);
     if (ws === undefined || seeded === undefined) return refused("no_workspace", "this assignment has no workspace");
+    if (this.apart.has(assignmentId)) return refused("no_workspace", KEPT_APART);
     const answered = this.answers.get(assignmentId);
     if (answered !== undefined && answered.claim >= claim) return { ...answered.result, changed: [] };
     const marker = this.markers.get(ids.sandboxId);
@@ -294,6 +299,7 @@ export class FakeSandboxProvider implements SandboxProvider {
   async removeWorkspace(_ids: SandboxIds, assignmentId: string): Promise<{ gone: boolean; detail: string }> {
     this.workspaces.delete(assignmentId);
     this.workspaceOf.delete(assignmentId);
+    this.apart.delete(assignmentId);
     this.seeds.delete(assignmentId);
     this.cloned.delete(assignmentId);
     if (this.repoRoot !== null) rmSync(this.workTree(assignmentId), { recursive: true, force: true });
@@ -450,7 +456,7 @@ export class FakeSandboxProvider implements SandboxProvider {
     const desk = this.deskOf(ids);
     this.cleans.push({ sandboxId: ids.sandboxId, order, expected });
     if (this.cleanRefusal !== null) throw new AllocatorError("conflict", this.cleanRefusal);
-    const held = [...this.workspaceOf].find(([, sandboxId]) => sandboxId === ids.sandboxId);
+    const held = [...this.workspaceOf].find(([assignmentId, sandboxId]) => sandboxId === ids.sandboxId && !this.apart.has(assignmentId));
     if (held !== undefined) throw new AllocatorError("conflict", `a workspace of this employee's work still exists (assignment ${held[0]}): what it holds could still reach the desk`);
     if (desk.version !== expected) throw new AllocatorError("conflict", `the desk is at version ${desk.version}, not ${expected}: accepted work reached it since it was read`);
     const goes = (path: string): boolean => (order.empty ? !path.startsWith("toolbox/") : order.remove.some((r) => path === r || path.startsWith(`${r}/`)));

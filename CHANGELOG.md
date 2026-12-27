@@ -70,6 +70,16 @@ at start and left exactly as it is, with how to back up and start afresh.
   no tool, and runs behind every review and mission, as often a day as you allow. What it wrote from your GitHub, Azure
   DevOps or Teams goes when you disconnect them. With no company, no CEO or no AI your briefing is as it was, and Today
   says why there is no plan (`/api/executive/day`, `GET /api/today/named`).
+- **A review that waits too long has a draft, if you want it to.** A new kind of rule under **Automation → Trigger rules**:
+  *when a pull request in these repositories has waited for my review for 4 hours, have Engineering prepare a draft*. You
+  write it as one thing -- which repositories and branches, how long, who, whether they may run the project's tests, how
+  many and how much of the machine --, see what it would do with the reviews that wait now, and enable it. From then on the
+  hours are enough: no webhook, no open page. Each version of a pull request has one draft, whatever number of rules and
+  servers there are, and a new commit has it prepared anew. Whoever writes it gets that version of the change in files and
+  reaches nothing else: no network, no connector, nothing on a desk. The draft names files and lines the change shows, or
+  is not taken; it says what ran, what was only read and what nobody could verify. It stands on the pull request's page
+  in Today: read it, write your own from it, copy that. Orbit posts nothing, and once you gave your review the work ends
+  by itself (`/api/pull-reviews`, `/api/pull-reviews/rules`, `POST /api/pull-reviews/preview`).
 - **A software requirement can wait as a draft.** The dialog that freezes one saves it, goes on with it later and changes
   an accepted one as a new revision. A refused acceptance no longer drafts a second requirement.
 - **Microsoft Teams accounts, through one app and a certificate (Settings → Connections).** The first account of an

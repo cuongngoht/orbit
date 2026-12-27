@@ -95,6 +95,7 @@ import { AsOf, Callout, EmployeeAvatar, ProblemBar, RUN_STATE_KEYS, StateBadge, 
 import { useAnswered } from "./AutomationParts";
 import { DeliveryCard } from "./DeliveryCard";
 import { FactoryMissionDeliveryReview } from "./FactoryDeliveryReviewCard";
+import { ReviewDrafts } from "../reviews/ReviewDrafts";
 import { MissionOrigin } from "../today/MissionOrigin";
 import { FactoryOrderTimeline } from "./FactoryOrderTimeline";
 import { presenceOf, presenceSentence } from "./presence";
@@ -2755,6 +2756,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
             onToggleAdvanced={() => setShowBriefAdvanced((v) => !v)}
           />
           <MissionOrigin missionId={m.id} go={go} />
+          {m.confined !== null && <ReviewDrafts of={{ mission: m.id }} go={go} />}
           <FactoryOrderTimeline missionId={m.id} />
           <ResponsibleNowCard m={m} go={go} />
           {hasOpenQuestions && <Questions m={m} onDone={reload} onLoadLatest={reload} />}
@@ -2796,6 +2798,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
 
       {current === "communication" && <MissionCommunication m={m} />}
 
+      {current === "handoffs" && m.confined !== null && <ReviewDrafts of={{ mission: m.id }} go={go} />}
       {current === "handoffs" && <HandIns m={m} onDone={reload} onLoadLatest={reload} />}
 
       {current === "team" && (

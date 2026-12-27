@@ -233,6 +233,24 @@ import { ReleasePipelineService } from "./factory/application/release-pipeline.s
 import { RuntimeSelectorService } from "./factory/application/runtime-selector.service.js";
 import { FactoryRepository } from "./factory/infrastructure/factory.repository.js";
 import { FactoryController } from "./factory/presentation/factory.controller.js";
+import { PULL_REVIEWS } from "./automation/application/pull-reviews.port.js";
+import { ReviewStanding } from "./pull-reviews/application/review-standing.js";
+import { ReviewAccess } from "./pull-reviews/application/review-access.js";
+import { ReviewChecks } from "./pull-reviews/application/review-checks.js";
+import { ReviewEndings } from "./pull-reviews/application/review-endings.js";
+import { GitRoom } from "./pull-reviews/application/review-jobs.js";
+import { PullReviewKeeper } from "./pull-reviews/application/review-keeper.js";
+import { ReviewOutlookService } from "./pull-reviews/application/review-outlook.service.js";
+import { ReviewRulesService } from "./pull-reviews/application/review-rules.service.js";
+import { ReviewSnapshots } from "./pull-reviews/application/review-snapshots.js";
+import { ReviewStarts } from "./pull-reviews/application/review-starts.js";
+import { PullReviewsService } from "./pull-reviews/application/pull-reviews.service.js";
+import { ChangeGit } from "./pull-reviews/infrastructure/change-git.js";
+import { ReviewFiles } from "./pull-reviews/infrastructure/review-files.js";
+import { ReviewRepository } from "./pull-reviews/infrastructure/reviews.repository.js";
+import { PullReviewsController } from "./pull-reviews/presentation/pull-reviews.controller.js";
+import { ReviewRequestReader } from "./today/infrastructure/review-requests.reader.js";
+import { CONFINED_WORK } from "./work/application/confined-work.port.js";
 import { AzTransport } from "../infra/providers/az.transport.js";
 import { AzureDevOpsApi } from "../infra/providers/azure-devops.api.js";
 import { GhTransport } from "../infra/providers/gh.transport.js";
@@ -264,7 +282,7 @@ import { SourceReading } from "./today/application/source-reading.js";
 import { TodaySourcesService } from "./today/application/sources.service.js";
 import { TodaySyncRunner } from "./today/application/sync-runner.js";
 import { TodaySyncService } from "./today/application/sync.service.js";
-import { TODAY_WRITINGS } from "./today/application/writings.port.js";
+import { everyWriting, TODAY_WRITINGS, type TodayWritings } from "./today/application/writings.port.js";
 import { TeamsAccess } from "./today/application/teams-access.js";
 import { TeamsNotificationsService } from "./today/application/teams-notifications.service.js";
 import { TeamsSignInService } from "./today/application/teams-sign-in.service.js";
@@ -441,7 +459,8 @@ const PROVIDERS: Provider[] = [
   DaySettingsService,
   DayService,
   DayKeepings,
-  { provide: TODAY_WRITINGS, useExisting: DayKeepings },
+  // ... and whoever else keeps what was made from a thing on Today is told when that is let go of.
+  { provide: TODAY_WRITINGS, useFactory: (...all: TodayWritings[]) => everyWriting(all), inject: [DayKeepings, ReviewRepository] },
   CeoDispatch,
   { provide: CONVERSATION_DISPATCH, useExisting: CeoDispatch },
   // employee intelligence (0.8.2): the notes a hand-in takes, what its mission's end makes of them, the grants an
@@ -547,6 +566,25 @@ const PROVIDERS: Provider[] = [
   TodayDelegationTerms,
   TodayDelegationService,
   TodayLinksService,
+  // reviews prepared for a person (0.9.0, ADR 0067 F7): which version of which pull request a draft is about, the change laid
+  // out for whoever works on it, and the draft held to it. The rule that asks for it is Automation's, the work Work's.
+  ReviewRequestReader,
+  ReviewFiles,
+  ChangeGit,
+  ReviewRepository,
+  ReviewAccess,
+  ReviewStanding,
+  { provide: PULL_REVIEWS, useExisting: ReviewStanding },
+  { provide: CONFINED_WORK, useExisting: ReviewStanding },
+  GitRoom,
+  ReviewStarts,
+  ReviewEndings,
+  ReviewSnapshots,
+  ReviewChecks,
+  PullReviewKeeper,
+  PullReviewsService,
+  ReviewRulesService,
+  ReviewOutlookService,
 ];
 
 @Module({})
@@ -604,7 +642,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, MicrosoftModule, SourcesModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, ExecutiveDayController],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, ExecutiveDayController, PullReviewsController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],
     };
   }

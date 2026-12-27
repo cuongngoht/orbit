@@ -14,6 +14,7 @@ import { useI18n, type MessageKey } from "../../i18n";
 import { FactoryTransferDialog } from "../executive/FactoryTransferDialog";
 import { factoryApi } from "../office/factoryApi";
 import { Callout, ProblemBar, StateBadge, useAction, useOfficeStyles } from "../office/parts";
+import { ReviewOffer } from "../reviews/ReviewDrafts";
 import { DelegateDialog } from "./DelegateDialog";
 import { OfficeLink } from "./ItemRow";
 import { useGoesOn, useOpener } from "./keyboard";
@@ -341,6 +342,7 @@ export function WorkInOrbit({ d, m, upTo, messages, reload, go }: WorkInOrbitPro
             )}
           </div>
         )}
+        {theirs && d.company && i.kind === "pull_request" && i.prepared === null && <ReviewOffer />}
         <ProblemBar problem={problem} />
       </div>
       {asked?.what === "give" && <DelegateDialog item={i} choices={asked.choices} messages={messages} m={m} go={go} onClose={() => setAsked(null)} onDone={(word) => void done(word)} />}

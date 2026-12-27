@@ -10,6 +10,7 @@ import { FriendlyErrorText } from "../../components/FriendlyError";
 import type { OfficeGo } from "../../hooks/useHashRoute";
 import { useI18n, type I18nContextValue } from "../../i18n";
 import { AsOf, EmptyState, ProblemBar, useOfficeStyles } from "../office/parts";
+import { ReviewDrafts } from "../reviews/ReviewDrafts";
 import { Conversation, DoneButton, useConversation, useDone, useVisit } from "./Conversation";
 import { DeedButton, OfficeLink, OriginMark, TierBadge } from "./ItemRow";
 import { useTodayNotices } from "./Notices";
@@ -275,6 +276,7 @@ function Detail({ d, refreshError, reload, go }: { d: TodayItemDetail; refreshEr
         <ProblemBar problem={done.problem} />
       </article>
       {i.talk !== null && <Conversation read={conversation} m={m} />}
+      {i.kind === "pull_request" && <ReviewDrafts of={{ item: i.key }} timezone={timezone} go={go} />}
       {/* Who has it is said before what is known of it; what could be made of it, after. */}
       {d.links.length > 0 ? [work, about] : [about, work]}
       {i.done === null && <Plan item={i} m={m} reload={reload} />}

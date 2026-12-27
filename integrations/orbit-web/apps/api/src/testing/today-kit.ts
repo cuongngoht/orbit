@@ -29,6 +29,7 @@ import { CLOCK } from "../core/clock.js";
 import { PUBLIC_HTTPS } from "../core/tokens.js";
 import { JobQueue } from "../contexts/shared/infrastructure/jobs.js";
 import { DayPlanner } from "../contexts/executive/application/day-planner.js";
+import { PullReviewKeeper } from "../contexts/pull-reviews/application/review-keeper.js";
 import { TodayDayKeeper } from "../contexts/today/application/day-keeper.js";
 import type { Row } from "../infra/db/db.js";
 import { NodeProcessPort } from "../infra/process/node-process.js";
@@ -80,12 +81,18 @@ export class TodayKit {
   }
 
   // What Orbit Today does by the clock at this minute, done to its end -- by these servers at once (none: the one this kit
-  // started) -- and then what the CEO's plans of the day do: a run they ask for goes on by itself. Twice: a round that was
-  // under way had looked at the clock before it was moved.
+  // started) -- then what whoever prepares reviews does (which may ask for something to be read first), and then what the
+  // CEO's plans of the day do: a run any of them asks for goes on by itself. Twice: a round that was under way had looked at
+  // the clock before it was moved.
   async minute(...servers: Harness[]): Promise<void> {
     const apps = (servers.length === 0 ? [this.h] : servers).map((h) => h.app);
     for (let i = 0; i < 2; i += 1) await Promise.all(apps.map((a) => a.get(TodayDayKeeper).tick()));
-    await Promise.all(apps.map((a) => a.get(JobQueue).drained(30_000)));
+    const drained = (): Promise<unknown> => Promise.all(apps.map((a) => a.get(JobQueue).drained(30_000)));
+    await drained();
+    for (let i = 0; i < 2; i += 1) {
+      await Promise.all(apps.map((a) => a.get(PullReviewKeeper).tick()));
+      await drained();
+    }
     for (let i = 0; i < 2; i += 1) await Promise.all(apps.map((a) => a.get(DayPlanner).tick()));
   }
 

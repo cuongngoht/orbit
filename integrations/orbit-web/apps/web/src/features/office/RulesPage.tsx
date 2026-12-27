@@ -3,12 +3,16 @@
 // tried on an event before it is trusted: a simulation says what it would do with one, deciding nothing and writing
 // nothing. A change of what it says is a new revision; a rule takes the events received from when it is made, and
 // retired is for ever. One rule has an address of its own (#/office/automation/rules/<id>).
+//
+// (0.9.0, F7) A rule about reviews that wait for the owner is one of them, with a form of its own (../reviews/ReviewRule.tsx)
+// that makes what it stands on with it; what that form does not ask for stays on the form every rule has.
 import { Button, Checkbox, Field, Input, Link, MessageBar, MessageBarBody, Radio, RadioGroup, Select, Spinner, Text, Textarea, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import { Add16Regular, Delete16Regular, Edit16Regular } from "@fluentui/react-icons";
 import {
   AUTOMATION_LIMITS,
   CONDITION_OPS,
   OWN_EVENT_TYPES,
+  REVIEW_EVENT_TYPE,
   checkConditions,
   checkCreateTriggerRule,
   checkSimulateRule,
@@ -18,6 +22,7 @@ import {
   type ConditionGroup,
   type ConditionNode,
   type ConditionOp,
+  type CompanyAccess,
   type ConditionValue,
   type EventSourceKind,
   type FieldCondition,
@@ -33,15 +38,18 @@ import {
   type TriggerRuleState,
   type TriggerRuleView,
 } from "@orbit-web/contracts";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ScheduleIcon } from "../../components/SectionIcons";
 import { officeHref } from "../../hooks/useHashRoute";
 import { useI18n, type MessageKey } from "../../i18n";
 import { isStale } from "../../services/api";
-import { useOfficeRead } from "./api";
+import { TryReviewRule } from "../reviews/ReviewOutlook";
+import { ReviewRuleForm, ReviewTermsFacts } from "../reviews/ReviewRule";
+import { useOpener, useStepped } from "../today/keyboard";
+import { office, useOfficeRead } from "./api";
 import { automation } from "./automationApi";
-import { Confirm, ListsProblem, Revisions, RevisionsToggle, StateBadge, departmentName, nameIn, useAutomationLists, withRecord, type AutomationLists, type Tone } from "./AutomationParts";
-import { GRANT_STATE_KEYS } from "./GrantsPage";
+import { Confirm, ListsProblem, READING, Revisions, RevisionsToggle, StateBadge, departmentName, nameIn, useAutomationLists, withRecord, type AutomationLists, type Tone } from "./AutomationParts";
+import { GRANT_STATE_KEYS, limitsText } from "./GrantsPage";
 import { AsOf, EmptyState, ProblemBar, problemOf, short, useOfficeStyles, when, type Problem } from "./parts";
 import { KIND_KEYS } from "./SourcesPage";
 import { fieldText, targetText } from "./TemplatesPage";
@@ -78,6 +86,8 @@ const useStyles = makeStyles({
   grow: { flexGrow: 1, minWidth: 0 },
   problems: { marginTop: "4px", marginBottom: 0, paddingLeft: "18px" },
   bullets: { marginTop: "2px", marginBottom: 0, paddingLeft: "18px" },
+  // Takes the keyboard when it takes the place of what was pressed; the ring would only be around all of it.
+  form: { listStyleType: "none", minWidth: 0, outlineStyle: "none" },
   box: {
     display: "flex",
     flexDirection: "column",
@@ -145,7 +155,16 @@ const inputLine = (name: string, src: InputSource, t: T): string => ("from" in s
 
 // ---- a rule, as a card says it --------------------------------------------------------------------------------------------
 
-function RuleFacts({ rule, lists }: { rule: TriggerRuleView; lists: AutomationLists }) {
+// The company's repositories by name, asked for once a rule that names some is shown.
+function useRepositoryNames(rules: readonly TriggerRuleView[] | null): ReadonlyMap<string, string> | null {
+  const wanted = rules?.some((r) => r.document.review !== null) ?? false;
+  const { data } = useOfficeRead<CompanyAccess>(wanted ? (signal) => office.companyAccess(signal) : null, [wanted], ["roster"]);
+  return useMemo(() => (data === null ? null : new Map(data.repositories.map((r) => [r.id, r.fullName]))), [data]);
+}
+
+const saysNothing = (g: ConditionGroup): boolean => "all" in g && g.all.length === 0;
+
+function RuleFacts({ rule, lists, names }: { rule: TriggerRuleView; lists: AutomationLists; names: ReadonlyMap<string, string> | null }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
@@ -153,6 +172,8 @@ function RuleFacts({ rule, lists }: { rule: TriggerRuleView; lists: AutomationLi
   const template = lists.templates?.find((x) => x.id === d.templateId);
   const grant = lists.grants?.find((x) => x.id === d.grantId);
   const inputs = Object.entries(d.input);
+  // What the work of a rule about reviews is given is the same for all of them: said here is what its owner chose.
+  const about = d.review;
   return (
     <dl className={o.dl}>
       {rule.description !== "" && (
@@ -161,50 +182,88 @@ function RuleFacts({ rule, lists }: { rule: TriggerRuleView; lists: AutomationLi
           <dd className={o.dd}>{rule.description}</dd>
         </>
       )}
-      <dt className={o.dt}>{t("office.rule.facts.takes")}</dt>
-      <dd className={o.dd}>{t("office.rule.takes", { types: d.eventTypes.join(", "), source: nameIn(lists.sources, d.sourceId, t("office.rule.unknownSource")) })}</dd>
-      <dt className={o.dt}>{t("office.rule.facts.conditions")}</dt>
-      <dd className={o.dd}>
-        <Conditions group={d.conditions} />
-      </dd>
+      {about !== null ? (
+        <ReviewTermsFacts terms={about} names={names} />
+      ) : (
+        <>
+          <dt className={o.dt}>{t("office.rule.facts.takes")}</dt>
+          <dd className={o.dd}>{t("office.rule.takes", { types: d.eventTypes.join(", "), source: nameIn(lists.sources, d.sourceId, t("office.rule.unknownSource")) })}</dd>
+        </>
+      )}
+      {(about === null || !saysNothing(d.conditions)) && (
+        <>
+          <dt className={o.dt}>{t(about === null ? "office.rule.facts.conditions" : "reviews.facts.conditions")}</dt>
+          <dd className={o.dd}>
+            <Conditions group={d.conditions} />
+          </dd>
+        </>
+      )}
       <dt className={o.dt}>{t("office.rule.facts.makes")}</dt>
       <dd className={o.dd}>
-        {t("office.rule.makes", { template: template?.name ?? t("office.rule.unknownTemplate"), n: d.templateRevision })}
+        {t("office.rule.makes", { template: nameIn(lists.templates, d.templateId, t("office.rule.unknownTemplate")), n: d.templateRevision })}
         {template !== undefined && template.revision > d.templateRevision && <> · {t("office.rule.newerRevision", { n: template.revision })}</>}
       </dd>
-      <dt className={o.dt}>{t("office.rule.facts.input")}</dt>
-      <dd className={o.dd}>
-        {inputs.length === 0 ? (
-          t("office.rule.noInput")
-        ) : (
-          <ul className={s.bullets}>
-            {inputs.map(([name, src]) => (
-              <li key={name}>{inputLine(name, src, t)}</li>
-            ))}
-          </ul>
-        )}
-      </dd>
+      {about === null && (
+        <>
+          <dt className={o.dt}>{t("office.rule.facts.input")}</dt>
+          <dd className={o.dd}>
+            {inputs.length === 0 ? (
+              t("office.rule.noInput")
+            ) : (
+              <ul className={s.bullets}>
+                {inputs.map(([name, src]) => (
+                  <li key={name}>{inputLine(name, src, t)}</li>
+                ))}
+              </ul>
+            )}
+          </dd>
+        </>
+      )}
       <dt className={o.dt}>{t("office.rule.facts.grant")}</dt>
       <dd className={o.dd}>
         {grant === undefined ? (
-          t("office.rule.unknownGrant")
+          lists.grants === null ? READING : t("office.rule.unknownGrant")
         ) : (
           <Link href={officeHref("automation", "grants", grant.id)}>{grant.state === "active" ? grant.name : t("office.rule.grantNotActive", { name: grant.name, state: t(GRANT_STATE_KEYS[grant.state]) })}</Link>
         )}
       </dd>
-      <dt className={o.dt}>{t("office.rule.facts.cooldown")}</dt>
-      <dd className={o.dd}>{durationText(d.cooldownSeconds, t)}</dd>
+      {about !== null && grant !== undefined && (
+        <>
+          <dt className={o.dt}>{t("reviews.facts.limits")}</dt>
+          <dd className={o.dd}>{limitsText(grant.scope.limits, t)}</dd>
+        </>
+      )}
+      {(about === null || d.cooldownSeconds > 0) && (
+        <>
+          <dt className={o.dt}>{t("office.rule.facts.cooldown")}</dt>
+          <dd className={o.dd}>{durationText(d.cooldownSeconds, t)}</dd>
+        </>
+      )}
       <dt className={o.dt}>{t("office.rule.facts.lastStarted")}</dt>
       <dd className={o.dd}>{rule.lastStartedAt === null ? t("office.rule.neverStarted") : when(rule.lastStartedAt)}</dd>
     </dl>
   );
 }
 
-function RuleCard({ rule, lists, onChanged, onReload, own = false }: { rule: TriggerRuleView; lists: AutomationLists; onChanged: (r: TriggerRuleView) => void; onReload: () => void; own?: boolean }) {
+interface CardProps {
+  rule: TriggerRuleView;
+  lists: AutomationLists;
+  names: ReadonlyMap<string, string> | null;
+  onChanged: (r: TriggerRuleView) => void;
+  onReload: () => void;
+  own?: boolean;
+}
+
+function RuleCard({ rule, lists, names, onChanged, onReload, own = false }: CardProps) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
-  const [mode, setMode] = useState<"view" | "edit" | "retire" | "try">("view");
+  // "full": a rule about reviews, on the form every rule has.
+  const [mode, setMode] = useState<"view" | "edit" | "full" | "retire" | "try">("view");
+  const about = rule.document.review !== null;
+  const writing = mode === "edit" || mode === "full";
+  const form = useStepped<HTMLLIElement>(writing ? mode : "card");
+  const edit = useOpener(writing);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const move = async (state: TriggerRuleState) => {
@@ -220,18 +279,23 @@ function RuleCard({ rule, lists, onChanged, onReload, own = false }: { rule: Tri
       setBusy(false);
     }
   };
-  if (mode === "edit")
+  if (writing) {
+    const done = {
+      initial: rule,
+      onSaved: async (saved: TriggerRuleView) => {
+        // What a rule about reviews stands on may have been made anew with it.
+        if (about) await lists.reload();
+        onChanged(saved);
+        setMode("view");
+      },
+      onCancel: () => setMode("view"),
+    };
     return (
-      <RuleForm
-        initial={rule}
-        lists={lists}
-        onSaved={(saved) => {
-          onChanged(saved);
-          setMode("view");
-        }}
-        onCancel={() => setMode("view")}
-      />
+      <li ref={form} tabIndex={-1} className={s.form}>
+        {about && mode === "edit" ? <ReviewRuleForm {...done} onFull={() => setMode("full")} /> : <RuleForm {...done} onSaved={(saved) => void done.onSaved(saved)} lists={lists} />}
+      </li>
     );
+  }
   const live = rule.state !== "retired";
   return (
     <li className={o.item} aria-label={rule.name}>
@@ -251,14 +315,14 @@ function RuleCard({ rule, lists, onChanged, onReload, own = false }: { rule: Tri
         <StateBadge tone={STATE_TONES[rule.state]}>{t(STATE_KEYS[rule.state])}</StateBadge>
         {live && (
           <>
-            <Button size="small" className={o.touch} icon={<Edit16Regular />} disabled={busy} onClick={() => setMode("edit")}>
+            <Button ref={edit} size="small" className={o.touch} icon={<Edit16Regular />} disabled={busy} onClick={() => setMode("edit")}>
               {t("office.automation.edit")}
             </Button>
             <Button size="small" className={o.touch} disabled={busy} onClick={() => void move(rule.state === "enabled" ? "disabled" : "enabled")}>
               {rule.state === "enabled" ? t("office.rule.disable") : t("office.rule.enable")}
             </Button>
             <Button size="small" className={o.touch} disabled={busy} aria-expanded={mode === "try"} onClick={() => setMode(mode === "try" ? "view" : "try")}>
-              {t("office.rule.try.open")}
+              {t(about ? "reviews.rule.show" : "office.rule.try.open")}
             </Button>
             <Button size="small" className={o.touch} disabled={busy} onClick={() => setMode("retire")}>
               {t("office.rule.retire")}
@@ -277,11 +341,11 @@ function RuleCard({ rule, lists, onChanged, onReload, own = false }: { rule: Tri
         />
       )}
       <ProblemBar problem={problem} />
-      <RuleFacts rule={rule} lists={lists} />
+      <RuleFacts rule={rule} lists={lists} names={names} />
       <div>
         <Link href={officeHref("automation", "history", null, { rule: rule.id })}>{t("office.rule.whatItStarted")}</Link>
       </div>
-      {mode === "try" && <TryRule document={rule.document} lists={lists} onClose={() => setMode("view")} />}
+      {mode === "try" && (about ? <TryReviewRule rule={rule} onClose={() => setMode("view")} /> : <TryRule document={rule.document} lists={lists} onClose={() => setMode("view")} />)}
       <RevisionsToggle>
         <Revisions
           load={(signal) => automation.ruleRevisions(rule.id, signal)}
@@ -958,7 +1022,7 @@ function RuleForm({ initial, lists, onSaved, onCancel }: { initial: TriggerRuleV
       }
     }
     const cooldown = d.cooldown.trim() === "" ? 0 : Number(d.cooldown.trim());
-    const raw = { sourceId: d.sourceId, eventTypes: typesOf(d.eventTypes), conditions, templateId: d.templateId, templateRevision: revision ?? 0, input: schema === null ? {} : inputOf(d, schema), grantId: d.grantId, cooldownSeconds: cooldown };
+    const raw = { sourceId: d.sourceId, eventTypes: typesOf(d.eventTypes), conditions, templateId: d.templateId, templateRevision: revision ?? 0, input: schema === null ? {} : inputOf(d, schema), grantId: d.grantId, cooldownSeconds: cooldown, review: base?.document.review ?? null };
     const checked = checkTriggerRuleDocument(raw);
     if (!checked.ok) return { errors: checked.errors };
     const mapping = schema === null ? [t("office.rule.form.schemaUnknown")] : inputMappingProblems(schema, checked.value.input);
@@ -1008,6 +1072,9 @@ function RuleForm({ initial, lists, onSaved, onCancel }: { initial: TriggerRuleV
   const kind = source?.kind ?? null;
   const covers = (g: { scope: { sourceIds: string[]; templateIds: string[] } }): boolean => (d.sourceId === "" || g.scope.sourceIds.includes(d.sourceId)) && (d.templateId === "" || g.scope.templateIds.includes(d.templateId));
   const chosenTypes = typesOf(d.eventTypes);
+  // A rule about reviews takes nothing but them, and is made on a form of its own.
+  const about = base !== null && base.document.review !== null;
+  const ownTypes = (kind === null ? [] : (OWN_EVENT_TYPES[kind] ?? [])).filter((x) => about === (x === REVIEW_EVENT_TYPE));
   return (
     <section className={o.item} aria-label={title}>
       <Text weight="semibold">{title}</Text>
@@ -1056,7 +1123,7 @@ function RuleForm({ initial, lists, onSaved, onCancel }: { initial: TriggerRuleV
               <Text weight="semibold" size={200}>
                 {t("office.rule.form.eventTypes")}
               </Text>
-              {(OWN_EVENT_TYPES[kind] ?? []).map((x) => (
+              {ownTypes.map((x) => (
                 <Checkbox
                   key={x}
                   checked={chosenTypes.includes(x)}
@@ -1064,6 +1131,11 @@ function RuleForm({ initial, lists, onSaved, onCancel }: { initial: TriggerRuleV
                   onChange={(_, v) => set({ eventTypes: (v.checked === true ? [...chosenTypes.filter((y) => y !== x), x] : chosenTypes.filter((y) => y !== x)).join(", ") })}
                 />
               ))}
+              {kind === "internal" && !about && (
+                <Text as="p" size={200} className={o.muted}>
+                  {t("reviews.rule.ownForm")}
+                </Text>
+              )}
             </div>
           ) : (
             <Field label={t("office.rule.form.eventTypes")} required hint={t(kind === null ? "office.rule.form.typesHint.none" : TYPES_HINT_KEYS[kind], { n: L.ruleEventTypes })}>
@@ -1172,6 +1244,7 @@ function OneRule({ id, lists }: { id: string; lists: AutomationLists }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const one = useOfficeRead<TriggerRuleView>((signal) => automation.rule(id, signal), [id], ["automation"]);
+  const names = useRepositoryNames(one.data === null ? null : [one.data]);
   const all = <Link href={officeHref("automation", "rules")}>{t("office.rule.allLink")}</Link>;
   if (one.data === null)
     return one.error !== null ? (
@@ -1189,7 +1262,7 @@ function OneRule({ id, lists }: { id: string; lists: AutomationLists }) {
         <AsOf at={one.loadedAt} refreshError={one.refreshError} />
       </div>
       <ul className={o.list}>
-        <RuleCard rule={one.data} lists={lists} own onChanged={one.set} onReload={() => void one.reload()} />
+        <RuleCard rule={one.data} lists={lists} names={names} own onChanged={one.set} onReload={() => void one.reload()} />
       </ul>
     </div>
   );
@@ -1198,9 +1271,19 @@ function OneRule({ id, lists }: { id: string; lists: AutomationLists }) {
 function AllRules({ lists }: { lists: AutomationLists }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
+  const s = useStyles();
   const list = useOfficeRead<TriggerRuleView[]>((signal) => automation.rules(signal), [], ["automation"]);
-  const [creating, setCreating] = useState(false);
+  const names = useRepositoryNames(list.data);
+  const [creating, setCreating] = useState<"any" | "review" | null>(null);
+  const form = useStepped<HTMLDivElement>(creating ?? "list");
+  const anyOpener = useOpener(creating === "any");
+  const reviewOpener = useOpener(creating === "review");
   const replace = (r: TriggerRuleView) => list.set(withRecord(list.data ?? [], r));
+  const made = (r: TriggerRuleView): void => {
+    replace(r);
+    setCreating(null);
+  };
+  const blank = { initial: null, onCancel: () => setCreating(null) };
   const ready = lists.sources !== null && lists.templates !== null && lists.grants !== null;
   // What a rule needs before one can be made: a source to listen to, a template to make work from, a grant to start it under.
   const missing = [
@@ -1212,31 +1295,30 @@ function AllRules({ lists }: { lists: AutomationLists }) {
     <>
       <div className={o.between}>
         <AsOf at={list.loadedAt} refreshError={list.refreshError} />
-        {!creating && (
-          <Button className={o.touch} appearance="primary" icon={<Add16Regular />} disabled={!ready || missing.length > 0} onClick={() => setCreating(true)}>
-            {t("office.rule.new")}
-          </Button>
+        {creating === null && (
+          <div className={o.row}>
+            <Button ref={reviewOpener} className={o.touch} icon={<Add16Regular />} onClick={() => setCreating("review")}>
+              {t("reviews.rule.new")}
+            </Button>
+            <Button ref={anyOpener} className={o.touch} appearance="primary" icon={<Add16Regular />} disabled={!ready || missing.length > 0} onClick={() => setCreating("any")}>
+              {t("office.rule.new")}
+            </Button>
+          </div>
         )}
       </div>
       {missing.length > 0 && (
         <MessageBar intent="info" layout="multiline">
           <MessageBarBody>
-            {t("office.rule.needs.intro")} {missing.join(" ")}{" "}
+            {t("office.rule.needs.intro")} {missing.join(" ")} {t("reviews.rule.needsNothing")}{" "}
             <Link href={officeHref("automation", "sources")}>{t("office.rule.needs.sourcesLink")}</Link> · <Link href={officeHref("automation", "templates")}>{t("office.rule.needs.templatesLink")}</Link> ·{" "}
             <Link href={officeHref("automation", "grants")}>{t("office.rule.needs.grantsLink")}</Link>
           </MessageBarBody>
         </MessageBar>
       )}
-      {creating && (
-        <RuleForm
-          initial={null}
-          lists={lists}
-          onSaved={(r) => {
-            replace(r);
-            setCreating(false);
-          }}
-          onCancel={() => setCreating(false)}
-        />
+      {creating !== null && (
+        <div ref={form} tabIndex={-1} className={s.form}>
+          {creating === "review" ? <ReviewRuleForm {...blank} onSaved={(r) => lists.reload().then(() => made(r))} /> : <RuleForm {...blank} onSaved={made} lists={lists} />}
+        </div>
       )}
       {list.data === null ? (
         list.error !== null ? (
@@ -1245,11 +1327,11 @@ function AllRules({ lists }: { lists: AutomationLists }) {
           <Spinner label={t("office.rule.readingAll")} />
         )
       ) : list.data.length === 0 ? (
-        !creating && <EmptyState icon={<ScheduleIcon size={22} />} tone="teal" title={t("office.rule.emptyTitle")} body={t("office.rule.emptyBody")} />
+        creating === null && <EmptyState icon={<ScheduleIcon size={22} />} tone="teal" title={t("office.rule.emptyTitle")} body={t("office.rule.emptyBody")} />
       ) : (
         <ul className={o.list} aria-label={t("office.rule.listAria")}>
           {list.data.map((r) => (
-            <RuleCard key={r.id} rule={r} lists={lists} onChanged={replace} onReload={() => void list.reload()} />
+            <RuleCard key={r.id} rule={r} lists={lists} names={names} onChanged={replace} onReload={() => void list.reload()} />
           ))}
         </ul>
       )}

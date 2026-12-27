@@ -1,7 +1,7 @@
 // What Execution reports to Work about a run (synchronous port, in the worker's transaction). Execution says what HAPPENED
 // (the run started, a handoff was submitted, a question was asked, the run ended and how); Work decides what it MEANS
 // for the assignment. Work registers its implementation, so Execution imports nothing of Work.
-import type { ClarificationKind, EmployeeProfile, HireAssistantRequest, RunState } from "@orbit-web/contracts";
+import type { ClarificationKind, Confinement, EmployeeProfile, HireAssistantRequest, RunState } from "@orbit-web/contracts";
 import type { Actor } from "../../shared/application/commands.js";
 import type { AttemptRepository } from "./managed-repositories.port.js";
 
@@ -81,6 +81,15 @@ export interface MissionInputRef {
   digest: string;
 }
 
+// A file Orbit Web itself laid out for a mission (0.9.0): what confined work is about. Read by its name through
+// AttemptDataPort.file.
+export interface MissionFile {
+  missionId: string;
+  name: string;
+  // What the employee is told of it.
+  about: string;
+}
+
 // WHAT THIS ATTEMPT MAY READ (ADR 0061 §9), worked out again at every look: what it stages, what each read of an input
 // is held to, what the access watch checks while it runs.
 export interface AttemptData {
@@ -92,6 +101,8 @@ export interface AttemptData {
   withheld: string[];
   // The mission's input (its root only, while the mission is open; null: none).
   input: MissionInputRef | null;
+  // What its confined mission is about (every attempt of it; none: it is not confined, or this employee may not read it).
+  files: MissionFile[];
 }
 
 // The assignment as an attempt sees it, and the employee it runs as -- re-checked at every dispatch.
@@ -109,7 +120,9 @@ export interface AttemptContext {
   // root, what its lead shared for a part.
   sources: GrantedSourceInput[];
   // The hand-ins it may read, the shares that give nothing yet, and the mission's input (its root's).
-  data: Pick<AttemptData, "handoffs" | "withheld" | "input">;
+  data: Pick<AttemptData, "handoffs" | "withheld" | "input" | "files">;
+  // The mission is about something nobody here has approved, and what its work may have (null: it is ordinary work).
+  confined: Confinement | null;
   // The repositories the mission brings in (the root assignment's attempts only).
   repositories: AttemptRepository[];
   // Its team: whether this employee may give parts of the work to colleagues (and who they are), the parts it gave and
@@ -223,6 +236,8 @@ export const RUN_OUTCOMES = Symbol("RUN_OUTCOMES");
 // the sandbox provider.
 export interface AttemptDataPort {
   of(orbitId: string, assignmentId: string): Promise<AttemptData | null>;
+  // The bytes of a file laid out for a mission (AttemptData.files); whether the attempt may read it was asked before.
+  file(orbitId: string, missionId: string, name: string): Promise<Buffer>;
   // Every artifact sha256 belonging to any hand-in (any status) of a direct part of this assignment: supervision access
   // for a live review attempt does not vanish when the lead itself requests a revision or a part submits a newer version.
   supervisedArtifactSha256s(orbitId: string, assignmentId: string): Promise<Set<string>>;

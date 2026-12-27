@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { conflictWith, invalid, refused } from "../../shared/domain.js";
 import { employeeActor, OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
 import { Db } from "../../../infra/db/db.js";
+import { redactSecrets } from "../../../infra/security/redact.js";
 import { DepartmentPoliciesService } from "../../../modules/governance/department-policies.service.js";
 import { RevisionsService } from "../../../modules/governance/revisions.service.js";
 import { ArtifactStore } from "../infrastructure/artifact-store.js";
@@ -27,7 +28,7 @@ import { EXPERIENCE_INTAKE, type AttemptRef, type ExperienceIntake } from "./exp
 import { GRANT_USES, type GrantUses } from "./grant-uses.port.js";
 import { ResearchInputs, type ClaimInput } from "./research-inputs.js";
 import { RUN_OUTCOMES, type AttemptContext, type RunOutcomes, type StagedArtifact } from "./run-outcomes.port.js";
-import { SANDBOX_PROVIDER, type AttemptHandle, type SandboxProvider } from "./sandbox.port.js";
+import { SANDBOX_PROVIDER, type AttemptHandle, type ExecResult, type SandboxProvider } from "./sandbox.port.js";
 
 export interface ToolSpec {
   name: string;
@@ -266,6 +267,13 @@ export class ToolsService {
     return this.connectors?.ownOnly?.(name) === true;
   }
 
+  // Why a connector's tool is withheld from this attempt (null: it is not): what its role says of the company's systems --
+  // a tool that reads only what the employee itself keeps reads none, and is anybody's, but in confined work, which has
+  // nothing but its own files.
+  private connectorWithheld(ctx: AttemptContext, name: string): string | null {
+    return ctx.confined === null && this.ownOnly(name) ? null : ctx.team.connectorsDenied;
+  }
+
   private scopeOf(run: RunRecord, ctx: AttemptContext): RunToolScope {
     return {
       runId: run.id,
@@ -289,9 +297,8 @@ export class ToolsService {
     if (ctx === null) return [...TOOLS, askOf(null)];
     const team = ctx.team;
     const scope = this.scopeOf(run, ctx);
-    // What its role withholds (Work's roles): never offered -- and refused at the door below. A tool that reads only what
-    // the employee itself keeps reads no company system: it is offered to every role.
-    const rawConnectors = this.connectors === null ? [] : (await this.connectors.tools(run.orbitId, run.employeeId, scope)).filter((t) => team.connectorsDenied === null || this.ownOnly(t.name));
+    // What its role withholds (Work's roles): never offered -- and refused at the door below.
+    const rawConnectors = this.connectors === null ? [] : (await this.connectors.tools(run.orbitId, run.employeeId, scope)).filter((t) => this.connectorWithheld(ctx, t.name) === null);
     const counts = new Map<string, number>();
     for (const t of rawConnectors) counts.set(t.name, (counts.get(t.name) ?? 0) + 1);
     const connectors = rawConnectors.filter((t) => !BUILTIN_TOOL_NAMES.has(t.name) && (counts.get(t.name) ?? 0) === 1);
@@ -315,7 +322,7 @@ export class ToolsService {
       return { text: `Tool name collision detected for "${name}": a connector or capability cannot shadow a built-in tool.`, isError: true };
     }
     // A tool its role withholds is refused here too, saying why (it was never offered: a model may still name it).
-    const withheld = cur.team.denied.find((d) => d.name === name)?.why ?? (isConnector && !this.ownOnly(name) ? cur.team.connectorsDenied : null);
+    const withheld = cur.team.denied.find((d) => d.name === name)?.why ?? (isConnector ? this.connectorWithheld(cur, name) : null);
     if (withheld !== null) return { text: withheld, isError: true };
     if (isConnector) {
       if (this.connectors === null) throw refused("no_connectors", "No connector is bound.");
@@ -358,7 +365,7 @@ export class ToolsService {
         return { text: `Edited ${p}.`, isError: false };
       }
       case "shell":
-        return this.shell(run, h, args, scope);
+        return this.shell(run, h, args, scope, cur.confined !== null);
       case "submit_handoff":
         return this.submit(run, h, args, this.actorOf(run, governance));
       case "delegate":
@@ -498,20 +505,29 @@ export class ToolsService {
     return r === null ? null : String(r.id);
   }
 
-  private async shell(run: RunRecord, h: AttemptHandle, args: Record<string, unknown>, scope: RunToolScope): Promise<ToolAnswer> {
+  // `confined`: what the work ran is written down by Orbit Web (RunRepository.ran), never taken from its report; and it is
+  // given nothing of the connectors' in its environment.
+  private async shell(run: RunRecord, h: AttemptHandle, args: Record<string, unknown>, scope: RunToolScope, confined: boolean): Promise<ToolAnswer> {
     if (run.sandbox?.shell !== true) return { text: `The shell is not available in this attempt: ${run.sandbox?.detail ?? "the sandbox was not attested for it"}. Use the file tools.`, isError: true };
     const command = text(args.command, "command", 64 * 1024);
     const cwd = args.cwd === undefined ? "/work" : pathOf(args.cwd, false);
     if (!(cwd === "/work" || cwd.startsWith("/work/"))) throw invalid("bad_path", "The shell runs in /work or a directory under it.");
     const timeout = typeof args.timeout_seconds === "number" ? Math.min(3600, Math.max(1, Math.floor(args.timeout_seconds))) : 600;
-    const extraEnv = this.connectors?.shellEnv ? await this.connectors.shellEnv(run.orbitId, run.employeeId, scope) : null;
-    const r = await this.provider!.exec(h, {
-      argv: ["bash", "-lc", command],
-      cwd: cwd === "/work" ? "." : cwd.slice("/work/".length),
-      ...(extraEnv !== null ? { env: extraEnv } : {}),
-      timeoutMs: timeout * 1000,
-      maxOutputBytes: MAX_OUTPUT,
-    });
+    const extraEnv = this.connectors?.shellEnv && !confined ? await this.connectors.shellEnv(run.orbitId, run.employeeId, scope) : null;
+    const at = new Date().toISOString();
+    const from = performance.now();
+    let r: ExecResult | null = null;
+    try {
+      r = await this.provider!.exec(h, {
+        argv: ["bash", "-lc", command],
+        cwd: cwd === "/work" ? "." : cwd.slice("/work/".length),
+        ...(extraEnv !== null ? { env: extraEnv } : {}),
+        timeoutMs: timeout * 1000,
+        maxOutputBytes: MAX_OUTPUT,
+      });
+    } finally {
+      if (confined) await this.runs.ran(run.orbitId, run.id, { at, command: redactSecrets(command), exitCode: r?.code ?? null, timedOut: r?.timedOut === true, seconds: Math.round((performance.now() - from) / 1000) });
+    }
     const status = r.timedOut ? "timed out" : r.signal !== null ? `stopped by ${r.signal}` : `exit code ${r.code}`;
     return { text: `${status}${r.truncated ? " (output cut)" : ""}\n--- stdout ---\n${r.stdout}\n--- stderr ---\n${r.stderr}`, isError: r.code !== 0 };
   }

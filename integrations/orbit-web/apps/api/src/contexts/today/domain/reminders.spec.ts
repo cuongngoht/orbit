@@ -22,7 +22,7 @@ const rules = (o: Partial<TodayPreferences> = {}, ownSince: string | null = LONG
 
 const item = (o: Partial<FoundItem> = {}, round: Partial<FoundItem["round"]> = {}): FoundItem => ({
   id: id(1), provider: "azure_devops", kind: "work_item", label: "#1", title: "Item 1", url: "https://dev.azure.com/acme/shop/_workitems/edit/1", place: "acme/shop", itemType: "Bug", providerState: "Doing", draft: false, author: "lan", assignee: "ann",
-  dueAt: null, dueFrom: null, unsure: false, checkedAt: iso(NOW), firstSeenAt: LONG_AGO, watchedSince: LONG_AGO, talk: null, sources: [id(9)], mission: null, ...o, round: { number: 1, reason: "assigned", startedAt: LONG_AGO, basis: "provider", ended: null, ...round },
+  dueAt: null, dueFrom: null, unsure: false, checkedAt: iso(NOW), firstSeenAt: LONG_AGO, watchedSince: LONG_AGO, talk: null, sources: [id(9)], mission: null, prepared: null, ...o, round: { number: 1, reason: "assigned", startedAt: LONG_AGO, basis: "provider", ended: null, ...round },
 });
 const review = (at: number, o: Partial<FoundItem> = {}, round: Partial<FoundItem["round"]> = {}): FoundItem => item({ kind: "pull_request", ...o }, { reason: "review_requested", startedAt: iso(at), ...round });
 const own = (o: Partial<OrbitWork>): Entry[] =>

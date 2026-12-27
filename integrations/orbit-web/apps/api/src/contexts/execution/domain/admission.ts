@@ -27,7 +27,7 @@
 // UNSCHEDULABLE IS ONE RULE (neverAdmitted), asked of a hire and of a change of resources or runtime too, so nothing is
 // accepted that admission would then hold forever; and what Orbit chooses itself (a preset it offers, an assistant's
 // resources) is FITTED to the room that rule leaves, never what a person typed. Admission never resizes an attempt.
-import { HELD_FOR_REVIEWS, RESOURCE_BOUNDS, schedulingRank, type Amounts, type ResourceProfile, type SchedulingClass } from "@orbit-web/contracts";
+import { HELD_FOR_REVIEWS, RESOURCE_BOUNDS, schedulingRank, type Amounts, type ResourceProfile, type RunCeiling, type SchedulingClass } from "@orbit-web/contracts";
 
 export interface Demand {
   cpuMillis: number;
@@ -109,6 +109,11 @@ export function neverAdmitted(d: Demand, a: AccountLimits, h: HostRoom): { reaso
 export function roomFor(plane: Amounts, a: Pick<AccountLimits, "cpuMillis" | "memoryMiB">, h: HostRoom): Amounts {
   return { cpuMillis: Math.max(0, Math.min(a.cpuMillis, h.usableCpu) - plane.cpuMillis), memoryMiB: Math.max(0, Math.min(a.memoryMiB, h.usableMemory) - plane.memoryMiB) };
 }
+
+// What an attempt may have at most: its employee's own resources, and never more than its work allows (null: it says
+// nothing of it).
+export const within = (p: ResourceProfile, c: RunCeiling | null): ResourceProfile =>
+  c === null ? p : { ...p, cpuMillis: Math.min(p.cpuMillis, c.cpuMillis), memoryMiB: Math.min(p.memoryMiB, c.memoryMiB), timeoutMinutes: Math.min(p.timeoutMinutes, c.timeoutMinutes) };
 
 // A profile Orbit chose, fitted to a room: its CPU and memory lowered to it, never raised, never below the least an
 // employee may ask; its storage, processes and time as they were. What still cannot start is refused, not fitted further.

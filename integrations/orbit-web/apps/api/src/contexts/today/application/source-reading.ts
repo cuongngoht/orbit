@@ -24,14 +24,14 @@ import { OfficeGovernance, systemActor } from "../../shared/application/commands
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { firstSight, gone, heard, isStale, read, saysNothingNew, unread, type Asked, type Conclusion, type KnownItem, type Observation, type Settled, type Since } from "../domain/observation.js";
 import { afterFailure } from "../domain/pace.js";
-import { reasonOf, sourceTitle } from "../domain/scopes.js";
+import { reasonOf, sourceTitle, streamOfObject } from "../domain/scopes.js";
 import { TodayItemRepository, type FoundIn } from "../infrastructure/items.repository.js";
 import { TodayKeepings } from "../infrastructure/keepings.repository.js";
 import { TodayRunRepository, type SyncRun } from "../infrastructure/runs.repository.js";
 import { TodaySourceRepository, type SourceStream, type TodaySource } from "../infrastructure/sources.repository.js";
 import { TodayWakeRepository, type Wake } from "../infrastructure/wakes.repository.js";
 import type { SignInInUse } from "./connection-access.js";
-import type { ProviderIdentity, ScopeReader, StreamPage } from "./provider.port.js";
+import type { KnownObject, ProviderIdentity, ScopeReader, StreamPage } from "./provider.port.js";
 import { isAccessLost, ofTheSignIn, troubleOf } from "./provider-refusals.js";
 
 const MINUTE = 60_000;
@@ -129,18 +129,30 @@ export class SourceReading {
     });
   }
 
-  // What was to be read by itself and this reading has not come to: each is asked for by its id. True: one of them could
-  // not be read.
+  // What was to be read by itself and this reading has not come to: each is asked for by its id, as what it is. True: one
+  // of them could not be read.
   private async woken(r: Reading, reader: ScopeReader, asked: readonly Wake[], began: string): Promise<boolean> {
     const { orbitId } = r.run;
-    const { id, connectionId, kind } = r.source.view;
+    const { connectionId, kind } = r.source.view;
     const already = await this.items.readSince(orbitId, connectionId, asked.map((w) => w.objectKey), began);
-    const left = asked.filter((w) => !already.has(w.objectKey)).map(({ objectKey }) => ({ objectKey, roundStartedAt: null }));
-    if (left.length === 0) return false;
-    const [stream] = STREAMS_OF[kind];
-    const { pass } = await this.sources.stream(orbitId, id, stream);
+    const left = asked.map((w) => w.objectKey).filter((key) => !already.has(key));
+    // Since when each is the person's: what they did of it in that time is what ended it.
+    const known = await this.items.known(orbitId, connectionId, left);
+    const objects = left.map((objectKey) => {
+      const round = known.get(objectKey)?.round;
+      return { objectKey, roundStartedAt: round?.open === true ? round.startedAt : null };
+    });
+    let missed = false;
+    for (const stream of STREAMS_OF[kind]) missed = (await this.byId(r, reader, stream, objects.filter((o) => streamOfObject(o.objectKey) === stream))) || missed;
+    return missed;
+  }
+
+  // True: one of them could not be read.
+  private async byId(r: Reading, reader: ScopeReader, stream: TodayStream, objects: readonly KnownObject[]): Promise<boolean> {
+    if (objects.length === 0) return false;
+    const { pass } = await this.sources.stream(r.run.orbitId, r.source.view.id, stream);
     const askedAt = this.now();
-    const answers = await reader.settle(stream, left);
+    const answers = await reader.settle(stream, objects);
     return this.writing(r, async () => {
       const { changed, unsettled } = await this.settled(this.foundIn(r, stream), answers, { askedAt, pass, now: this.now() });
       await this.told(r, { pages: 0, seen: answers.length, changed });

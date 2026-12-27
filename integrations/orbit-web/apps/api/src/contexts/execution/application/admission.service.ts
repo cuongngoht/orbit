@@ -35,12 +35,12 @@
 // while a command that held that chain waited for one of those runs: PostgreSQL aborted one of the two for a deadlock.
 // Releasing an attempt's compute takes the account's chain before its budget for the same reason (release).
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
-import { conversationClassOf, SCHEDULING_CLASSES, type AccountResourceBudget, type ResourceAllocationStrategy, type ResourceProfile, type SchedulingClass } from "@orbit-web/contracts";
+import { conversationClassOf, SCHEDULING_CLASSES, type AccountResourceBudget, type ResourceAllocationStrategy, type ResourceProfile, type RunCeiling, type SchedulingClass } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import { systemActor } from "../../shared/application/commands.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
-import { decideAdmissions, resolveMaxAuthorized, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "../domain/admission.js";
+import { decideAdmissions, resolveMaxAuthorized, within, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "../domain/admission.js";
 import { ConversationRunRepository, conversationRunOf, type ConversationRunRecord } from "../infrastructure/conversation-runs.repository.js";
 import { ResourcesService, SYSTEM_ACCOUNT } from "./resources.service.js";
 import { SANDBOX_PROVIDER, type SandboxProvider } from "./sandbox.port.js";
@@ -334,7 +334,7 @@ export class AdmissionService {
   // Of the accounts whose chains the pass holds only.
   private async pending(accounts: readonly string[]): Promise<PendingRow[]> {
     const rows = await this.db.query(
-      `SELECT r.*, e.resource_revision AS current_resources, er.profile AS resource_profile, a.mission_id, b.busy, d.desk,
+      `SELECT r.*, e.resource_revision AS current_resources, er.profile AS resource_profile, a.mission_id, m.confined->'run' AS run_ceiling, b.busy, d.desk,
               fp.resource_strategy AS factory_strategy,
               fo.work_order_cpu_ceiling_millis, fo.work_order_memory_ceiling_mib,
               EXISTS (SELECT 1 FROM workforce.storage_usage su WHERE su.account_id = r.account_id AND su.category = 'scratch' AND su.owner_ref = r.assignment_id::text) AS scratch_committed,
@@ -343,6 +343,7 @@ export class AdmissionService {
        JOIN workforce.employees e ON e.account_id = r.account_id AND e.id = r.employee_id
        JOIN workforce.employee_resources er ON er.account_id = e.account_id AND er.employee_id = e.id AND er.revision = e.resource_revision
        JOIN workforce.assignments a ON a.account_id = r.account_id AND a.id = r.assignment_id
+       JOIN workforce.missions m ON m.account_id = a.account_id AND m.id = a.mission_id
        LEFT JOIN factory.positions fp ON fp.account_id = r.account_id AND fp.employee_id = r.employee_id
        LEFT JOIN factory.orders fo ON fo.account_id = r.account_id AND fo.mission_id = a.mission_id
        -- One live run per employee: a new attempt waits until its employee's previous one -- an attempt, or its answer in
@@ -370,7 +371,7 @@ export class AdmissionService {
       [this.provider !== null, [...SCHEDULING_CLASSES], accounts],
     );
     return rows.map((r) => {
-      const profile = r.resource_profile as ResourceProfile;
+      const profile = within(r.resource_profile as ResourceProfile, r.run_ceiling as RunCeiling | null);
       return {
         run: r,
         profile,
@@ -399,10 +400,11 @@ export class AdmissionService {
   // whose desk waits for a person.
   private async reviewHolds(): Promise<ReviewHold[]> {
     const rows = await this.db.query(
-      `SELECT l.account_id, l.id AS lead_id, e.name, er.profile, pr.id AS run_id, pr.scheduling_class,
+      `SELECT l.account_id, l.id AS lead_id, e.name, er.profile, m.confined->'run' AS run_ceiling, pr.id AS run_id, pr.scheduling_class,
               COALESCE(pr.requested->>'runtime', l.pinned->'execution'->>'runtime', 'claude') AS runtime,
               EXISTS (SELECT 1 FROM workforce.storage_usage su WHERE su.account_id = l.account_id AND su.category = 'scratch' AND su.owner_ref = l.id::text) AS scratch_committed
        FROM workforce.assignments l
+       JOIN workforce.missions m ON m.account_id = l.account_id AND m.id = l.mission_id
        JOIN workforce.employees e ON e.account_id = l.account_id AND e.id = l.employee_id
        JOIN workforce.employee_resources er ON er.account_id = e.account_id AND er.employee_id = e.id AND er.revision = e.resource_revision
        LEFT JOIN workforce.runs pr ON pr.account_id = l.account_id AND pr.assignment_id = l.id AND pr.state IN ('requested', 'waiting_for_resources', 'unschedulable')
@@ -420,7 +422,7 @@ export class AdmissionService {
       [this.provider !== null, [...REVIEW_CLASSES]],
     );
     return rows.map((r) => {
-      const profile = r.profile as ResourceProfile;
+      const profile = within(r.profile as ResourceProfile, r.run_ceiling as RunCeiling | null);
       const mp = this.resources.modelPlane(String(r.runtime));
       return {
         orbitId: String(r.account_id),

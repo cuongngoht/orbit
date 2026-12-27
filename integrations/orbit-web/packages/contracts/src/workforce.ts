@@ -15,7 +15,7 @@ import type { DeliveryState, DeliveryView } from "./delivery.js";
 import type { ProtectionEvidence } from "./runtime-security.js";
 import type { Checked } from "./validate.js";
 import { isRuntimeKind, RUNTIME_KINDS, type RuntimeKind } from "./ai-connections.js";
-import { checkResourceProfile, type ResourceEvidence, type ResourceProfile, type ResourceRevisionView, type SandboxState, type SandboxView, type UsageView } from "./resources.js";
+import { checkResourceProfile, type ResourceEvidence, type ResourceProfile, type ResourceRevisionView, type RunCeiling, type SandboxState, type SandboxView, type UsageView } from "./resources.js";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -743,6 +743,17 @@ export interface CreateMissionRequest {
   execution?: { model?: string; effort?: string | null };
 }
 
+// WORK ON WHAT NOBODY HAS REVIEWED (0.9.0): a mission about code or words from outside may be CONFINED. What it reads could
+// have been written to misuse whoever reads it, so its people work with nothing that lasts and nothing that reaches out: no
+// connector, no repository of the company's, no search of the web. Their work tree starts empty, whatever their desk holds,
+// and nothing of it ever comes to a desk, a cache or a note they keep. What they hand in is all that is left.
+export interface Confinement {
+  // Whether they may run commands in that tree -- where the account's policy lets them run any.
+  commands: boolean;
+  // The most each attempt may use, whatever its employee's own profile allows.
+  run: RunCeiling;
+}
+
 export const MAX_MISSION_REPOSITORIES = 5;
 
 export interface MissionRepositoryRequest {
@@ -1049,6 +1060,8 @@ export interface MissionDetail extends MissionSummary {
   sourceRevisionIds: string[];
   // The repositories it brings in (every attempt gets its employee's own managed copy of each, cloned into /work/repos).
   repositories: MissionRepositoryView[];
+  // What it is confined to (null: it is not).
+  confined: Confinement | null;
   planRevision: number;
   assignments: AssignmentView[];
   handoffs: HandoffView[];

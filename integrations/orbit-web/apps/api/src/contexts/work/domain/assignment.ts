@@ -15,6 +15,10 @@
 // state it left, and a resume returns to it (a lead paused while it waits for its team waits again). Each attempt that
 // delegated, asked, answered or handed in has ended its work: its tools close at once (`acting`).
 //
+// WORK KEPT APART FROM ITS EMPLOYEE'S OWN (0.9.0, a mission's `confined`) lets go of them when it hands in (`letGo`): nothing
+// of it is on the desk their next work starts from, so what its owner takes their time to decide holds nobody. Sent back,
+// it is QUEUED again and claimed in its turn.
+//
 // Every transition says its precondition and raises its event; a command that does not fit the state is refused with
 // `invalid_transition` and changes nothing. The fence moves at every claim and every new attempt: a worker's result
 // carries the fence it was given, and a result under an older fence is refused (handled where results are accepted).
@@ -80,6 +84,8 @@ export interface AssignmentData {
   pausedWaitingOn: string | null;
   blockedFrom: AssignmentState | null;
   recoveredFrom: AssignmentState | null;
+  // It handed in, and its employee goes on with other work while it waits for its owner.
+  letGo: boolean;
   target: AssignmentTargetData | null;
   pinned: Pinned | null;
   priority: number;
@@ -104,12 +110,15 @@ const transition = (from: AssignmentState, command: string): never => {
 
 export class Assignment extends AccountOwned {
   private readonly raised: RaisedEvent[] = [];
-  // The state the row was read in: what the repository compares to decide the reservation's fate.
+  // The state the row was read in, and whether it held its employee then: what the repository compares to decide the
+  // reservation's fate.
   readonly loadedState: AssignmentState | null;
+  readonly loadedHolding: boolean;
 
   private constructor(private d: AssignmentData) {
     super(d.orbitId);
     this.loadedState = d.version === 0 ? null : d.state;
+    this.loadedHolding = d.version !== 0 && this.holding;
   }
 
   static restore(d: AssignmentData): Assignment {
@@ -117,8 +126,8 @@ export class Assignment extends AccountOwned {
   }
 
   // A new assignment, waiting in the employee's queue. It is claimed at once by the caller when a slot is free.
-  static queued(o: Omit<AssignmentData, "state" | "reason" | "waitingOn" | "handoffRevision" | "reworkCount" | "planCount" | "questionCount" | "pausedFrom" | "pausedReason" | "pausedWaitingOn" | "blockedFrom" | "recoveredFrom" | "target" | "pinned" | "fence" | "claimedAt" | "finishedAt" | "updatedAt" | "version"> & { target?: AssignmentTargetData | null }): Assignment {
-    const a = new Assignment({ ...o, target: o.target ?? null, state: "QUEUED", reason: null, waitingOn: null, handoffRevision: 0, reworkCount: 0, planCount: 0, questionCount: 0, pausedFrom: null, pausedReason: null, pausedWaitingOn: null, blockedFrom: null, recoveredFrom: null, pinned: null, fence: 0, claimedAt: null, finishedAt: null, updatedAt: o.createdAt, version: 0 });
+  static queued(o: Omit<AssignmentData, "state" | "reason" | "waitingOn" | "handoffRevision" | "reworkCount" | "planCount" | "questionCount" | "pausedFrom" | "pausedReason" | "pausedWaitingOn" | "blockedFrom" | "recoveredFrom" | "letGo" | "target" | "pinned" | "fence" | "claimedAt" | "finishedAt" | "updatedAt" | "version"> & { target?: AssignmentTargetData | null }): Assignment {
+    const a = new Assignment({ ...o, target: o.target ?? null, state: "QUEUED", reason: null, waitingOn: null, handoffRevision: 0, reworkCount: 0, planCount: 0, questionCount: 0, pausedFrom: null, pausedReason: null, pausedWaitingOn: null, blockedFrom: null, recoveredFrom: null, letGo: false, pinned: null, fence: 0, claimedAt: null, finishedAt: null, updatedAt: o.createdAt, version: 0 });
     a.raise("AssignmentQueued", { employeeId: o.employeeId, priority: o.priority });
     return a;
   }
@@ -136,7 +145,7 @@ export class Assignment extends AccountOwned {
   }
 
   get holding(): boolean {
-    return isHolding(this.d.state);
+    return isHolding(this.d.state) && !this.d.letGo;
   }
 
   // Whether the attempt under `fence` may still act: it is the current attempt and the assignment is in a state that runs
@@ -178,32 +187,40 @@ export class Assignment extends AccountOwned {
     return this.d.fence;
   }
 
-  // RUNNING (or ASSIGNED) → AWAITING_ACCEPTANCE: a handoff of the current attempt was submitted.
-  handoffSubmitted(revision: number, digest: string, fence: number, at: string): void {
+  // RUNNING (or ASSIGNED) → AWAITING_ACCEPTANCE: a handoff of the current attempt was submitted. `letsGo`: its employee is
+  // free for other work from now on.
+  handoffSubmitted(revision: number, digest: string, fence: number, at: string, letsGo = false): void {
     if (this.d.state !== "RUNNING" && this.d.state !== "ASSIGNED" && this.d.state !== "REVIEWING") transition(this.d.state, "receive a handoff");
     if (fence !== this.d.fence) throw conflictWith("stale_fence", "This handoff comes from an attempt that was replaced; it is kept as history and not reviewed.");
     if (revision !== this.d.handoffRevision + 1) throw conflictWith("handoff_revision", `Expected handoff revision ${this.d.handoffRevision + 1}.`);
-    this.d = { ...this.d, state: "AWAITING_ACCEPTANCE", handoffRevision: revision, reason: null, waitingOn: "owner_review", updatedAt: at };
+    this.d = { ...this.d, state: "AWAITING_ACCEPTANCE", letGo: letsGo, handoffRevision: revision, reason: null, waitingOn: "owner_review", updatedAt: at };
     this.raise("HandoffSubmitted", { revision, digest });
+    if (letsGo) this.raise("ReservationReleased", { employeeId: this.d.employeeId, outcome: "handed_in" });
   }
 
   // AWAITING_ACCEPTANCE → ASSIGNED: the reviewer asked for changes. The employee keeps the assignment; a new attempt runs.
-  requestRevision(criteria: string, by: string, at: string): number {
+  // One that let go of its employee is QUEUED instead: they may be at other work by now. Returns the new fence (null: none
+  // yet, it is claimed in its turn).
+  requestRevision(criteria: string, by: string, at: string): number | null {
     if (this.d.state !== "AWAITING_ACCEPTANCE") transition(this.d.state, "be sent back for a revision");
     if (this.d.reworkCount >= WORKFORCE_LIMITS.reworkLimit) throw conflictWith("rework_limit", `This work was sent back ${this.d.reworkCount} times already (the limit is ${WORKFORCE_LIMITS.reworkLimit}): accept it, or cancel it and give it again.`, { reworkCount: this.d.reworkCount });
     const brief: Brief = { ...this.d.brief, revisions: [...this.d.brief.revisions, { handoffRevision: this.d.handoffRevision, criteria, at }] };
-    this.d = { ...this.d, state: "ASSIGNED", brief, reworkCount: this.d.reworkCount + 1, fence: this.d.fence + 1, reason: null, waitingOn: null, updatedAt: at };
+    const queued = this.d.letGo;
+    this.d = { ...this.d, state: queued ? "QUEUED" : "ASSIGNED", letGo: false, brief, reworkCount: this.d.reworkCount + 1, fence: queued ? this.d.fence : this.d.fence + 1, reason: null, waitingOn: null, updatedAt: at };
     this.raise("RevisionRequested", { handoffRevision: this.d.handoffRevision, reworkCount: this.d.reworkCount, by });
-    return this.d.fence;
+    if (!queued) return this.d.fence;
+    this.raise("AssignmentQueued", { employeeId: this.d.employeeId, priority: this.d.priority });
+    return null;
   }
 
   // AWAITING_ACCEPTANCE → COMPLETED: the reviewed handoff is accepted; the reservation is released in this transaction.
   accept(handoffRevision: number, by: string, at: string): void {
     if (this.d.state !== "AWAITING_ACCEPTANCE") transition(this.d.state, "be accepted");
     if (handoffRevision !== this.d.handoffRevision) throw conflictWith("stale_handoff", "A newer handoff was submitted: review it before accepting.");
+    const held = this.holding;
     this.d = { ...this.d, state: "COMPLETED", finishedAt: at, waitingOn: null, reason: null, updatedAt: at };
     this.raise("AssignmentAccepted", { handoffRevision, by });
-    this.raise("ReservationReleased", { employeeId: this.d.employeeId, outcome: "completed" });
+    if (held) this.raise("ReservationReleased", { employeeId: this.d.employeeId, outcome: "completed" });
   }
 
   // → BLOCKED: the employee needs something (an answer, a person's action) or the run ended without a result.
@@ -238,7 +255,7 @@ export class Assignment extends AccountOwned {
   // Any holding state but CANCELLING → PAUSED (a live run is stopped by the caller). Keeps the employee, the state it
   // left, and what that state said: why it was there and whom it waited for.
   pause(reason: string, at: string): void {
-    if (!this.holding || this.d.state === "CANCELLING" || this.d.state === "PAUSED") transition(this.d.state, "pause");
+    if (!isHolding(this.d.state) || this.d.state === "CANCELLING" || this.d.state === "PAUSED") transition(this.d.state, "pause");
     const from: AssignmentState = this.d.state === "RECOVERING" ? (this.d.recoveredFrom ?? "ASSIGNED") : this.d.state;
     this.d = { ...this.d, state: "PAUSED", pausedFrom: from, pausedReason: this.d.reason, pausedWaitingOn: this.d.waitingOn, recoveredFrom: null, reason: reason || "Paused by a person.", waitingOn: "owner", fence: this.d.fence + 1, updatedAt: at };
     this.raise("AssignmentPaused", { reason: this.d.reason });

@@ -47,7 +47,7 @@ import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { inDays } from "../domain/due.js";
 import { isListed, itemIdOf, ofItem, ofOrbitWork, type Entry, type FoundItem } from "../domain/entry.js";
 import { asksAgain, foldedChanges, linkView, namesOf } from "../domain/links.js";
-import { orbitKeyOf } from "../domain/orbit-work.js";
+import { orbitKeyOf, type MissionNamed, type OrbitWork } from "../domain/orbit-work.js";
 import { agendaOf, planned } from "../domain/plan.js";
 import { byRank, isTheirs, momentOf, passes, placed, type Moment, type Placed } from "../domain/ranking.js";
 import { sourceTitle } from "../domain/scopes.js";
@@ -249,8 +249,18 @@ export class TodayBoardService {
     const moment = momentOf(preferences, at);
     const talksSince = Math.min(doneSince, at - TODAY_TALK_DONE_HOURS * 3_600_000);
     const found = items.map((i) => ofItem(i.found, preferences.timezone)).filter((e) => isListed(e, Date.parse(since), talksSince));
-    const entries: Entry[] = [...found, ...ofOrbitWork(own, preferences.timezone)];
+    const said = await this.saidThere(orbitId, own, found);
+    const entries: Entry[] = [...found, ...ofOrbitWork(own.filter((w) => !said.has(w.key)), preferences.timezone)];
     return { entries: await this.placed(orbitId, entries, moment), moment, preferences, sources, cut: more };
+  }
+
+  // To take the draft of a review is no second thing beside the review itself: while the list says of the pull request how
+  // its draft stands, the decision about that draft is found there.
+  private async saidThere(orbitId: string, own: readonly OrbitWork[], found: readonly Entry[]): Promise<Set<string>> {
+    const drafts = own.filter((w) => w.kind === "decision" && w.type === "acceptance" && w.mission !== null);
+    const about = await this.kept.reviewsOf(orbitId, drafts.map((w) => (w.mission as MissionNamed).id));
+    const on = new Set(found.map((e) => e.itemId));
+    return new Set(drafts.filter((w) => on.has(about.get((w.mission as MissionNamed).id) ?? "")).map((w) => w.key));
   }
 
   // Each in its place, with what the person planned for it.

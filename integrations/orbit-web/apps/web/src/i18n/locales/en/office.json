@@ -1774,6 +1774,7 @@
   "source.kind.internal": "Orbit Web",
   "source.kind.email": "Mailbox folder",
   "source.internal.MissionCompleted": "A mission completed",
+  "source.internal.ReviewWaiting": "A review waits for you, for a rule about reviews",
   "source.internal.other": "Another fact",
   "source.email.MailReceived": "Mail received",
   "source.facts.description": "Description",

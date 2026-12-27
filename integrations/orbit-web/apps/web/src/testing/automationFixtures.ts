@@ -110,6 +110,7 @@ export const ruleDocument = (over: Partial<TriggerRuleDocument> = {}): TriggerRu
   input: { ticket: { from: "ticket.text" }, severity: { value: 3 } },
   grantId: AUTO_GRANT,
   cooldownSeconds: 0,
+  review: null,
   ...over,
 });
 

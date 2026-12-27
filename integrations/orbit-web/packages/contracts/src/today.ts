@@ -73,7 +73,9 @@ export const TODAY_TEAMS_MINUTES = 1440;
 
 // webhook: the provider said that something happened. reminder: a reminder is due, and what it is about is asked for again
 // before it is told. visit: the person opened Orbit Today, and the conversations that wait there are looked at again.
-export const TODAY_SYNC_REASONS = ["schedule", "manual", "webhook", "retry", "resume", "reminder", "visit"] as const;
+// review: the draft of a review is about to be prepared, or to be shown, and the pull request it is about is looked at
+// again.
+export const TODAY_SYNC_REASONS = ["schedule", "manual", "webhook", "retry", "resume", "reminder", "visit", "review"] as const;
 export type TodaySyncReason = (typeof TODAY_SYNC_REASONS)[number];
 
 // partial: some sources were read and some were not.

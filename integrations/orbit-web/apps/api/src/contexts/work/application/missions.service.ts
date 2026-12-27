@@ -19,9 +19,10 @@ import { SECURITY_HOLDS, type SecurityHolds } from "./security-holds.port.js";
 import { FACTORY_VERIFICATION_GATE, type FactoryVerificationGate } from "./factory-verification-gate.port.js";
 import type { AppConfig } from "../../../config/config.js";
 import { agingMinutesOf } from "../../../config/scheduling-config.js";
+import { cutText } from "../../../common/plain-text.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { Inject, Injectable, type OnModuleInit, Optional } from "@nestjs/common";
-import type { MissionDelegation, MissionRepositoryRequest, RunPurpose } from "@orbit-web/contracts";
+import type { Confinement, MissionDelegation, MissionRepositoryRequest, RunPurpose } from "@orbit-web/contracts";
 import { MISSION_REPOSITORIES, type MissionRepositories, type MissionRepository as ResolvedRepository, type RepositoryHolders } from "./mission-repositories.port.js";
 import {
   checkAccept,
@@ -51,7 +52,7 @@ import { scopeIsEmpty } from "../domain/authority.js";
 import { guardFactoryCreation, guardFactoryHandover, isFactoryDestination } from "../domain/factory-guard.js";
 import { CEO_NEEDS_DEPARTMENTS, resolveMissionTarget, sameAssignee, type ResolvedMissionTarget } from "../domain/target.js";
 import { currentFactoryTransfer } from "./factory-transfer-context.js";
-import { handInRefusal, rulesOf } from "../domain/roles.js";
+import { confinedRules, handInRefusal, rulesOf } from "../domain/roles.js";
 import { allEnded, DONE } from "../domain/team.js";
 import { retryPurpose, runPurposeIn } from "../domain/run-purpose.js";
 import { OrgReader } from "../infrastructure/org.reader.js";
@@ -73,6 +74,7 @@ import { DecisionRepository } from "../infrastructure/decisions.js";
 import { AssignmentRepository, HandoffRepository, MissionRepository } from "../infrastructure/repositories.js";
 import { SourcesCheck } from "../infrastructure/sources.check.js";
 import { AttemptDataService } from "./attempt-data.service.js";
+import { CONFINED_WORK, type ConfinedWork } from "./confined-work.port.js";
 import { TeamService } from "./team.service.js";
 
 // What a mission is given beside its words: an input, kept as data, never in its brief. A template's mission (0.8.2) names the
@@ -84,6 +86,10 @@ export interface GivenInput {
   // What only a FIRST request is held to (the template still active): a replay of its key answers what it was answered,
   // whatever became of the template since.
   whenFirst?: () => Promise<void>;
+  // (0.9.0) Of one that Orbit Web has made about something of its own finding: what it is called -- made of names Orbit Web
+  // checked, where a template has one title for all of its missions -- and what its work may not have.
+  title?: string;
+  confined?: Confinement;
 }
 
 const canonical = (v: unknown): string => {
@@ -129,6 +135,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     @Optional() @Inject(MISSION_REPOSITORIES) private readonly repositories: MissionRepositories | null = null,
     @Optional() @Inject(SECURITY_HOLDS) private readonly holds: SecurityHolds | null = null,
     @Optional() @Inject(FACTORY_VERIFICATION_GATE) private readonly factoryGate: FactoryVerificationGate | null = null,
+    @Optional() @Inject(CONFINED_WORK) private readonly confined: ConfinedWork | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -166,14 +173,15 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       const t = body.target as { kind?: unknown; employeeId?: unknown };
       if (t?.kind !== "employee" || t.employeeId !== body.targetEmployeeId) throw unprocessable("target_conflict", "target and targetEmployeeId name different employees: send one of them.");
     }
-    const req = accepted(checkCreateMission(body));
+    const req = accepted(checkCreateMission(given?.title === undefined || !isRecord(body) ? body : { ...body, title: given.title }));
     if (!isIdempotencyKey(key)) throw invalid("idempotency_key_required", "Send an Idempotency-Key header (8-128 letters, digits, dots, dashes, colons or underscores) with every new mission.");
     const orbitId = actor.command.orbitId;
     const scope: IdempotencyScope = { orbitId, actor: actor.command.actor, operation: "missions.create", key };
     // What the key names: the request -- or, for a template's mission, the template revision and the input (what it is
     // made of then, its deadline among it, follows from them).
     const template = given?.template ?? null;
-    const asked: unknown = template !== null ? { template, input: given?.input } : { ...req, ...(given === null ? {} : { input: given.input }), ...(delegation === null ? {} : { delegation: delegation.departments }) };
+    const own = { ...(given?.title === undefined ? {} : { title: given.title }), ...(given?.confined === undefined ? {} : { confined: given.confined }) };
+    const asked: unknown = template !== null ? { template, input: given?.input, ...own } : { ...req, ...(given === null ? {} : { input: given.input }), ...(delegation === null ? {} : { delegation: delegation.departments }) };
     try {
       return await this.governance.command(actor, "mission.create", req.target.kind === "employee" ? req.target.employeeId : req.target.kind, async () => {
         // A replay answers what the first request was answered, even after the slot moved.
@@ -223,7 +231,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         const held = await this.assignments.heldBy(orbitId, employeeId);
         if ((held !== null || !el.eligible) && req.whenBusy === "reject") throw await this.busy(orbitId, employeeId, held, el, actor.command.correlationId);
         const at = new Date().toISOString();
-        const mission = Mission.create({ id: randomUUID(), orbitId, title: req.title, goal: req.goal, createdBy: actor.command.actor, acceptanceMode: req.acceptanceMode, acceptanceCriteria: req.acceptanceCriteria, deliverables: req.deliverables, researchWorkspaceId: req.workspaceId, sourceRevisionIds: req.sourceRevisionIds, deadline: req.deadline, priority: req.priority, origin: originRecord(origin, template), delegation, createdAt: at });
+        const mission = Mission.create({ id: randomUUID(), orbitId, title: req.title, goal: req.goal, createdBy: actor.command.actor, acceptanceMode: req.acceptanceMode, acceptanceCriteria: req.acceptanceCriteria, deliverables: req.deliverables, researchWorkspaceId: req.workspaceId, sourceRevisionIds: req.sourceRevisionIds, deadline: req.deadline, priority: req.priority, origin: originRecord(origin, template), delegation, confined: given?.confined ?? null, createdAt: at });
         const target = { kind: req.target.kind, departmentId: req.target.kind === "department" ? req.target.departmentId : null, appointmentId: resolved.appointmentId, appointmentRevision: resolved.appointmentRevision };
         const a = Assignment.queued({ id: randomUUID(), orbitId, missionId: mission.id, parentId: null, unitKey: "root", employeeId, brief: { goal: req.goal, deliverables: req.deliverables, acceptanceCriteria: req.acceptanceCriteria, revisions: [], answers: [] }, execution: req.execution ?? null, priority: req.priority, eligibleAt: at, deadline: req.deadline, createdBy: actor.command.actor, createdAt: at, target });
         await this.missions.insert(mission);
@@ -341,7 +349,10 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       if (next.data.parentId === null && !scopeIsEmpty(await this.team.scope(orbitId, next))) await this.team.ensureRoom(orbitId, next.data.missionId, employeeId);
       next.claim(this.pinOf(el, execution, next.data.execution), new Date().toISOString());
       await this.assignments.save(next);
-      const events = [...next.pullEvents(), await this.runs.request({ orbitId, assignmentId: next.id, missionId: next.data.missionId, employeeId, fence: next.data.fence, priority: next.data.priority, execution, purpose: "work", wake: next.data.parentId === null ? "its queued work came up" : "a part its lead gave it came up" })];
+      // Work that was sent back while its employee was at something else comes up as what it is.
+      const revised = next.data.brief.revisions.length > 0;
+      const wake = revised ? "a revision it was asked for came up" : next.data.parentId === null ? "its queued work came up" : "a part its lead gave it came up";
+      const events = [...next.pullEvents(), await this.runs.request({ orbitId, assignmentId: next.id, missionId: next.data.missionId, employeeId, fence: next.data.fence, priority: next.data.priority, execution, purpose: revised ? "revision" : "work", wake })];
       await this.outbox.append(actor.command, events);
       await this.outbox.touched(orbitId, ["roster", "missions"], next.data.missionId);
       return next.id;
@@ -422,7 +433,8 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       const fence = a.requestRevision(req.criteria, actor.command.actor, at);
       await this.handoffs.review(actor.command.orbitId, a.id, h.revision, "revision_requested", { by: actor.command.actor, at, note: req.criteria });
       await this.decisions.close(actor.command.orbitId, `acceptance:${a.id}`, "resolved", "revision requested", actor.command.actor);
-      return [await this.requestRun(a, fence, "revision", "the person who gave the work asked for a revision")];
+      // One that let go of its employee waits in their queue: the scheduler claims it.
+      return fence === null ? [] : [await this.requestRun(a, fence, "revision", "the person who gave the work asked for a revision")];
     });
   }
 
@@ -546,6 +558,26 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     return this.clarifications.withdrawFor(actor.command.orbitId, a.id);
   }
 
+  // WORK NOTHING WAITS FOR ANY MORE (0.9.0). What Orbit Web had begun by itself it stops by itself too, saying why: its root is
+  // cancelled as a person cancels it, and takes its parts with it. Whether there was anything to stop: a mission that is over,
+  // or that is ending, stays as it is.
+  async stopFor(actor: Actor, missionId: string, why: string): Promise<boolean> {
+    const orbitId = actor.command.orbitId;
+    const reason = cutText(why, 300);
+    return this.governance.command(actor, "mission.stop", missionId, async () => {
+      await this.governance.holdChain(actor);
+      const root = await this.db.one("SELECT id FROM workforce.assignments WHERE account_id = $1 AND mission_id = $2 AND parent_id IS NULL", [orbitId, missionId]);
+      const a = root === null ? null : await this.assignments.get(orbitId, String(root.id), true);
+      if (a === null || ["COMPLETED", "CANCELLED", "FAILED_FINAL", "CANCELLING"].includes(a.state)) return false;
+      const events = await this.cancelIn(actor, a, reason);
+      const version = await this.assignments.save(a);
+      await this.outbox.append(actor.command, [...events, ...a.pullEvents()]);
+      await this.outbox.touched(orbitId, ["roster", "missions", "inbox"], missionId);
+      await this.governance.recorded(actor, "mission.stop", "mission", missionId, version, reason);
+      return true;
+    });
+  }
+
   private async assertFactoryAssignmentActive(orbitId: string, a: Assignment): Promise<void> {
     const facts = await this.org.factoryDestination(orbitId, a.data.target?.departmentId ?? null, a.data.employeeId);
     if (!isFactoryDestination(facts)) return;
@@ -620,21 +652,26 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     const b = a.data.brief;
     // What THIS attempt may read: the mission's sources for its root, what its lead shared for a part (§9).
     const data = await this.attemptData.of(orbitId, a.id);
-    const { scope, role, facts, assistants } = await this.team.standing(orbitId, a);
-    const rules = rulesOf(role, a.data.parentId === null);
+    const { scope, role, facts, assistants: quota } = await this.team.standing(orbitId, a);
+    const confined = m?.data.confined ?? null;
+    const assistants = confined === null ? quota : null;
+    const rules = confined === null ? rulesOf(role, a.data.parentId === null) : confinedRules(rulesOf(role, a.data.parentId === null));
+    const stopped = confined === null || this.confined === null ? null : await this.confined.standing(orbitId, a.data.missionId);
     const lead = a.data.parentId === null ? null : await this.assignments.get(orbitId, a.data.parentId);
     const leadName = lead === null ? null : await this.employeeName(orbitId, lead.data.employeeId);
     return {
       // Its attempt acts only while it is the current one AND the work is in a state that runs one: an attempt that
-      // delegated, asked or handed in has ended its work (its tools close), whatever its CLI still does.
-      current: a.acting(fence),
+      // delegated, asked or handed in has ended its work (its tools close), whatever its CLI still does. Confined work acts
+      // only while what it is about still stands, too.
+      current: a.acting(fence) && stopped === null,
       missionId: a.data.missionId,
       createdBy: a.data.createdBy,
       missionTitle: m?.data.title ?? "",
       brief: { goal: b.goal, deliverables: b.deliverables, acceptanceCriteria: b.acceptanceCriteria, revisions: b.revisions, answers: b.answers },
       deliverables: b.deliverables,
       sources: data?.sources ?? [],
-      data: { handoffs: data?.handoffs ?? [], withheld: data?.withheld ?? [], input: data?.input ?? null },
+      data: { handoffs: data?.handoffs ?? [], withheld: data?.withheld ?? [], input: data?.input ?? null, files: data?.files ?? [] },
+      confined,
       // The mission's repositories come to the root and to delegated parts whose lead shared them (each attempt held again to what its own employee may read).
       repositories: data?.repositories === true && this.repositories !== null ? await this.repositories.of(orbitId, a.data.missionId) : [],
       team: {
@@ -715,6 +752,8 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         }
         if (!missingNames.includes("pull_request")) missingNames.push("pull_request");
       }
+      const confined = a.data.parentId === null && this.confined !== null && ((await this.missions.get(orbitId, a.data.missionId))?.data.confined ?? null) !== null;
+      const keep = confined ? await this.confined?.answered(orbitId, a.data.missionId, h.artifacts) : undefined;
       const finalSummary = factoryEnrichment !== null ? factoryEnrichment.summary : h.summary;
       const digest = handoffDigest({ assignmentId, revision, summary: finalSummary, artifacts: h.artifacts, claims: h.claims });
       const at = new Date().toISOString();
@@ -739,7 +778,8 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         );
       }
       await this.db.query("UPDATE workforce.handoffs SET status = 'superseded' WHERE account_id = $1 AND assignment_id = $2 AND revision < $3 AND status = 'submitted'", [orbitId, assignmentId, revision]);
-      a.handoffSubmitted(revision, digest, fence, at);
+      await keep?.(id);
+      a.handoffSubmitted(revision, digest, fence, at, confined);
       // A part of a manager's work is reviewed by that manager (it wakes when every part handed in).
       if (a.data.parentId !== null) {
         out = { revision, digest, missing: missingNames };
@@ -836,9 +876,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       if (e.stoppedFor === "reconciled") {
         if (!["RECOVERING", "ASSIGNED", "RUNNING", "REVIEWING", "ANSWERING"].includes(a.state)) return [];
         await this.decisions.close(actor.command.orbitId, `reconciliation:${a.id}`, "resolved", "reconciled", actor.command.actor);
-        if (e.startedAt === null && (await this.consecutivePreStartInterruptions(actor.command.orbitId, a.id)) <= 2) {
-          return this.resumeReconciled(a, at, "reconciled after temporary sandbox interruption");
-        }
+        if (await this.mayGoAgain(a, e)) return this.resumeReconciled(a, at, "reconciled after temporary sandbox interruption");
         const why = e.detail ?? "The previous attempt was interrupted and verified stopped. Retry it to continue.";
         a.block(why, "owner", at);
         await this.openBlocked(actor.command.orbitId, a, why);
@@ -849,6 +887,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       if (!["ASSIGNED", "RUNNING", "RECOVERING", "REVIEWING", "ANSWERING"].includes(a.state)) return [];
       // A technical failure (timeout, OOM, CLI error, auth/sandbox refusal, access revoked, worker crash) is always
       // reported as itself -- never masked as a lead leaving parts undecided or a question unanswered.
+      if (e.state === "interrupted" && (await this.mayGoAgain(a, e))) return this.resumeReconciled(a, at, "its attempt was stopped with the server");
       if (e.state !== "succeeded") {
         const why =
           e.stoppedFor === "timeout"
@@ -992,18 +1031,27 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     });
   }
 
-  // Consecutive pre-start interruptions since the last attempt that either ran or ended non-interrupted: stops crash
-  // loops after 2 retries without penalizing long-lived leads that succeed across many review turns.
-  private async consecutivePreStartInterruptions(orbitId: string, assignmentId: string): Promise<number> {
+  // Whether an attempt that was stopped from outside is simply made again: one that never started did nothing, and one of
+  // work kept apart (0.9.0) left nothing anywhere but in its own workspace. Of any other nobody knows what it did: a person
+  // decides.
+  private async mayGoAgain(a: Assignment, e: RunEnd): Promise<boolean> {
+    const apart = ((await this.missions.get(a.orbitId, a.data.missionId))?.data.confined ?? null) !== null;
+    return (e.startedAt === null || apart) && (await this.consecutiveInterruptions(a.orbitId, a.id, apart)) <= 2;
+  }
+
+  // Consecutive interruptions since the last attempt that ended otherwise (`started`: also of attempts that ran; else one
+  // that ran ends the count too): stops crash loops after 2 retries without penalizing long-lived leads that succeed
+  // across many review turns.
+  private async consecutiveInterruptions(orbitId: string, assignmentId: string, started: boolean): Promise<number> {
     const row = await this.db.one(
       `SELECT count(*)::int AS n
        FROM workforce.runs
-       WHERE account_id = $1 AND assignment_id = $2 AND state = 'interrupted' AND started_at IS NULL
+       WHERE account_id = $1 AND assignment_id = $2 AND state = 'interrupted' AND ($3::boolean OR started_at IS NULL)
          AND attempt_no > COALESCE((
            SELECT max(attempt_no) FROM workforce.runs
-           WHERE account_id = $1 AND assignment_id = $2 AND NOT (state = 'interrupted' AND started_at IS NULL)
+           WHERE account_id = $1 AND assignment_id = $2 AND NOT (state = 'interrupted' AND ($3::boolean OR started_at IS NULL))
          ), 0)`,
-      [orbitId, assignmentId],
+      [orbitId, assignmentId, started],
     );
     return Number(row?.n ?? 0);
   }
@@ -1085,6 +1133,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     let problems: string[] = [];
     await this.onRun(actor, assignmentId, fence, async (a) => {
       if (!a.acting(fence)) throw conflictWith("stale_fence", "This attempt has ended its work: its plan was not given.");
+      if (units.some((u) => u.hire !== undefined) && ((await this.missions.get(actor.command.orbitId, a.data.missionId))?.data.confined ?? null) !== null) throw conflictWith("confined_work", "This work is about something nobody here has approved: nobody is engaged for it. Give its parts to the colleagues you have.");
       const plan = await this.team.delegate(actor, a, fence, units);
       if (!plan.given) {
         problems = plan.problems;

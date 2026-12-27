@@ -4864,7 +4864,7 @@ CREATE TABLE today.sync_runs (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL,
   connection_id uuid NOT NULL,
-  reason text NOT NULL CHECK (reason IN ('schedule', 'manual', 'webhook', 'retry', 'resume', 'reminder', 'visit')),
+  reason text NOT NULL CHECK (reason IN ('schedule', 'manual', 'webhook', 'retry', 'resume', 'reminder', 'visit', 'review')),
   state text NOT NULL CHECK (state IN ('queued', 'running', 'completed', 'partial', 'failed', 'cancelled')),
   requested_by text NOT NULL,
   correlation_id text NOT NULL,
@@ -5333,6 +5333,188 @@ CREATE INDEX day_tries_of_plan ON executive.day_tries (account_id, plan_id, aske
 CREATE TRIGGER day_tries_account_fixed BEFORE UPDATE ON executive.day_tries FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+// REVIEWS PREPARED FOR A PERSON (Orbit Web 0.9.0, ADR 0067 F7): which version of a pull request a rule had a department
+// prepare a draft for, and what came of it. The rule, its event, its execution and the mission are Automation's and Work's.
+//
+// - automation.trigger_rule_revisions.review: which reviews a rule is about, and what the work it starts may use.
+// - workforce.missions.confined: work on something nobody here has approved, and what it may not have. Set when the mission
+//   is made, like its goal.
+// - governance.run_bindings.confined: an attempt of such work, whose sandbox reaches nothing outside itself.
+// - workforce.run_commands: what an attempt of such work ran in its sandbox, as Orbit saw it.
+// - pull_reviews.reviews: one try at one version of one pull request. One is under way for a pull request at a time, and one
+//   version has one draft at most, whichever rule asked for it.
+// - pull_reviews.files: the change as it was handed to the work, by name and digest. The bytes are the control plane's, and
+//   go a while after the work is over.
+const PULL_REVIEWS = String.raw`
+ALTER TABLE automation.trigger_rule_revisions
+  ADD COLUMN review jsonb,
+  ADD CONSTRAINT trigger_rule_review CHECK ((review IS NOT NULL) = ('ReviewWaiting' = ANY (event_types)) AND (review IS NULL OR (jsonb_typeof(review) = 'object' AND octet_length(review::text) <= 16384)));
+
+ALTER TABLE workforce.missions
+  ADD COLUMN confined jsonb CONSTRAINT mission_confined CHECK (confined IS NULL OR (jsonb_typeof(confined -> 'commands') = 'boolean' AND jsonb_typeof(confined -> 'run') = 'object'));
+
+ALTER TABLE governance.run_bindings
+  ADD COLUMN confined boolean NOT NULL DEFAULT false,
+  ADD CONSTRAINT run_binding_confined CHECK (NOT confined OR kind = 'assignment');
+
+-- Work kept apart from its employee's own (a mission's confined) lets go of them when it hands in: nothing of it is on the
+-- desk their next work starts from, so what its owner takes their time to decide holds nobody. Sent back, it waits for its
+-- turn in the queue. Every other assignment holds its employee as before, until it is accepted or ends.
+ALTER TABLE workforce.assignments
+  ADD COLUMN let_go boolean NOT NULL DEFAULT false,
+  ADD CONSTRAINT assignment_let_go CHECK (NOT let_go OR state IN ('AWAITING_ACCEPTANCE', 'PAUSED', 'CANCELLING', 'COMPLETED', 'CANCELLED', 'FAILED_FINAL'));
+
+CREATE OR REPLACE FUNCTION workforce.reservation_matches() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  aid uuid;
+  acc uuid;
+  a_state text;
+  a_employee uuid;
+  a_let_go boolean;
+  r_employee uuid;
+  has_reservation boolean;
+  holds boolean;
+BEGIN
+  IF TG_TABLE_NAME = 'assignments' THEN
+    aid := NEW.id; acc := NEW.account_id;
+  ELSIF TG_OP = 'DELETE' THEN
+    aid := OLD.assignment_id; acc := OLD.account_id;
+  ELSE
+    aid := NEW.assignment_id; acc := NEW.account_id;
+  END IF;
+  SELECT state, employee_id, let_go INTO a_state, a_employee, a_let_go FROM workforce.assignments WHERE account_id = acc AND id = aid;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT employee_id INTO r_employee FROM workforce.reservations WHERE account_id = acc AND assignment_id = aid;
+  has_reservation := FOUND;
+  holds := workforce.holds_employee(a_state) AND NOT a_let_go;
+  IF holds AND (NOT has_reservation OR r_employee <> a_employee) THEN
+    RAISE EXCEPTION 'assignment % is % without the reservation of its employee', aid, a_state USING ERRCODE = 'P0001';
+  END IF;
+  IF NOT holds AND has_reservation THEN
+    RAISE EXCEPTION 'assignment % is % and still holds a reservation', aid, a_state USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER assignment_reservation ON workforce.assignments;
+CREATE CONSTRAINT TRIGGER assignment_reservation AFTER INSERT OR UPDATE OF state, employee_id, let_go ON workforce.assignments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION workforce.reservation_matches();
+
+CREATE OR REPLACE FUNCTION workforce.assignment_holder_moves() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.employee_id IS DISTINCT FROM OLD.employee_id THEN
+    IF OLD.state NOT IN ('QUEUED', 'ASSIGNED', 'BLOCKED', 'PAUSED', 'WAITING_FOR_SUBORDINATES') THEN
+      RAISE EXCEPTION 'assignment % is % and is not handed over', OLD.id, OLD.state USING ERRCODE = 'P0001';
+    END IF;
+    IF workforce.holds_employee(OLD.state) AND NOT OLD.let_go AND NEW.fence <= OLD.fence THEN
+      RAISE EXCEPTION 'handing assignment % over moves its fence', OLD.id USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE TABLE workforce.run_commands (
+  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  account_id uuid NOT NULL,
+  run_id uuid NOT NULL,
+  -- As it was given to the shell, secrets masked and cut to length.
+  command text NOT NULL CHECK (length(command) <= 2000),
+  -- Null: it did not end by itself.
+  exit_code integer,
+  timed_out boolean NOT NULL,
+  seconds integer NOT NULL CHECK (seconds >= 0),
+  ran_at timestamptz NOT NULL,
+  CONSTRAINT run_command_run FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id)
+);
+CREATE INDEX run_commands_by_run ON workforce.run_commands (account_id, run_id, seq);
+CREATE TRIGGER run_commands_account_fixed BEFORE UPDATE ON workforce.run_commands FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE SCHEMA pull_reviews;
+
+CREATE TABLE pull_reviews.reviews (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  -- The pull request: the repository as the company registered it, its number there and what it is called; and the thing on
+  -- Orbit Today that says it waits for its person, in which round.
+  repository_id uuid NOT NULL,
+  number bigint NOT NULL CHECK (number >= 1),
+  label text NOT NULL CHECK (length(label) BETWEEN 1 AND 40),
+  item_id uuid NOT NULL,
+  round integer NOT NULL CHECK (round >= 1),
+  -- The version: its last commit; the branch it goes into, the commit that branch was at when the two were last compared, and
+  -- where the change left it (null: not found out yet). A branch that moves on leaves that as it is, unless it took part of
+  -- the change in: then what the change shows is another.
+  head_sha text NOT NULL CHECK (head_sha ~ '^[0-9a-f]{40,64}$'),
+  base_ref text NOT NULL CHECK (length(base_ref) BETWEEN 1 AND 255),
+  base_sha text CHECK (base_sha ~ '^[0-9a-f]{40,64}$'),
+  merge_base text CHECK (merge_base ~ '^[0-9a-f]{40,64}$'),
+  base_checked_at timestamptz,
+  is_fork boolean NOT NULL,
+  -- What had it prepared: a rule as it then was, and the event it was asked with (null: not asked yet, or long ago).
+  rule_id uuid NOT NULL,
+  rule_revision integer NOT NULL,
+  event_id uuid,
+  -- Whether the work may run commands, and how large the change is.
+  commands boolean NOT NULL,
+  change jsonb CHECK (jsonb_typeof(change) = 'object' AND octet_length(change::text) <= 1024),
+  state text NOT NULL CHECK (state IN ('preparing', 'asked', 'working', 'checking', 'ready', 'outdated', 'stopped', 'let_go')),
+  reason_code text CHECK (length(reason_code) <= 80),
+  reason text CHECK (length(reason) <= 1000),
+  -- Let go: when it may be asked for again by itself (null: not again as things are).
+  again_at timestamptz,
+  mission_id uuid,
+  -- The draft as it was handed in, checked; and the person's own text of it.
+  handoff_id uuid,
+  draft jsonb CHECK (jsonb_typeof(draft) = 'object' AND octet_length(draft::text) <= 1048576),
+  drafted_at timestamptz,
+  own_text text CHECK (length(own_text) BETWEEN 1 AND 60000),
+  -- When the change's files were removed.
+  cleared_at timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  -- When it was no longer under way.
+  settled_at timestamptz,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, repository_id) REFERENCES workforce.repository_catalog (account_id, id),
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  FOREIGN KEY (account_id, rule_id, rule_revision) REFERENCES automation.trigger_rule_revisions (account_id, rule_id, revision),
+  FOREIGN KEY (account_id, event_id) REFERENCES automation.incoming_events (account_id, id) ON DELETE SET NULL (event_id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, handoff_id) REFERENCES workforce.handoffs (account_id, id),
+  CONSTRAINT review_change CHECK ((change IS NULL) = (merge_base IS NULL) AND (merge_base IS NULL OR base_sha IS NOT NULL)),
+  CONSTRAINT review_mission CHECK ((mission_id IS NULL OR merge_base IS NOT NULL) AND (state NOT IN ('working', 'checking', 'ready') OR mission_id IS NOT NULL)),
+  CONSTRAINT review_draft CHECK ((draft IS NULL) = (handoff_id IS NULL) AND (draft IS NULL) = (drafted_at IS NULL) AND (draft IS NULL OR mission_id IS NOT NULL) AND (state NOT IN ('checking', 'ready') OR draft IS NOT NULL)),
+  CONSTRAINT review_own_text CHECK (own_text IS NULL OR draft IS NOT NULL),
+  CONSTRAINT review_reason CHECK ((reason_code IS NULL) = (reason IS NULL) AND (state NOT IN ('stopped', 'let_go') OR reason_code IS NOT NULL)),
+  CONSTRAINT review_again CHECK (again_at IS NULL OR state = 'let_go'),
+  CONSTRAINT review_settled CHECK ((settled_at IS NULL) = (state IN ('preparing', 'asked', 'working', 'checking')))
+);
+CREATE UNIQUE INDEX reviews_one_under_way ON pull_reviews.reviews (account_id, repository_id, number) WHERE settled_at IS NULL;
+CREATE UNIQUE INDEX reviews_one_draft ON pull_reviews.reviews (account_id, repository_id, number, head_sha, merge_base) WHERE draft IS NOT NULL;
+CREATE UNIQUE INDEX reviews_of_mission ON pull_reviews.reviews (account_id, mission_id) WHERE mission_id IS NOT NULL;
+CREATE UNIQUE INDEX reviews_of_event ON pull_reviews.reviews (account_id, event_id) WHERE event_id IS NOT NULL;
+CREATE INDEX reviews_of_item ON pull_reviews.reviews (account_id, item_id, created_at DESC);
+-- What each look goes over: those under way, and the drafts that stand.
+CREATE INDEX reviews_standing ON pull_reviews.reviews (account_id) WHERE state IN ('preparing', 'asked', 'working', 'checking', 'ready');
+CREATE TRIGGER reviews_account_fixed BEFORE UPDATE ON pull_reviews.reviews FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE pull_reviews.files (
+  account_id uuid NOT NULL,
+  review_id uuid NOT NULL,
+  -- As it is called in the work's input folder.
+  name text NOT NULL CHECK (name ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  position integer NOT NULL CHECK (position >= 0),
+  -- diff: the change itself, which a finding is held to.
+  kind text NOT NULL CHECK (kind IN ('guide', 'diff', 'list', 'text', 'repository')),
+  sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  size bigint NOT NULL CHECK (size >= 0),
+  -- What the work is told of it.
+  about text NOT NULL CHECK (length(about) <= 1200),
+  PRIMARY KEY (account_id, review_id, name),
+  FOREIGN KEY (account_id, review_id) REFERENCES pull_reviews.reviews (account_id, id)
+);
+CREATE TRIGGER files_account_fixed BEFORE UPDATE ON pull_reviews.files FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -5488,5 +5670,10 @@ ALTER TABLE workforce.assignments
     version: 25,
     name: "executive_day",
     sql: EXECUTIVE_DAY,
+  },
+  {
+    version: 26,
+    name: "pull_reviews",
+    sql: PULL_REVIEWS,
   },
 ];

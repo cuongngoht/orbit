@@ -20,6 +20,7 @@ import type { TodayTalk } from "./today-conversations.js";
 import type { TodayLinkView, TodayNamedMission } from "./today-delegation.js";
 import { isTodayKey, type TodayAgendaEntry, type TodayPlan } from "./today-plan.js";
 import type { TodayTrouble } from "./today-sources.js";
+import type { TodayPrepared } from "./pull-reviews.js";
 import type { Checked } from "./validate.js";
 import { isWorkforceId, type MissionState } from "./workforce.js";
 
@@ -140,6 +141,8 @@ export interface TodayItemView {
   checkedAt: string | null;
   unsure: boolean;
   mission: TodayMission | null;
+  // Of a review that waits for the person, the draft Orbit's people prepare of it (null: none).
+  prepared: TodayPrepared | null;
   // Whether the person has opened it, and what happened to it since (null: Orbit's own, which has no history here).
   look: { seen: boolean; changes: number } | null;
   // Something to read and put away: nothing is decided, and nobody waits.

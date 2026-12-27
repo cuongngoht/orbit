@@ -50,9 +50,10 @@ const RUNS_AT_ONCE = 4;
 const SCHEDULED_AT_ONCE = 3;
 const NO_ROOM_MS = 2_000;
 // What only looks at a few things again takes the provider's word on the sign-in from a short while ago.
-const BRIEF: readonly TodaySyncReason[] = ["webhook", "reminder", "visit"];
-// What is asked for though nothing is read by itself: what a reminder is about, and what a person asked for.
-const WHATEVER: readonly TodaySyncReason[] = ["reminder", "manual"];
+const BRIEF: readonly TodaySyncReason[] = ["webhook", "reminder", "visit", "review"];
+// What is asked for though nothing is read by itself: what a reminder or a review that is prepared is about, and what a
+// person asked for.
+const WHATEVER: readonly TodaySyncReason[] = ["reminder", "review", "manual"];
 
 export interface RunAsked {
   orbitId: string;
@@ -85,7 +86,7 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
   // The next look for what rests, and when that is by this machine's own count.
   private rested: { fires: number; timer: NodeJS.Timeout } | null = null;
   private ticking: Promise<void> | null = null;
-  private changed: ((orbitId: string) => Promise<void>) | null = null;
+  private readonly listeners: ((orbitId: string) => Promise<void>)[] = [];
 
   constructor(
     @Inject(Db) private readonly db: Db,
@@ -123,9 +124,9 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
     await this.ticking?.catch(() => undefined);
   }
 
-  // Who is told of an account that a run found something new for, before the run's job is over.
+  // Who is told of an account that a run found something new for, before the run's job is over: one after the other.
   onChanged(listener: (orbitId: string) => Promise<void>): void {
-    this.changed = listener;
+    this.listeners.push(listener);
   }
 
   // ---- asking for a run -----------------------------------------------------------------------------------------------
@@ -292,10 +293,10 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
     return undefined;
   }
 
-  // What a run found is told of at once, not at the next look. That it could not be is no failure of the run: whoever
-  // tells looks again by itself.
+  // What a run found is told of at once, not at the next look. That one could not be told is no failure of the run, nor the
+  // next one's: whoever is told looks again by itself.
   private async tell(orbitId: string): Promise<void> {
-    await this.changed?.(orbitId).catch((err: unknown) => this.logger.error(`what a reading found could not be told of yet: ${err instanceof Error ? err.message : String(err)}`));
+    for (const told of this.listeners) await told(orbitId).catch((err: unknown) => this.logger.error(`what a reading found could not be told of yet: ${err instanceof Error ? err.message : String(err)}`));
   }
 
   private async run(orbitId: string, id: string, signal: AbortSignal): Promise<void> {

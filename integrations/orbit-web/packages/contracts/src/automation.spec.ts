@@ -180,6 +180,7 @@ test("a rule's document: a source, event types (sorted, once each), conditions, 
     input: { area: { value: "ops" }, priority: { value: 2 }, title: { from: "issue.title" } },
     grantId: GRANT,
     cooldownSeconds: 0,
+    review: null,
   });
   assert.deepEqual(Object.keys(d.input), ["area", "priority", "title"], "the input in one order");
   refused(checkTriggerRuleDocument(doc({ eventTypes: [] })), /eventTypes must be 1-20/);

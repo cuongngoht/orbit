@@ -609,6 +609,26 @@ describe("Work Discovery: what is a person's at each provider", () => {
     }
   });
 
+  test("one thing asked for by itself is read as what it is: a pull request keeps its branch and its commit, and a review given meanwhile ended it", async () => {
+    const r = repository();
+    const issue = github.work.issue(r, "Beside it", { assignees: [annGh] });
+    const [stays, given] = [github.work.pullRequest(r, "Still asked", { reviewers: [annGh], assignees: [caraGh] }), github.work.pullRequest(r, "Answered", { reviewers: [annGh] })];
+    const s = await watch(r);
+    await kit.read(ann, s);
+    kit.later(5);
+    const head = github.work.push(stays);
+    github.work.review(given, annGh);
+    const asked = github.exchanges.length;
+    const all = [`github:issue:${r.id}:${issue.number}`, ...[stays, given].map((t) => `github:pull:${r.id}:${t.number}`)];
+    await h.app.get(TodaySyncRunner).wake({ orbitId: ann.accountId as string, connectionId: gh.id, sourceId: s.id, objectKeys: all, reason: "review", by: "system:a-test", correlationId: randomUUID() });
+    const pull = await eventually(() => kit.item(ann, s, `#${stays.number}`), (i) => i.head_sha === head);
+    assert.deepEqual([pull.status, pull.base_ref, pull.base_sha, pull.is_draft, pull.is_fork, pull.assignee], ["open", "main", stays.pull.base.sha, false, false, "ann-codes"]);
+    assert.deepEqual(await kit.told(pull), ["found", "head"]);
+    assert.equal((await kit.item(ann, s, `#${given.number}`)).status, "reviewed");
+    assert.equal((await kit.item(ann, s, `#${issue.number}`)).status, "open");
+    assert.deepEqual(askedSince(asked).filter((p) => /\/(issues|pulls)\/\d+$/.test(p)).sort(), [`/repos/acme/${r.name}/issues/${issue.number}`, `/repos/acme/${r.name}/pulls/${given.number}`, `/repos/acme/${r.name}/pulls/${stays.number}`].sort());
+  });
+
   // ---- several servers, and one that stops -----------------------------------------------------------------------------------
 
   test("two servers, two browsers: a connection is read once, and what one reading found is kept once", async () => {
@@ -664,6 +684,8 @@ describe("Work Discovery: what is a person's at each provider", () => {
     const s = await watch(r);
     const id = randomUUID();
     await h.sql("INSERT INTO today.sync_runs (id, account_id, connection_id, reason, state, requested_by, correlation_id, requested_at, started_at) VALUES ($1, $2, $3, 'manual', 'running', 'test', 'c', $4, $4)", [id, ann.accountId, gh.id, kit.now().toISOString()]);
+    // A round that began before the run was there answers for itself alone: the next one sees it.
+    await h.app.get(TodaySyncRunner).tick();
     await h.app.get(TodaySyncRunner).tick();
     const ended = await kit.run(ann, id);
     assert.deepEqual([ended.state, ended.trouble?.code], ["failed", "stopped"]);

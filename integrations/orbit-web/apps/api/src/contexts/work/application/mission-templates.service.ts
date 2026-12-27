@@ -21,7 +21,7 @@ import { instantiate } from "../domain/template.js";
 import { documentDigest, MissionTemplateRepository } from "../infrastructure/mission-templates.repository.js";
 import { DESTINATION_CHECK, type DestinationCheck } from "./destination-check.port.js";
 import { OrgReader } from "../infrastructure/org.reader.js";
-import { MissionsService } from "./missions.service.js";
+import { MissionsService, type GivenInput } from "./missions.service.js";
 
 const TEMPLATE = "Mission template";
 
@@ -127,8 +127,8 @@ export class MissionTemplatesService {
   // made) -- with `input` held to that revision's schema (422 input_invalid, naming fields, never a value that was sent),
   // by the actor that asked for it, from `origin`. Inside the caller's transaction when there is one. A replay of its
   // key answers what the key was answered, even once the template is retired (a revision never changes, so its input
-  // is held to the same schema again).
-  async createMission(actor: Actor, pin: TemplatePin, input: unknown, key: unknown, origin: MissionOrigin): Promise<StoredAnswer> {
+  // is held to the same schema again). `one`: what this one mission is that its template cannot say (GivenInput).
+  async createMission(actor: Actor, pin: TemplatePin, input: unknown, key: unknown, origin: MissionOrigin, one: Pick<GivenInput, "title" | "confined"> = {}): Promise<StoredAnswer> {
     const orbitId = actor.command.orbitId;
     return this.governance.command(actor, "mission.create", pin.id, async () => {
       const t = isWorkforceId(pin.id) ? await this.templates.get(orbitId, pin.id, "share") : null;
@@ -140,7 +140,7 @@ export class MissionTemplatesService {
       const whenFirst = async (): Promise<void> => {
         if (t.state !== "active") throw conflictWith("template_retired", "This mission template is retired: it makes no mission.");
       };
-      return this.missions.create(actor, instantiate(revision.document, new Date().toISOString()), key, origin, { template: pin, input: checked.value, whenFirst });
+      return this.missions.create(actor, instantiate(revision.document, new Date().toISOString()), key, origin, { template: pin, input: checked.value, whenFirst, ...one });
     });
   }
 }

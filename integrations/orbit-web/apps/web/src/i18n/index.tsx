@@ -7,6 +7,7 @@ import objectivesEn from "./locales/en/objectives.json";
 import officeEn from "./locales/en/office.json";
 import recordsEn from "./locales/en/records.json";
 import researchEn from "./locales/en/research.json";
+import reviewsEn from "./locales/en/reviews.json";
 import settingsEn from "./locales/en/settings.json";
 import todayEn from "./locales/en/today.json";
 
@@ -33,6 +34,7 @@ export const EN_MESSAGES = {
   ...prefix("settings", settingsEn),
   ...prefix("executive", executiveEn),
   ...prefix("today", todayEn),
+  ...prefix("reviews", reviewsEn),
 };
 
 export type Locale = "en";

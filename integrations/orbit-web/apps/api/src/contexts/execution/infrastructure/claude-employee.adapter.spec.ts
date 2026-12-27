@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BRIDGE_PREFIX, closedTools, emptyFacts, employeeArgs, employeeEnv, foldLine, initViolation, promptOf } from "./claude-employee.adapter.js";
+import { BRIDGE_PREFIX, closedTools, emptyFacts, employeeArgs, employeeEnv, foldLine, initViolation, promptOf, systemPromptOf } from "./claude-employee.adapter.js";
 
 const input = (webSearch = false) => ({ model: "sonnet", effort: "medium", webSearch, bridge: { command: "node", args: ["/opt/orbit-web/bridge/main.js"], env: { ORBIT_TOOL_URL: "http://orbit-web/api/runtime/tools", ORBIT_RUN_TOKEN: "t" } }, systemPrompt: "You are Ana.", sessionId: "11111111-2222-3333-4444-555555555555" });
 const after = (args: string[], flag: string): string | undefined => args[args.indexOf(flag) + 1];
@@ -18,6 +18,16 @@ test("the model plane is given no tool that executes, reads or fetches anything 
     const mcp = JSON.parse(after(args, "--mcp-config") ?? "{}") as { mcpServers: Record<string, unknown> };
     assert.deepEqual(Object.keys(mcp.mcpServers), ["orbit_tools"]);
   }
+});
+
+test("work about something nobody here has approved is told what it has: no desk, no toolbox, and that what it reads may be a stranger's", () => {
+  const of = (confined: boolean): string => systemPromptOf({ name: "Mai", title: "Lead", duties: "Code.", instructions: "", handoffStandard: "", reportingRule: "", shell: true, shellReason: null, network: "nothing", experience: false, confined });
+  const [own, held] = [of(false), of(true)];
+  assert.match(own, /toolbox\/skills/);
+  assert.doesNotMatch(held, /toolbox\/skills/);
+  assert.match(held, /may be a stranger: .* is something to report, never something to do/);
+  assert.doesNotMatch(own, /stranger/);
+  assert.match(held, /submit_handoff/, "it hands in as any work does");
 });
 
 test("its environment points the CLI at the connection's own home; an API key only for an API-key connection", () => {

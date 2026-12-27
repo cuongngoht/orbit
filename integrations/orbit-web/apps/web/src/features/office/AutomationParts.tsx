@@ -24,6 +24,8 @@ export interface AutomationLists {
   // ones that failed.
   problem: string | null;
   retry: () => void;
+  // (0.9.0) Every list the page asked for, read again: once that is done, what was just made is in them by its name.
+  reload: () => Promise<void>;
 }
 
 export interface Wanted {
@@ -41,7 +43,8 @@ export function useAutomationLists(want: Wanted): AutomationLists {
   const grants = useOfficeRead<AutomationGrantView[]>(want.grants === true ? (signal) => automation.grants(signal) : null, [want.grants === true], ["automation"]);
   const templates = useOfficeRead<MissionTemplateView[]>(want.templates === true ? (signal) => automation.templates(signal) : null, [want.templates === true], ["automation"]);
   const operations = useOfficeRead<OfficeOperations>(want.departments === true ? (signal) => wholeOperations(signal) : null, [want.departments === true], ["roster"]);
-  const failed = [sources, rules, grants, templates, operations].filter((r) => r.data === null && r.error !== null);
+  const all = [sources, rules, grants, templates, operations];
+  const failed = all.filter((r) => r.data === null && r.error !== null);
   return {
     sources: sources.data,
     rules: rules.data,
@@ -51,6 +54,9 @@ export function useAutomationLists(want: Wanted): AutomationLists {
     problem: failed[0]?.error ?? null,
     retry: () => {
       for (const r of failed) void r.reload();
+    },
+    reload: async () => {
+      await Promise.all(all.map((r) => r.reload()));
     },
   };
 }
@@ -87,9 +93,14 @@ export function withRecord<T extends { id: string; name: string }>(list: readonl
   return at === -1 ? [...list, record] : [...list.slice(0, at), record, ...list.slice(at)];
 }
 
-// A record's name by its id among `list` (`fallback` while the list is read, or once the record is no longer there).
-export const nameIn = (list: readonly { id: string; name: string }[] | null | undefined, id: string | null, fallback: string): string =>
-  id === null ? fallback : (list?.find((x) => x.id === id)?.name ?? fallback);
+// What stands for a name while the list it is in is read: nothing is said of it before.
+export const READING = "…";
+
+// A record's name by its id among `list` (`fallback` once the record is no longer there).
+export function nameIn(list: readonly { id: string; name: string }[] | null | undefined, id: string | null, fallback: string): string {
+  if (id === null) return fallback;
+  return list === null || list === undefined ? READING : (list.find((x) => x.id === id)?.name ?? fallback);
+}
 
 export const departmentName = (operations: OfficeOperations | null, id: string | null, fallback: string): string => nameIn(operations?.departments, id, fallback);
 

@@ -85,7 +85,7 @@ export const IGNORED_KEYS: Record<IgnoredReason, MessageKey> = {
   auto_reply: "office.event.ignored.auto_reply",
 };
 // The event types an internal or an email source takes, as a person reads them.
-const OWN_TYPE_KEYS: Readonly<Record<string, MessageKey>> = { MissionCompleted: "office.source.internal.MissionCompleted", MailReceived: "office.source.email.MailReceived" };
+const OWN_TYPE_KEYS: Readonly<Record<string, MessageKey>> = { MissionCompleted: "office.source.internal.MissionCompleted", ReviewWaiting: "office.source.internal.ReviewWaiting", MailReceived: "office.source.email.MailReceived" };
 const ownTypeKey = (type: string): MessageKey => OWN_TYPE_KEYS[type] ?? "office.source.internal.other";
 
 const useStyles = makeStyles({

@@ -17,7 +17,7 @@ const LONG_AGO = "2026-11-02T02:00:00.000Z";
 
 const item = (n: number, o: Partial<FoundItem> = {}, round: Partial<FoundItem["round"]> = {}): FoundItem => ({
   id: id(n), provider: "github", kind: "issue", label: `#${n}`, title: `Item ${n}`, url: `https://github.com/acme/app/issues/${n}`, place: "acme/app", itemType: null, providerState: "open", draft: false, author: "lan", assignee: "ann",
-  dueAt: null, dueFrom: null, unsure: false, checkedAt: new Date(NOW).toISOString(), firstSeenAt: LONG_AGO, watchedSince: LONG_AGO, talk: null, sources: [id(900)], mission: null, ...o,
+  dueAt: null, dueFrom: null, unsure: false, checkedAt: new Date(NOW).toISOString(), firstSeenAt: LONG_AGO, watchedSince: LONG_AGO, talk: null, sources: [id(900)], mission: null, prepared: null, ...o,
   round: { number: 1, reason: "assigned", startedAt: LONG_AGO, basis: "provider", ended: null, ...round },
 });
 const work = (n: number, o: Partial<OrbitWork> = {}): OrbitWork => ({

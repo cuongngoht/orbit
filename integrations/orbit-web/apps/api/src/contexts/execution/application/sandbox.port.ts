@@ -318,7 +318,9 @@ export interface SandboxProvider {
 
   // The assignment's workspace (disk-backed scratch with its quota), seeded from the desk on first use; kept across the
   // attempts of one assignment (a revision continues in the same work tree) until the assignment ends.
-  prepareWorkspace(ids: SandboxIds, assignmentId: string, scratchMiB: number): Promise<AreaState>;
+  // (0.9.0) `apart`: of confined work. Its work tree is made EMPTY -- nothing of the desk is in it -- its attempts have no
+  // cache, and it is never published: what it leaves is its hand-in alone. Fixed when the workspace is made.
+  prepareWorkspace(ids: SandboxIds, assignmentId: string, scratchMiB: number, apart?: boolean): Promise<AreaState>;
   // On acceptance: the desk becomes a MIRROR of the workspace's work tree -- what left the tree leaves the desk -- if the
   // desk is still at `expectedDeskVersion` AND the tree was made from that very version (one made from an older desk
   // would put back what later accepted work changed: refused "moved"), within the desk's quota ("quota"). Its answer

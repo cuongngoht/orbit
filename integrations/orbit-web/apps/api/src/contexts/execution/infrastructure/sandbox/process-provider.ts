@@ -14,7 +14,7 @@ import { contained } from "../../../../common/workspace-path.js";
 import type { ProcessPort } from "../../../../infra/process/process.port.js";
 import { EXPERIENCE_FILES_PER_READ, EXPERIENCE_FILES_PER_REMOVAL, type AreaState, type AttemptEvidence, type AttemptHandle, type AttemptSpec, type AttemptStatus, type DeskCleaned, type DeskCleanOrder, type DeskListing, type DeskRead, type ExecRequest, type ExecResult, type ExperienceFile, type ExperiencePut, type ExperienceRemoved, type FileEntry, type HostCapabilities, type ProvisionResult, type RepositoryClone, type RepositoryCloned, type RepositoryPromoted, type RepositoryPromotion, type RepositorySynced, type RepositoryTransfer, type SandboxIds } from "../../application/sandbox.port.js";
 import type { SandboxProvider } from "../../application/sandbox.port.js";
-import { AllocatorError, CHANGED_PATHS, checkAttemptSpec, checkBranch, checkCommitter, checkDeskOrder, checkExperienceContent, checkExperienceIds, checkInputName, checkPromotion, checkQuotas, checkRepositoryClones, checkSandboxIds, checkToolPath, checkTransfer, clonedOf, cutShort, deniedOf, deskRefusal, experienceFileOf, experienceRefused, failedOf, failedPublish, FILE_ROOTS, FROZEN_REPOSITORIES, frozenDesk, intIn, markerOf, MAX_FILE_BYTES, movedSince, ownPhase, partWayOf, promotedOf, promotionRefused, promotionRefusalOf, PUBLISH_MARKER, seededAtOf, syncedOf, syncRefused, syncRefusalOf, unreadableTree, type Committer, type PublishRefusal, type PublishResult, type WireExperienceFile } from "./allocator-protocol.js";
+import { AllocatorError, CHANGED_PATHS, checkAttemptSpec, checkBranch, checkCommitter, checkDeskOrder, checkExperienceContent, checkExperienceIds, checkInputName, checkPromotion, checkQuotas, checkRepositoryClones, checkSandboxIds, checkToolPath, checkTransfer, clonedOf, cutShort, deniedOf, deskRefusal, experienceFileOf, experienceRefused, failedOf, failedPublish, FILE_ROOTS, FROZEN_REPOSITORIES, frozenDesk, intIn, KEPT_APART, markerOf, MAX_FILE_BYTES, movedSince, ownPhase, partWayOf, promotedOf, promotionRefused, promotionRefusalOf, PUBLISH_MARKER, seededAtOf, syncedOf, syncRefused, syncRefusalOf, unreadableTree, type Committer, type PublishRefusal, type PublishResult, type WireExperienceFile } from "./allocator-protocol.js";
 import { attemptHash, cacheArea, checkDispatchKey, checkId, connectionSubpath, deskArea, employeeDir, experienceArea, repositoryDir, REPOSITORY_GIT, sandboxMeta, SCRATCH_DIRS, scratchArea, teamArea, workspaceMeta, assignmentDir, type EmployeeIds } from "./ids.js";
 import { deskScript, experienceScript, nodeScript, repositoryScript, syncScript } from "../../../../allocator/scripts/node-scripts.js";
 
@@ -163,7 +163,7 @@ export class ProcessSandboxProvider implements SandboxProvider {
     }
   }
 
-  async prepareWorkspace(idsIn: SandboxIds, assignmentIdIn: string, scratchMiBIn: number): Promise<AreaState> {
+  async prepareWorkspace(idsIn: SandboxIds, assignmentIdIn: string, scratchMiBIn: number, apart = false): Promise<AreaState> {
     const ids = checkSandboxIds(idsIn);
     const assignmentId = checkId(assignmentIdIn, "assignmentId");
     const scratchMiB = intIn(scratchMiBIn, 16, 4 * 1024 * 1024, "scratchMiB");
@@ -171,8 +171,12 @@ export class ProcessSandboxProvider implements SandboxProvider {
     if (record === null || record.sandboxId !== ids.sandboxId || record.archived) throw new AllocatorError("conflict", "the employee's sandbox is not READY");
     const scratch = scratchArea(ids, assignmentId);
     for (const d of SCRATCH_DIRS) mkdirSync(this.at(`${scratch}/${d}`), { recursive: true, mode: 0o700 });
-    if (this.readJson(workspaceMeta(ids, assignmentId)) === null) {
-      const desk = this.readJson<{ version: number }>(`${deskArea(ids)}/version`);
+    const made = this.readJson<{ apart?: boolean }>(workspaceMeta(ids, assignmentId));
+    if (made !== null && (made.apart === true) !== apart) throw new AllocatorError("conflict", apart ? "the assignment's workspace was made from the desk: it cannot be kept apart from it now" : "the assignment's workspace is kept apart from the desk");
+    const desk = this.readJson<{ version: number }>(`${deskArea(ids)}/version`);
+    if (made === null && apart) {
+      this.writeJson(workspaceMeta(ids, assignmentId), { assignmentId, seededFromDeskVersion: desk?.version ?? 0, seededAtMs: this.now().getTime(), scratchMiB, createdAt: this.now().toISOString(), apart: true });
+    } else if (made === null) {
       const r = this.sync("seed", this.at(`${deskArea(ids)}/files`), this.at(`${scratch}/work`));
       if (r.code !== 0) throw new Error(`seeding the workspace failed: ${JSON.stringify(r.out)}`);
       // Recorded only once the seed says it ended -- the work tree whole -- and when.
@@ -198,8 +202,9 @@ export class ProcessSandboxProvider implements SandboxProvider {
     if (desk.by === assignmentId) return { published: true, deskVersion: desk.version, changed: desk.changed, changedTotal: desk.changedTotal, reason: null, refusal: null, digest: desk.digest ?? null };
     const refused = (refusal: PublishRefusal, reason: string): PublishResult => ({ published: false, deskVersion: desk.version, changed: [], changedTotal: 0, reason, refusal, digest: null });
     const metaPath = workspaceMeta(ids, assignmentId);
-    const meta = this.readJson<{ seededFromDeskVersion: number; seededAtMs?: number; answered?: { claim: number; result: PublishResult } }>(metaPath);
+    const meta = this.readJson<{ seededFromDeskVersion: number; seededAtMs?: number; answered?: { claim: number; result: PublishResult }; apart?: boolean }>(metaPath);
     if (meta === null) return refused("no_workspace", "this assignment has no workspace");
+    if (meta.apart === true) return refused("no_workspace", KEPT_APART);
     if (meta.answered !== undefined && meta.answered.claim >= claim) return meta.answered.result;
     if (record.archived) return refused("failed", frozenDesk(ownPhase(this.markerOn(ids), assignmentId)));
     const kept = (refusal: PublishRefusal, reason: string): PublishResult => {
@@ -315,7 +320,7 @@ export class ProcessSandboxProvider implements SandboxProvider {
     const deskVersion = this.deskVersionOf(ids);
     if (deskVersion !== expected) throw new AllocatorError("conflict", `the desk is at version ${deskVersion}, not ${expected}: accepted work reached it since it was read`);
     const assignments = this.at(`${employeeDir(ids)}/assignments`);
-    const workspaces = existsSync(assignments) ? readdirSync(assignments) : [];
+    const workspaces = (existsSync(assignments) ? readdirSync(assignments) : []).filter((w) => this.readJson<{ apart?: boolean }>(workspaceMeta(ids, w))?.apart !== true);
     if (workspaces.length > 0) throw new AllocatorError("conflict", `a workspace of this employee's work still exists (assignment ${workspaces[0]}): what it holds could still reach the desk`);
     const cache = order.cache && record.cacheMiB > 0;
     const r = this.deskRun(["clean", this.at(`${deskArea(ids)}/files`), cache ? this.at(cacheArea(ids)) : ""], JSON.stringify(order));

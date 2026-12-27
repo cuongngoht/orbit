@@ -51,7 +51,7 @@ describe("event sources", () => {
     assert.ok(!kept.some((r) => String(r.d).includes(secret as string) || String(r.d).includes(row?.secret_sealed as string)), "the audit holds the secret");
     // An internal source takes Orbit Web's own facts: no secret, no address.
     const internal = await create({ name: "Our own work", kind: "internal" });
-    assert.deepEqual([internal.secret, internal.source.hookPath, internal.source.secretSetAt, internal.source.settings.eventTypes], [null, null, null, ["MissionCompleted"]]);
+    assert.deepEqual([internal.secret, internal.source.hookPath, internal.source.secretSetAt, internal.source.settings.eventTypes], [null, null, null, ["MissionCompleted", "ReviewWaiting"]]);
     const bad = await b.send("POST", BASE, { name: "Mail", kind: "smtp" });
     assert.deepEqual([bad.status, code(bad)], [400, "invalid_request"]);
   });

@@ -15,9 +15,14 @@
 //   an EXECUTION      one rule matching one event, once for ever: what came of it -- a mission, an approval asked of the
 //                     owner, or why nothing did.
 //
+// (0.9.0) A RULE ABOUT REVIEWS is a trigger rule like any other whose event is Orbit Web's own: a review has waited for the
+// owner longer than the rule lets it. It says beside its conditions which reviews it is about, and what the work it starts
+// may use (ReviewTerms); pull-reviews.ts says what becomes of it.
+//
 // An event never becomes the reason for itself without end: every event carries how many automated steps led to it (its
 // causal depth), and an event deeper than AUTOMATION_LIMITS.maxCausalDepth starts nothing.
-import type { Checked } from "./validate.js";
+import { RESOURCE_BOUNDS, type RunCeiling } from "./resources.js";
+import { isBranchName, type Checked } from "./validate.js";
 import { checkTemplateInput, isWorkforceId, TEMPLATE_LIMITS, utf8Length, type MissionTarget, type TemplateInput, type TemplateInputSchema } from "./workforce.js";
 import { isMailFolderId, type EmailConnectionState, type EmailProviderKind } from "./email.js";
 
@@ -87,6 +92,13 @@ export const AUTOMATION_LIMITS = {
   missionsPerHourMax: 10_000,
   missionsPerDayMax: 100_000,
   openMissionsMax: 10_000,
+  // A rule about reviews: the repositories and the branches it names, how long a review may wait, and how long one attempt
+  // may take.
+  reviewRepositories: 50,
+  reviewBranches: 20,
+  reviewWaitHoursMin: 1,
+  reviewWaitHoursMax: 336,
+  reviewMinutesMax: 480,
 } as const;
 
 // ---- event sources -------------------------------------------------------------------------------------------------
@@ -105,8 +117,10 @@ export type EventSourceKind = (typeof EVENT_SOURCE_KINDS)[number];
 export const WEBHOOK_SOURCE_KINDS: readonly EventSourceKind[] = ["generic_webhook", "github", "azure_devops"];
 export const isWebhookKind = (k: EventSourceKind): boolean => WEBHOOK_SOURCE_KINDS.includes(k);
 
-// Orbit Web's own facts an internal source may take: a mission completed (its root result accepted by the owner).
-export const INTERNAL_EVENT_TYPES = ["MissionCompleted"] as const;
+// Orbit Web's own facts an internal source may take: a mission completed (its root result accepted by the owner), and
+// (0.9.0) a review that has waited for the owner longer than one of their rules lets it.
+export const INTERNAL_EVENT_TYPES = ["MissionCompleted", "ReviewWaiting"] as const;
+export const REVIEW_EVENT_TYPE = "ReviewWaiting" satisfies (typeof INTERNAL_EVENT_TYPES)[number];
 export type InternalEventType = (typeof INTERNAL_EVENT_TYPES)[number];
 // What an email source takes: a mail received in its folder after the source was made.
 export const EMAIL_EVENT_TYPES = ["MailReceived"] as const;
@@ -307,6 +321,25 @@ export type ConditionNode = FieldCondition | ConditionGroup;
 // Where one field of a template's input comes from: a field of the event, or a value the owner wrote.
 export type InputSource = { from: string } | { value: string | number | boolean };
 
+// Which of the reviews that wait for the owner a rule is about, and what the work it starts may use. That work is confined
+// whatever is said here (Confinement, workforce.ts): it reads one version of the change, writes nowhere, and its draft goes
+// to nobody but the owner.
+export interface ReviewTerms {
+  // The company's repositories, by their ids there.
+  repositoryIds: string[];
+  // How long the review has waited for the owner before it is prepared.
+  waitHours: number;
+  // The branches it would go into (none: any).
+  baseBranches: string[];
+  // Also what its author says is still a draft; also what comes from a fork.
+  drafts: boolean;
+  forks: boolean;
+  // Whether the work may run commands: the change's own tests, on a copy of its own. Never for what comes from a fork.
+  commands: boolean;
+  // The most each attempt may use.
+  run: RunCeiling;
+}
+
 export interface TriggerRuleDocument {
   sourceId: string;
   // The event types it takes (exact; at least one).
@@ -321,6 +354,8 @@ export interface TriggerRuleDocument {
   grantId: string;
   // The shortest time between two missions it starts (0: none).
   cooldownSeconds: number;
+  // A rule about reviews: which, and with what (null: any other rule).
+  review: ReviewTerms | null;
 }
 
 export const TRIGGER_RULE_STATES = ["enabled", "disabled", "retired"] as const;
@@ -743,11 +778,58 @@ function inputMappingOf(v: unknown, errors: string[]): Record<string, InputSourc
   return out;
 }
 
+// Which reviews a rule is about, in one canonical form (`at`: what the answer calls it).
+export function checkReviewTerms(v: unknown, at = "review"): Checked<ReviewTerms> {
+  if (!isRecord(v)) return { ok: false, errors: [`${at} must be a JSON object`] };
+  const L = AUTOMATION_LIMITS;
+  const errors = unknownFields(v, ["repositoryIds", "waitHours", "baseBranches", "drafts", "forks", "commands", "run"]).map((e) => `${at}: ${e}`);
+  if (!idList(v.repositoryIds, L.reviewRepositories)) errors.push(`${at}.repositoryIds must be 1-${L.reviewRepositories} of the company's repositories, by their ids`);
+  if (!intIn(v.waitHours, L.reviewWaitHoursMin, L.reviewWaitHoursMax)) errors.push(`${at}.waitHours must be ${L.reviewWaitHoursMin}-${L.reviewWaitHoursMax}`);
+  const branches = v.baseBranches ?? [];
+  if (!Array.isArray(branches) || branches.length > L.reviewBranches || !branches.every(isBranchName)) errors.push(`${at}.baseBranches must be at most ${L.reviewBranches} names of branches`);
+  for (const k of ["drafts", "forks", "commands"] as const) if (typeof (v[k] ?? false) !== "boolean") errors.push(`${at}.${k} must be true or false`);
+  const run = runCeilingOf(v.run, at, errors);
+  return checked(errors, () => ({
+    repositoryIds: idSet(v.repositoryIds as string[]),
+    waitHours: v.waitHours as number,
+    baseBranches: [...new Set(branches as string[])].sort(),
+    drafts: v.drafts === true,
+    forks: v.forks === true,
+    commands: v.commands === true,
+    run,
+  }));
+}
+
+function runCeilingOf(v: unknown, at: string, errors: string[]): RunCeiling {
+  const { cpuMillis: cpu, memoryMiB: memory, timeoutMinutes: time } = RESOURCE_BOUNDS;
+  const max = AUTOMATION_LIMITS.reviewMinutesMax;
+  const run = isRecord(v) ? v : {};
+  errors.push(...unknownFields(run, ["cpuMillis", "memoryMiB", "timeoutMinutes"]).map((e) => `${at}.run: ${e}`));
+  if (!intIn(run.cpuMillis, cpu.min, cpu.max)) errors.push(`${at}.run.cpuMillis must be ${cpu.min}-${cpu.max}`);
+  if (!intIn(run.memoryMiB, memory.min, memory.max)) errors.push(`${at}.run.memoryMiB must be ${memory.min}-${memory.max}`);
+  if (!intIn(run.timeoutMinutes, time.min, max)) errors.push(`${at}.run.timeoutMinutes must be ${time.min}-${max}`);
+  return { cpuMillis: run.cpuMillis as number, memoryMiB: run.memoryMiB as number, timeoutMinutes: run.timeoutMinutes as number };
+}
+
+// A rule about reviews takes that one event, and only such a rule takes it.
+function reviewOf(v: unknown, types: unknown, errors: string[]): ReviewTerms | null {
+  const takes = Array.isArray(types) && types.includes(REVIEW_EVENT_TYPE);
+  if (v === undefined || v === null) {
+    if (takes) errors.push(`document.review must say which reviews the rule is about: it takes ${REVIEW_EVENT_TYPE}`);
+    return null;
+  }
+  if (!takes || !types.every((t) => t === REVIEW_EVENT_TYPE)) errors.push(`document.review is a rule's that takes ${REVIEW_EVENT_TYPE}, and nothing else`);
+  const review = checkReviewTerms(v, "document.review");
+  if (review.ok) return review.value;
+  errors.push(...review.errors);
+  return null;
+}
+
 // A rule's document, in one canonical form: two documents that say the same are the same revision.
 export function checkTriggerRuleDocument(v: unknown): Checked<TriggerRuleDocument> {
   if (!isRecord(v)) return { ok: false, errors: ["document must be a JSON object"] };
   const L = AUTOMATION_LIMITS;
-  const errors = unknownFields(v, ["sourceId", "eventTypes", "conditions", "templateId", "templateRevision", "input", "grantId", "cooldownSeconds"]).map((e) => `document: ${e}`);
+  const errors = unknownFields(v, ["sourceId", "eventTypes", "conditions", "templateId", "templateRevision", "input", "grantId", "cooldownSeconds", "review"]).map((e) => `document: ${e}`);
   if (!isWorkforceId(v.sourceId)) errors.push("document.sourceId must be an event source's id");
   const types = v.eventTypes;
   if (!Array.isArray(types) || types.length === 0 || types.length > L.ruleEventTypes || !types.every(isSourceEventType)) errors.push(`document.eventTypes must be 1-${L.ruleEventTypes} event types (a letter or digit, then letters, digits and . _ : - /)`);
@@ -759,6 +841,7 @@ export function checkTriggerRuleDocument(v: unknown): Checked<TriggerRuleDocumen
   if (!isWorkforceId(v.grantId)) errors.push("document.grantId must be an automation grant's id");
   const cooldown = v.cooldownSeconds ?? 0;
   if (!intIn(cooldown, 0, L.cooldownSecondsMax)) errors.push(`document.cooldownSeconds must be 0-${L.cooldownSecondsMax}`);
+  const review = reviewOf(v.review, types, errors);
   return checked(errors, () => ({
     sourceId: v.sourceId as string,
     eventTypes: [...new Set(types as string[])].sort(),
@@ -768,6 +851,7 @@ export function checkTriggerRuleDocument(v: unknown): Checked<TriggerRuleDocumen
     input,
     grantId: v.grantId as string,
     cooldownSeconds: cooldown as number,
+    review,
   }));
 }
 
@@ -838,21 +922,22 @@ export function checkSimulateRule(body: unknown): Checked<SimulateRuleRequest> {
 
 const LIMIT_NAMES = ["missionsPerHour", "missionsPerDay", "openMissions"] as const;
 
-function grantLimitsOf(v: unknown, errors: string[]): AutomationGrantLimits {
+// `at`: what the answer calls them.
+export function grantLimitsOf(v: unknown, errors: string[], at = "scope.limits"): AutomationGrantLimits {
   const out: AutomationGrantLimits = { missionsPerHour: null, missionsPerDay: null, openMissions: null };
   if (v === undefined || v === null) return out;
   if (!isRecord(v)) {
-    errors.push("scope.limits must be an object");
+    errors.push(`${at} must be an object`);
     return out;
   }
-  errors.push(...unknownFields(v, LIMIT_NAMES).map((e) => `scope.limits: ${e}`));
+  errors.push(...unknownFields(v, LIMIT_NAMES).map((e) => `${at}: ${e}`));
   const L = AUTOMATION_LIMITS;
   const max: Record<keyof AutomationGrantLimits, number> = { missionsPerHour: L.missionsPerHourMax, missionsPerDay: L.missionsPerDayMax, openMissions: L.openMissionsMax };
   for (const k of LIMIT_NAMES) {
     const n = v[k];
     if (n === undefined || n === null) continue;
     if (intIn(n, 1, max[k])) out[k] = n;
-    else errors.push(`scope.limits.${k} must be 1-${max[k]}, or null for no limit`);
+    else errors.push(`${at}.${k} must be 1-${max[k]}, or null for no limit`);
   }
   return out;
 }

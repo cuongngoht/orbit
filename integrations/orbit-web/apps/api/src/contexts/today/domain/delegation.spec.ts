@@ -8,7 +8,7 @@ import type { FoundItem } from "./entry.js";
 const HCM = "Asia/Ho_Chi_Minh";
 const PULL: FoundItem = {
   id: "11111111-1111-4111-8111-111111111111", provider: "github", kind: "pull_request", label: "#7", title: "Faster search", url: "https://github.com/acme/app/pull/7", place: "acme/app", itemType: null, providerState: "open", draft: false, author: "lan", assignee: "ann",
-  dueAt: null, dueFrom: null, unsure: false, checkedAt: "2026-12-26T01:00:00.000Z", firstSeenAt: "2026-12-25T01:30:00.000Z", watchedSince: null, talk: null, sources: [], mission: null,
+  dueAt: null, dueFrom: null, unsure: false, checkedAt: "2026-12-26T01:00:00.000Z", firstSeenAt: "2026-12-25T01:30:00.000Z", watchedSince: null, talk: null, sources: [], mission: null, prepared: null,
   round: { number: 1, reason: "review_requested", startedAt: "2026-12-25T01:00:00.000Z", basis: "provider", ended: null },
 };
 const refusal = (work: () => unknown): string => {

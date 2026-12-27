@@ -269,19 +269,46 @@ There is no second mission engine, approval ledger, scheduler or audit log.
 
 ### F7. A review draft is prepared, never posted
 
-- A rule of a new kind in the existing Automation engine, off by default: *when a pull request in these repositories has
-  waited for my review for more than N hours, have this department prepare a draft*. A due job evaluates it with no
-  further webhook. Rules, executions, templates, grants, limits and history are the engine's own.
-- One claim per account, repository, pull request and head SHA, whichever rule fires. It stays an ordinary mission in the
-  `NEW_WORK` class and never takes the lead's `REVIEW` priority, and it is never routed to the Factory.
-- The control plane pins base and head and hands over a read-only snapshot in `/input`. The employee gets no credential,
-  and unreviewed code never enters its desk. The execution connection builds the snapshot, and only while the department
-  may read that repository.
-- The request, the head, the rule, the grant and the limits are asked again at dispatch, at start and before the draft
-  is shown. A new head makes the old draft stale. A closed pull request, a withdrawn request, a disabled rule or a
-  revoked grant stops the work through the cancel that exists.
-- A finding must name a file and a line of the pinned diff, or it is not shown as a finding. The draft can be read,
-  edited and copied. There is no button that posts it.
+- **A rule about reviews is a rule of Automation.** *When a pull request in these repositories has waited for my review
+  for N hours, have this department prepare a draft.* An event inside Orbit (`ReviewWaiting`) is made once for one version
+  of one pull request, and addressed to one rule; its execution, template, grant, limits, policy decision and history are
+  the engine's own. The rule is written and changed as one thing, which makes the source, the template and the grant it
+  stands on. It says what it would do with the reviews that wait now, and it is off until its owner enables it.
+- **It comes due by the clock.** Once a minute, and whenever a source was read, the reviews that wait are held against the
+  rules; no webhook is needed. A review waits since it was asked for, where the provider says when (GitHub), and since
+  Orbit first saw it, where it does not (Azure DevOps). A new commit rests for a quarter of an hour, because another
+  often follows.
+- **One draft per account, repository, pull request, head and place it left its base**, whichever rule came first, and one
+  piece of work on a pull request at a time. The database holds both. What failed for a reason that passes is tried again,
+  three times at most for a version.
+- **The change is taken once, and pinned.** The control plane fetches the head by its id, with the sign-in the company's
+  work uses and never the person's own that Today reads with, into a repository without a working copy. It finds where the
+  change left the branch it goes into, as that branch is now, and writes what the work reads: the diff in parts, the files
+  around it, the commits and, where commands may run, the repository as one file git clones from. Nothing of it is checked
+  out or run there. It is handed over in `/input`, read-only, while the receiving department may read that repository.
+- **Work about something nobody here has approved is confined.** It is an ordinary mission of an ordinary department: in
+  the `NEW_WORK` class, never the lead's `REVIEW`, and never the Factory's. Yet whatever its employees may do otherwise,
+  this work reaches no network -- its egress is refused before the policy is asked --, uses no connector and no web
+  search, begins in an empty workspace with no cache, holds no credential, hires nobody, changes no policy and teaches no
+  lesson. Nothing of it is ever put on a desk. Commands run only where the rule lets them, within the processor, memory
+  and minutes the rule names. What the author of the pull request wrote stands in files; the mission's title, goal and
+  brief say only what Orbit knows, and no name out of the change.
+- **It holds nobody who is done with it.** The next work of its employee starts from a desk this work never touched, so
+  handing the draft in sets them free, however long its owner takes to look at it; sent back, it is queued again. For the
+  same reason an attempt of it that something outside stopped is made again by Orbit, twice in a row at most. Any other
+  work holds its employee until it is accepted, and waits for a person after such a stop, as in 0.8.2.
+- **A draft is held to the change.** One whose finding names a file or a line the change does not show is not taken, and
+  is told what is wrong with it. The line itself is put beside each finding by Orbit, and so is the list of the commands
+  that ran, from its own record. Once handed in, the pull request is read again, and the draft is shown only if it still
+  waits for that person at that head and base.
+- **It stops for what would have kept it from starting.** The request, the head, the base, the rule, the grant, the
+  template, the policy (`review.prepare`) and the department's access are asked when the change is taken, when the
+  mission is made, while it runs and before the draft is shown. A new commit or a moved base makes a draft one of a
+  version before, and the new version is prepared. A review given, a pull request closed, a request taken back, a rule
+  switched off, a grant revoked, an access closed or a connection ended stops the work through the cancel Work has.
+- **The draft is the person's.** It stands on the pull request's page in Today and on its mission. They read it, write
+  their own beside it and copy that. Nothing posts it, and there is no button that would. That it waits to be accepted is
+  the pull request's own row in Today, not a second thing to do.
 
 ### F8a. One durable way to push a branch and open a pull request
 
@@ -444,7 +471,7 @@ Paths are under `integrations/orbit-web/apps/api/src/` unless they start with `p
 | F4 | Schedules that create missions | A briefing, reminders, a personal plan | `contexts/work/domain/schedule.ts`, `JobQueue`, the due-job design of `contexts/objectives` |
 | F5 | `MissionsService.create`, templates, the CEO's confirm, Factory requirements and transfer | A preview with a digest, a link that is unique per decision | All of them, unchanged as authorities |
 | F6 | CEO Chat with `R`, `M`, `D` and `G` labels, tool-less runs (`contexts/executive`) | Work labels, a plan on a schedule, `BACKGROUND` admission, a budget | The context, the runner, admission and the runtime proofs |
-| F7 | Event sources, rules, grants, templates, executions (`contexts/automation`) | A rule that comes due, a claim per head, a snapshot, findings held to the diff | The engine, `research-inputs.ts`, `access-watch.ts`, the artifact store |
+| F7 | Event sources, rules, grants, templates, executions (`contexts/automation`) | A rule that comes due, a claim per head, a snapshot, findings held to the diff, work that is confined | The engine, the staged inputs (`research-inputs.ts`), `access-watch.ts`, the way the mirrors fetch (`modules/sources/safe-fetch.ts`) |
 | F8 | Intents, attempts, leases, readback, receipts and gates (`contexts/factory`), proved with fakes | A real driver, one path, server-side CI evidence, a gate on the exact head | The tables and the protocol; `connector-writes.ts` for building the change |
 | F9 | Microsoft as a mailbox only (`contexts/email`): OAuth, sealed tokens, per-mailbox grants, a send that is reconciled | Teams as a connection, a source, a notice, a trigger, a sign-in | The mailboxes' OAuth, sealing, grants and outbound protocol; F1 and F2's identity rules and reading engine |
 
@@ -481,7 +508,7 @@ Every tier is reported by itself; a fake's PASS is never called live.
 | Pure domain | keys, ordering, rounds, periods over daylight saving, digests, CI matching | `*.spec.ts` beside the code; `packages/*` |
 | PostgreSQL | uniqueness, leases, two workers, restarts, retention, account isolation, refused databases | `apps/api/tests/integration`, on PostgreSQL 17 with pgvector |
 | Providers | paging, throttling, faults, a lost answer after a write | stateful fakes of GitHub and Azure DevOps behind the same `gh` and `az` commands |
-| Git | create-only push, foreign branches, a moved base | real temporary repositories |
+| Git | what a review's change is, however it was made; create-only push, foreign branches, a moved base | real temporary repositories |
 | Browser | the 08:00 journey, keyboard, deep links, sizes, accessibility; whole flows through the pages (`flows.mjs`) | `tests/ui`, Playwright and axe |
 | Sandbox | limits, inputs without credentials | `apps/api/tests/sandbox`, real containers |
 | Real CLIs | how the pinned `gh` and `az` answer | `gh api` and `az rest`, run for real |
@@ -502,6 +529,8 @@ What each phase must show is in [the acceptance report's matrix](../../integrati
   only reads.
 - One identity per account at GitHub and at Azure DevOps for now: two GitHub users need two accounts. Teams has as many as
   a person adds, up to ten.
+- A draft of a review reads the change and the files it touches, and the whole repository only where commands may run. It
+  cannot look anything up outside, so it says what it could not verify.
 - An installation without a public https address can have no Teams, no Outlook and no Microsoft sign-in: Microsoft has
   nowhere to send a person back to. Everything else works without one.
 - A company's administrator may have to allow the app once, whoever registered it: many organizations no longer let their

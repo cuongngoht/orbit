@@ -77,6 +77,42 @@ test("an acceptance completes it once and releases the employee; nothing else ca
   assert.throws(() => a.accept(1, "owner", AT), refusedWith("invalid_transition"));
 });
 
+test("work kept apart lets go of its employee when it hands in: what its owner decides holds nobody, and sent back it waits its turn", () => {
+  const handedIn = (): Assignment => {
+    const a = fresh();
+    a.claim(pinned, AT);
+    a.runStarted(1, AT);
+    a.pullEvents();
+    a.handoffSubmitted(1, "d1", 1, AT, true);
+    return a;
+  };
+  const taken = handedIn();
+  assert.deepEqual([taken.state, taken.holding], ["AWAITING_ACCEPTANCE", false]);
+  assert.deepEqual(taken.pullEvents().map((e) => [e.type, e.payload.outcome]), [["HandoffSubmitted", undefined], ["ReservationReleased", "handed_in"]]);
+  // They are let go once.
+  taken.accept(1, "owner", AT);
+  assert.deepEqual(taken.pullEvents().map((e) => e.type), ["AssignmentAccepted"]);
+  const cancelled = handedIn();
+  cancelled.pullEvents();
+  cancelled.cancel(false, "not needed", AT);
+  assert.deepEqual(cancelled.pullEvents().map((e) => e.type), ["AssignmentCancelled"]);
+  // Paused while it waits, it holds nobody either, and waits again.
+  const paused = handedIn();
+  paused.pause("", AT);
+  assert.equal(paused.holding, false);
+  assert.equal(paused.resume(AT), null);
+  assert.deepEqual([paused.state, paused.holding], ["AWAITING_ACCEPTANCE", false]);
+  // Sent back: its employee may be at something else by now.
+  const back = handedIn();
+  back.pullEvents();
+  assert.equal(back.requestRevision("Say which test", "owner", AT), null);
+  assert.deepEqual([back.state, back.holding, back.data.fence, back.data.brief.revisions.map((r) => r.criteria)], ["QUEUED", false, 1, ["Say which test"]]);
+  assert.deepEqual(back.pullEvents().map((e) => e.type), ["RevisionRequested", "AssignmentQueued"]);
+  back.claim(pinned, AT);
+  assert.deepEqual([back.state, back.holding, back.data.fence], ["ASSIGNED", true, 2]);
+  assert.throws(() => back.handoffSubmitted(2, "d2", 1, AT), refusedWith("stale_fence"));
+});
+
 test("cancelling a running assignment waits for its run to stop; a queued one ends at once", () => {
   const running = fresh();
   running.claim(pinned, AT);

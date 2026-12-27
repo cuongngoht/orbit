@@ -131,7 +131,7 @@ describe("what somebody writes to a person in Teams, in their Today", () => {
         key: "", group: "today", tier: "message", origin: "microsoft_teams", kind: "conversation", type: null, label: null, title: "Lan Nguyễn", place: null,
         url: `https://teams.microsoft.com/l/chat/${encodeURIComponent(lanAlone.id)}/0?tenantId=${contoso.id}`,
         state: null, draft: false, reason: "messaged", said: null, author: "Lan Nguyễn", assignee: null, turn: null, waiting: { name: "Lan Nguyễn", employeeId: null }, needs: [], due: null,
-        since: null, talk: null, checkedAt: null, unsure: false, mission: null, look: { seen: false, changes: 0 }, notice: false, plan: null, done: null,
+        since: null, talk: null, checkedAt: null, unsure: false, mission: null, prepared: null, look: { seen: false, changes: 0 }, notice: false, plan: null, done: null,
       },
     );
     assert.deepEqual(one.talk, { type: "oneOnOne", account: null, messages: 2, lastAt: lanAlone.messages[1]?.at, excerpt: "Could you look at the <quote> & the totals?", mention: false });

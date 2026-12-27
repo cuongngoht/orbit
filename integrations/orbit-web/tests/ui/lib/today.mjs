@@ -13,6 +13,8 @@
 // now where she is: yesterday's was her first, today's says what happened since. The clock she lives by is set back for
 // what was before, and is this machine's again at the end.
 //
+// One of the reviews has waited longer than a rule of hers lets it: Quynh, who reviews the company's code, prepared a draft.
+//
 // An, her CEO, may read it: he wrote a plan of the day from its briefing, which she has not taken yet, and answered a
 // question of hers about it.
 //
@@ -22,6 +24,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { dayPlan, decision, departmentIn, workIn } from "./ceo.mjs";
 import { handIn, ok, Org, without } from "./org.mjs";
+import { codeOf, lineOf, reviewersOf } from "./reviews.mjs";
 
 const MINUTE = 60_000;
 const DAY = 1_440 * MINUTE;
@@ -52,18 +55,35 @@ export async function signInAt(ctx, b, provider, enter) {
   return ok(await b.get("/api/today/connections"), "connections").providers.find((p) => p.provider === provider).connection;
 }
 
-// Her company: a CEO; one employee stopped at a question, one handed in a result; and Engineering, which may read the
-// company's repository, and whose lead says of what she is given what she found.
+// The code of her shop, and what Binh asks her to review of it.
+const CART = `export interface Line { sku: string; cents: number; quantity: number }
+export interface Cart { lines: Line[]; discount: number }
+
+export const totalOf = (cart: Cart): number =>
+  cart.lines.reduce((sum, l) => sum + l.cents * l.quantity, 0) - cart.discount;
+
+export function change(cart: Cart, lines: Line[]): Cart {
+  return { lines, discount: 0 };
+}
+`;
+const KEPT = CART.replace("{ lines, discount: 0 }", "{ ...cart, lines }");
+const SHOP = { "src/cart.ts": CART, "src/checkout.ts": 'import { change, totalOf } from "./cart.js";\n\nexport const pay = (cart, lines) => totalOf(change(cart, lines));\n', "README.md": "# Storefront\n" };
+const REVIEWED = "Keep the discount with the cart";
+
+// Her company: a CEO; one employee stopped at a question, one handed in a result; Engineering, which may read the company's
+// repository, and whose lead says of what she is given what she found; and Code review, which is Quynh.
 async function seedCompany(ctx, b) {
   const org = new Org(ctx, b);
   await org.start("Kite Commerce");
-  await org.department("Engineering");
+  for (const name of ["Engineering", "Code review"]) await org.department(name);
   await org.hire("Lan", { title: "Pricing analyst" });
   await org.hire("Khoa", { title: "Operations analyst" });
   await org.hire("Mai", { department: "Engineering", title: "Storefront engineer" });
+  await org.hire("Quynh", { department: "Code review", title: "Code reviewer" });
   await org.hire("An", { title: "Chief executive" });
   await org.ready();
   await org.appoint("manager", "Mai", "Engineering");
+  await org.appoint("manager", "Quynh", "Code review");
   await org.appoint("ceo", "An");
   ctx.installationLists("kite-commerce/storefront");
   ok(await b.send("POST", "/api/company/repositories", { source: "github", id: "kite-commerce/storefront" }), "the company's repository");
@@ -79,7 +99,8 @@ async function seedCompany(ctx, b) {
 }
 
 // What is hers at each provider, before Orbit has read any of it.
-function seedGitHub(github) {
+function seedGitHub(ctx) {
+  const { github } = ctx;
   const ann = github.person("ann-codes", { name: "Ann Nguyen" });
   const binh = github.person("binh-codes", { name: "Binh Tran" });
   const [storefront, pricing] = ["kite-commerce/storefront", "kite-commerce/pricing-service", "kite-commerce/warehouse-sync", "ann-codes/notes"].map((name) => github.repository(name, { writers: [ann], private: !name.startsWith("ann-codes/") }));
@@ -89,7 +110,7 @@ function seedGitHub(github) {
   const cache = work.pullRequest(pricing, "Cache the price list", { by: binh, reviewers: [ann] });
   work.issue(storefront, "Checkout loses the discount when the cart changes", { by: binh, assignees: [ann], milestone: milestone("December release", 1), type: "Bug" });
   work.issue(storefront, "The receipt shows the wrong currency", { by: binh, assignees: [ann], type: "Bug" });
-  work.pullRequest(storefront, "Keep the discount with the cart", { by: binh, reviewers: [ann] });
+  codeOf(ctx, "kite-commerce/storefront", SHOP).pull(storefront, REVIEWED, { "src/cart.ts": KEPT }, { by: binh, reviewers: [ann] });
   work.pullRequest(pricing, "Round prices the way the invoice does", { by: binh, reviewers: [ann] });
   return { ann, address, banner, cache };
 }
@@ -159,12 +180,38 @@ class HerDay {
   }
 }
 
+// The review that waited longest in her company's own repository, prepared by a rule of hers. Its key on Today.
+async function seedReview(ctx, her, org) {
+  const { b } = her;
+  const at = lineOf(KEPT, "return { ...cart, lines }");
+  reviewersOf(org).knows("...cart, lines", {
+    runs: ["git clone -q /input/repository.bundle /work/code", "cd /work/code && npm test -- cart"],
+    draft: {
+      summary: "The discount stays when the cart changes, as the pull request says. It also stays when little or nothing is left in the cart, and the total can then fall below zero.",
+      findings: [
+        { severity: "minor", area: "tests", file: "src/cart.ts", side: "new", line: at, title: "No test changes a cart that has a discount", evidence: "The tests of the cart only change one without.", effect: "This could break again without anybody seeing it.", fix: "Add the case the pull request was written for.", test: "A cart with a discount of 500 keeps it when a line is added." },
+        { severity: "major", area: "behaviour", file: "src/cart.ts", side: "new", line: at, title: "A discount can be more than the cart is worth", evidence: "change() keeps the discount whatever is left, and totalOf() takes all of it off.", effect: "A cart of 3.00 with a discount of 10.00 has a total of -7.00, and checkout asks for that.", fix: "Take at most the sum of the lines off in totalOf().", test: "A cart of 300 with a discount of 1,000 has a total of 0." },
+      ],
+      read: ["src/checkout.ts, which pays what totalOf() says"],
+      unverified: ["What the payment provider does with an amount below zero."],
+    },
+  });
+  const { repositories } = ok(await b.get("/api/pull-reviews/choices"), "what a rule about reviews can name");
+  const review = { repositoryIds: [repositories[0].id], waitHours: 4, baseBranches: [], drafts: false, forks: false, commands: true, run: { cpuMillis: 1000, memoryMiB: 2048, timeoutMinutes: 30 } };
+  const rule = ok(await b.send("POST", "/api/pull-reviews/rules", { name: "Reviews that wait for me", departmentId: org.dept["Code review"], employeeId: null, review, limits: { missionsPerHour: 2, missionsPerDay: 8, openMissions: 3 }, expiresInDays: 90 }), "her rule about reviews");
+  ok(await b.send("PATCH", `/api/automation/rules/${rule.id}`, { state: "enabled" }, { "if-match": `"${rule.version}"` }), "enable it");
+  const { key } = await her.named(REVIEWED);
+  await ctx.minute();
+  await ctx.eventually(async () => ok(await b.get(`/api/pull-reviews?item=${encodeURIComponent(key)}`), "its drafts").reviews[0]?.state, (state) => state === "ready", 30_000);
+  return key;
+}
+
 // What An makes of her day, by the labels it was given: the order, a reason for each, and what Orbit cannot know.
 const planOfHerDay = (prompt) => {
   const w = (title) => workIn(prompt, title);
   const items = [
     { work: w("Reconcile yesterday's payments"), why: "It is due today, and you pinned it.", minutes: 45 },
-    { work: w("Keep the discount with the cart"), why: `Binh waits for it, and it mends ${w("Checkout loses the discount")}, which is due tomorrow.`, minutes: 30, evidence: [w("Checkout loses the discount")] },
+    { work: w(REVIEWED), why: `Binh waits for it, and it mends ${w("Checkout loses the discount")}, which is due tomorrow.`, minutes: 30, evidence: [w("Checkout loses the discount")] },
     { work: w("The invoice cuts a long address"), why: "It is overdue. Nothing about it needs you in person.", minutes: 60, department: departmentIn(prompt, "Engineering") },
     { work: w("Retry a payment once, and only once"), why: "Cuong waits for it.", minutes: 45 },
   ];
@@ -189,11 +236,12 @@ async function seedCeo(ctx, b) {
 export async function seedToday(ctx) {
   const { github, azure } = ctx;
   const now = Date.now();
+  ctx.sandbox.exec_ = () => ({ code: 0, signal: null, stdout: "", stderr: "", timedOut: false, truncated: false });
   const b = await ctx.h.as("ann", { fullName: "Ann Nguyen" });
   const her = new HerDay(ctx, b);
   // Three days ago it was given to her.
   her.before(4_320);
-  const hers = seedGitHub(github);
+  const hers = seedGitHub(ctx);
   const atWork = seedAzure(azure);
 
   // Yesterday, half an hour before her first briefing: what is watched at GitHub, one repository of it paused.
@@ -217,7 +265,7 @@ export async function seedToday(ctx) {
   github.work.review(hers.cache, hers.ann);
   await her.read({ connectionId: hub.id });
   const back = inHers(now - 10 * MINUTE);
-  await her.plan("Keep the discount with the cart", { snooze: { day: back.day, time: back.time } });
+  await her.plan(REVIEWED, { snooze: { day: back.day, time: back.time } });
   await her.plan("Checkout loses the discount when the cart changes", { waitingOn: "the payments provider" });
 
   const ops = await signInAt(ctx, b, "azure_devops", (code) => azure.approve(code, atWork.ann));
@@ -237,7 +285,9 @@ export async function seedToday(ctx) {
   await her.read();
   const given = await her.give("The receipt shows the wrong currency", org.dept.Engineering, { title: "Look into kite-commerce/storefront #4", goal: "[day-receipt] Find out why the receipt shows another currency than the order.", deliverables: [{ name: "analysis.md", required: true }] });
   await ctx.eventually(async () => (await org.missionDetail(given.mission)).assignments[0].state, (s) => s === "AWAITING_ACCEPTANCE", 30_000);
+  // An's first: he plans a day from its briefing, which the first minute makes.
   const withAn = await seedCeo(ctx, b);
+  const review = await seedReview(ctx, her, org);
 
   // And since: a project that is no longer hers to read, and a repository about which GitHub gives no answer any more.
   atWork.people.readers = new Set();
@@ -254,5 +304,5 @@ export async function seedToday(ctx) {
   assert.ok(reminders.some((r) => r.kind === "snooze"), "she is told that what she put off is hers again");
   const { briefings } = ok(await b.get("/api/today/briefings"), "briefings");
   assert.deepEqual([briefings.length, briefings.map((x) => x.first), briefing.period], [2, [false, true], briefings[0].period], "one briefing a day, and today's is not read yet");
-  return { username: "ann", item: late.key, given, question: board.groups.decide.items.find((i) => i.type === "information").key, briefing: `briefing:${briefing.period}`, ...withAn };
+  return { username: "ann", item: late.key, given, review, question: board.groups.decide.items.find((i) => i.type === "information").key, briefing: `briefing:${briefing.period}`, ...withAn };
 }

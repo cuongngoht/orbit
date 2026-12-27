@@ -2,7 +2,7 @@
 // revision of its document is kept whole and never changes (a trigger in the database refuses that). When it last
 // started work is read off its executions.
 import { Inject, Injectable } from "@nestjs/common";
-import type { ConditionGroup, InputSource, TriggerRuleDocument, TriggerRuleRevisionView, TriggerRuleState, TriggerRuleView } from "@orbit-web/contracts";
+import type { ConditionGroup, InputSource, ReviewTerms, TriggerRuleDocument, TriggerRuleRevisionView, TriggerRuleState, TriggerRuleView } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 
 const s = (v: unknown): string => String(v);
@@ -12,7 +12,7 @@ const maybe = (v: unknown): string | null => (v === null || v === undefined ? nu
 // What a rule started -- a mission, or an approval asked of the owner -- counts for its cooldown and its grant's limits.
 export const STARTED_STATES = "('started', 'awaiting_approval')";
 
-const CURRENT = `SELECT t.*, r.source_id, r.event_types, r.conditions, r.input_mapping, r.template_id, r.template_revision, r.grant_id, r.cooldown_seconds,
+const CURRENT = `SELECT t.*, r.source_id, r.event_types, r.conditions, r.input_mapping, r.template_id, r.template_revision, r.grant_id, r.cooldown_seconds, r.review,
        (SELECT max(x.decided_at) FROM automation.trigger_executions x WHERE x.account_id = t.account_id AND x.rule_id = t.id AND x.state IN ${STARTED_STATES}) AS last_started_at
   FROM automation.trigger_rules t
   JOIN automation.trigger_rule_revisions r ON r.account_id = t.account_id AND r.rule_id = t.id AND r.revision = t.revision`;
@@ -26,6 +26,7 @@ export const documentOf = (r: Row): TriggerRuleDocument => ({
   input: r.input_mapping as Record<string, InputSource>,
   grantId: s(r.grant_id),
   cooldownSeconds: Number(r.cooldown_seconds),
+  review: r.review as ReviewTerms | null,
 });
 
 const viewOf = (r: Row): TriggerRuleView => ({
@@ -118,9 +119,9 @@ export class TriggerRuleRepository {
 
   private async keepRevision(orbitId: string, id: string, revision: number, d: TriggerRuleDocument, by: string, at: string): Promise<void> {
     await this.db.query(
-      `INSERT INTO automation.trigger_rule_revisions (account_id, rule_id, revision, source_id, event_types, conditions, input_mapping, template_id, template_revision, grant_id, cooldown_seconds, created_by, created_at)
-       VALUES ($1, $2, $3, $4, $5::text[], $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13)`,
-      [orbitId, id, revision, d.sourceId, d.eventTypes, jsonParam(d.conditions), jsonParam(d.input), d.templateId, d.templateRevision, d.grantId, d.cooldownSeconds, by, at],
+      `INSERT INTO automation.trigger_rule_revisions (account_id, rule_id, revision, source_id, event_types, conditions, input_mapping, template_id, template_revision, grant_id, cooldown_seconds, review, created_by, created_at)
+       VALUES ($1, $2, $3, $4, $5::text[], $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12::jsonb, $13, $14)`,
+      [orbitId, id, revision, d.sourceId, d.eventTypes, jsonParam(d.conditions), jsonParam(d.input), d.templateId, d.templateRevision, d.grantId, d.cooldownSeconds, d.review === null ? null : jsonParam(d.review), by, at],
     );
   }
 }

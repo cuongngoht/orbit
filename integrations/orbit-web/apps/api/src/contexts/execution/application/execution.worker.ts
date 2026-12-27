@@ -150,10 +150,12 @@ const notWanted = (requested: string | null): RunEnd["stoppedFor"] => {
   return why === "pause" ? "pause" : why === "handed_over" ? "handed_over" : "cancel";
 };
 
-const NETWORK_TEXT = (n: EmployeeNetwork): string =>
-  n.mode === "RESTRICTED"
-    ? `only these hosts are reachable from your sandbox: ${n.allow.length > 0 ? n.allow.join(", ") : "none"}; every other connection is refused. Private and internal addresses are always refused.`
+const NETWORK_TEXT = (n: EmployeeNetwork): string => {
+  if (n.mode === "RESTRICTED" && n.allow.length === 0) return "nothing outside your sandbox is reachable from it: every connection is refused.";
+  return n.mode === "RESTRICTED"
+    ? `only these hosts are reachable from your sandbox: ${n.allow.join(", ")}; every other connection is refused. Private and internal addresses are always refused.`
     : "your sandbox reaches public websites, registries and APIs over HTTP and HTTPS through Orbit's proxy, which records every connection; private and internal addresses are always refused.";
+};
 
 @Injectable()
 export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy {
@@ -381,12 +383,13 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const shownUnits = ctx.team.units.filter((u) => u.state === "AWAITING_ACCEPTANCE" && u.handoff !== null).map((u) => ({ key: u.key, digest: u.handoff!.digest }));
     // Bound as the EMPLOYEE (its own principal), for this work, in its department now; started by whoever gave the work.
     const prep = await this.governance.prepareAssignment(
-      { accountId: run.orbitId, employeeId: run.employeeId, title: ctx.employee.name, assignmentId: run.assignmentId, missionId: ctx.missionId, departmentId: ctx.employee.departmentId },
+      { accountId: run.orbitId, employeeId: run.employeeId, title: ctx.employee.name, assignmentId: run.assignmentId, missionId: ctx.missionId, departmentId: ctx.employee.departmentId, confined: ctx.confined !== null },
       run.id,
       { startedBy: actor.principal, startedByLabel: ctx.createdBy, webSearch: run.requested.webSearch === true, runtime: run.requested.runtime ?? "claude", model: run.requested.model },
     );
     if (!prep.ok) return this.unstarted(run, actor, null, { state: "failed", detail: prep.message, stoppedFor: "refused" });
-    const resolved = await this.resolve(run.orbitId, run.requested, prep.plan);
+    // Confined work reads what it was given: it searches nothing.
+    const resolved = await this.resolve(run.orbitId, ctx.confined === null ? run.requested : { ...run.requested, webSearch: false }, prep.plan);
     if (typeof resolved === "string") return this.unstarted(run, actor, prep.plan, { state: "failed", detail: resolved, stoppedFor: "refused" });
     const requested = run.resources?.requested ?? null;
     if (requested === null) return this.unstarted(run, actor, prep.plan, { state: "failed", detail: "The attempt was admitted without its resources: it was not started.", stoppedFor: "refused" });
@@ -436,14 +439,14 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const repositories = await this.repositoryInputs(at, ctx.repositories, ctx.team.connectorsDenied);
     // What it may read (ADR 0061 §9): staged from its grant alone, written down with why each, recorded -- before it starts.
     // A repository is a row of the manifest the access watch holds the attempt to; its bytes are the mount, never /input.
-    const staged: StagedInput[] = [...this.inputs.stagedOf(run.orbitId, { sources: ctx.sources, handoffs: ctx.data.handoffs, input: ctx.data.input }), ...repositories.inputs.map((i) => ({ name: i.name, storePath: i.storePath, origin: "repository" as const, ref: repositoryRef(i.repositoryId, i.branch), why: "a repository of the mission, the employee's own managed copy (mounted read-only)" }))];
+    const staged: StagedInput[] = [...this.inputs.stagedOf(run.orbitId, { sources: ctx.sources, handoffs: ctx.data.handoffs, input: ctx.data.input, files: ctx.data.files }), ...repositories.inputs.map((i) => ({ name: i.name, storePath: i.storePath, origin: "repository" as const, ref: repositoryRef(i.repositoryId, i.branch), why: "a repository of the mission, the employee's own managed copy (mounted read-only)" }))];
     const told = [...repositories.lines];
     let attemptSpec: AttemptSpec;
     let room: TeamRoom | null = null;
     try {
       const digest = await this.manifest.write(run.orbitId, run.id, staged);
       await this.audit.record(actor.governance, { type: "office.run.inputs", outcome: "staged", runId: run.id, data: { runId: run.id, assignmentId: run.assignmentId, inputs: staged.length, digest } });
-      await provider.prepareWorkspace(ids, run.assignmentId, profile.scratchStorageMiB);
+      await provider.prepareWorkspace(ids, run.assignmentId, profile.scratchStorageMiB, ctx.confined !== null);
       if (this.managed !== null && repositories.clones.length > 0) told.push(...(await this.managed.cloneInto(at, ctx.employee.name, repositories)));
       // Open the department's team room only after workspace preparation succeeded so failed starts never leak room quota.
       room = await this.outcomes.roomFor(run.orbitId, run.assignmentId, ctx.employee.departmentId);
@@ -470,6 +473,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     }
     if (prep.isolationRequired && attestation.state !== "attested") return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: `The account's policy requires the agent to run isolated, and this attempt's sandbox was not attested: ${attestation.detail}`, stoppedFor: "refused" });
     if (attestation.shell && !prep.plan.execute) attestation = { ...attestation, shell: false, detail: "The account's policy does not allow running commands in the workspace (workspace.execute): file tools only." };
+    if (attestation.shell && ctx.confined?.commands === false) attestation = { ...attestation, shell: false, detail: "this work is about something nobody here has approved, and may run no command: it is read" };
     // What the allocator proved before anything the employee runs may start, and the gate that opens the attempt.
     const protection = handle.protection ?? null;
     if (prep.runtimeSecurity.mode === "enforce" && protection?.state !== "VERIFIED") {
@@ -503,7 +507,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
 
     // The CLI, in the model plane.
     const p = ctx.employee.profile;
-    const systemPrompt = systemPromptOf({ name: ctx.employee.name, title: p.title, duties: p.duties, instructions: p.instructions, handoffStandard: p.handoffStandard, reportingRule: p.reportingRule, shell: attestation.shell, shellReason: attestation.shell ? null : attestation.detail, network: NETWORK_TEXT(prep.network), cites: ctx.sources.length > 0, experience: this.experience !== null });
+    const systemPrompt = systemPromptOf({ name: ctx.employee.name, title: p.title, duties: p.duties, instructions: p.instructions, handoffStandard: p.handoffStandard, reportingRule: p.reportingRule, shell: attestation.shell, shellReason: attestation.shell ? null : attestation.detail, network: NETWORK_TEXT(prep.network), cites: ctx.sources.length > 0, experience: this.experience !== null && ctx.confined === null, confined: ctx.confined !== null });
     const rt = EMPLOYEE_RUNTIMES[resolved.profile.runtime];
     const modelFile = resolved.modelFile === null ? null : posix.join(handle.modelPlaneCwd, CODEX_MODEL_FILE);
     if (modelFile !== null && resolved.modelFile !== null) {
@@ -531,7 +535,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const promptUnits = this.withStagedNames(run.orbitId, ctx.team.units, staged);
     const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: told, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason } }), resolved.profile.webSearch, profile.timeoutMinutes));
     if (room !== null) await this.roomAfter(handle, run, room.id);
-    await this.notesAfter(handle, run);
+    if (ctx.confined === null) await this.notesAfter(handle, run);
     await this.settle(entry, run, actor, prep.plan, watched, { ...this.endOf(entry, watched, profile), reviewedUnits: shownUnits });
   }
 

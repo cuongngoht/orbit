@@ -1329,6 +1329,36 @@ becomes of it here, the thing stays yours at its provider until it ends there.
 
 The mission's own page says where it came from, and what went along.
 
+### A draft for a review that waits too long
+
+A rule may have one of your departments prepare the review of a pull request that waits for you: *when a pull request in
+these repositories has waited for my review for 4 hours, have Engineering prepare a draft*. It takes a company, and a
+repository that you watch (*Settings → Connections*) and that your company registered (*Company settings → Repositories*).
+
+- **Write it** under **Automation → Trigger rules → New rule about reviews**: which repositories and branches, how long a
+  review has waited, whether draft pull requests and forks count, who prepares it, whether they may run commands, and how
+  much of it there may be: drafts an hour, a day and open at once, the minutes, processor and memory of an attempt, and
+  until when it holds. *See what it would do now* goes through the reviews that wait for you and says of each what would
+  become of it, and why. The rule is off until you enable it; *Disable* and *Retire* stop it, and so does revoking or
+  the end of its grant.
+- **Nobody has to do anything for it to begin.** Orbit looks once a minute, with no page open and no webhook. A review waits
+  since you were asked, as GitHub says it; Azure DevOps says no time, so there it counts from when Orbit first saw it. A new
+  commit rests for 15 minutes first, because another often follows.
+- **Each version has one draft**, however many rules cover it. With a new commit, or once it is compared with another commit
+  of the branch it goes into, the draft is one of a version before: it stays readable, and the new version is prepared.
+- **What it is prepared from** is that version of the change, fetched with the company's sign-in and never with yours: the
+  diff, the files around it, its commits. Whoever works on it reaches nothing else, whatever they may do otherwise: no
+  network, no connector, no web search, nobody to hire. If you let it run commands, such as the project's tests, it gets
+  the repository too, in an empty sandbox with no credential. What the pull request's author wrote is data to them. Nothing
+  of it ever lands on an employee's desk.
+- **What you get** stands on the pull request's page in Today, and on its mission: which commit it is about, what was found
+  and how bad it is, each with the file, the line as the change has it, what shows it, what comes of it, a fix and a test;
+  which commands ran, from Orbit's own record; what was only read; what nobody could verify. A finding that names a line
+  the change does not show is not taken. That nothing was found is a draft too.
+- **It is yours.** Write your own from it, copy it, and give your review where the pull request is. Orbit posts nothing, and
+  approves nothing. Once you gave your review, or the pull request is closed or not asked of you any more, the work ends by
+  itself. Accept the draft before that if you want its place free: *open at once* counts those that wait for you.
+
 ### The daily briefing
 
 **Settings → Today** says how your day runs: time zone, working days, days off, the hour of the briefing, quiet hours and
@@ -1741,6 +1771,13 @@ For one person, on their own machine, by default:
   receiver's own access, asked again in the transaction that makes the mission, and goes along as data
   (`/input/request.json`), never as a word of the mission's title or goal. Of a conversation only the messages its person
   chose go, read again from Teams for that. The account's record says which fields went, not what stood in them.
+- **A pull request under review is a stranger's work** (0.9.0). A mission that prepares a review is confined, whatever its
+  employees may do otherwise: every connection out of its sandbox is refused before the account's policy is asked, no
+  connector, web search or credential is there, it begins in an empty workspace without the employee's dependency cache,
+  and what it leaves is its hand-in and nothing else -- no desk, no note, no policy proposal. The control plane fetches the
+  change by its commit's id, over https, into a repository it never checks out, and runs nothing of it. Commands run only
+  where the rule allows them, in that sandbox, and are recorded. The words of whoever wrote the pull request stand in
+  files marked as data; the mission's title and goal hold none of them.
 - **Your CEO's AI is given your day only by your word** (0.9.0): to one runtime through one connection, decided by the
   policy for each run, and recorded. It is given lines Orbit writes, in which every word somebody else wrote is quoted as
   data; it answers with labels, and Orbit alone turns those into names, dates and links. What it writes changes nothing:

@@ -5,7 +5,7 @@
 // and the database itself refuses one employee holding two assignments (primary key) and a holding state without its
 // reservation (a constraint trigger at commit).
 import { Inject, Injectable } from "@nestjs/common";
-import { isHolding, type AssignmentState, type HandoffStatus } from "@orbit-web/contracts";
+import type { AssignmentState, HandoffStatus } from "@orbit-web/contracts";
 import { Db, jsonParam, pgCode, UNIQUE_VIOLATION, type Row } from "../../../infra/db/db.js";
 import { conflictWith, stale } from "../../shared/domain.js";
 import { Assignment, type AssignmentData } from "../domain/assignment.js";
@@ -46,6 +46,7 @@ const missionOf = (r: Row): Mission =>
     planRevision: Number(r.plan_revision),
     origin: missionOriginOf(r),
     delegation: (r.delegation as MissionData["delegation"] | undefined) ?? null,
+    confined: (r.confined as MissionData["confined"] | undefined) ?? null,
     createdAt: str(r.created_at),
     updatedAt: str(r.updated_at),
     version: Number(r.version),
@@ -72,6 +73,7 @@ export const assignmentDataOf = (r: Row): AssignmentData => ({
   pausedWaitingOn: strOrNull(r.paused_waiting_on),
   blockedFrom: (strOrNull(r.blocked_from) as AssignmentState | null) ?? null,
   recoveredFrom: (strOrNull(r.recovered_from) as AssignmentState | null) ?? null,
+  letGo: r.let_go === true,
   target:
     r.target_kind === null || r.target_kind === undefined
       ? null
@@ -103,9 +105,9 @@ export class MissionRepository {
     const o = d.origin;
     await this.db.query(
       `INSERT INTO workforce.missions (id, account_id, title, goal, state, created_by, acceptance_mode, acceptance_criteria, deliverables, research_workspace_id, source_revision_ids, deadline, priority, plan_revision, schedule_id, occurrence_id,
-                                       origin_kind, origin_ref, external_ref, template_id, template_revision, causal_depth, delegation, created_at, updated_at, version)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24, $24, 1)`,
-      [d.id, d.orbitId, d.title, d.goal, d.state, d.createdBy, d.acceptanceMode, jsonParam(d.acceptanceCriteria), jsonParam(d.deliverables), d.researchWorkspaceId, jsonParam(d.sourceRevisionIds), d.deadline, d.priority, d.planRevision, o.scheduleId, o.occurrenceId, o.kind, o.ref, o.externalRef, o.template?.id ?? null, o.template?.revision ?? null, o.causalDepth, d.delegation === null ? null : jsonParam(d.delegation), d.createdAt],
+                                       origin_kind, origin_ref, external_ref, template_id, template_revision, causal_depth, delegation, confined, created_at, updated_at, version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25, $25, 1)`,
+      [d.id, d.orbitId, d.title, d.goal, d.state, d.createdBy, d.acceptanceMode, jsonParam(d.acceptanceCriteria), jsonParam(d.deliverables), d.researchWorkspaceId, jsonParam(d.sourceRevisionIds), d.deadline, d.priority, d.planRevision, o.scheduleId, o.occurrenceId, o.kind, o.ref, o.externalRef, o.template?.id ?? null, o.template?.revision ?? null, o.causalDepth, d.delegation === null ? null : jsonParam(d.delegation), d.confined === null ? null : jsonParam(d.confined), d.createdAt],
     );
   }
 
@@ -178,16 +180,15 @@ export class AssignmentRepository {
   async save(a: Assignment): Promise<number> {
     const d = a.data;
     if (a.loadedState === null) await this.insert(a);
-    const was = a.loadedState ?? "QUEUED";
     const expected = a.loadedState === null ? 1 : d.version;
-    if (!isHolding(was) && isHolding(d.state)) await this.reserve(d.orbitId, d.employeeId, d.id, d.updatedAt);
-    if (isHolding(was) && !isHolding(d.state)) await this.db.query("DELETE FROM workforce.reservations WHERE account_id = $1 AND assignment_id = $2", [d.orbitId, d.id]);
+    if (!a.loadedHolding && a.holding) await this.reserve(d.orbitId, d.employeeId, d.id, d.updatedAt);
+    if (a.loadedHolding && !a.holding) await this.db.query("DELETE FROM workforce.reservations WHERE account_id = $1 AND assignment_id = $2", [d.orbitId, d.id]);
     const row = await this.db.one(
       `UPDATE workforce.assignments SET state = $3, reason = $4, waiting_on = $5, brief = $6::jsonb, handoff_revision = $7, rework_count = $8, pinned = $9::jsonb, fence = $10,
          claimed_at = $11, finished_at = $12, updated_at = $13, version = version + 1, plan_count = $15, question_count = $16, paused_from = $17, blocked_from = $18,
-         paused_reason = $19, paused_waiting_on = $20, recovered_from = $21
+         paused_reason = $19, paused_waiting_on = $20, recovered_from = $21, let_go = $22
        WHERE account_id = $1 AND id = $2 AND version = $14 RETURNING version`,
-      [d.orbitId, d.id, d.state, d.reason, d.waitingOn, jsonParam(d.brief), d.handoffRevision, d.reworkCount, d.pinned === null ? null : jsonParam(d.pinned), d.fence, d.claimedAt, d.finishedAt, d.updatedAt, expected, d.planCount, d.questionCount, d.pausedFrom, d.blockedFrom, d.pausedReason, d.pausedWaitingOn, d.recoveredFrom],
+      [d.orbitId, d.id, d.state, d.reason, d.waitingOn, jsonParam(d.brief), d.handoffRevision, d.reworkCount, d.pinned === null ? null : jsonParam(d.pinned), d.fence, d.claimedAt, d.finishedAt, d.updatedAt, expected, d.planCount, d.questionCount, d.pausedFrom, d.blockedFrom, d.pausedReason, d.pausedWaitingOn, d.recoveredFrom, d.letGo],
     );
     if (row === null) throw stale("This assignment changed since it was read: read it again.", { assignmentId: d.id });
     return Number(row.version);

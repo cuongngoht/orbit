@@ -629,12 +629,15 @@ export function fetchFrom(call: Call, upstream: string): { code: number; stdout:
 export const AZURE = { organization: "Fabrikam", project: "Fiber", name: "Web", repositoryId: "278d5cd2-584d-4b63-824a-2ba458937249", user: "octo@fabrikam.example" };
 export const AZURE_REPOSITORY = `${AZURE.organization}/${AZURE.repositoryId}`;
 
-const azRest = (url: string) => (file: string, args: string[]) => program("az", "rest")(file, args) && args.some((a) => a.startsWith(url));
+// The installation's own sign-in, never a person's: those ask with --debug, each with a profile of their own
+// (testing/fake-azure-devops.ts), so a test may have both.
+const azRest = (url: string) => (file: string, args: string[]) => program("az", "rest")(file, args) && !args.includes("--debug") && args.some((a) => a.startsWith(url));
+const azInstalled = (file: string, args: string[], env: Record<string, string>): boolean => program("az", "account", "show")(file, args) && !(env.AZURE_CONFIG_DIR ?? "").includes("/provider-profiles/");
 
 export function azureSignedIn(fake: FakeProcessPort): FakeProcessPort {
   const repo = { id: AZURE.repositoryId, name: AZURE.name, project: { name: AZURE.project, visibility: "private" }, defaultBranch: "refs/heads/main", remoteUrl: `https://${AZURE.organization}@dev.azure.com/${AZURE.organization}/${AZURE.project}/_git/${AZURE.name}` };
   return fake
-    .on(program("az", "account", "show"), { run: { stdout: JSON.stringify({ user: { name: AZURE.user, type: "user" }, tenantId: "tenant-1", name: "Fabrikam Dev", id: "sub-1" }) } })
+    .on(azInstalled, { run: { stdout: JSON.stringify({ user: { name: AZURE.user, type: "user" }, tenantId: "tenant-1", name: "Fabrikam Dev", id: "sub-1" }) } })
     .on(azRest("https://app.vssps.visualstudio.com/_apis/profile/profiles/me"), { run: { stdout: JSON.stringify({ id: "d6245f20-2af8-44f4-9451-8107cb2767db", displayName: "Octo", emailAddress: AZURE.user }) } })
     .on(azRest("https://app.vssps.visualstudio.com/_apis/accounts"), { run: { stdout: JSON.stringify({ value: [{ accountName: AZURE.organization }] }) } })
     .on(azRest(`https://dev.azure.com/${AZURE.organization}/_apis/git/repositories?`), { run: { stdout: JSON.stringify({ value: [repo] }) } })

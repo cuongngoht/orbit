@@ -51,6 +51,7 @@ import {
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 import { DeliveryStanding } from "./delivery-standing.js";
 import { FactoryProvisioningService } from "./factory-provisioning.service.js";
+import { PullRequestRecord } from "./pull-request-record.js";
 
 const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 
@@ -77,6 +78,7 @@ export class FactoryRequirementsService {
     @Inject(Idempotency) private readonly idempotency: Idempotency,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(DeliveryStanding) private readonly standing: DeliveryStanding,
+    @Inject(PullRequestRecord) private readonly pullRequests: PullRequestRecord,
     @Optional() @Inject(FactoryProvisioningService) private readonly provisioning: FactoryProvisioningService | null = null,
     @Optional() @Inject(FACTORY_TRANSFER_FAULT) private readonly fault: FactoryTransferFault | null = null,
   ) {}
@@ -124,6 +126,9 @@ export class FactoryRequirementsService {
       const digest = computeBindingDigest(nextConfig, sha256);
       const updated = await this.repo.updateBinding(orbitId, id, nextName, digest, nextConfig, actor.command.actor, new Date().toISOString(), expectedVersion);
       await this.standing.projectChanged(orbitId, id);
+      // What waits to be begun is held to the project as it is now, at once: what it lets go no longer ends here, and does not
+      // come back when it is let go again.
+      if (digest !== current.digest) await this.pullRequests.lookAgain(orbitId);
       await this.outbox.touched(orbitId, ["roster", "missions", "inbox"]);
       await this.governance.recorded(actor, "factory.binding.update", "project_binding", id, updated.version, `${nextName} rev ${updated.revision} (${digest.slice(0, 12)})`);
       return updated;

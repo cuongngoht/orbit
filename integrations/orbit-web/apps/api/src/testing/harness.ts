@@ -163,6 +163,8 @@ export interface HarnessOptions {
   database?: TestDatabase;
   fake?: FakeProcessPort;
   env?: Record<string, string>;
+  // Where it listens on this machine, for a page that is open while its server is started again (default: any free port).
+  port?: number;
   // Providers replaced for this test (a research URL fetch's address policy, say), as [token, value].
   overrides?: [unknown, unknown][];
   // Whether the harness makes its account and signs a browser in (default true).
@@ -300,7 +302,7 @@ export async function startHarness(o: HarnessOptions = {}): Promise<Harness> {
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ ...NEST_OPTIONS, logger: false });
   configureApp(app, config);
-  await app.listen(0, "127.0.0.1");
+  await app.listen(o.port ?? 0, "127.0.0.1");
   const port = (app.getHttpServer().address() as AddressInfo).port;
   // The agent gateway is told where Orbit Web listens: here, the free port it was given.
   config.port = port;

@@ -147,7 +147,7 @@ describe("work made of what waits for a person", () => {
   const inputOf = async (missionId: string): Promise<unknown> => (await h.sql("SELECT input FROM workforce.mission_inputs WHERE mission_id = $1", [missionId]))[0]?.input ?? null;
 
   before(async () => {
-    kit.goTo("2027-01-05T08:00:00Z"); // a Tuesday morning
+    kit.goTo("2038-01-05T08:00:00Z"); // a Tuesday morning
     h = await kit.start({ overrides: [[SANDBOX_PROVIDER, sandbox]], env: FAST });
     sandbox.readInput = (p) => h.app.get(AttemptInputs).read(p);
     b = h.owner as Browser;
@@ -211,10 +211,10 @@ describe("work made of what waits for a person", () => {
   test("a preview says exactly what would be given, to whom and with what -- and makes nothing", async () => {
     const { ticket, key } = await issue("Totals are off by one");
     const before = await made();
-    const p = await preview(key, ask({ work: words({ due: { day: "2027-06-01", time: "17:00" } as never }), copy: true }));
+    const p = await preview(key, ask({ work: words({ due: { day: "2038-06-01", time: "17:00" } as never }), copy: true }));
     assert.deepEqual(p.receiver, { kind: "department", department: { id: dept.Engineering, name: "Engineering" }, employee: { id: who.Mai, name: "Mai" } });
     assert.deepEqual([p.starts, p.template, p.follows, p.withheld], [{ now: true, behind: null, notReady: null }, null, null, null]);
-    assert.deepEqual([p.work.title, p.work.goal, p.work.deliverables, p.work.acceptanceCriteria, p.work.deadline], ["Look into it", "[idle] Find out what is behind it.", [{ name: "report.md", required: true }], ["It says why."], "2027-06-01T17:00:00.000Z"]);
+    assert.deepEqual([p.work.title, p.work.goal, p.work.deliverables, p.work.acceptanceCriteria, p.work.deadline], ["Look into it", "[idle] Find out what is behind it.", [{ name: "report.md", required: true }], ["It says why."], "2038-06-01T17:00:00.000Z"]);
     assert.deepEqual(p.shared, [
       { name: "provider", value: "github" },
       { name: "kind", value: "issue" },

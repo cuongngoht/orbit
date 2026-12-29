@@ -11,7 +11,8 @@
 // read is left alone: the answer is null, and whoever was second does nothing.
 //
 // Only a person's word asks for the worker (`wake`). What the worker moved itself it goes on with; and where it stopped, the
-// keeper finds it by its time.
+// keeper finds it by its time. Whoever changed what one stands on has each asked about at once (`lookAgain`): what may not go
+// any more ends then, and does not come back once it may again.
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { CLOCK, type Clock } from "../../../core/clock.js";
@@ -22,14 +23,15 @@ import { JobQueue } from "../../shared/infrastructure/jobs.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { DecisionRepository } from "../../work/infrastructure/decisions.js";
 import { operationKeyOf, type DispatchIntentRecord, type EffectStep, type ExternalAttemptRecord, type ExternalProposalRecord } from "../domain/external-effects.js";
+import { endOf } from "../domain/order-end.js";
 import { pinsOf, type PullRequestPins, type SeenPullRequest } from "../domain/pull-request.js";
 import { EffectsRepository, type IntentChange } from "../infrastructure/effects.repository.js";
-import { FactoryRepository } from "../infrastructure/factory.repository.js";
+import { FactoryRepository, type FactoryOrderStanding } from "../infrastructure/factory.repository.js";
 import { DeliveryStanding } from "./delivery-standing.js";
 import { FactoryOrchestratorService } from "./factory-orchestrator.service.js";
 import { ProposalApprovals } from "./proposal-approvals.js";
 
-// One job for each time an intent may be taken up; it holds ids only.
+// One job for each time an intent may be taken up, or is only asked about (`asked`); it holds ids only.
 export const PULL_REQUEST_JOB = "factory.pull_request";
 
 const MINUTE = 60_000;
@@ -99,7 +101,7 @@ interface Told {
 const wayOf = (p: PullRequestPins): string => `${p.headBranch} → ${p.baseBranch}`;
 
 // Work that is over keeps the story it ended with.
-const goesOn = (o: { readonly state: string; readonly missionState: string }): boolean => o.state !== "ACCEPTED" && o.state !== "CANCELLED" && o.missionState !== "cancelled";
+const goesOn = (o: FactoryOrderStanding): boolean => endOf(o) === null;
 
 @Injectable()
 export class PullRequestRecord {
@@ -219,12 +221,12 @@ export class PullRequestRecord {
     return next;
   }
 
-  // Nothing was begun, or nothing could be read: taken up again then.
-  async later(h: HeldIntent, why: string | null, at: number, o: { tries?: number; attempt?: ExternalAttemptRecord | null } = {}): Promise<HeldIntent | null> {
+  // Nothing was begun, or nothing could be read: taken up again then (null: not by itself).
+  async later(h: HeldIntent, why: string | null, at: number | null, o: { tries?: number; attempt?: ExternalAttemptRecord | null } = {}): Promise<HeldIntent | null> {
     const now = iso(this.now());
     await this.settleAttempt(o.attempt ?? null, "failed", now, null, why);
     const state = h.intent.state === "in_flight" ? "pending" : h.intent.state;
-    const next = await this.move(h, h.proposal.state, { state, dueAt: iso(at), tries: o.tries ?? h.intent.tries, errorDetail: why }, now);
+    const next = await this.move(h, h.proposal.state, { state, dueAt: at === null ? null : iso(at), tries: o.tries ?? h.intent.tries, errorDetail: why }, now);
     if (next !== null) await this.pages(next.proposal);
     return next;
   }
@@ -233,9 +235,7 @@ export class PullRequestRecord {
   async goesOn(h: HeldIntent, lost: ExternalAttemptRecord | null, by: string | null = null): Promise<HeldIntent | null> {
     const now = this.now();
     if (lost !== null && lost.state !== "confirmed" && lost.reconciledAt === null) await this.effects.writeAttempt(lost, { state: "failed", reconciledAt: iso(now), reconciledBy: by ?? BY, endedAt: lost.endedAt ?? iso(now) });
-    // (A person who has it go on gives it as long as it had when it was let go.)
-    const valid = by === null ? {} : { validUntil: iso(now + VALID_MS) };
-    const next = await this.move(h, "dispatched", { state: "pending", dueAt: iso(now), tries: 0, errorDetail: null, ...valid }, iso(now));
+    const next = await this.move(h, "dispatched", { state: "pending", dueAt: iso(now), tries: 0, errorDetail: null, ...(by === null ? {} : await this.anew(h.proposal, now)) }, iso(now));
     if (next === null) return null;
     if (by !== null) {
       await this.wake(next.intent);
@@ -245,7 +245,24 @@ export class PullRequestRecord {
     return next;
   }
 
-  // Nothing Orbit Web can read settles it, or what stands out there is not what was decided on.
+  // A person who has it go on lets it go anew: it has as long as it had then, and goes by how things stand now.
+  private async anew({ orbitId, orderId }: ExternalProposalRecord, now: number): Promise<IntentChange> {
+    const project = (await this.factory.orderById(orbitId, orderId))?.projectBindingId ?? null;
+    return {
+      validUntil: iso(now + VALID_MS),
+      suspendedCount: (await this.factory.position(orbitId))?.suspendedCount ?? 0,
+      bindingRevision: project === null ? 0 : ((await this.factory.getBinding(orbitId, project))?.revision ?? 0),
+    };
+  }
+
+  // Somebody changed what the account's pull requests stand on: each that is not settled is asked about now, by a job of its
+  // own (one after the other, none holding what another waits for). Nobody out there is asked anything by it.
+  async lookAgain(orbitId: string): Promise<void> {
+    for (const intentId of await this.effects.underWay(orbitId)) await this.jobs.enqueue(orbitId, PULL_REQUEST_JOB, `${intentId}:asked:${randomUUID()}`, { intentId, asked: true });
+  }
+
+  // Nothing Orbit Web can read settles it, what stands out there is not what was decided on, or whether it is still wanted
+  // is not Orbit Web's to say.
   async needsAPerson(h: HeldIntent, attempt: ExternalAttemptRecord | null, why: string): Promise<HeldIntent | null> {
     const at = iso(this.now());
     const { proposal: p } = h;
@@ -275,7 +292,8 @@ export class PullRequestRecord {
     });
   }
 
-  // Called off by its owner while somebody out there may have it: nothing more of it is written, and it is still read.
+  // Called off while somebody out there may have it, by its owner or by what they changed: nothing more of it is written, and
+  // it is still read.
   async calledOff(h: HeldIntent, why: string): Promise<HeldIntent | null> {
     const at = iso(this.now());
     const proposal = await this.effects.writeProposal(h.proposal, { state: "reconciling", cancelledAt: at, endedReason: why }, at);

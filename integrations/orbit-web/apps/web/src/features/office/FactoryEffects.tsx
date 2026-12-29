@@ -13,7 +13,8 @@ const useStyles = makeStyles({
   cell: { textAlign: "left", verticalAlign: "top", paddingTop: "6px", paddingRight: "10px", paddingBottom: "6px", paddingLeft: "0", ...shorthands.borderBottom("1px", "solid", tokens.colorNeutralStroke3) },
 });
 
-const OPS: Readonly<Record<string, MessageKey>> = {
+// What each operation there is called.
+export const OPERATION_NAME: Readonly<Record<string, MessageKey>> = {
   pull_request: "factory.effects.op.pull_request",
   git_merge: "factory.effects.op.git_merge",
   staging_deploy: "factory.effects.op.staging_deploy",
@@ -47,7 +48,7 @@ const outcomeOf = (e: FactoryEffectView): string => (typeof e.resultSummary?.rem
 export const isLeftOpen = (e: FactoryEffectView): e is FactoryEffectView & { intentId: string } =>
   e.operationKind !== "pull_request" && e.intentId !== null && ["unknown", "needs_human_reconciliation", "in_flight"].includes(e.intentState ?? "");
 
-const whatText = (e: FactoryEffectView, t: I18nContextValue["t"]): string => (OPS[e.operationKind] === undefined ? e.operationKind : t(OPS[e.operationKind] as MessageKey));
+const whatText = (e: FactoryEffectView, t: I18nContextValue["t"]): string => (OPERATION_NAME[e.operationKind] === undefined ? e.operationKind : t(OPERATION_NAME[e.operationKind] as MessageKey));
 
 export function FactoryEffects({ effects, busy, onLook }: { effects: readonly FactoryEffectView[]; busy: string | null; onLook: (e: FactoryEffectView & { intentId: string }) => void }) {
   const { t } = useI18n();

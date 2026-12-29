@@ -4,7 +4,7 @@
 //
 //   the work       its order goes on, and the change is still its verified candidate
 //   the Factory    it is not suspended
-//   the engineer   they work here, and may write to that repository and to that branch of it
+//   the engineer   they are at work, and may write to that repository and to that branch of it
 //   the project    its binding names that repository and those branches, and lets those files be touched
 //   the policy     it lets the engineer use the repository, and does not deny the pull request
 //
@@ -44,6 +44,10 @@ export type Standing =
       readonly decisionId: string | null;
       // Why it waits for a person's approval (null: it may go without one).
       readonly asks: string | null;
+      // How often the Factory was suspended so far: what was let go before the last time does not go on by itself.
+      readonly suspendedCount: number;
+      // The last word of its project by which none went without a person's approval, whatever it says now (null: there is none).
+      readonly lastAsked: { readonly project: string; readonly revision: number } | null;
     }
   // What becomes of it: its work is over; it is of an earlier candidate; it may not be; or nothing is begun just now. And the
   // policy's decision that refused it, where one did and it was recorded.
@@ -90,7 +94,7 @@ export class PullRequestRights {
     const candidate = await this.candidate(orbitId, order.id, pins);
     if (candidate !== null) return candidate;
     const held = await this.access.ofEmployee(orbitId, order.employeeId);
-    if (held === null || !held.holder.active) return no("failed", "the Software Factory's engineer does not work here any more");
+    if (held === null || !held.holder.active) return no("failed", "the Software Factory's engineer is not at work now");
     const refusal = writeRefusal(held.map, writeOf(pins));
     if (refusal !== null || !held.map.repositories.some((r) => r.entry.id === p.repositoryId)) return no("failed", `the engineer's access does not let it: ${refusal ?? "that repository is registered anew since"}`);
     const rules = await this.rulesOf(orbitId, order);
@@ -98,7 +102,7 @@ export class PullRequestRights {
     if (judged.refusal !== null) return no("failed", judged.refusal.message);
     const unsaid = judged.guarded.filter((path) => !pins.guarded.includes(path));
     if (unsaid.length > 0) return no("failed", `it touches ${pathWords(unsaid)}, which is held apart since it was proposed: it is proposed again, so that whoever decides on it is told`);
-    return this.decided(orbitId, p, pins, { order, rules, guarded: judged.guarded }, decide);
+    return this.decided(orbitId, p, pins, { order, rules, guarded: judged.guarded, suspendedCount: position.suspendedCount }, decide);
   }
 
   // Why the change is not the work's verified candidate any more (null: it is).
@@ -117,7 +121,7 @@ export class PullRequestRights {
     return project;
   }
 
-  private async decided(orbitId: string, p: AskedFor, pins: PullRequestPins, of: { order: FactoryOrderStanding; rules: ProjectRules; guarded: readonly string[] }, decide: boolean): Promise<Standing> {
+  private async decided(orbitId: string, p: AskedFor, pins: PullRequestPins, of: { order: FactoryOrderStanding; rules: ProjectRules; guarded: readonly string[]; suspendedCount: number }, decide: boolean): Promise<Standing> {
     const runId = p.runId ?? null;
     const binding = runId === null ? null : await this.bindings.get(orbitId, runId);
     if (binding === null || !isTheirs(binding, orbitId, of.order.employeeId)) return no("failed", "the attempt that proposed it is not known any more");
@@ -127,7 +131,9 @@ export class PullRequestRights {
     if (use.verdict !== "allow") return no("failed", `the account's policy does not let the engineer use ${connectorOf(pins)}${use.said}`, use.decision);
     const d = await this.asked(ctx, { action: "repository.pull_request", resource: resourceOf(pins), environment: PULL_REQUEST_ENVIRONMENT, scope: "ACCOUNT_EMPLOYEE", params: fingerprintParamsFor(p), grant: "held" }, decide);
     if (d.verdict === "deny") return no("failed", `the account's policy does not let a pull request be opened on ${resourceOf(pins)}${d.said}`, d.decision);
-    return { ok: true, order: of.order, binding, decisionId: d.decision?.decisionId ?? null, asks: this.asksWhy(of.rules, of.guarded, d.verdict) };
+    const revision = of.order.projectBindingId === null ? null : await this.factory.lastThatAsked(orbitId, of.order.projectBindingId);
+    const lastAsked = revision === null ? null : { project: of.rules.name, revision };
+    return { ok: true, order: of.order, binding, decisionId: d.decision?.decisionId ?? null, asks: this.asksWhy(of.rules, of.guarded, d.verdict), suspendedCount: of.suspendedCount, lastAsked };
   }
 
   // (A decision is named only where it is one: what is asked without deciding leaves no record.)

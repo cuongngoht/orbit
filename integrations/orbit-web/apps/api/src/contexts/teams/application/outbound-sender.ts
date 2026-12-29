@@ -4,6 +4,9 @@
 // who is in the chat now. Somebody who came since a person approved it would read what nobody agreed they should: it is put
 // before a person again. Then it is written down as being sent, in a transaction of its own, and Microsoft is asked ONCE.
 //
+// One that waits for its next try is held to all of that whenever any of it changes, too (`lookAgain`). What was taken back
+// while it waited ends it there and then: given again before that try, it would otherwise go as if nothing had been.
+//
 // WHAT MICROSOFT SAYS decides what it is: it is there; or it was certainly not taken, and is tried again later or given up;
 // or -- the answer was lost, could not be read, or this server stopped -- nobody knows. Microsoft has no word by which the
 // same message is known when it is sent twice, so one nobody knows of is never sent again by itself. The chat is read a
@@ -15,8 +18,10 @@ import { Db } from "../../../infra/db/db.js";
 import { TeamsApi, type TeamsMessage } from "../../../infra/microsoft/teams.api.js";
 import { ProviderError, type ProviderProblem } from "../../../infra/providers/transport.js";
 import { systemContext } from "../../../modules/auth/principal.js";
+import { AccessHooks } from "../../../modules/governance/access-hooks.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import { DomainError } from "../../shared/domain.js";
+import { EventDispatcher } from "../../shared/infrastructure/consumers.js";
 import { backoffMs, JobQueue, type JobContext, type JobOutcome, type JobRecord } from "../../shared/infrastructure/jobs.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { troubleOf } from "../../today/application/provider-refusals.js";
@@ -25,7 +30,7 @@ import type { TodayConnection } from "../../today/infrastructure/connections.rep
 import { placeOf } from "../domain/conversations.js";
 import { FIRST_LOOK_MS, foundAmong, lookLater, newcomers, nextLook, othersIn, seenSince, seenUntil, type ChatPerson } from "../domain/outbound.js";
 import { TeamsOutboundRepository, type OutboundChange, type OutboundRecord } from "../infrastructure/outbound.repository.js";
-import { OutboundRights, proposedOf } from "./outbound-rights.js";
+import { OutboundRights, proposedOf, type LetGo } from "./outbound-rights.js";
 import { TeamsAccounts, type TeamsUse } from "./teams-accounts.js";
 
 export const SEND_JOB = "teams.send";
@@ -98,14 +103,20 @@ export class OutboundSender implements OnModuleInit, OnApplicationBootstrap, OnM
     @Inject(TeamsAccounts) private readonly accounts: TeamsAccounts,
     @Inject(TeamsApi) private readonly api: TeamsApi,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(AccessHooks) private readonly hooks: AccessHooks,
+    @Inject(EventDispatcher) private readonly dispatcher: EventDispatcher,
     @Inject(JobQueue) private readonly jobs: JobQueue,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
+  // (A change of what somebody may read or propose looks again inside its own transaction: conversation-grants.service.ts.
+  // Employment, a move to another department and the policies are told of here.)
   onModuleInit(): void {
     this.jobs.register({ kind: SEND_JOB, deadlineMs: DEADLINE_MS, handle: (job, ctx) => this.send(job, ctx) });
     this.jobs.register({ kind: LOOK_JOB, deadlineMs: DEADLINE_MS, maxAttempts: 3, handle: (job, ctx) => this.look(job, ctx) });
+    this.dispatcher.register({ id: "teams.let-go", types: ["EmployeeEmploymentChanged", "EmployeeDepartmentChanged"], handle: (e) => this.lookAgain(e.accountId, e.aggregateId) });
+    this.hooks.on((orbitId, change) => this.lookAgain(orbitId, change.employeeId ?? null));
   }
 
   onApplicationBootstrap(): void {
@@ -181,10 +192,19 @@ export class OutboundSender implements OnModuleInit, OnApplicationBootstrap, OnM
     return o === null ? undefined : this.ended(o, { state: "refused", reason: `Not sent: ${why}.` });
   }
 
-  // Everything it stands on asked again, and then written down as being sent. Null: it is not sent now.
-  private async handOver(read: OutboundRecord, people: ChatPerson[]): Promise<OutboundRecord | null> {
-    const o = await this.held(read, "ready");
-    if (o === null) return null;
+  // What lets a message go changed, for one employee or for anybody: each that was let go and waits for its next try is held
+  // to it now. One that may not go any more ends here, and does not come back when it may again.
+  async lookAgain(orbitId: string, employeeId: string | null): Promise<void> {
+    for (const read of await this.outbound.waiting(orbitId, employeeId)) {
+      await this.db.tx(async () => {
+        const o = await this.held(read, "ready");
+        if (o !== null) await this.stillGoes(o, o.people);
+      });
+    }
+  }
+
+  // Everything it stands on asked again. Null: it does not go as things stand, and what becomes of it is written.
+  private async stillGoes(o: OutboundRecord, people: ChatPerson[]): Promise<LetGo | null> {
     const refused = async (reason: string | null, more: OutboundChange = {}): Promise<null> => {
       await this.ended(o, { ...more, state: "refused", reason });
       return null;
@@ -196,15 +216,20 @@ export class OutboundSender implements OnModuleInit, OnApplicationBootstrap, OnM
     const came = newcomers(o.people, people).length;
     const go = await this.rights.letGo(binding, proposedOf({ ...o, people }), { approved: came === 0 ? o.approvalId : null });
     if (go.state === "refused") return refused(go.reason, { decisionId: go.decisionId });
-    const at = iso(this.now());
-    if (go.state === "awaiting_approval") {
-      const reason = came === 0 ? "The account's policy now asks a person to approve it before it is sent." : `${came} more ${came === 1 ? "person" : "people"} came into the chat since it was agreed to: it is put before you again.`;
-      await this.outbound.write(o, { ...go, people, reason }, at);
-      await this.outbox.touched(o.orbitId, ["teams"]);
-      return null;
-    }
-    const change = { state: "sending", reason: null, people, decisionId: go.decisionId, attempts: o.attempts + 1, handedAt: at } as const;
-    if (o.text === null || !(await this.outbound.write(o, change, at))) return null;
+    if (go.state === "ready") return go;
+    const reason = came === 0 ? "The account's policy now asks a person to approve it before it is sent." : `${came} more ${came === 1 ? "person" : "people"} came into the chat since it was agreed to: it is put before you again.`;
+    await this.outbound.write(o, { ...go, people, reason }, iso(this.now()));
+    await this.outbox.touched(o.orbitId, ["teams"]);
+    return null;
+  }
+
+  // Held to everything it stands on, and then written down as being sent. Null: it is not sent now.
+  private async handOver(read: OutboundRecord, people: ChatPerson[]): Promise<OutboundRecord | null> {
+    const o = await this.held(read, "ready");
+    const go = o === null ? null : await this.stillGoes(o, people);
+    if (o === null || go === null) return null;
+    const change = { state: "sending", reason: null, people, decisionId: go.decisionId, attempts: o.attempts + 1, handedAt: iso(this.now()) } as const;
+    if (o.text === null || !(await this.outbound.write(o, change, change.handedAt))) return null;
     await this.outbox.touched(o.orbitId, ["teams"]);
     return { ...o, ...change, version: o.version + 1 };
   }

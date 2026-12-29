@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
+import activityEn from "./locales/en/activity.json";
 import chatEn from "./locales/en/chat.json";
 import commonEn from "./locales/en/common.json";
 import executiveEn from "./locales/en/executive.json";
@@ -39,6 +40,7 @@ export const EN_MESSAGES = {
   ...prefix("reviews", reviewsEn),
   ...prefix("teams", teamsEn),
   ...prefix("factory", factoryEn),
+  ...prefix("activity", activityEn),
 };
 
 export type Locale = "en";

@@ -117,6 +117,18 @@ at start and left exactly as it is, with how to back up and start afresh.
   app elsewhere.
 - **A public address, from `.env`.** The three compose files pass `ORBIT_WEB_PUBLIC_ORIGIN`, `ORBIT_WEB_ALLOWED_HOSTS`,
   `ORBIT_WEB_COOKIE_SECURE` and the mailbox registrations on to Orbit Web. Before, a value written there did nothing.
+- **See what goes on by itself (Settings → Activity).** Of everything Orbit Web does while nobody looks -- reading, the
+  briefing, reminders, your CEO's plan, rules, drafts of reviews, pull requests, what is on its way out -- it says whether it
+  is on, when it last did its work and does it next, and what stands in its way: one cause once, since when, and a link to
+  where it is put right. What needs you stands apart from what Orbit goes on with by itself. Beside it are what waits for its
+  turn, how much of what an AI may be set to by itself is used, and what ran, by feature and by how it ended, with how long it
+  took and how often it was tried. A line leads to everything the audit recorded with it. What Orbit Web gave up on is tried
+  again there (`GET /api/activity`, `GET /api/activity/log`, `GET /api/governance/audit?correlation=`).
+- **Each of these can be switched off by itself, and nothing goes out by itself afterwards.** What ran stays to be read. On
+  again, a thing goes by what is so now and makes up for nothing it missed. A pull request that was let go and is not open yet
+  when the Factory is suspended is put before you once it goes on, however long that takes; one that went by a project's own
+  switch ends with it. A Teams message that was approved and is not out is called off with its account's right to send, and
+  with its employee's right to propose it. It happens when the right is taken away, so giving it back brings nothing back.
 - **Ten new policy actions.** Reading Today, managing its sources, changing a personal plan and handing work over are a
   person's alone. Discovering work, giving what waits for a person to the AI their CEO runs on, preparing the CEO's daily
   plan and preparing a review draft may also run as Orbit's own background work, never as an agent or an outside system.
@@ -172,9 +184,43 @@ at start and left exactly as it is, with how to back up and start afresh.
   call it off, have the same one put before you again (`POST /api/factory/proposals/:id/cancel` and `…/again`, `POST
   /api/factory/intents/:id/reconcile` and `…/decision`, `GET /api/factory/orders?mission=`).
 - **The three `ORBIT_WEB_FACTORY_*` settings are passed on by the compose files.** Before, a value in `.env` did nothing.
+- **Its pages say everything the server holds to.** A project's page has the databases and the AI providers its work may use,
+  and what it may spend; the timeline says who recorded each piece of evidence, how many there are, and calls no stage done the
+  work never went through. Archiving a database, taking back a capability, suspending the Factory and turning it off are asked
+  once more, and everything can be done with a keyboard.
+- **You try a capability before you turn it on.** One that was drafted is tried on a database you choose, with a query you see,
+  under **Company settings → Integrations → Capabilities**. In 0.8.2 nothing in the product tried one, so none could ever be
+  turned on. One that is for a project is used by the work orders of that project and of no other, and says which one it is.
+- **You say what is asked for, and only you.** Giving the Factory a requirement fills in no exclusion, risk, criterion or
+  reason. It asks for at least one thing the result is held to, and shows the files to hand in.
 
 ### Fixed
 
+- **A database shows only what it was registered to show.** Its row filter and its masked columns were looked for among the
+  names a *query* gives its columns, so `email AS e` came as it is, and a table without the filter's column with everybody's
+  rows. They hold now in every table where it is read. A table or a function that was not allowed could be read after a comma, in
+  parentheses, behind `TABLE`, under the name of a CTE, or by a statement that PostgreSQL reads otherwise than the check did; an
+  error could quote a value, and the plan of a query tell of rows that are not shown; a capability's command went to databases
+  outside the project; and a filter, mask or schema that was written wrong was dropped without a word. **If you registered a
+  database in 0.8.2, look at what its rows may have shown.**
+- **What a database answers is right.** Of two columns of one name one was lost, a date could be the day before, and a masked
+  column never told that it holds nothing. A look at a large schema stopped at its 500th column without a word and knew no key
+  and no reference; and names such as `comment`, `FETCH FIRST`, `ROLLUP` or a list of column names were refused for how they look.
+- **A write to an outside database needs a condition PostgreSQL sees.** One inside a comment, a string or a query in parentheses
+  counted as the condition of an `UPDATE` or a `DELETE`.
+- **A password nobody uses any more is removed from the machine**: that of a database's writer that was replaced, refused by the
+  database, or archived with it.
+- **The Factory can be turned off after work was called off.** The order was shown under way for ever, and "finish or cancel
+  them first" came back however often it was cancelled.
+- **Changing the engineer changes what you changed.** It switched web search off, gave back a plugin that had been taken away,
+  and could move the engineer to another AI. **Another AI for its next attempt…** on the timeline works.
+- **A capability ends once, and an earlier version comes back only if it was in use.** Ending it again wrote over the reason.
+- **A request that says something wrongly is told what.** The Factory's routes dropped a field they did not know or answered
+  500; each wrong field is named now. An id that is none answers 404 everywhere, and so does a list under something that is not
+  there.
+- **Your time zone has the name it has now.** Some browsers say `Asia/Saigon` in Ho Chi Minh City; the list offered both.
+- **Three badges can be read in the light theme**: where a record comes from, a plan of the chat that was superseded, and the
+  languages of an employee. They were white on white.
 - **What a project protects is protected.** The files a change touches were read from the text of its patch, where git
   writes a name with an accent or a quote in another way: such a file was missed. And `docker/**` or `.github/workflows/**`,
   which the form itself offered, matched nothing. Both are read from git's own trees now, with `*` and `**`.

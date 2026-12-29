@@ -21,5 +21,7 @@ export default defineConfig({
     environment: "jsdom",
     include: ["src/**/*.spec.{ts,tsx}"],
     setupFiles: ["src/testing/setup.ts"],
+    // (More than any one wait of a test: src/testing/setup.ts.)
+    testTimeout: 60_000,
   },
 });

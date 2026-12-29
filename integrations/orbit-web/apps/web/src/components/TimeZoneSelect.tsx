@@ -3,17 +3,20 @@
 import { Select, type SelectProps } from "@fluentui/react-components";
 import { memo, useMemo } from "react";
 
-export const browserTimeZone = (): string => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-};
-
-// The current IANA names of zones the browser's own list (CLDR's) still spells the old way (Asia/Saigon, Asia/Calcutta):
-// a person looks for the name they know, and the API accepts both.
-const CURRENT_NAMES = ["Asia/Ho_Chi_Minh", "Asia/Kolkata", "Asia/Kathmandu", "Asia/Yangon", "Europe/Kyiv", "America/Nuuk", "Atlantic/Faroe", "Pacific/Chuuk", "Pacific/Pohnpei", "America/Argentina/Buenos_Aires"];
+// Zones a browser still calls by the name IANA gave up (its names are CLDR's), and what they are called now: a person looks
+// for the name they know, and is told it. The API accepts both.
+const RENAMED: ReadonlyMap<string, string> = new Map([
+  ["Asia/Saigon", "Asia/Ho_Chi_Minh"],
+  ["Asia/Calcutta", "Asia/Kolkata"],
+  ["Asia/Katmandu", "Asia/Kathmandu"],
+  ["Asia/Rangoon", "Asia/Yangon"],
+  ["Europe/Kiev", "Europe/Kyiv"],
+  ["America/Godthab", "America/Nuuk"],
+  ["Atlantic/Faeroe", "Atlantic/Faroe"],
+  ["Pacific/Truk", "Pacific/Chuuk"],
+  ["Pacific/Ponape", "Pacific/Pohnpei"],
+  ["America/Buenos_Aires", "America/Argentina/Buenos_Aires"],
+]);
 
 const accepted = (zone: string): boolean => {
   try {
@@ -24,9 +27,24 @@ const accepted = (zone: string): boolean => {
   }
 };
 
+// The name a zone has now, where this browser knows it by that.
+const nowCalled = (zone: string): string => {
+  const now = RENAMED.get(zone);
+  return now !== undefined && accepted(now) ? now : zone;
+};
+
+export const browserTimeZone = (): string => {
+  try {
+    return nowCalled(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  } catch {
+    return "UTC";
+  }
+};
+
+// Each zone once, by the name it has now; the one that is chosen is there however it was written down.
 function zones(including: string): string[] {
   const known = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
-  const all = new Set([...known, ...CURRENT_NAMES.filter(accepted), "UTC", including]);
+  const all = new Set([...known.map(nowCalled), ...[...RENAMED.values()].filter(accepted), "UTC", including]);
   return [...all].filter((z) => z.length > 0).sort((a, b) => a.localeCompare(b));
 }
 

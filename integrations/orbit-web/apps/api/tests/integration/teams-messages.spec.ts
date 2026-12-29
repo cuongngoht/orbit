@@ -86,7 +86,7 @@ describe("what somebody writes to a person in Teams, in their Today", () => {
   const asked = (of: string): number => teams.asked(new RegExp(`^GET graph\\.microsoft\\.com/v1\\.0/${of}`)).length;
 
   before(async () => {
-    kit.goTo("2027-01-05T02:00:00Z"); // Tuesday, 09:00 in Ho Chi Minh City
+    kit.goTo("2038-01-05T02:00:00Z"); // Tuesday, 09:00 in Ho Chi Minh City
     h = await kit.start();
     leaks.listen();
     await kit.setUp(h.owner as Browser, contoso);
@@ -397,34 +397,34 @@ describe("what somebody writes to a person in Teams, in their Today", () => {
   });
 
   test("a time to come back to it: it is looked at again first, and told only if it still waits", async () => {
-    kit.goTo("2027-02-02T02:00:00Z"); // 09:00
+    kit.goTo("2038-02-02T02:00:00Z"); // 09:00
     const p = await connected();
     await kit.prefer(p.b, { timezone: HCM });
     const [a, z] = [teams.chat("oneOnOne", [lan, p.me]), teams.chat("oneOnOne", [binh, p.me])];
     teams.say(a, lan, "Hello");
     teams.say(z, binh, "Hello");
     await read(p);
-    for (const i of await waiting(p.b)) await kit.plan(p.b, i.key, { snooze: { day: "2027-02-02", time: "13:30" } });
+    for (const i of await waiting(p.b)) await kit.plan(p.b, i.key, { snooze: { day: "2038-02-02", time: "13:30" } });
     assert.deepEqual((await board(p.b)).counts, { decide: 0, today: 0, waiting: 2, delegated: 0, done: 0 });
-    kit.goTo("2027-02-02T06:20:00Z");
+    kit.goTo("2038-02-02T06:20:00Z");
     teams.say(a, p.me, "Answered at 13:20");
-    kit.goTo("2027-02-02T06:28:30Z");
+    kit.goTo("2038-02-02T06:28:30Z");
     await kit.minute();
-    kit.goTo("2027-02-02T06:30:05Z");
+    kit.goTo("2038-02-02T06:30:05Z");
     await kit.minute();
     assert.deepEqual((await notices(p.b)).reminders.filter((r) => r.kind === "snooze").map((r) => r.title), ["Bình Trần"]);
   });
 
   test("at night it waits for the morning; before the person said when their day is, it is told at once", async () => {
-    kit.goTo("2027-02-03T15:00:00Z"); // 22:00
+    kit.goTo("2038-02-03T15:00:00Z"); // 22:00
     const [p, q] = [await connected(), await connected()];
     await kit.prefer(p.b, { timezone: HCM });
     for (const x of [p, q]) teams.say(teams.chat("oneOnOne", [lan, x.me]), lan, "Are you awake?");
     await Promise.all([read(p), read(q)]);
     assert.deepEqual([(await waiting(p.b)).length, await told(p.b), (await told(q.b)).length], [1, [], 1]);
-    kit.goTo("2027-02-04T00:29:00Z"); // 07:29
+    kit.goTo("2038-02-04T00:29:00Z"); // 07:29
     await kit.minute();
-    kit.goTo("2027-02-04T00:30:30Z");
+    kit.goTo("2038-02-04T00:30:30Z");
     await kit.minute();
     assert.equal((await told(p.b)).length, 1);
   });

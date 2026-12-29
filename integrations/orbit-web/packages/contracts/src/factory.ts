@@ -122,6 +122,8 @@ export interface FactoryReadinessView {
   connectionId: string | null;
   model: string | null;
   effort: string | null;
+  // Whether it may search the web by its provider's own search (null: there is no engineer).
+  webSearch: boolean | null;
   resourceStrategy: ResourceStrategy;
   resources?: ResourceProfile | null;
   consentGranted: boolean;
@@ -153,7 +155,8 @@ export interface FactorySetupEngineerRequest {
   resourceStrategy: ResourceStrategy;
   consentGranted: boolean;
   skipProbation: boolean;
-  skipReason: string;
+  // Why it starts without a probation, as its record says it (absent: that its owner set it up so).
+  skipReason?: string;
 }
 
 export interface FactoryUpdateEngineerRequest {

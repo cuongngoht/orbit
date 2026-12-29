@@ -9,6 +9,7 @@ import type { MicrosoftAppUses } from "@orbit-web/contracts";
 import { MicrosoftAppStore } from "../../../infra/microsoft/stores.js";
 import { MicrosoftAppHooks, type MicrosoftAppUser } from "../../../modules/microsoft/microsoft-hooks.js";
 import { OfficeGovernance, systemActor } from "../../shared/application/commands.js";
+import { Rounds } from "../../shared/application/rounds.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { TodayConnectionRepository, type TodayConnection } from "../infrastructure/connections.repository.js";
 import { ConnectionAccess } from "./connection-access.js";
@@ -23,7 +24,7 @@ const ACTOR = "system:today";
 export class TodayMicrosoftKeeper implements MicrosoftAppUser, OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger("TodayMicrosoft");
   private timer: NodeJS.Timeout | null = null;
-  private looking: Promise<void> | null = null;
+  private readonly rounds = new Rounds(() => this.look());
 
   constructor(
     @Inject(MicrosoftAppHooks) private readonly hooks: MicrosoftAppHooks,
@@ -46,7 +47,7 @@ export class TodayMicrosoftKeeper implements MicrosoftAppUser, OnApplicationBoot
 
   async onModuleDestroy(): Promise<void> {
     if (this.timer !== null) clearInterval(this.timer);
-    await this.looking;
+    await this.rounds.end();
   }
 
   async uses(): Promise<Partial<MicrosoftAppUses>> {
@@ -59,12 +60,8 @@ export class TodayMicrosoftKeeper implements MicrosoftAppUser, OnApplicationBoot
     await this.tick();
   }
 
-  // One look at a time; asked for during one, another follows it.
   tick(): Promise<void> {
-    const before = this.looking ?? Promise.resolve();
-    const look = before.then(() => this.look());
-    this.looking = look;
-    return look;
+    return this.rounds.ask();
   }
 
   private async look(): Promise<void> {

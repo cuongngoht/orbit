@@ -8,9 +8,12 @@
 //     and drains/destroys pools immediately.
 //   - Dialect-aware single-statement SQL allow-list, READ ONLY transaction, trusted search_path, statement/lock timeout,
 //     concurrency semaphore, row & byte bounds, tenant row filtering, column masking, and broker-read vs provider-export separation.
+//   - An answer is the same whatever is in what may not be shown: another's rows, a masked value, a table nobody approved.
+//     (tests/integration/database-answers.spec.ts asks two databases that differ in nothing else.)
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
+import type { DatabaseConnectionView, DatabaseEngine, DatabaseEnvironment, DatabaseRegistration, DatabaseTlsMode, PgAttestationReport } from "@orbit-web/contracts";
 import { createHash, randomUUID } from "node:crypto";
-import { Pool, type PoolClient } from "pg";
+import { Pool, types, type CustomTypesConfig, type PoolClient } from "pg";
 import { redactSecrets } from "../../infra/security/redact.js";
 import { CredentialStore } from "../../infra/connections/credentials.js";
 import { Db, jsonParam, pgCode, UNIQUE_VIOLATION, type Row } from "../../infra/db/db.js";
@@ -19,76 +22,17 @@ import { EffectiveAccessService, readable } from "../employee-access/effective-a
 import { AccessHooks } from "../governance/access-hooks.js";
 import { AuditService } from "../governance/audit.service.js";
 import { OfficeGovernance, type Actor } from "../../contexts/shared/application/commands.js";
-import { conflictWith, invalid, missing, refused } from "../../contexts/shared/domain.js";
+import { conflictWith, invalid, missing, refused, unprocessable } from "../../contexts/shared/domain.js";
 import type { ConnectorTools, RunToolScope } from "../../contexts/execution/application/connector-tools.port.js";
 import type { ToolAnswer, ToolSpec } from "../../contexts/execution/application/tools.service.js";
 import { FactoryRepository } from "../../contexts/factory/infrastructure/factory.repository.js";
-import { attestPostgresReadRole, pgSslConfig, type PgAttestationReport } from "./pg-attestation.js";
-import { validateReadOnlySql } from "./sql-allowlist.js";
-
-export type DbEngineKind = "postgresql" | "mssql" | "mysql";
-export type DbEnvironmentKind = "local" | "dev" | "staging" | "production";
-export type DbTlsMode = "require" | "verify-ca" | "verify-full" | "disable-dev-only";
-
-export interface DatabaseConnectionView {
-  id: string;
-  name: string;
-  engine: DbEngineKind;
-  environment: DbEnvironmentKind;
-  host: string;
-  port: number;
-  databaseName: string;
-  tlsMode: DbTlsMode;
-  credentialVersion: number;
-  allowedSchemas: string[];
-  allowedTables: string[];
-  allowedViews: string[];
-  allowedFunctions: string[];
-  maskedColumns: Record<string, string>;
-  tenantFilterColumn: string | null;
-  tenantFilterValue: string | null;
-  allowProviderExport: boolean;
-  maxRows: number;
-  maxBytes: number;
-  statementTimeoutMs: number;
-  lockTimeoutMs: number;
-  maxConcurrency: number;
-  lastAttestation: PgAttestationReport | null;
-  createdBy: string;
-  createdAt: string;
-  updatedAt: string;
-  version: number;
-}
+import { attestPostgresReadRole, pgSslConfig } from "./pg-attestation.js";
+import { functionsAllowed, relationsAllowed, validateReadOnlySql, type ReadStatement, type SqlAllowlistPolicy } from "./sql-allowlist.js";
 
 interface StoredDbConnection extends Omit<DatabaseConnectionView, "lastAttestation"> {
   orbitId: string;
   credentialRef: string;
   archivedAt: string | null;
-}
-
-export interface RegisterDatabaseRequest {
-  name: string;
-  engine: DbEngineKind;
-  environment: DbEnvironmentKind;
-  host: string;
-  port: number;
-  databaseName: string;
-  tlsMode: DbTlsMode;
-  user: string;
-  password: string;
-  allowedSchemas?: string[];
-  allowedTables?: string[];
-  allowedViews?: string[];
-  allowedFunctions?: string[];
-  maskedColumns?: Record<string, string>;
-  tenantFilterColumn?: string | null;
-  tenantFilterValue?: string | null;
-  allowProviderExport?: boolean;
-  maxRows?: number;
-  maxBytes?: number;
-  statementTimeoutMs?: number;
-  lockTimeoutMs?: number;
-  maxConcurrency?: number;
 }
 
 export interface BoundedReadResult {
@@ -100,8 +44,22 @@ export interface BoundedReadResult {
   rowCount: number;
   truncated: boolean;
   maskedFields: string[];
+  // What a query that goes by a masked column has to know.
+  maskNote: string | null;
   providerExported: boolean;
   exportNote: string | null;
+}
+
+// What a database is made of, as far as this connection shows it.
+export interface DiscoveredSchema {
+  tables: Row[];
+  relations: Row[];
+  indexes: Row[];
+  constraints: Row[];
+  stats: Row[];
+  // What of it is not told here, and how to have it.
+  notes: string[];
+  receiptId: string;
 }
 
 interface PoolEntry {
@@ -117,25 +75,88 @@ const DB_QUERY_TOOL = "db_query_read";
 const DB_EXPLAIN_TOOL = "db_explain_safe";
 const OWNED_DB_TOOLS = new Set([DB_DISCOVER_TOOL, DB_QUERY_TOOL, DB_EXPLAIN_TOOL]);
 
+// How many columns a look at a schema tells at once: whole tables, and which others there are.
+const DISCOVERED_COLUMNS = 500;
+
+// Dates and times stay as the database writes them. A date is no moment (read as one, it is the day before wherever the
+// clock is ahead of Greenwich), and a time without a zone is of none.
+const [TEXTS, DATES, LISTS_OF_DATES] = [1009, new Set([1082, 1083, 1114, 1184, 1186, 1266]), new Set([1182, 1183, 1115, 1185, 1187, 1270])];
+const AS_WRITTEN = {
+  getTypeParser: (oid: number, format?: "text" | "binary") => (DATES.has(oid) ? String : (types.getTypeParser as (o: number, f?: string) => (v: string) => unknown)(LISTS_OF_DATES.has(oid) ? TEXTS : oid, format)),
+} as unknown as CustomTypesConfig;
+
 const SAFE_IDENT = /^[a-z_][a-z0-9_]{0,62}$/i;
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
 const str = (v: unknown): string => String(v);
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const quoteName = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 
 function quotePgIdent(ident: string): string {
   if (!SAFE_IDENT.test(ident)) throw invalid("invalid_identifier", `Unsafe PostgreSQL identifier "${ident}".`);
   return `"${ident.replace(/"/g, '""')}"`;
 }
 
-function maskValue(raw: unknown, style: string): string {
-  if (raw === null || raw === undefined) return "[redacted]";
+// (Where there is no value, there is none to hide.)
+function maskValue(raw: unknown, style: string): string | null {
+  if (raw === null || raw === undefined) return null;
   const s = String(raw);
+  if (isMasked(s, style)) return s;
   if (style === "hash") return `sha256:${sha256(s).slice(0, 12)}`;
   if (style === "last4") return s.length <= 4 ? "****" : `****${s.slice(-4)}`;
   return "[masked]";
 }
+
+// The same, said to PostgreSQL, of a column (its name as it stands between quotation marks).
+function maskedColumn(column: string, style: string): string {
+  const text = `(${column})::text`;
+  const shown =
+    style === "hash" ? `'sha256:' || left(encode(sha256(convert_to(${text}, 'UTF8')), 'hex'), 12)` : style === "last4" ? `'****' || CASE WHEN length(${text}) > 4 THEN right(${text}, 4) ELSE '' END` : "'[masked]'";
+  return `CASE WHEN ${column} IS NOT NULL THEN ${shown} END AS ${column}`;
+}
+
+// (What was masked where it was read is not masked again.)
+const isMasked = (s: string, style: string): boolean => (style === "hash" ? /^sha256:[0-9a-f]{12}$/.test(s) : style === "last4" ? /^\*{4}(?:.{4})?$/su.test(s) : s === "[masked]");
+
+// Each column by a name of its own: `SELECT sum(total), sum(discount)` has two called "sum", and a row is told by names.
+function ownNames(names: readonly string[]): string[] {
+  const taken = new Set(names);
+  const seen = new Set<string>();
+  return names.map((name) => {
+    let own = name;
+    for (let n = 2; seen.has(own) || (own !== name && taken.has(own)); n += 1) own = `${name}_${n}`;
+    seen.add(own);
+    return own;
+  });
+}
+
+// PostgreSQL could not find a function or an operator for what it was given (SQLSTATE 42883, 42804, 42846).
+const ofTypes = (err: unknown): err is Error => err instanceof Error && ["42883", "42804", "42846"].includes(String((err as { code?: unknown }).code));
+
+const policyOf = (conn: StoredDbConnection, allowExplain = false): SqlAllowlistPolicy => ({
+  allowedSchemas: conn.allowedSchemas,
+  allowedTables: conn.allowedTables,
+  allowedViews: conn.allowedViews,
+  allowedFunctions: conn.allowedFunctions,
+  allowExplain,
+});
+
+// What a database says of a VALUE it could not read as the query asks (SQLSTATE class 22) quotes that value: the row it is
+// of may be one that nobody may be shown.
+export const databaseWords = (err: unknown): string => {
+  const { code } = err as { code?: unknown };
+  return typeof code === "string" && /^22[0-9A-Z]{3}$/.test(code) ? `The database could not read a value as this query asks (SQLSTATE ${code}).` : redactSecrets(err instanceof Error ? err.message : String(err));
+};
+
+// One statement, and by PostgreSQL's own word no more than one: what is sent with its values apart may hold no second. (The
+// driver sends one without values as plain text otherwise, which may.)
+export const alone = (text: string, values: unknown[]): { text: string; values: unknown[] } => {
+  const config = { text, values, queryMode: "extended" };
+  return config;
+};
+
+// The tables a tool was asked for by name.
+export const tablesOf = (args: Record<string, unknown>): string[] => (Array.isArray(args.tables) ? args.tables.filter((t): t is string => typeof t === "string") : []);
 
 @Injectable()
 export class PgBrokerService implements OnModuleInit, OnModuleDestroy, ConnectorTools {
@@ -181,8 +202,7 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
     return out;
   }
 
-  async registerConnection(actor: Actor, raw: unknown): Promise<DatabaseConnectionView> {
-    const req = this.validateRegister(raw);
+  async registerConnection(actor: Actor, req: DatabaseRegistration): Promise<DatabaseConnectionView> {
     const orbitId = actor.command.orbitId;
     const id = randomUUID();
     const credentialRef = this.credentials.refOf(orbitId, id);
@@ -323,7 +343,7 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
     const orbitId = actor.command.orbitId;
     const conn = await this.getConn(orbitId, connectionId);
     if (conn === null || conn.archivedAt !== null) throw missing("Database connection");
-    await this.governance.command(actor, "factory.database.archive", conn.id, async () => {
+    const writers = await this.governance.command(actor, "factory.database.archive", conn.id, async () => {
       if (actor.owner === null) throw refused("owner_required", "Only the account's owner can archive a database connection.");
       await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
       const at = new Date().toISOString();
@@ -331,54 +351,75 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
         "UPDATE db_intelligence.connections SET archived_at = $3, updated_at = $3, version = version + 1 WHERE account_id = $1 AND id = $2",
         [orbitId, conn.id, at],
       );
+      return this.db.query("SELECT credential_ref FROM db_intelligence.write_credentials WHERE account_id = $1 AND connection_id = $2", [orbitId, conn.id]);
     });
     await this.evictConnection(orbitId, conn.id);
-    this.credentials.remove(conn.credentialRef);
+    // Neither sign-in is of use to anybody any more: the reader's, nor the writer's where it was given one.
+    for (const ref of [conn.credentialRef, ...writers.map((w) => String(w.credential_ref))]) this.credentials.remove(ref);
     this.accessHooks.changed(orbitId, { cause: `database:${conn.id}:archived` });
   }
 
   // ---- governed read operations -------------------------------------------------------------------------------------
 
-  async discoverSchema(
-    orbitId: string,
-    employeeId: string,
-    connectionId: string,
-    runId: string | null = null,
-  ): Promise<{ tables: unknown[]; relations: unknown[]; indexes: unknown[]; constraints: unknown[]; stats: unknown[]; receiptId: string }> {
+  // The tables this connection shows, and what is known of them: whole tables, as many as one look tells, and the names of
+  // the others. (0.8.2 stopped at the 500th column without a word, and knew of no key and no reference between tables: it
+  // asked where only a table's owner sees them, and an owner is never let read.)
+  async discoverSchema(orbitId: string, employeeId: string, connectionId: string, runId: string | null = null, only: readonly string[] = []): Promise<DiscoveredSchema> {
     const { conn, entry } = await this.authorizeAndPool(orbitId, employeeId, connectionId, "discover_schema", runId);
     const queryId = randomUUID();
-    const stmtDigest = sha256(`discover_schema:${conn.allowedSchemas.join(",")}`);
+    const stmtDigest = sha256(`discover_schema:${conn.allowedSchemas.join(",")}${only.length === 0 ? "" : `:${only.join(",")}`}`);
+    const allowed = relationsAllowed(policyOf(conn));
 
     return this.runIsolatedRead(conn, entry, queryId, employeeId, async (client) => {
-      const tables = await client.query(
+      const every = await client.query<{ schema: string; name: string; columns: number }>(
+        "SELECT table_schema::text AS schema, table_name::text AS name, count(*)::int AS columns FROM information_schema.columns WHERE table_schema = ANY($1::text[]) GROUP BY 1, 2 ORDER BY 1, 2",
+        [conn.allowedSchemas],
+      );
+      const known = every.rows.filter((t) => allowed(t.schema, t.name));
+      const unknown = only.filter((o) => !known.some((t) => o === t.name || o === `${t.schema}.${t.name}`));
+      if (unknown.length > 0) throw unprocessable("database_table_unknown", `This connection shows no table ${unknown.join(", ")}.`);
+      const asked = known.filter((t) => only.length === 0 || only.includes(t.name) || only.includes(`${t.schema}.${t.name}`));
+      let columns = 0;
+      const shown = asked.filter((t, i) => (columns += t.columns) <= DISCOVERED_COLUMNS || i === 0);
+      const others = asked.slice(shown.length).map((t) => `${t.schema}.${t.name}`);
+      const of = [shown.map((t) => t.schema), shown.map((t) => t.name)];
+      const rowsOf = async (sql: string): Promise<Row[]> => (await client.query<Row>(sql, of)).rows;
+      const SHOWN = `unnest($1::text[], $2::text[]) AS s (schema, name)
+           JOIN pg_catalog.pg_namespace n ON n.nspname = s.schema
+           JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = s.name`;
+
+      const tables = await rowsOf(
         `SELECT table_schema, table_name, column_name, data_type, is_nullable
            FROM information_schema.columns
-          WHERE table_schema = ANY($1::text[])
-          ORDER BY table_schema, table_name, ordinal_position
-          LIMIT 500`,
-        [conn.allowedSchemas],
+          WHERE (table_schema::text, table_name::text) IN (SELECT * FROM unnest($1::text[], $2::text[]))
+          ORDER BY table_schema, table_name, ordinal_position`,
       );
-      const relations = await client.query(
-        `SELECT tc.table_schema, tc.table_name, kcu.column_name, ccu.table_schema AS foreign_schema, ccu.table_name AS foreign_table, ccu.column_name AS foreign_column
-           FROM information_schema.table_constraints tc
-           JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
-           JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
-          WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = ANY($1::text[])
-          LIMIT 200`,
-        [conn.allowedSchemas],
+      const references = await rowsOf(
+        `SELECT s.schema AS table_schema, s.name AS table_name, a.attname::text AS column_name, fn.nspname::text AS foreign_schema, f.relname::text AS foreign_table, fa.attname::text AS foreign_column
+           FROM ${SHOWN}
+           JOIN pg_catalog.pg_constraint k ON k.conrelid = c.oid AND k.contype = 'f'
+           JOIN pg_catalog.pg_class f ON f.oid = k.confrelid
+           JOIN pg_catalog.pg_namespace fn ON fn.oid = f.relnamespace
+          CROSS JOIN LATERAL unnest(k.conkey, k.confkey) WITH ORDINALITY AS p (here, there, n)
+           JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = p.here
+           JOIN pg_catalog.pg_attribute fa ON fa.attrelid = f.oid AND fa.attnum = p.there
+          ORDER BY s.schema, s.name, k.conname, p.n`,
       );
-      const indexes = await client.query(
-        `SELECT schemaname, tablename, indexname FROM pg_indexes WHERE schemaname = ANY($1::text[]) ORDER BY 1, 2, 3 LIMIT 200`,
-        [conn.allowedSchemas],
+      const indexes = await rowsOf(
+        "SELECT schemaname, tablename, indexname FROM pg_catalog.pg_indexes WHERE (schemaname::text, tablename::text) IN (SELECT * FROM unnest($1::text[], $2::text[])) ORDER BY 1, 2, 3",
       );
-      const constraints = await client.query(
-        `SELECT table_schema, table_name, constraint_name, constraint_type FROM information_schema.table_constraints WHERE table_schema = ANY($1::text[]) ORDER BY 1, 2, 3 LIMIT 200`,
-        [conn.allowedSchemas],
+      const constraints = await rowsOf(
+        `SELECT s.schema AS table_schema, s.name AS table_name, k.conname::text AS constraint_name,
+                CASE k.contype WHEN 'p' THEN 'PRIMARY KEY' WHEN 'u' THEN 'UNIQUE' WHEN 'f' THEN 'FOREIGN KEY' WHEN 'c' THEN 'CHECK' ELSE 'EXCLUDE' END AS constraint_type
+           FROM ${SHOWN}
+           JOIN pg_catalog.pg_constraint k ON k.conrelid = c.oid AND k.contype IN ('p', 'u', 'f', 'c', 'x')
+          ORDER BY 1, 2, 3`,
       );
-      const stats = await client.query(
-        `SELECT schemaname, relname, n_live_tup FROM pg_stat_user_tables WHERE schemaname = ANY($1::text[]) ORDER BY 1, 2 LIMIT 100`,
-        [conn.allowedSchemas],
-      );
+      const filter = conn.tenantFilterColumn;
+      const stats =
+        filter === null
+          ? await rowsOf("SELECT schemaname, relname, n_live_tup FROM pg_catalog.pg_stat_user_tables WHERE (schemaname::text, relname::text) IN (SELECT * FROM unnest($1::text[], $2::text[])) ORDER BY 1, 2")
+          : [];
 
       const receiptId = await this.recordReceipt({
         orbitId,
@@ -388,24 +429,30 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
         operationKind: "discover_schema",
         statementDigest: stmtDigest,
         outcome: "ok",
-        rowCount: tables.rows.length,
-        byteCount: Buffer.byteLength(JSON.stringify(tables.rows)),
+        rowCount: tables.length,
+        byteCount: Buffer.byteLength(JSON.stringify(tables)),
         maskedFields: [],
         providerExported: true,
         refusalCode: null,
       });
-
       return {
-        tables: tables.rows,
-        relations: relations.rows,
-        indexes: indexes.rows,
-        constraints: constraints.rows,
-        stats: stats.rows,
+        tables,
+        relations: references.filter((r) => allowed(str(r.foreign_schema), str(r.foreign_table))),
+        indexes,
+        constraints,
+        stats,
+        notes: [
+          ...(others.length === 0 ? [] : [`${shown.length} of ${asked.length} tables are told here. Ask for the others by name (tables): ${others.join(", ")}`]),
+          ...(filter === null ? [] : [`Only the rows of one ${filter} are shown: how many there are in all is not told.`]),
+        ],
         receiptId,
       };
     });
   }
 
+  // How PostgreSQL would run a query. That goes by every row of a table and by the values in it: with a condition that is
+  // guessed at, the way it takes tells of rows that are not shown. So it is told of tables that are shown as they are, and
+  // of no other. (0.8.2 told it of all, with what it expects to find in each.)
   async safeExplain(
     orbitId: string,
     employeeId: string,
@@ -415,15 +462,7 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
     runId: string | null = null,
   ): Promise<{ plan: unknown; receiptId: string }> {
     const { conn, entry } = await this.authorizeAndPool(orbitId, employeeId, connectionId, "safe_explain", runId);
-    const trimmed = sql.trim();
-    const explainSql = /^EXPLAIN\b/i.test(trimmed) ? trimmed : `EXPLAIN (COSTS, FORMAT JSON) ${trimmed}`;
-    const validated = validateReadOnlySql(explainSql, params, {
-      allowedSchemas: conn.allowedSchemas,
-      allowedTables: conn.allowedTables,
-      allowedViews: conn.allowedViews,
-      allowedFunctions: conn.allowedFunctions,
-      allowExplain: true,
-    });
+    const validated = validateReadOnlySql(sql, params, policyOf(conn, true));
     if (!validated.ok) {
       await this.recordReceipt({
         orbitId,
@@ -431,7 +470,7 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
         employeeId,
         runId,
         operationKind: "safe_explain",
-        statementDigest: sha256(explainSql),
+        statementDigest: sha256(sql),
         outcome: "refused",
         rowCount: 0,
         byteCount: 0,
@@ -444,8 +483,9 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
 
     const queryId = randomUUID();
     return this.runIsolatedRead(conn, entry, queryId, employeeId, async (client) => {
-      const res = await client.query(validated.normalizedSql, [...params]);
-      const plan = res.rows[0]?.["QUERY PLAN"] ?? res.rows;
+      const asked = await this.narrowed(client, conn, validated, params, { employeeId, runId, operationKind: "safe_explain" });
+      const res = await client.query<{ "QUERY PLAN": unknown }>(alone(`EXPLAIN (FORMAT JSON) ${asked.sql}`, asked.params));
+      const plan = res.rows[0]?.["QUERY PLAN"] ?? null;
       const receiptId = await this.recordReceipt({
         orbitId,
         connectionId: conn.id,
@@ -475,13 +515,7 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
     const runId = opts.runId ?? null;
     const { conn, entry } = await this.authorizeAndPool(orbitId, employeeId, connectionId, "bounded_read", runId);
 
-    const validated = validateReadOnlySql(sql, params, {
-      allowedSchemas: conn.allowedSchemas,
-      allowedTables: conn.allowedTables,
-      allowedViews: conn.allowedViews,
-      allowedFunctions: conn.allowedFunctions,
-      allowExplain: false,
-    });
+    const validated = validateReadOnlySql(sql, params, policyOf(conn));
     if (!validated.ok) {
       await this.recordReceipt({
         orbitId,
@@ -504,9 +538,13 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
     const stmtDigest = sha256(validated.normalizedSql);
 
     return this.runIsolatedRead(conn, entry, queryId, employeeId, async (client) => {
+      const asked = await this.narrowed(client, conn, validated, params, { employeeId, runId, operationKind: "bounded_read" });
       // Wrap in bounded subquery to enforce hard maxRows + 1 cap at SQL execution level too.
-      const wrappedSql = `SELECT * FROM (${validated.normalizedSql}) AS _orbit_bounded LIMIT ${conn.maxRows + 1}`;
-      const res = await client.query(wrappedSql, [...params]);
+      const wrappedSql = `SELECT * FROM (${asked.sql}\n) AS _orbit_bounded LIMIT ${conn.maxRows + 1}`;
+      const res = await client.query<unknown[]>({ ...alone(wrappedSql, asked.params), rowMode: "array", types: AS_WRITTEN }).catch((err: unknown) => {
+        if (ofTypes(err) && asked.masked.length > 0) err.message += ` (What is masked is text, whatever its column was: ${asked.masked.join(", ")}.)`;
+        throw err;
+      });
 
       // Re-verify access hasn't been revoked while query was executing (withhold late results!).
       const track = entry.active.get(queryId);
@@ -528,46 +566,28 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
         throw refused("access_revoked_mid_query", "Database access was revoked while this query was in flight; late results were withheld.");
       }
 
-      const rawRows = res.rows as Record<string, unknown>[];
-      // Enforce broker-side tenant row policy before data leaves the trusted boundary!
-      const tenantFiltered =
-        conn.tenantFilterColumn !== null && conn.tenantFilterValue !== null
-          ? rawRows.filter((row) => {
-              const col = conn.tenantFilterColumn as string;
-              if (!(col in row)) return true;
-              return String(row[col]) === conn.tenantFilterValue;
-            })
-          : rawRows;
+      let truncated = res.rows.length > conn.maxRows;
 
-      let truncated = tenantFiltered.length > conn.maxRows;
-      const sliced = tenantFiltered.slice(0, conn.maxRows);
-
-      // Apply column masking & secret redaction before leaving the trusted broker boundary!
-      const maskedFieldsSet = new Set<string>();
+      // Apply column masking (of what an approved function returns, too) & secret redaction before leaving the trusted
+      // broker boundary!
+      const maskedFieldsSet = new Set<string>(asked.masked);
       const maskMap = new Map<string, string>(Object.entries(conn.maskedColumns).map(([k, v]) => [k.toLowerCase(), v]));
-      const columns = res.fields.map((f) => f.name);
+      const columns = ownNames(res.fields.map((f) => f.name));
       const canExportToProvider =
         opts.forModelProvider !== true || (conn.allowProviderExport && opts.projectAllowsRawExport !== false);
+      const shown = (v: unknown, i: number): unknown => {
+        const style = maskMap.get(res.fields[i]?.name.toLowerCase() ?? "");
+        if (style !== undefined || !canExportToProvider) maskedFieldsSet.add(style === undefined ? (columns[i] as string) : (res.fields[i]?.name as string));
+        if (style !== undefined) return maskValue(v, style);
+        if (!canExportToProvider) return v === null ? null : `[broker-only:${typeof v}]`;
+        return typeof v === "string" ? redactSecrets(v) : v;
+      };
 
       const safeRows: Record<string, unknown>[] = [];
       let totalBytes = 0;
 
-      for (const row of sliced) {
-        const clean: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(row)) {
-          const style = maskMap.get(k.toLowerCase());
-          if (style !== undefined) {
-            maskedFieldsSet.add(k);
-            clean[k] = maskValue(v, style);
-          } else if (!canExportToProvider) {
-            maskedFieldsSet.add(k);
-            clean[k] = v === null ? null : `[broker-only:${typeof v}]`;
-          } else if (typeof v === "string") {
-            clean[k] = redactSecrets(v);
-          } else {
-            clean[k] = v;
-          }
-        }
+      for (const row of res.rows.slice(0, conn.maxRows)) {
+        const clean = Object.fromEntries(row.map((v, i) => [columns[i] as string, shown(v, i)]));
         const rowBytes = Buffer.byteLength(JSON.stringify(clean));
         if (totalBytes + rowBytes > conn.maxBytes) {
           truncated = true;
@@ -578,6 +598,7 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
       }
 
       const maskedFields = [...maskedFieldsSet].sort();
+      const alike = asked.masked.filter((c) => maskMap.get(c.toLowerCase()) !== "hash").sort();
       const receiptId = await this.recordReceipt({
         orbitId,
         connectionId: conn.id,
@@ -602,12 +623,121 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
         rowCount: safeRows.length,
         truncated,
         maskedFields,
+        maskNote:
+          alike.length === 0
+            ? null
+            : `${alike.join(", ")}: this query was given masks, not values, and two values may have the same one. What it compares, joins, groups or counts by them says nothing of the values.`,
         providerExported: canExportToProvider,
         exportNote: canExportToProvider
           ? null
           : "Raw cell values are withheld from model provider export by connection/project data-export policy; only schema/masked summaries were returned.",
       };
     });
+  }
+
+  // WHAT MAY BE SHOWN OF A TABLE IS DECIDED WHERE IT IS READ (0.9.0). In place of each one a query names stands the very table
+  // that was found by that name and is on the list, and of that what this connection may show: the rows its filter lets
+  // through, and its masked columns as their masks. 0.8.2 looked at the RESULT, by the names a query itself gives to its
+  // columns: rows without the filter's column were shown whoever's they were, and `email AS e` was shown as it is.
+  // (OFFSET 0: PostgreSQL then asks the query's own conditions of these rows alone. An error in one of them, which quotes
+  // the value it failed at, could otherwise speak of a row that is not there.)
+  private async narrowed(
+    client: PoolClient,
+    conn: StoredDbConnection,
+    query: ReadStatement,
+    params: readonly unknown[],
+    asked: { employeeId: string; runId: string | null; operationKind: "bounded_read" | "safe_explain" },
+  ): Promise<{ sql: string; params: unknown[]; masked: string[] }> {
+    const refusal = async (code: string, message: string): Promise<Error> => {
+      const nothing = { rowCount: 0, byteCount: 0, maskedFields: [], providerExported: false };
+      await this.recordReceipt({ orbitId: conn.orbitId, connectionId: conn.id, ...asked, statementDigest: sha256(query.normalizedSql), outcome: "refused", ...nothing, refusalCode: code });
+      return refused(code, message);
+    };
+    const own = await this.functionNobodyApproved(client, conn, query);
+    if (own !== null) throw await refusal("sql_function_not_allowed", own);
+
+    const tables = await client.query<{ n: number; schema: string; name: string; view: boolean; columns: string[] }>(
+      `SELECT r.n::int AS n, s.nspname::text AS schema, c.relname::text AS name, c.relkind = 'v' AS view,
+              ARRAY(SELECT a.attname::text FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum) AS columns
+         FROM unnest($1::text[]) WITH ORDINALITY AS r (relation, n)
+         JOIN pg_catalog.pg_class c ON c.oid = to_regclass(r.relation)
+         JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace`,
+      [query.reads.map((r) => r.relation)],
+    );
+    const allowed = relationsAllowed(policyOf(conn));
+    const masks = new Map(Object.entries(conn.maskedColumns).map(([column, style]) => [column.toLowerCase(), style]));
+    const filter = conn.tenantFilterColumn;
+    const out = [...params];
+    const masked = new Set<string>();
+    const partly = new Set<string>();
+    const changes: { at: number; end: number; to: string }[] = [];
+    for (const [i, read] of query.reads.entries()) {
+      const table = tables.rows.find((t) => t.n === i + 1);
+      if (table === undefined) throw await refusal("sql_relation_unknown", `There is no ${read.relation} in this database.`);
+      const { schema, name, view, columns } = table;
+      if (!allowed(schema, name)) throw await refusal("sql_relation_not_allowed", `Relation "${schema}.${name}" is not in the approved tables/views list for this connection.`);
+      const relation = `${read.only ? "ONLY " : ""}${quoteName(schema)}.${quoteName(name)}`;
+      const by = filter === null ? null : (columns.find((c) => c === filter) ?? columns.find((c) => c.toLowerCase() === filter.toLowerCase()));
+      if (by === undefined) {
+        throw await refusal("row_filter_not_provable", `Of this database only the rows of one ${String(filter)} are shown, and ${read.relation} has no such column: whose its rows are cannot be known. Read what you need without it.`);
+      }
+      const whole = by === null && !columns.some((c) => masks.has(c.toLowerCase()));
+      if (!whole || view) partly.add(`${schema}.${name}`);
+      if (whole) {
+        changes.push({ at: read.at, end: read.end, to: relation });
+        continue;
+      }
+      const shown = columns.map((c) => {
+        const style = masks.get(c.toLowerCase());
+        if (style !== undefined && (query.everything || query.names.has(c))) masked.add(c);
+        return style === undefined ? quoteName(c) : maskedColumn(quoteName(c), style);
+      });
+      if (by !== null) out.push(conn.tenantFilterValue);
+      const where = by === null ? "" : ` WHERE ${quoteName(by)} = $${out.length} OFFSET 0`;
+      changes.push({ at: read.at, end: read.end, to: `(SELECT ${shown.join(", ")} FROM ${relation}${where})${read.unnamed ? ` AS ${quoteName(name)}` : ""}` });
+      // (That goes by the table's name alone: `app.quotes.total` is `quotes.total` now.)
+      if (read.unnamed) changes.push(...query.qualified.filter((q) => q.schema === schema && q.name === name).map((q) => ({ at: q.at, end: q.end, to: quoteName(name) })));
+    }
+    const parts: string[] = [];
+    let from = 0;
+    for (const c of changes.sort((a, b) => a.at - b.at)) {
+      // (Two that read one table may have found one name of it.)
+      if (c.at < from) continue;
+      parts.push(query.normalizedSql.slice(from, c.at), c.to);
+      from = c.end;
+    }
+    // (A view and a function are shown as they are, but what they are made of is not.)
+    if (asked.operationKind === "safe_explain" && (partly.size > 0 || query.approvedCall)) {
+      const of = [...partly, ...(query.approvedCall ? ["the functions it calls"] : [])].join(", ");
+      throw await refusal("plan_not_shown", `How a query would be run tells of everything it goes through, and this connection does not show everything of ${of}. A plan is told of tables that have no row filter and no masked column.`);
+    }
+    return { sql: parts.join("") + query.normalizedSql.slice(from), params: out, masked: [...masked] };
+  }
+
+  // PostgreSQL looks for a function that is called without its schema in those this connection shows, too, and calls one by
+  // `q.name` where it takes a row of q's and q has no column of that name. Why a statement may not run that could call one
+  // of the database's own so, which nobody approved. (What an extension brought sees what it is given, and nothing else.)
+  private async functionNobodyApproved(client: PoolClient, conn: StoredDbConnection, { called, fields }: ReadStatement): Promise<string | null> {
+    if (called.length + fields.length === 0) return null;
+    const found = await client.query<{ schema: string; name: string }>(
+      `SELECT DISTINCT n.nspname::text AS schema, p.proname::text AS name
+         FROM pg_catalog.pg_proc p
+         JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname::text = ANY($1::text[])
+          AND (p.proname::text = ANY($2::text[])
+               OR p.proname::text = ANY($3::text[]) AND p.pronargs - p.pronargdefaults <= 1 AND EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_type t
+                     WHERE t.oid = p.proargtypes[0] AND t.typtype IN ('c', 'd', 'p')
+                       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = t.typrelid AND a.attname = p.proname AND a.attnum > 0 AND NOT a.attisdropped)))
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+        ORDER BY 1, 2`,
+      [conn.allowedSchemas, called, fields],
+    );
+    const allowed = functionsAllowed(policyOf(conn));
+    const own = found.rows.find((f) => !allowed(f.schema, f.name));
+    if (own === undefined) return null;
+    const what = `This database has a function of its own called "${own.schema}.${own.name}", which is not in the approved function allow-list for this connection`;
+    return called.includes(own.name) ? `${what}. PostgreSQL's own is pg_catalog.${own.name}(...).` : `${what}, and PostgreSQL may call it by ".${own.name}". Write the name of the column without its table's before it.`;
   }
 
   // ---- ConnectorTools implementation (Factory read-only DB tools over the broker) -----------------------------------
@@ -625,8 +755,13 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
     return [
       {
         name: DB_DISCOVER_TOOL,
-        description: "Discover authorized PostgreSQL schemas, tables, columns, relations, indexes and statistics through the governed broker.",
-        inputSchema: { type: "object", properties: { connection_id: { type: "string" } }, required: ["connection_id"], additionalProperties: false },
+        description: "Discover authorized PostgreSQL schemas, tables, columns, relations, indexes and statistics through the governed broker. Of a large database it tells some tables and names the others; name those you want in `tables`.",
+        inputSchema: {
+          type: "object",
+          properties: { connection_id: { type: "string" }, tables: { type: "array", items: { type: "string" }, description: "Only these: a table's name, or schema.name." } },
+          required: ["connection_id"],
+          additionalProperties: false,
+        },
       },
       {
         name: DB_QUERY_TOOL,
@@ -644,7 +779,7 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
       },
       {
         name: DB_EXPLAIN_TOOL,
-        description: "Inspect a non-executing PostgreSQL query plan (EXPLAIN COSTS FORMAT JSON) through the governed broker.",
+        description: "Inspect a non-executing PostgreSQL query plan (EXPLAIN FORMAT JSON) through the governed broker. It is told of tables this connection shows whole: without a row filter, a masked column, a view.",
         inputSchema: {
           type: "object",
           properties: {
@@ -675,21 +810,10 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
     const connectionId = typeof args.connection_id === "string" ? args.connection_id.trim() : "";
     if (!connectionId) return { text: "connection_id is required.", isError: true };
 
-    // Project binding narrowing: if order is pinned to a projectBinding with databaseConnectionIds, narrow to that list!
-    let projectAllowsRawExport = true;
-    if (order.projectBindingId !== null) {
-      const binding = await this.factory.getBinding(orbitId, order.projectBindingId);
-      if (binding !== null) {
-        if (binding.config.databaseConnectionIds.length > 0 && !binding.config.databaseConnectionIds.includes(connectionId)) {
-          return { text: `Database connection ${connectionId} is outside this work order's pinned project binding.`, isError: true };
-        }
-        projectAllowsRawExport = binding.config.dataExportPolicy.allowRawDataExport;
-      }
-    }
-
     try {
+      const { projectAllowsRawExport } = await this.ofProject(orbitId, order, connectionId);
       if (name === DB_DISCOVER_TOOL) {
-        const res = await this.discoverSchema(orbitId, employeeId, connectionId, scope.runId);
+        const res = await this.discoverSchema(orbitId, employeeId, connectionId, scope.runId, tablesOf(args));
         return { text: JSON.stringify(res, null, 2), isError: false, uses: [`database:${connectionId}`] };
       }
       if (name === DB_EXPLAIN_TOOL) {
@@ -710,8 +834,19 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
       }
       return { text: `Unknown database tool "${name}".`, isError: true };
     } catch (err) {
-      return { text: redactSecrets(err instanceof Error ? err.message : String(err)), isError: true };
+      return { text: databaseWords(err), isError: true };
     }
+  }
+
+  // What the project of a work order adds to that: which databases are its own, and whether a model may be shown their
+  // values. (0.8.2 asked it of these tools only: a capability's command read through the same broker without it.)
+  async ofProject(orbitId: string, order: { projectBindingId: string | null }, connectionId: string): Promise<{ projectAllowsRawExport: boolean }> {
+    const binding = order.projectBindingId === null ? null : await this.factory.getBinding(orbitId, order.projectBindingId);
+    if (binding === null) return { projectAllowsRawExport: true };
+    if (binding.config.databaseConnectionIds.length > 0 && !binding.config.databaseConnectionIds.includes(connectionId)) {
+      throw refused("database_outside_project", `Database connection ${connectionId} is outside this work order's pinned project binding.`);
+    }
+    return { projectAllowsRawExport: binding.config.dataExportPolicy.allowRawDataExport };
   }
 
   // ---- pool isolation, cancellation & eviction ----------------------------------------------------------------------
@@ -842,6 +977,9 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
       tracker.pid = pidRow.rows[0]?.pid ?? null;
 
       await client.query("BEGIN TRANSACTION READ ONLY");
+      // A statement is read here as sql-tokens.ts reads it, whatever its database is set to, and dates are written one way.
+      await client.query("SET LOCAL standard_conforming_strings = on");
+      await client.query("SET LOCAL datestyle = 'ISO'");
       const searchPath = conn.allowedSchemas.map(quotePgIdent).join(", ");
       await client.query(`SET LOCAL search_path = ${searchPath}`);
       await client.query(`SET LOCAL statement_timeout = ${conn.statementTimeoutMs}`);
@@ -946,12 +1084,12 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
       id: str(r.id),
       orbitId: str(r.account_id),
       name: str(r.name),
-      engine: str(r.engine) as DbEngineKind,
-      environment: str(r.environment) as DbEnvironmentKind,
+      engine: str(r.engine) as DatabaseEngine,
+      environment: str(r.environment) as DatabaseEnvironment,
       host: str(r.host),
       port: Number(r.port),
       databaseName: str(r.database_name),
-      tlsMode: str(r.tls_mode) as DbTlsMode,
+      tlsMode: str(r.tls_mode) as DatabaseTlsMode,
       credentialRef: str(r.credential_ref),
       credentialVersion: Number(r.credential_version),
       allowedSchemas: (r.allowed_schemas as string[]) ?? ["public"],
@@ -978,66 +1116,5 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
   private toView(c: StoredDbConnection, lastAttestation: PgAttestationReport | null): DatabaseConnectionView {
     const { orbitId: _o, credentialRef: _cr, archivedAt: _ar, ...pub } = c;
     return { ...pub, lastAttestation };
-  }
-
-  private validateRegister(raw: unknown): RegisterDatabaseRequest {
-    if (!isRecord(raw)) throw invalid("invalid_request", "Body must be a JSON object.");
-    const name = typeof raw.name === "string" ? raw.name.trim() : "";
-    if (name.length === 0 || name.length > 100) throw invalid("invalid_request", "name must be 1..100 characters.");
-    const engine = raw.engine === "postgresql" || raw.engine === "mssql" || raw.engine === "mysql" ? raw.engine : null;
-    if (engine === null) throw invalid("invalid_request", "engine must be postgresql, mssql or mysql.");
-    const environment =
-      raw.environment === "local" || raw.environment === "dev" || raw.environment === "staging" || raw.environment === "production"
-        ? raw.environment
-        : null;
-    if (environment === null) throw invalid("invalid_request", "environment must be local, dev, staging or production.");
-    const host = typeof raw.host === "string" ? raw.host.trim() : "";
-    if (host.length === 0 || host.length > 255) throw invalid("invalid_request", "host is required.");
-    const port = typeof raw.port === "number" && Number.isInteger(raw.port) && raw.port >= 1 && raw.port <= 65535 ? raw.port : null;
-    if (port === null) throw invalid("invalid_request", "port must be 1..65535.");
-    const databaseName = typeof raw.databaseName === "string" ? raw.databaseName.trim() : "";
-    if (databaseName.length === 0 || databaseName.length > 128) throw invalid("invalid_request", "databaseName is required.");
-    const tlsMode =
-      raw.tlsMode === "require" || raw.tlsMode === "verify-ca" || raw.tlsMode === "verify-full" || raw.tlsMode === "disable-dev-only"
-        ? raw.tlsMode
-        : null;
-    if (tlsMode === null) throw invalid("invalid_request", "tlsMode must be require, verify-ca, verify-full or disable-dev-only.");
-    const user = typeof raw.user === "string" ? raw.user.trim() : "";
-    const password = typeof raw.password === "string" ? raw.password : "";
-    if (user.length === 0 || password.length === 0) throw invalid("invalid_request", "user and password are required.");
-    const allowedSchemas = Array.isArray(raw.allowedSchemas) && raw.allowedSchemas.every((s) => typeof s === "string" && SAFE_IDENT.test(s))
-      ? (raw.allowedSchemas as string[])
-      : ["public"];
-    const strArr = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").map((x) => x.trim()).filter(Boolean) : []);
-    const maskedColumns: Record<string, string> = {};
-    if (isRecord(raw.maskedColumns)) {
-      for (const [k, v] of Object.entries(raw.maskedColumns)) {
-        if (typeof v === "string") maskedColumns[k] = v;
-      }
-    }
-    return {
-      name,
-      engine,
-      environment,
-      host,
-      port,
-      databaseName,
-      tlsMode,
-      user,
-      password,
-      allowedSchemas,
-      allowedTables: strArr(raw.allowedTables),
-      allowedViews: strArr(raw.allowedViews),
-      allowedFunctions: strArr(raw.allowedFunctions),
-      maskedColumns,
-      tenantFilterColumn: typeof raw.tenantFilterColumn === "string" && SAFE_IDENT.test(raw.tenantFilterColumn) ? raw.tenantFilterColumn : null,
-      tenantFilterValue: typeof raw.tenantFilterValue === "string" && raw.tenantFilterValue.length > 0 ? raw.tenantFilterValue : null,
-      allowProviderExport: raw.allowProviderExport === true,
-      maxRows: typeof raw.maxRows === "number" ? Math.min(1000, Math.max(1, Math.floor(raw.maxRows))) : 100,
-      maxBytes: typeof raw.maxBytes === "number" ? Math.min(1_048_576, Math.max(512, Math.floor(raw.maxBytes))) : 65_536,
-      statementTimeoutMs: typeof raw.statementTimeoutMs === "number" ? Math.min(30_000, Math.max(100, Math.floor(raw.statementTimeoutMs))) : 5_000,
-      lockTimeoutMs: typeof raw.lockTimeoutMs === "number" ? Math.min(10_000, Math.max(50, Math.floor(raw.lockTimeoutMs))) : 1_000,
-      maxConcurrency: typeof raw.maxConcurrency === "number" ? Math.min(10, Math.max(1, Math.floor(raw.maxConcurrency))) : 2,
-    };
   }
 }

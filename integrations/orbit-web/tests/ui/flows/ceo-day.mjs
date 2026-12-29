@@ -18,11 +18,11 @@ export default async function ceoDay({ ctx, open, step }) {
   const b = h.owner;
   const at = (instant) => (ctx.clock.ahead = Date.parse(instant) - Date.now());
   // A Monday, an hour after its day began: the first briefing is Tuesday's.
-  at("2027-01-04T09:00:00Z");
+  at("2038-01-04T09:00:00Z");
   const ann = github.person("ann-codes", { name: "Ann Nguyen" });
   const binh = github.person("binh-codes", { name: "Binh Tran" });
   const tools = github.repository("acme/tools", { readers: [ann, binh], defaultBranch: "trunk" });
-  github.work.issue(tools, LOST, { by: binh, assignees: [ann], milestone: { title: "Release 4", dueOn: "2027-01-05T08:00:00Z" } });
+  github.work.issue(tools, LOST, { by: binh, assignees: [ann], milestone: { title: "Release 4", dueOn: "2038-01-05T08:00:00Z" } });
   github.work.issue(tools, SLOW, { by: binh, assignees: [ann] });
   github.work.pullRequest(tools, REVIEW, { by: binh, reviewers: [ann] });
 
@@ -98,7 +98,7 @@ export default async function ceoDay({ ctx, open, step }) {
       ];
       return `${dayPlan({ summary: "The lost row first: Binh waits, and it is due today.", items, unclear: ["Whether Release 4 still goes out today."] })}\n\n${decision()}`;
     };
-    at("2027-01-05T08:00:10Z");
+    at("2038-01-05T08:00:10Z");
     for (let i = 0; i < 2; i += 1) await ctx.minute();
     const { plan } = await ctx.eventually(planned, (d) => d.plan !== null && d.preparing === null, 30_000);
     assert.equal(plan.lines.length, 3);

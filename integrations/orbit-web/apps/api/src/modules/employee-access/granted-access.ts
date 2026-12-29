@@ -33,12 +33,12 @@ export interface GrantedAccess<View, Change> {
   prepare(actor: Actor, holder: Grantee, change: Change): Promise<PreparedGrant>;
 }
 
-class GrantedAccessSlot<View, Change> implements GrantedAccess<View, Change> {
-  private filled: GrantedAccess<View, Change> | null = null;
+class GrantedAccessSlot<View, Change, Access extends GrantedAccess<View, Change> = GrantedAccess<View, Change>> implements GrantedAccess<View, Change> {
+  protected filled: Access | null = null;
 
   constructor(private readonly what: string) {}
 
-  fill(access: GrantedAccess<View, Change>): void {
+  fill(access: Access): void {
     this.filled = access;
   }
 
@@ -62,12 +62,20 @@ export class MailboxAccessSlot extends GrantedAccessSlot<MailboxGrantView, Updat
   }
 }
 
-export type ConversationAccess = GrantedAccess<ConversationGrantView, UpdateConversationAccess>;
+export interface ConversationAccess extends GrantedAccess<ConversationGrantView, UpdateConversationAccess> {
+  // What was let go by what somebody held -- a message that waits for its next try -- is held to what they hold now. Inside the
+  // change's transaction, once all of it is written. (`employeeId` null: anybody's.)
+  lookAgain(accountId: string, employeeId: string | null): Promise<void>;
+}
 export const CONVERSATION_ACCESS = Symbol("CONVERSATION_ACCESS");
 @Injectable()
-export class ConversationAccessSlot extends GrantedAccessSlot<ConversationGrantView, UpdateConversationAccess> {
+export class ConversationAccessSlot extends GrantedAccessSlot<ConversationGrantView, UpdateConversationAccess, ConversationAccess> implements ConversationAccess {
   constructor() {
     super("Teams conversations");
+  }
+
+  async lookAgain(accountId: string, employeeId: string | null): Promise<void> {
+    await this.filled?.lookAgain(accountId, employeeId);
   }
 }
 

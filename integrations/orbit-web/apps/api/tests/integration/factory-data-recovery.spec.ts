@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
 import { Client } from "pg";
 import type {
+  DatabaseConnectionView,
   FactoryOrderView,
   FactoryReadinessView,
   FactoryRequirementView,
@@ -28,7 +29,7 @@ import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandb
 import { FactoryOrchestratorService } from "../../src/contexts/factory/application/factory-orchestrator.service.js";
 import { FactoryVerifierService } from "../../src/contexts/factory/application/factory-verifier.service.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
-import { PgBrokerService, type DatabaseConnectionView } from "../../src/modules/db-intelligence/pg-broker.service.js";
+import { PgBrokerService } from "../../src/modules/db-intelligence/pg-broker.service.js";
 import { FakeSandboxProvider } from "../../src/testing/fake-sandbox.js";
 import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 

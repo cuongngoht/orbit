@@ -453,7 +453,7 @@ function RecordCard({ r, onOpen }: { r: RecordSummary; onOpen: () => void }) {
         </Text>
       </div>
       <div className={s.line}>
-        <Badge appearance="outline" color="subtle">
+        <Badge appearance="outline" color="informative">
           {originText(t, r.origin.kind)}
         </Badge>
         <Text size={200} className={o.muted}>

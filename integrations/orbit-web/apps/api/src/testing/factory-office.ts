@@ -647,8 +647,9 @@ export class FactoryOffice extends TodayKit {
     return this.another(this.own({ dataDir: this.h.dataDir, database: this.h.database, signIn: false }));
   }
 
-  async again(): Promise<Harness> {
-    const h = await this.restart(this.own());
+  // Started again on what it kept (`env`: what of the installation's own settings is another now).
+  async again(env: Record<string, string> = {}): Promise<Harness> {
+    const h = await this.restart(this.own({ env: { ...this.started.env, ...env } }));
     this.sandbox.readInput = (p) => h.app.get(AttemptInputs).read(p);
     this.b = h.owner as Browser;
     return h;
@@ -696,9 +697,9 @@ export class FactoryOffice extends TodayKit {
   requires = (c: CheckThere, revision: string | null = null): ProjectRequiredWorkflow => ({ provider: FACTORY_CHECK_PROVIDER_OF[this.place.registered.source], repositoryId: this.repositoryId, workflowId: c.workflowId, name: c.name, path: c.path, revision });
 
   // A project's word, changed.
-  async says(p: ProjectBindingView, config: Partial<ProjectBindingConfig>): Promise<void> {
+  async says(p: ProjectBindingView, config: Partial<ProjectBindingConfig>): Promise<ProjectBindingView> {
     const now = ok<ProjectBindingView[]>(await this.b.get("/api/factory/bindings")).find((x) => x.id === p.id) as ProjectBindingView;
-    ok(await this.b.send("PATCH", `/api/factory/bindings/${p.id}`, { config: { ...now.config, ...config } }, ifMatch(now.version)));
+    return ok(await this.b.send("PATCH", `/api/factory/bindings/${p.id}`, { config: { ...now.config, ...config } }, ifMatch(now.version)));
   }
 
   // A requirement that was accepted and given to the Factory.

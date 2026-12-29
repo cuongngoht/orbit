@@ -24,6 +24,7 @@ import type { FoundScope, ProviderIdentity } from "./provider.port.js";
 import { asRequestError, isAccessLost, ofTheSignIn, troubleOf } from "./provider-refusals.js";
 import { TodaySignInService } from "./sign-in.service.js";
 import { TodaySyncRunner } from "./sync-runner.js";
+import { TEAMS_COMPANY, type TeamsCompany } from "./teams-company.port.js";
 import { TeamsSubscriptionsService } from "./teams-subscriptions.service.js";
 
 const CONNECTION = "The connection";
@@ -43,6 +44,7 @@ export class TodayConnectionsService {
     @Inject(ConnectionAccess) private readonly access: ConnectionAccess,
     @Inject(TodaySyncRunner) private readonly runner: TodaySyncRunner,
     @Inject(TeamsSubscriptionsService) private readonly subscriptions: TeamsSubscriptionsService,
+    @Inject(TEAMS_COMPANY) private readonly company: TeamsCompany,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -160,8 +162,9 @@ export class TodayConnectionsService {
     return (await this.record(orbitId, id)).view;
   }
 
-  // A Teams account sends nothing any more, at once and without asking Microsoft: what is waiting to be sent as it is held to
-  // this as it would go. To let it again, its person signs in to it again.
+  // A Teams account sends nothing any more, at once and without asking Microsoft: what was let go and is not out yet is called
+  // off with it, and what waits for a person's approval is held to this when they give it. To let it again, its person signs
+  // in to it again.
   async stopSending(actor: Actor, id: string, expected: number): Promise<TodayConnectionView> {
     assertPerson(actor, "says what a Teams account may do");
     const orbitId = actor.command.orbitId;
@@ -173,9 +176,11 @@ export class TodayConnectionsService {
       if (c.view.version !== expected) throw stale("This connection changed since you read it: reload and try again.");
       if (c.view.provider !== "microsoft_teams" || c.view.state === "ended") throw conflictWith("not_a_teams_account", "Only a Teams account of yours that is connected sends messages.");
       if (c.view.canWrite !== true) return;
-      await this.connections.writesNoMore(orbitId, id, CHAT_SEND, this.clock.now().toISOString());
+      const at = this.clock.now().toISOString();
+      await this.connections.writesNoMore(orbitId, id, CHAT_SEND, at);
+      const said = [`${c.view.login} sends nothing any more`, ...(await this.company.silenced(orbitId, id, at))];
       await this.outbox.touched(orbitId, ["today", "teams"]);
-      await this.governance.recorded(actor, "today.connection.stop_sending", "today_connection", id, expected + 1, `${c.view.login} sends nothing any more`);
+      await this.governance.recorded(actor, "today.connection.stop_sending", "today_connection", id, expected + 1, said.join("; "));
     });
     return (await this.record(orbitId, id)).view;
   }

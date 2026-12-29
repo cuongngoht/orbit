@@ -8,7 +8,7 @@
 // `?settings=<section>` opens Settings over any of them.
 import { useCallback, useEffect, useState } from "react";
 
-export const SETTINGS_SECTIONS = ["account", "appearance", "code", "today", "ceo", "ai-connections", "compute", "connections", "connectors", "mcp-servers", "claude-connectors", "skills", "plugins", "api-access", "system"] as const;
+export const SETTINGS_SECTIONS = ["account", "appearance", "code", "today", "ceo", "ai-connections", "compute", "connections", "connectors", "mcp-servers", "claude-connectors", "skills", "plugins", "api-access", "activity", "system"] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 

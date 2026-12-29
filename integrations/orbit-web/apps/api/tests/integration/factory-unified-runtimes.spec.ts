@@ -25,11 +25,11 @@ import type {
   FactoryTransferResult,
   MissionDetail,
   RuntimeConnection,
+  RuntimeSelectionView,
 } from "@orbit-web/contracts";
 import { AttemptInputs } from "../../src/contexts/execution/application/attempt-inputs.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { FactoryOrchestratorService } from "../../src/contexts/factory/application/factory-orchestrator.service.js";
-import type { RuntimeSelectionView } from "../../src/contexts/factory/application/runtime-selector.service.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
 import { homeOf, homePath } from "../../src/infra/connections/homes.js";
 import { AGY_AGENTS_DIR, AGY_LOGIN_FILE } from "../../src/modules/connections/agy-agent.js";

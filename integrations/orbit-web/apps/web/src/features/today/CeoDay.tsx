@@ -1,7 +1,7 @@
 // THE OWNER'S DAY WITH THEIR CEO, ON ORBIT TODAY (0.9.0, F6): the plan it wrote, or why there is none -- never silence where
 // the owner expects one. Until they said what their CEO is given, that is offered, once, and can be refused here; nothing is
 // given before. The list of what waits needs none of it: whatever happens here, that stands.
-import { Button, Link, Menu, MenuItemLink, MenuList, MenuPopover, MenuTrigger, Spinner, Text, makeStyles } from "@fluentui/react-components";
+import { Button, Link, Menu, MenuItemLink, MenuList, MenuPopover, MenuTrigger, Spinner, Text, makeStyles, mergeClasses } from "@fluentui/react-components";
 import { Chat16Regular } from "@fluentui/react-icons";
 import type { CeoDayBlock, CeoDayView } from "@orbit-web/contracts";
 import { useId, useRef, type ReactNode, type RefObject } from "react";
@@ -28,6 +28,7 @@ const WHERE: Readonly<Partial<Record<CeoDayBlock, { key: MessageKey; href: () =>
   off: { key: "today.ceo.openSettings", href: () => settingsHref("ceo") },
   runtime_not_allowed: { key: "today.ceo.openSettings", href: () => settingsHref("ceo") },
   budget_used: { key: "today.ceo.openSettings", href: () => settingsHref("ceo") },
+  briefing_off: { key: "today.ceo.openDay", href: () => settingsHref("today") },
   no_briefing: { key: "today.ceo.openDay", href: () => settingsHref("today") },
   no_company: { key: "today.page.createCompany", href: () => officeHref("overview") },
   no_ceo: { key: "today.ceo.openOffice", href: () => officeHref("overview") },
@@ -41,7 +42,7 @@ function Card({ title, box, children }: { title: string; box?: RefObject<HTMLEle
   const o = useOfficeStyles();
   const id = useId();
   return (
-    <section ref={box} tabIndex={-1} className={`${o.card} ${s.card}`} aria-labelledby={id}>
+    <section ref={box} tabIndex={-1} className={mergeClasses(o.card, s.card)} aria-labelledby={id}>
       <Text as="h2" id={id} size={400} weight="semibold" className={o.headingReset}>
         {title}
       </Text>

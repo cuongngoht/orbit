@@ -11,7 +11,7 @@ import { fakeApi, withStatus, type FakeApi } from "../../testing/fakeApi";
 import { authSession } from "../../testing/fixtures";
 import { renderUi } from "../../testing/render";
 import { factoryApi } from "./factoryApi";
-import { FactoryBindings, type Registered } from "./FactoryBindings";
+import { FactoryBindings, type KnownDatabase, type Registered } from "./FactoryBindings";
 
 beforeEach(() => rememberSession(authSession()));
 afterEach(() => rememberSession(null));
@@ -19,9 +19,14 @@ afterEach(() => rememberSession(null));
 const SITE = "f0000000-0000-4000-8000-000000000007";
 const REGISTERED: Registered[] = [registeredRepository(), registeredRepository({ id: SITE, fullName: "acme/site", name: "site", externalId: "acme/site" })];
 
-function Page({ registered, installationLets }: { registered: readonly Registered[] | null; installationLets: boolean | null }) {
+interface Around {
+  registered: readonly Registered[] | null;
+  databases: readonly KnownDatabase[] | null;
+  installationLets: boolean | null;
+}
+function Page(around: Around) {
   const bindings = useResource<ProjectBindingView[]>((signal) => factoryApi.bindings(signal), []);
-  return <FactoryBindings bindings={bindings} registered={registered} installationLets={installationLets} />;
+  return <FactoryBindings bindings={bindings} {...around} />;
 }
 
 // The projects as the server keeps them: what is written there is what is read next.
@@ -47,8 +52,7 @@ function kept(first: ProjectBindingView[]): { api: FakeApi; all: () => ProjectBi
   return { api, all: () => all };
 }
 
-const show = (o: { registered?: readonly Registered[] | null; installationLets?: boolean | null } = {}) =>
-  renderUi(<Page registered={o.registered === undefined ? REGISTERED : o.registered} installationLets={o.installationLets === undefined ? true : o.installationLets} />);
+const show = (o: Partial<Around> = {}) => renderUi(<Page registered={REGISTERED} databases={[]} installationLets {...o} />);
 
 describe("the Factory's projects", () => {
   test("each says what its work may use and do, in words", async () => {
@@ -162,6 +166,80 @@ describe("the Factory's projects", () => {
       dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: false },
     });
     expect(within(await screen.findByRole("listitem", { name: "Tools" })).getByText("staging")).toBeInTheDocument();
+  });
+
+  // ---- what else its work is held to -------------------------------------------------------------------------------------------
+
+  const FREIGHT = { id: "f0000000-0000-4000-8000-000000000031", name: "Freight" };
+  const PAYROLL = { id: "f0000000-0000-4000-8000-000000000032", name: "Payroll" };
+  const GONE = "f00000dd-0000-4000-8000-000000000033";
+
+  // (0.8.2 held the work to all three, and showed none of them to anybody.)
+  test("which databases, which AI and how much an attempt may cost are said where the project says it", async () => {
+    kept([
+      projectBinding({ databaseConnectionIds: [FREIGHT.id, GONE], maxSpendUsd: 40, dataExportPolicy: { allowedProviders: ["claude", "agy"], allowRawDataExport: false } }),
+      projectBinding({}, { id: "f0000000-0000-4000-8000-000000000009", name: "Open" }),
+    ]);
+    show({ databases: [FREIGHT, PAYROLL] });
+    const tools = within(await screen.findByRole("listitem", { name: "Tools" }));
+    expect(tools.getByText("Freight, a database that is not here any more (f00000dd)")).toBeInTheDocument();
+    expect(tools.getByText("Claude Code, Google Antigravity")).toBeInTheDocument();
+    expect(tools.getByText("40 USD. An AI is used only where its cost is known, and a subscription's is not.")).toBeInTheDocument();
+    const free = within(screen.getByRole("listitem", { name: "Open" }));
+    expect(free.getByText("Every one its engineer may read")).toBeInTheDocument();
+    expect(free.queryByText("AI it may run on")).toBeNull();
+    expect(free.queryByText("Most an attempt may cost")).toBeNull();
+  });
+
+  test("they are chosen there: a database, and at least one AI", async () => {
+    const { api } = kept([projectBinding({ maxSpendUsd: 40 })]);
+    show({ databases: [FREIGHT, PAYROLL] });
+    await userEvent.click(await screen.findByRole("button", { name: "Change Tools" }));
+    const form = within(screen.getByRole("form", { name: "Change Tools" }));
+    const databases = within(form.getByRole("group", { name: "Databases its work may read" }));
+    await userEvent.click(databases.getByRole("checkbox", { name: "Payroll" }));
+    const group = form.getByRole("group", { name: "AI its work may run on" });
+    const ai = within(group);
+    for (const name of ["Claude Code", "OpenAI Codex", "Google Antigravity"]) await userEvent.click(ai.getByRole("checkbox", { name }));
+    await userEvent.click(form.getByRole("button", { name: "Save" }));
+    expect(form.getByRole("alert")).toHaveTextContent("Choose at least one: without any, no work of it can be given to anybody.");
+    expect(group).toHaveAccessibleDescription(/^What its work reads goes to the provider of the one it runs on\. Choose at least one/);
+    expect(api.calls.some((c) => c.method === "PATCH")).toBe(false);
+    await userEvent.click(ai.getByRole("checkbox", { name: "Claude Code" }));
+    await userEvent.click(form.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Tools was changed."));
+    expect(api.calls.find((c) => c.method === "PATCH")?.body).toMatchObject({ config: { databaseConnectionIds: [PAYROLL.id], dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: false }, maxSpendUsd: 40 } });
+  });
+
+  // A project that names databases which are all gone may read none; one that names none may read every one. So one that is
+  // gone stays named until somebody lets it go.
+  test("a database that is gone stays named until it is let go: dropping it silently would open every other", async () => {
+    const { api } = kept([projectBinding({ databaseConnectionIds: [GONE] })]);
+    show({ databases: [FREIGHT] });
+    await userEvent.click(await screen.findByRole("button", { name: "Change Tools" }));
+    let form = within(screen.getByRole("form", { name: "Change Tools" }));
+    expect(form.getByRole("checkbox", { name: "a database that is not here any more (f00000dd)" })).toBeChecked();
+    await userEvent.type(form.getByRole("textbox", { name: "Environments it may change" }), "staging");
+    await userEvent.click(form.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Tools was changed."));
+    expect(api.calls.find((c) => c.method === "PATCH")?.body).toMatchObject({ config: { databaseConnectionIds: [GONE] } });
+    await userEvent.click(await screen.findByRole("button", { name: "Change Tools" }));
+    form = within(screen.getByRole("form", { name: "Change Tools" }));
+    await userEvent.click(form.getByRole("checkbox", { name: "a database that is not here any more (f00000dd)" }));
+    await userEvent.click(form.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.calls.filter((c) => c.method === "PATCH")).toHaveLength(2));
+    expect(api.calls.filter((c) => c.method === "PATCH")[1]?.body).toMatchObject({ config: { databaseConnectionIds: [] } });
+  });
+
+  test("the databases could not be read: said, and what the project names of them stays", async () => {
+    const { api } = kept([projectBinding({ databaseConnectionIds: [FREIGHT.id] })]);
+    show({ databases: null });
+    await userEvent.click(await screen.findByRole("button", { name: "Change Tools" }));
+    const form = within(screen.getByRole("form", { name: "Change Tools" }));
+    expect(form.getByText("The databases could not be read. The ones it names stay as they are.")).toBeInTheDocument();
+    await userEvent.type(form.getByRole("textbox", { name: "Environments it may change" }), "staging");
+    await userEvent.click(form.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.calls.find((c) => c.method === "PATCH")?.body).toMatchObject({ config: { databaseConnectionIds: [FREIGHT.id] } }));
   });
 
   // ---- which checks have to pass ---------------------------------------------------------------------------------------------
@@ -293,7 +371,8 @@ describe("the Factory's projects", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Change Tools" }));
     const form = screen.getByRole("form", { name: "Change Tools" });
     expect(within(form).getByText(/The company's repositories could not be read/)).toBeInTheDocument();
-    expect(within(form).queryByRole("checkbox")).toBeNull();
+    expect(within(within(form).getByRole("group", { name: "Repositories its work may use" })).queryByRole("checkbox")).toBeNull();
+    expect(within(form).queryByRole("group", { name: /^Checks/ })).toBeNull();
     await userEvent.click(within(form).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.calls.some((c) => c.method === "PATCH")).toBe(true));
     expect((api.calls.find((c) => c.method === "PATCH")?.body as { config: ProjectBindingConfig }).config).toMatchObject({ allowedRepositoryIds: [REPOSITORY_ID, SITE], requiredWorkflows: [requiredWorkflow()] });

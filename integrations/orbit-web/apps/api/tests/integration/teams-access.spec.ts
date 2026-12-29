@@ -47,7 +47,7 @@ describe("a person's Teams conversations, for those who were let read them", () 
   const connection = async (id: string): Promise<TodayConnectionView> => ok<TodayConnectionsView>(await b.get("/api/today/connections")).teams.find((t) => t.connection.id === id)?.connection as TodayConnectionView;
 
   before(async () => {
-    kit.goTo("2027-01-05T02:00:00Z");
+    kit.goTo("2038-01-05T02:00:00Z");
     h = await kit.open("Contoso");
     leaks.listen();
     b = kit.b;

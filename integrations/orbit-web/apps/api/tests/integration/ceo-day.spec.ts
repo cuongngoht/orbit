@@ -139,9 +139,9 @@ describe("the owner's day and their CEO", () => {
   }
 
   // Somebody whose day begins at 08:00 in Ho Chi Minh City (01:00 UTC), who watches a repository of their own -- on Monday
-  // 4 January 2027 at 09:00 there, after that day's hour, so that their first briefing is Tuesday's.
+  // 4 January 2038 at 09:00 there, after that day's hour, so that their first briefing is Tuesday's.
   async function person(): Promise<Omit<Owner, "ai" | "mind"> & { company: string }> {
-    kit.goTo("2027-01-04T02:00:00Z");
+    kit.goTo("2038-01-04T02:00:00Z");
     const n = owners++;
     const gh = PEOPLE[n] as GitHubPerson;
     const name = `owner-${n + 1}`;
@@ -190,7 +190,7 @@ describe("the owner's day and their CEO", () => {
   const board = async (b: Browser): Promise<TodayItemView[]> => Object.values(ok<TodayBoard>(await b.get("/api/today?limit=100")).groups).flatMap((g) => g.items);
   const on = async (b: Browser, title: string): Promise<TodayItemView> => (await board(b)).find((i) => i.title === title) as TodayItemView;
   // Tuesday at 08:00 in Ho Chi Minh City, and what is done in that minute.
-  async function morning(at = "2027-01-05T01:00:10Z", ...servers: Harness[]): Promise<void> {
+  async function morning(at = "2038-01-05T01:00:10Z", ...servers: Harness[]): Promise<void> {
     kit.goTo(at);
     await kit.minute(...servers);
   }
@@ -222,7 +222,7 @@ describe("the owner's day and their CEO", () => {
   }
 
   before(async () => {
-    kit.goTo("2027-01-04T02:00:00Z");
+    kit.goTo("2038-01-04T02:00:00Z");
     h = await kit.start(WITH);
   });
   after(async () => {
@@ -234,15 +234,15 @@ describe("the owner's day and their CEO", () => {
 
   test("by itself, once for a working day: with nobody signed in, by two servers, and nothing else comes of it", async () => {
     const p = await owner();
-    issue(p, "Late", "2027-01-04T08:00:00Z");
+    issue(p, "Late", "2038-01-04T08:00:00Z");
     issue(p, "Some time");
     github.work.pullRequest(p.repo, "Round half up", { by: cara, reviewers: [p.gh] });
     await read(p);
     await allow(p, { plansDay: true });
-    assert.deepEqual((await day(p.b)).next, { at: "2027-01-05T01:00:00.000Z", period: "2027-01-05" });
+    assert.deepEqual((await day(p.b)).next, { at: "2038-01-05T01:00:00.000Z", period: "2038-01-05" });
     p.mind.answer = (prompt) => {
       const [late, some] = [label(prompt, "Late"), label(prompt, "Some time")];
-      return `Here is your day.\n\n${block("orbit-day-plan", { summary: `Start with [${late}]; three things wait.`, items: [{ work: late, why: "It is overdue.", minutes: 45, evidence: [some], due: "2031-01-01", url: "https://elsewhere.example" }, { work: some, why: "Nobody waits for it.", minutes: 20 }] })}\n\n${decision({ work: [late] })}`;
+      return `Here is your day.\n\n${block("orbit-day-plan", { summary: `Start with [${late}]; three things wait.`, items: [{ work: late, why: "It is overdue.", minutes: 45, evidence: [some], due: "2042-01-01", url: "https://elsewhere.example" }, { work: some, why: "Nobody waits for it.", minutes: 20 }] })}\n\n${decision({ work: [late] })}`;
     };
     // Their last page is closed: nobody is signed in.
     ok(await p.b.send("POST", "/api/auth/logout"), 200);
@@ -250,7 +250,7 @@ describe("the owner's day and their CEO", () => {
 
     const second = await kit.another({ ...WITH, dataDir: h.dataDir, database: h.database, signIn: false });
     try {
-      await morning("2027-01-05T01:00:10Z", h, second);
+      await morning("2038-01-05T01:00:10Z", h, second);
       await eventually(() => tries(p.b), (t) => t.length > 0 && t.every(([, outcome]) => outcome !== null), 30_000);
       await kit.minute(h, second);
     } finally {
@@ -261,16 +261,16 @@ describe("the owner's day and their CEO", () => {
 
     const b = await h.signIn(p.name);
     const d = await day(b);
-    assert.deepEqual([d.day, d.blocked, d.preparing, d.failed, d.runs, d.next], ["2027-01-05", null, null, null, { used: 1, allowed: 2 }, { at: "2027-01-06T01:00:00.000Z", period: "2027-01-06" }]);
+    assert.deepEqual([d.day, d.blocked, d.preparing, d.failed, d.runs, d.next], ["2038-01-05", null, null, null, { used: 1, allowed: 2 }, { at: "2038-01-06T01:00:00.000Z", period: "2038-01-06" }]);
     const plan = d.plan as CeoPlanView;
-    assert.deepEqual([plan.period, plan.author.name, plan.conversationId, plan.open, plan.settled, plan.given, plan.waited, plan.complete, plan.withheld, plan.notes], ["2027-01-05", "An", null, true, null, 3, 3, true, [], []]);
+    assert.deepEqual([plan.period, plan.author.name, plan.conversationId, plan.open, plan.settled, plan.given, plan.waited, plan.complete, plan.withheld, plan.notes], ["2038-01-05", "An", null, true, null, 3, 3, true, [], []]);
     assert.equal(plan.summary, 'Start with "Late"; three things wait.', "a label is called by what it names");
     // What each thing is, when it is due and where it is are Orbit's own; the times are found around the day.
     assert.deepEqual(
       plan.lines.map((l) => [l.item?.title, l.item?.due?.day, l.item?.url, l.why, l.minutes, l.standing, l.slot]),
       [
-        ["Late", "2027-01-04", `https://github.com/${p.repo.owner}/${p.repo.name}/issues/1`, "It is overdue.", 45, "free", { day: "2027-01-05", from: "08:05", until: "08:50" }],
-        ["Some time", undefined, `https://github.com/${p.repo.owner}/${p.repo.name}/issues/2`, "Nobody waits for it.", 20, "free", { day: "2027-01-05", from: "08:50", until: "09:10" }],
+        ["Late", "2038-01-04", `https://github.com/${p.repo.owner}/${p.repo.name}/issues/1`, "It is overdue.", 45, "free", { day: "2038-01-05", from: "08:05", until: "08:50" }],
+        ["Some time", undefined, `https://github.com/${p.repo.owner}/${p.repo.name}/issues/2`, "Nobody waits for it.", 20, "free", { day: "2038-01-05", from: "08:50", until: "09:10" }],
       ],
     );
     assert.deepEqual(plan.lines[0]?.evidence.map((e) => [e.kind, e.title]), [["work", "Some time"]]);
@@ -279,8 +279,8 @@ describe("the owner's day and their CEO", () => {
     const [asked = ""] = p.mind.asked;
     assert.match(asked, /^The owner is not here\. Do what the day section asks/);
     assert.ok(!/<owner-|<conversation-/.test(asked));
-    assert.match(section(asked, "today"), /^The owner's day, on Orbit Today:\nIt is Tuesday 2027-01-05, 08:00, where the owner is \(Asia\/Ho_Chi_Minh\); their day ends at 19:00\.\nAll 3 that wait for the owner/);
-    assert.match(section(asked, "today"), /^W1: "Late" -- GitHub issue #1 in acme\/repo-\d+; assigned to the owner; overdue; due 2027-01-04 \(Milestone v2\);/m);
+    assert.match(section(asked, "today"), /^The owner's day, on Orbit Today:\nIt is Tuesday 2038-01-05, 08:00, where the owner is \(Asia\/Ho_Chi_Minh\); their day ends at 19:00\.\nAll 3 that wait for the owner/);
+    assert.match(section(asked, "today"), /^W1: "Late" -- GitHub issue #1 in acme\/repo-\d+; assigned to the owner; overdue; due 2038-01-04 \(Milestone v2\);/m);
     assert.ok(!section(asked, "today").includes("http"));
     for (const { key } of await board(b)) assert.ok(!asked.includes(key.slice(5)), "no id of the owner's things");
 
@@ -295,9 +295,9 @@ describe("the owner's day and their CEO", () => {
 
     // The next working day has its own.
     p.mind.answer = plansAll;
-    await morning("2027-01-06T01:00:10Z");
+    await morning("2038-01-06T01:00:10Z");
     const next = await ended(b);
-    assert.deepEqual([next.plan?.period, next.runs], ["2027-01-06", { used: 1, allowed: 2 }]);
+    assert.deepEqual([next.plan?.period, next.runs], ["2038-01-06", { used: 1, allowed: 2 }]);
     assert.deepEqual(await tries(b), [["briefing", "made", null], ["briefing", "made", null]]);
   });
 
@@ -321,10 +321,10 @@ describe("the owner's day and their CEO", () => {
     assert.deepEqual(await blocked(), ["no_briefing", "no_briefing"]);
 
     await morning();
-    assert.deepEqual(ok<TodayBriefingPage>(await p.b.get("/api/today/briefings")).briefings.map((x) => x.period), ["2027-01-05"]);
+    assert.deepEqual(ok<TodayBriefingPage>(await p.b.get("/api/today/briefings")).briefings.map((x) => x.period), ["2038-01-05"]);
     assert.deepEqual([await blocked(), await tries(p.b)], [["nothing_to_do", "nothing_to_do"], []]);
     // Something waits at nine: the day still has its turn.
-    kit.goTo("2027-01-05T02:00:00Z");
+    kit.goTo("2038-01-05T02:00:00Z");
     github.work.issue(p.repo, "Came at nine", { by: cara, assignees: [p.gh] });
     await read(p);
     await kit.minute();
@@ -336,8 +336,8 @@ describe("the owner's day and their CEO", () => {
     const without = await day(p.b);
     assert.deepEqual([without.blocked?.code, without.ceo, without.plan?.lines.length], ["ceo_unavailable", null, 1]);
     assert.equal(codeOf(await prepare(p.b)), "ceo_unavailable");
-    await morning("2027-01-06T01:00:10Z");
-    assert.deepEqual(ok<TodayBriefingPage>(await p.b.get("/api/today/briefings")).briefings.map((x) => x.period), ["2027-01-06", "2027-01-05"], "the briefing asks no AI");
+    await morning("2038-01-06T01:00:10Z");
+    assert.deepEqual(ok<TodayBriefingPage>(await p.b.get("/api/today/briefings")).briefings.map((x) => x.period), ["2038-01-06", "2038-01-05"], "the briefing asks no AI");
     assert.equal((await day(p.b)).plan, null);
     assert.equal(m.asked.length, 1);
     await onlyRead(p.b);
@@ -373,9 +373,9 @@ describe("the owner's day and their CEO", () => {
 
     // The next day begins anew -- and with one run allowed, one is all there is.
     await allow(p, { runsADay: 1 });
-    await morning("2027-01-06T01:00:10Z");
+    await morning("2038-01-06T01:00:10Z");
     const next = await ended(p.b);
-    assert.deepEqual([next.plan?.period, next.runs, next.blocked?.code], ["2027-01-06", { used: 1, allowed: 1 }, "budget_used"]);
+    assert.deepEqual([next.plan?.period, next.runs, next.blocked?.code], ["2038-01-06", { used: 1, allowed: 1 }, "budget_used"]);
     assert.equal(p.mind.asked.length, 4);
   });
 
@@ -563,7 +563,7 @@ describe("the owner's day and their CEO", () => {
 
   test("the four questions are answered from what waits, named by what it is, and none makes a mission", async () => {
     const p = await owner();
-    issue(p, "Due at nine", "2027-01-05T02:00:00Z");
+    issue(p, "Due at nine", "2038-01-05T02:00:00Z");
     github.work.pullRequest(p.repo, "Cara waits", { by: cara, reviewers: [p.gh] });
     await read(p);
     await morning();
@@ -591,7 +591,7 @@ describe("the owner's day and their CEO", () => {
     const said = await answered(p.b, await say(p.b, "Plan my afternoon", sent.conversationId));
     assert.deepEqual([said.text, typeof said.intent?.dayPlan], ["Your afternoon.", "string"]);
     const plan = ok<CeoPlanView>(await p.b.get(`/api/executive/day/plans/${said.intent?.dayPlan}`));
-    assert.deepEqual([plan.conversationId, plan.period, plan.lines.map((l) => [l.item?.title, l.slot?.from, l.slot?.until])], [sent.conversationId, "2027-01-05", [["Cara waits", "13:00", "13:30"], ["Due at nine", "13:30", "14:30"]]]);
+    assert.deepEqual([plan.conversationId, plan.period, plan.lines.map((l) => [l.item?.title, l.slot?.from, l.slot?.until])], [sent.conversationId, "2038-01-05", [["Cara waits", "13:00", "13:30"], ["Due at nine", "13:30", "14:30"]]]);
     // It is the newest of its day, and cost none of the runs the owner allows for plans.
     const d = await day(p.b);
     assert.deepEqual([d.plan?.id, d.runs.used], [plan.id, 0]);
@@ -602,7 +602,7 @@ describe("the owner's day and their CEO", () => {
     assert.equal(turns.length, 4);
     for (const t of turns) {
       assert.ok(!/Due at nine|Cara waits/.test(JSON.stringify(t.records)));
-      assert.match(JSON.stringify(t.records), /Orbit Today, as it was 2027-01-05 08:00: all 2 that waited for the owner \(GitHub\)\./);
+      assert.match(JSON.stringify(t.records), /Orbit Today, as it was 2038-01-05 08:00: all 2 that waited for the owner \(GitHub\)\./);
     }
   });
 
@@ -652,27 +652,27 @@ describe("the owner's day and their CEO", () => {
     p.mind.answer = (prompt) => `${block("orbit-day-plan", { summary: "In order.", items: ["One", "Two", "Three"].map((t) => ({ work: label(prompt, t), why: "It waits for you.", minutes: 30 })) })}\n\n${decision()}`;
     await morning();
     const two = await on(p.b, "Two");
-    await kit.plan(p.b, two.key, { slot: { day: "2027-01-05", from: "08:00", until: "09:00" } });
+    await kit.plan(p.b, two.key, { slot: { day: "2038-01-05", from: "08:00", until: "09:00" } });
     const elsewhere = (await on(p.b, "Elsewhere")).key;
-    await kit.plan(p.b, elsewhere, { slot: { day: "2027-01-05", from: "09:30", until: "10:00" } });
+    await kit.plan(p.b, elsewhere, { slot: { day: "2038-01-05", from: "09:30", until: "10:00" } });
     const plan = await prepared(p);
     assert.equal((await day(p.b)).chosen, true);
     const line = (title: string) => plan.lines.find((l) => l.item?.title === title) as CeoPlanView["lines"][number];
     // What the owner set aside is theirs: it stands as it is, and the others go around it.
-    assert.deepEqual([line("Two").standing, line("Two").slot], ["planned", { day: "2027-01-05", from: "08:00", until: "09:00" }]);
+    assert.deepEqual([line("Two").standing, line("Two").slot], ["planned", { day: "2038-01-05", from: "08:00", until: "09:00" }]);
     assert.deepEqual([line("One").slot?.from, line("Three").slot?.from], ["09:00", "10:00"]);
     // A time of theirs that no line is about is said beside them -- of that day, and while the plan can be taken.
-    assert.deepEqual(plan.busy.map((x) => [x.key, x.title, x.start]), [[elsewhere, "Elsewhere", "2027-01-05T02:30:00.000Z"]]);
-    await kit.plan(p.b, elsewhere, { slot: { day: "2027-01-06", from: "09:30", until: "10:00" } });
+    assert.deepEqual(plan.busy.map((x) => [x.key, x.title, x.start]), [[elsewhere, "Elsewhere", "2038-01-05T02:30:00.000Z"]]);
+    await kit.plan(p.b, elsewhere, { slot: { day: "2038-01-06", from: "09:30", until: "10:00" } });
     assert.deepEqual(ok<CeoPlanView>(await p.b.get(`/api/executive/day/plans/${plan.id}`)).busy, []);
-    await kit.plan(p.b, elsewhere, { slot: { day: "2027-01-05", from: "09:30", until: "10:00" } });
+    await kit.plan(p.b, elsewhere, { slot: { day: "2038-01-05", from: "09:30", until: "10:00" } });
 
     const path = `/api/executive/day/plans/${plan.id}/apply`;
     const take = (title: string, slot: Partial<NonNullable<ApplyCeoPlan["lines"][number]["slot"]>> = {}) => ({ key: line(title).key, version: line(title).item?.plan.version ?? 0, slot: { ...(line(title).slot as object), ...slot } });
     const send = (lines: unknown[], version = plan.version) => p.b.send("POST", path, { lines }, ifMatch(version));
     assert.equal(codeOf(await send([take("One")], plan.version + 1)), "stale_version");
     assert.equal(codeOf(await send([{ ...take("One"), key: `item:${randomUUID()}` }])), "not_in_plan");
-    assert.equal(codeOf(await send([take("One", { day: "2027-01-06" })])), "another_day");
+    assert.equal(codeOf(await send([take("One", { day: "2038-01-06" })])), "another_day");
     assert.equal(codeOf(await send([take("One", { from: "07:00", until: "07:30" })])), "time_is_over");
     // "Three" was pinned in another tab since: not even the first time is set aside.
     await kit.plan(p.b, line("Three").key, { pinned: true });
@@ -685,7 +685,7 @@ describe("the owner's day and their CEO", () => {
 
     // As they left it: one left out, one later.
     const taken = ok<CeoPlanView>(await send([take("One", { from: "14:00", until: "14:30" })]));
-    assert.deepEqual([taken.settled?.how, taken.open, taken.busy, (await on(p.b, "One")).plan.slot], ["applied", false, [], { start: "2027-01-05T07:00:00.000Z", end: "2027-01-05T07:30:00.000Z" }]);
+    assert.deepEqual([taken.settled?.how, taken.open, taken.busy, (await on(p.b, "One")).plan.slot], ["applied", false, [], { start: "2038-01-05T07:00:00.000Z", end: "2038-01-05T07:30:00.000Z" }]);
     assert.equal((await on(p.b, "Three")).plan.slot, null);
     assert.equal(codeOf(await p.b.send("POST", path, { lines: [take("Three")] }, ifMatch(taken.version))), "plan_settled");
     await onlyRead(p.b);
@@ -699,7 +699,7 @@ describe("the owner's day and their CEO", () => {
     assert.equal(codeOf(await prepare(p.b)), "budget_used");
     await allow(p, { runsADay: 3 });
     const late = await prepared(p);
-    kit.goTo("2027-01-05T12:00:00Z");
+    kit.goTo("2038-01-05T12:00:00Z");
     assert.equal(codeOf(await p.b.send("POST", path, { lines: [{ ...take("Three", { from: "20:00", until: "20:30" }), version: 1 }] }, ifMatch(late.version))), "plan_over");
     const over = await day(p.b);
     assert.deepEqual([over.blocked?.code, over.plan?.open, over.plan?.lines.every((l) => l.slot === null)], ["day_over", false, true]);
@@ -779,8 +779,8 @@ describe("the owner's day and their CEO", () => {
     issue(p, "Later");
     await read(p);
     await morning();
-    assert.deepEqual([await tries(p.b), (await day(p.b)).next], [[], { at: "2027-01-05T02:30:00.000Z", period: "2027-01-05" }]);
-    await morning("2027-01-05T02:30:05Z");
+    assert.deepEqual([await tries(p.b), (await day(p.b)).next], [[], { at: "2038-01-05T02:30:00.000Z", period: "2038-01-05" }]);
+    await morning("2038-01-05T02:30:05Z");
     await ended(p.b);
     assert.deepEqual(await tries(p.b), [["briefing", "made", null]]);
     assert.match(section(p.mind.asked[0] ?? "", "day"), /Write every text of the plan in Vietnamese \(vi\)\./);

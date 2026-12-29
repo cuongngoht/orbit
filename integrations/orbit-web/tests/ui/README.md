@@ -15,7 +15,7 @@ export ORBIT_WEB_TEST_DATABASE_URL=…   # node scripts/test-db.mjs starts one i
 | Command | What it writes |
 |---|---|
 | `node tests/ui/capture.mjs --out=tests/ui/results/<label> [--release=<v>] [--screens=…] [--viewports=…] [--themes=…]` | every listed screen, as whom it names (`who`: Ann, Kim, Mia or Lee, nobody yet, or the acceptance organization's owner) and when (`when`), at 1440×900, 834×1112 and 390×844, light and dark (`screens/`), the browser's console errors, and axe-core's automated WCAG 2.x A/AA findings per screen (`axe/`, `REPORT.md`, `evidence.json`). axe is an evaluation aid: passing it is not conformance. |
-| `node tests/ui/flows.mjs [--only=teams,messages,conversations,delegation,ceo-day,reviews,pull-requests,deliveries] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
+| `node tests/ui/flows.mjs [--only=journey,activity,teams,messages,conversations,delegation,ceo-day,reviews,pull-requests,deliveries] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
 | `node tests/ui/floor-perf.mjs --out=… [--sizes=10,50,100,200] [--seconds=10]` | the Office overview's cost in a real Chromium at each office size: main-thread script/task/layout/style time per second (Chrome's own metrics), long tasks, frame times, DOM size (`FLOOR.md`, `floor.json`, a screenshot per size) |
 | `node tests/ui/upgrade-fixture.mjs --out=…` | the next release's upgrade fixture: a database as THIS release left it (run on the release's own tree) |
 
@@ -50,6 +50,32 @@ taken yet, and answered *Which of my work already has a mission?* (`lib/ceo.mjs`
 
 A rule of hers has reviews prepared that waited four hours. Quynh, who is the department for that, prepared one: it found
 that a discount can be more than the cart is worth, and ran the project's tests (`lib/reviews.mjs`).
+
+## A day with Orbit, by keyboard (`flows/journey.mjs`)
+
+Fourteen steps, from the evening somebody new sets Orbit up to the next afternoon, with no company and no AI. They connect
+GitHub with the code the page shows, and Azure DevOps, and choose three repositories, a project and a repository of it. At
+eight the page and the briefing say what needs them, who waits for it, and that one of five sources could not be read. Two
+things are put off until half past one; one of them is merged at 13:20, and at 13:30 they are told of the other alone. One
+thing has an address: *Back* returns to the list, and the address opens it anywhere. A repository that is no longer theirs
+to read is gone from every page that is open. The server is started again under the open page, which goes on by itself and
+finds what was new meanwhile. Somebody else on the installation sees nothing of it. The same at the sizes of a tablet and a
+phone, light and dark: no control is covered or out of reach, and no page is wider than its screen. At the end, nothing was
+written at a provider and no AI was asked anything.
+
+Everything on the way is done with the keyboard (`lib/keyboard.mjs`: a control is walked to with Tab as a person does, and
+after each thing that opens or closes the keyboard has to be somewhere on the page). `boot().restart()` starts the server
+again on its own files, database and port. `lib/layout.mjs` says which controls cannot be reached and what is wider than
+shown; the captures use the same.
+
+## What goes on by itself (`flows/activity.mjs`)
+
+Nine steps on *Settings → Activity*. To somebody new nothing goes on yet, and each line says where it begins. Of Ann's day it
+says first which project she may not read any more, and leads to where that is put right. What GitHub does not answer Orbit goes
+on with by itself, and the open page says so once it did. What Orbit gave up on says why, and is tried again right there. What
+ran is read by what it was about and how it ended; a line leads to everything the audit recorded with it, and *Back* returns.
+Reading is switched off: nobody is asked anything, and what it did stays. It is switched on again and goes on, and nothing
+leaves Orbit for it.
 
 ## Microsoft (`lib/microsoft.mjs`)
 

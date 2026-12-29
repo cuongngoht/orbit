@@ -134,6 +134,11 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
     this.handlers.set(handler.kind, handler);
   }
 
+  // Every kind of work somebody here does.
+  kinds(): string[] {
+    return [...this.handlers.keys()];
+  }
+
   onApplicationBootstrap(): void {
     this.timer = setInterval(() => this.kick(), SWEEP_MS);
     this.timer.unref();

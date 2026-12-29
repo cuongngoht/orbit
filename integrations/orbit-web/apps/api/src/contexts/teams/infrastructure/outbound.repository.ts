@@ -131,7 +131,7 @@ const WITH_NAMES = `SELECT o.*, c.login, e.name AS employee_name, m.title AS mis
 // The states in which one piece of work has said something to a chat, or is about to (as the index outbound_once has it).
 const SAID = ["awaiting_approval", "ready", "sending", "sent", "unknown"];
 // Those Microsoft was not asked for yet.
-const UNSENT = ["awaiting_approval", "ready"];
+export const UNSENT: readonly TeamsOutboundState[] = ["awaiting_approval", "ready"];
 
 @Injectable()
 export class TeamsOutboundRepository {
@@ -183,6 +183,11 @@ export class TeamsOutboundRepository {
     return (await this.db.query(`${WITH_NAMES} WHERE o.account_id = $1 AND o.state = 'unknown' AND o.look_at IS NULL ORDER BY o.updated_at DESC, o.id LIMIT $2`, [orbitId, limit])).map(recordOf);
   }
 
+  // Those that were let go and wait for their next try: one employee's, or everybody's.
+  async waiting(orbitId: string, employeeId: string | null): Promise<OutboundRecord[]> {
+    return (await this.db.query(`${WITH_NAMES} WHERE o.account_id = $1 AND o.state = 'ready' AND ($2::uuid IS NULL OR o.employee_id = $2) ORDER BY o.created_at, o.id`, [orbitId, employeeId])).map(recordOf);
+  }
+
   // A change of a row as it was read: false when it moved since, and nothing is written.
   async write(read: OutboundRecord, change: OutboundChange, at: string): Promise<boolean> {
     const o = { ...read, ...change };
@@ -206,8 +211,8 @@ export class TeamsOutboundRepository {
     return (await this.db.query("SELECT account_id, id FROM teams.outbound WHERE look_at <= $1 ORDER BY look_at, id LIMIT $2", [now, limit])).map((r) => ({ orbitId: String(r.account_id), id: String(r.id) }));
   }
 
-  // An account's messages Microsoft was not asked for yet are called off (it was removed): how many.
-  cancelUnsent(orbitId: string, connectionId: string, reason: string, at: string): Promise<number> {
-    return this.db.run("UPDATE teams.outbound SET state = 'cancelled', reason = $4, updated_at = $5, version = version + 1 WHERE account_id = $1 AND connection_id = $2 AND state = ANY ($3::text[])", [orbitId, connectionId, UNSENT, kept(reason), at]);
+  // An account's messages in these states, for which Microsoft was not asked yet, are called off: how many.
+  cancelUnsent(orbitId: string, connectionId: string, states: readonly TeamsOutboundState[], reason: string, at: string): Promise<number> {
+    return this.db.run("UPDATE teams.outbound SET state = 'cancelled', reason = $4, updated_at = $5, version = version + 1 WHERE account_id = $1 AND connection_id = $2 AND state = ANY ($3::text[])", [orbitId, connectionId, [...states], kept(reason), at]);
   }
 }

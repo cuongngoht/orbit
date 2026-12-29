@@ -121,3 +121,14 @@ describe("a pull request's approval", () => {
     expect(screen.getByText(/Approving lets this one operation go, once/)).toBeInTheDocument();
   });
 });
+
+// A connector's own write (not the Factory's): its proof is shown, and a long change is folded and told of by its size.
+test("a connector's pull request says what was verified of it, and folds a long change instead of listing it", () => {
+  const patch = "diff --git a/a.ts b/a.ts\n+++ b/a.ts\n+export const x = 1;\n".repeat(40);
+  const a = approval({ action: "connector.write", summary: "Open pull request on GitHub acme/shop", params: { connector: "github", operation: "pull_request", target: "github:acme/shop:feat/pricing->main", verifiedCandidateTree: "d729977594745027e8649e3c7cda37aa64adb793", verificationSummary: "PASS (20 passed / 0 failed / 0 skipped)", patch } });
+  renderUi(<ApprovalCard approval={a} onChanged={vi.fn()} />);
+  expect(screen.getByText("Verified by Orbit Web before it was proposed")).toBeInTheDocument();
+  expect(screen.getByText(/d72997759474/)).toBeInTheDocument();
+  expect(screen.getByText(/^The change itself \(\d+ KiB, 120 lines\)$/)).toBeInTheDocument();
+  expect(screen.queryByRole("cell", { name: "patch" })).toBeNull();
+});

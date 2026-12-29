@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import type {
+  FactoryPipelineView,
   FactoryReadinessView,
   FactoryRequirementView,
   FactoryTransferResult,
@@ -29,7 +30,6 @@ import {
 } from "../../src/contexts/factory/application/external-effects.service.js";
 import {
   ReleasePipelineService,
-  type PipelineRecord,
   type ReleaseRecordView,
 } from "../../src/contexts/factory/application/release-pipeline.service.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
@@ -76,8 +76,8 @@ describe("F9a + Scenario J (Staging): registered pipeline, pinned artifact, ambi
   let pipelines: ReleasePipelineService;
   let orderId: string;
   let project: ProjectBindingView;
-  let goodPipeline: PipelineRecord;
-  let unsafePipeline: PipelineRecord;
+  let goodPipeline: FactoryPipelineView;
+  let unsafePipeline: FactoryPipelineView;
   const KNOWN_GOOD_REV = "1111aaaa2222bbbb";
   const KNOWN_GOOD_ART = sha("image-v1.0.0");
 
@@ -171,7 +171,7 @@ describe("F9a + Scenario J (Staging): registered pipeline, pinned artifact, ambi
         lastVerifiedRevision: KNOWN_GOOD_REV,
         lastVerifiedArtifactDigest: KNOWN_GOOD_ART,
       })
-    ).body as PipelineRecord;
+    ).body as FactoryPipelineView;
 
     unsafePipeline = (
       await post("/api/factory/pipelines", {
@@ -184,7 +184,7 @@ describe("F9a + Scenario J (Staging): registered pipeline, pinned artifact, ambi
         targetKey: "staging:unsafe",
         verifiesPinnedInput: false,
       })
-    ).body as PipelineRecord;
+    ).body as FactoryPipelineView;
   });
 
   after(async () => {

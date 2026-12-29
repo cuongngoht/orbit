@@ -40,10 +40,10 @@ describe("Settings › Connections", () => {
     expect(sent(api)).toEqual([{ method: "POST", path: SIGN_IN, body: { tenant: null, replace: false }, ifMatch: undefined }]);
     const panel = await within(github).findByRole("region", { name: "Signing in at GitHub" });
     expect(panel).toHaveFocus();
-    expect(await within(panel).findByLabelText("One-time code", undefined, { timeout: 4_000 })).toHaveTextContent("ABCD-1234");
+    expect(await within(panel).findByLabelText("One-time code")).toHaveTextContent("ABCD-1234");
     expect(within(panel).getByRole("link", { name: "https://github.com/login/device" })).toHaveAttribute("href", "https://github.com/login/device");
     done = true;
-    expect(await within(github).findByText("Connected to GitHub as Ann Nguyen (ann-codes).", undefined, { timeout: 4_000 })).toBeInTheDocument();
+    expect(await within(github).findByText("Connected to GitHub as Ann Nguyen (ann-codes).")).toBeInTheDocument();
     expect(await within(github).findByText("Ann Nguyen (ann-codes)")).toBeInTheDocument();
     expect(within(github).queryByLabelText("One-time code")).toBeNull();
     expect(within(github).getByText(/may change things at GitHub. Orbit only reads with it/)).toBeInTheDocument();
@@ -71,7 +71,7 @@ describe("Settings › Connections", () => {
     renderLive(<ConnectionsSection />);
     const github = await card();
     expect(within(github).getByLabelText("One-time code")).toBeInTheDocument();
-    expect(await within(github).findByRole("button", { name: "Connect GitHub" }, { timeout: 4_000 })).toBeInTheDocument();
+    expect(await within(github).findByRole("button", { name: "Connect GitHub" })).toBeInTheDocument();
   });
 
   test("a sign-in that ended is said, with the way back: again at the same tenant, as the same person", async () => {
@@ -178,7 +178,7 @@ describe("Settings › Connections", () => {
     expect(docs.textContent).toContain("about to be read");
     // The page asks again by itself: nothing says that one source of a reading is done.
     run = syncRun({ sources: [readingOf({ changed: 2 }), readingOf({ sourceId: SOURCE_DOCS, title: "acme/docs", state: "failed", trouble: { code: "provider_unavailable", message: "GitHub gave no answer." } })] });
-    expect(await within(github).findByText(`Read ${when(run.finishedAt)}: one of 2 could not be read, as said beside it. 2 items are new or changed.`, undefined, { timeout: 4_000 })).toBeInTheDocument();
+    expect(await within(github).findByText(`Read ${when(run.finishedAt)}: one of 2 could not be read, as said beside it. 2 items are new or changed.`)).toBeInTheDocument();
     expect(app.textContent).toContain("last read");
     expect(within(github).getByRole("button", { name: "Read now" })).toBeEnabled();
   });

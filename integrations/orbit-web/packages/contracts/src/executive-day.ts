@@ -72,7 +72,7 @@ export interface CeoDaySettingsView extends CeoDaySettings {
 // ---- the day --------------------------------------------------------------------------------------------------------------
 
 // Why no plan can be prepared now. Each is worked out as it is asked, so what is put right needs no word to Orbit.
-export const CEO_DAY_BLOCKS = ["off", "no_company", "no_ceo", "ceo_unavailable", "runtime_unsupported", "runtime_not_allowed", "policy", "no_briefing", "day_over", "nothing_to_do", "budget_used"] as const;
+export const CEO_DAY_BLOCKS = ["off", "no_company", "no_ceo", "ceo_unavailable", "runtime_unsupported", "runtime_not_allowed", "policy", "briefing_off", "no_briefing", "day_over", "nothing_to_do", "budget_used"] as const;
 export type CeoDayBlock = (typeof CEO_DAY_BLOCKS)[number];
 
 // How a line of a plan stands in the day as it is now.

@@ -2,6 +2,7 @@
 // Verifies server identity, TLS posture, effective database, effective role, role memberships, and table privileges.
 // REJECTS superuser, bypassrls, createdb/createrole/replication, DB/schema ownership, privileged pg_* memberships,
 // or write privileges on a read-only database connection (never accepting a harness admin role!).
+import type { DatabaseEnvironment, DatabaseTlsMode, PgAttestationReport } from "@orbit-web/contracts";
 import { Client, type ClientConfig } from "pg";
 
 export interface PgAttestationInput {
@@ -10,25 +11,9 @@ export interface PgAttestationInput {
   readonly databaseName: string;
   readonly user: string;
   readonly password: string;
-  readonly tlsMode: "require" | "verify-ca" | "verify-full" | "disable-dev-only";
+  readonly tlsMode: DatabaseTlsMode;
   readonly allowedSchemas: readonly string[];
-  readonly environment: "local" | "dev" | "staging" | "production";
-}
-
-export interface PgAttestationReport {
-  readonly passed: boolean;
-  readonly serverVersion: string | null;
-  readonly effectiveDatabase: string | null;
-  readonly effectiveRole: string | null;
-  readonly isSuperuser: boolean;
-  readonly isBypassRls: boolean;
-  readonly isDbOwner: boolean;
-  readonly isSchemaOwner: boolean;
-  readonly memberships: string[];
-  readonly excessivePrivileges: string[];
-  readonly tlsVerified: boolean;
-  readonly rejectionReasons: string[];
-  readonly attestedAt: string;
+  readonly environment: DatabaseEnvironment;
 }
 
 const PRIVILEGED_PREDEFINED_ROLES = new Set([

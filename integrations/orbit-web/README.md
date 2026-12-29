@@ -1450,6 +1450,41 @@ read. Nothing is mailed, posted or sent to your browser's own notifications.
   why, and tells it once it is known to hold.
 - Each is told once, by however many servers run. *Got it*, opening the thing or planning with it clears it.
 
+### What goes on by itself, and switching it off
+
+**Settings → Activity** says of everything Orbit Web does while nobody looks whether it is on, when it last did its work and
+does it next, and what stands in its way. *Needs you* is what waits for you, a cause at a time, with a link to where you put
+it right; what Orbit goes on with by itself stands apart from it. Below are what waits for its turn, how much of what an AI may
+be set to by itself is used, and *What ran*: a line each, by what it was about and how it ended, with how long it took and how
+often it was tried. Where something was recorded, the line leads to all of it in the audit. *Try again* asks once more for what
+Orbit Web gave up on; what would go outside is asked about first.
+
+Each of these is switched off by itself, where it is set up:
+
+| To stop | Do this |
+|---|---|
+| Reading GitHub and Azure DevOps by itself | **Settings → Today**, turn off *Read what I watch on a schedule*; *Read now* still works. For one place, *Pause* it in **Settings → Connections**; for all of an account, *Disconnect* it |
+| Reading what is written to you in Teams | *Pause* the account's chats in **Settings → Connections**, or *Remove…* the account; for the whole installation, remove its Microsoft app |
+| The briefing · reminders | a switch each in **Settings → Today** |
+| Your CEO's plan of the day | **Settings → Your CEO**: the plan alone, or also what your CEO is given of the day |
+| What an event starts · drafts of reviews | disable the rule under **Automation → Trigger rules**. Pausing its source or revoking its grant stops every rule that uses them |
+| The Factory's pull requests that go without you | the project's own switch, or `ORBIT_WEB_FACTORY_AUTO_PR=0` for all of them |
+| The Factory | *Suspend the Factory…*, or *Turn the Factory off…* once its work is over, on **Office → Overview** |
+| Messages employees propose | turn off *Send messages employees propose* on the account |
+
+What ran stays where it was, to be read. Switched on again, a thing goes by what is so now and makes up for nothing it missed.
+And **nothing that was let go before goes out by itself afterwards**:
+
+- A pull request that was approved and is not open yet when the Factory is suspended is put before you once it goes on, however
+  long that takes: you say whether it still goes. One that went by its project's own switch, without you, ends when that
+  switch is turned off. Whatever still waits ends as well when its work is called off, or when the engineer's access to the
+  repository or their employment ends.
+- A Teams message that was approved and is not out yet is called off when its account may send no more, and when its employee
+  may not propose it any more: their access to the conversation, a rule, their employment, the policy.
+
+This happens at the moment you take something away, so giving it back brings nothing back: it is proposed again. What may have
+arrived already is only looked up, never sent a second time.
+
 ## Connections: who you are at GitHub, Azure DevOps and Microsoft Teams
 
 **Settings → Connections** (0.9.0) is where the person of an account signs in at GitHub, at Azure DevOps and at Microsoft
@@ -2001,6 +2036,7 @@ For one person, on their own machine, by default:
 | *Sign in with Microsoft* is not on the sign-in page | no account was let in yet: Settings → Connections, *Also signs me in to Orbit Web*. The password always works |
 | no briefing is made, and nothing reminds you | nothing is set until **Settings → Today** is saved once; a day off, and the days you do not work, have none. It says when the next one is |
 | *Reminders Orbit could not check* | their time has come and the source they are in gives no answer: it is named there, with why. Orbit asks again every quarter of an hour, and reminds you once it knows |
+| something that goes on by itself does not | **Settings → Activity** says whether it is on, what stands in its way and where that is put right |
 | there is no plan of the day | the card on Today says what is in the way, and where to put it right. No card: nothing was allowed yet and *Not now* was pressed, so go to **Settings → Your CEO** |
 | an answer in CEO Chat says *This answer was written from work that may not be shown now* | the connection it came from was ended, or the place is watched no more: its words went with it |
 | *Today* says *n things found earlier are not shown* | the repository or project they are in was not read for 72 hours, or your access to it ended: see it in Settings → Connections, then *Read now* |
@@ -2082,14 +2118,18 @@ Both call scripts that run the same without GitHub.
 
 ## Governed Autonomous Software Factory (0.8.2, ADR 0065)
 
-Every newly activated company automatically provisions one built-in, routing-isolated **Software Factory** department (`system_kind = 'SOFTWARE_FACTORY'`) with one default **Software Factory Engineer** position (`SETUP_REQUIRED` until an owner explicitly selects a verified AI connection and grants consent).
+A department of its own (`system_kind = 'SOFTWARE_FACTORY'`) with one engineer, which changes software, opens pull requests and
+follows what checks them. A company has it once its owner presses *Turn it on* (**Office → Overview → Software Factory**, or
+**Company settings → Integrations**), and it takes work once it has an engineer: an AI connection you choose, and your
+consent. Its card says what it can bring work to, what stands in its way and what it is at; its projects, databases,
+pipelines and capabilities are under **Company settings → Integrations**.
 
 - **Business isolation**: CEO Chat routes business research exclusively to ordinary business departments. Accepting a business requirement (`POST /api/factory/requirements/:id/accept`) never starts engineering work; an explicit owner transfer (`POST /api/factory/requirements/:id/transfer`) with frozen SHA-256 digests and expected assignee revision is required.
 - **Resources (`MAX_AUTHORIZED`)**: Computes the component-wise maximum within host headroom, account budget, model-plane overhead, and employee/department/order ceilings while preserving `HELD_FOR_REVIEWS`, fairness, and joint storage accounting.
 - **Unified Engine, image & runtimes**: Packages the read-only, hook-free Orbit Engine subset (`/opt/orbit/engine/manifest.json`) in the single unified `orbit-web` image (serving control plane, session sandboxes, tool planes, model planes and storage helper with plane-scoped runtime isolation) and exposes typed catalog commands across Claude Code, OpenAI Codex, and Google Antigravity without credential transfer.
-- **Governed databases & capabilities**: Extends `workforce.access_rules` with `database`, `pipeline`, and `environment`. PostgreSQL read access requires non-privileged role attestation and dialect-aware AST validation; external writes require a separate non-privileged write credential, `READ_WRITE` access, `database.external.write` approval, in-transaction preconditions, and `rowCount <= maxAffectedRows` rollback before `COMMIT`.
+- **Governed databases & capabilities** ([below](#the-databases-it-may-read)): Extends `workforce.access_rules` with `database`, `pipeline`, and `environment`. PostgreSQL read access requires non-privileged role attestation and dialect-aware validation of each statement; external writes require a separate non-privileged write credential, `READ_WRITE` access, `database.external.write` approval, in-transaction preconditions, and `rowCount <= maxAffectedRows` rollback before `COMMIT`.
 - **Durable external effects & production safety**: Pull requests, merges, staging deploys, rollbacks, external DB writes, and production releases use one durable protocol (`factory.external_proposals` → `ApprovalService` `commitInConsume` → `factory.dispatch_intents` → leased `factory.external_attempts` → `UNKNOWN` readback reconciliation). Since 0.9.0 Orbit Web carries out the pull requests itself, at GitHub and in Azure Repos ([below](#a-pull-request-of-the-factorys)); for the other operations it ships no driver, says so instead of pretending, and offers no work a target that needs one: `STAGING_VERIFIED` and `PRODUCTION_VERIFIED` are shown closed. By default the policy has a person approve each production deploy and each production migration (`deployment.production`, `database.production.migrate`: `require_approval`); set them to `deny` and `PRODUCTION_VERIFIED` is closed. `data.production.destroy` is denied, and no policy opens it.
-- **Disabling without losing records**: Use `POST /api/factory/suspend`, set specific policy actions to `deny`, revoke capabilities (`POST /api/factory/capabilities/:id/revoke`), or revoke database rules. All audit records, evidence, receipts, and read-only reconciliation (`POST /api/factory/intents/:id/reconcile`) remain intact. See [ADR 0065](../../docs/adr/0065-orbit-web-0-8-2-governed-software-factory.md) and [0.8.2-acceptance.md](docs/0.8.2-acceptance.md).
+- **Disabling without losing records** ([what goes on by itself, and switching it off](#what-goes-on-by-itself-and-switching-it-off)): *Suspend the Factory…* and *Turn the Factory off…* on its card (`POST /api/factory/suspend` and `/disable`), set specific policy actions to `deny`, take a capability away (`POST /api/factory/capabilities/:id/revoke`), or take a database rule back. All audit records, evidence, receipts, and read-only reconciliation (`POST /api/factory/intents/:id/reconcile`) remain intact. See [ADR 0065](../../docs/adr/0065-orbit-web-0-8-2-governed-software-factory.md) and [0.8.2-acceptance.md](docs/0.8.2-acceptance.md).
 
 ### A pull request of the Factory's
 
@@ -2114,8 +2154,9 @@ asked, the files it touches and the change itself; what you approve is that comm
 worked out before you are asked, from the very tree that was verified.
 
 **What can end it before it is sent.** The branch it goes onto moved, or the work has another candidate: the proposal is
-over, you are told why, and the engineer verifies again on the new base before it proposes anew. The Factory is suspended,
-the engineer may not write there any more, or the binding changed: nothing is sent, and it says what is missing. A branch
+over, you are told why, and the engineer verifies again on the new base before it proposes anew. The engineer may not write
+there any more, or the binding changed: nothing is sent, and it says what is missing. The Factory is suspended: nothing is
+sent, and once it goes on you say whether this one is still to be opened. A branch
 that is there already is never written over, whoever made it: a repaired change gets a branch and a pull request of its
 own, and the earlier one is named beside it. The same verified candidate gets no second one, under whatever name. And the
 newest verification counts: one that fails ends a proposal an earlier one had let through.
@@ -2137,8 +2178,8 @@ to delete at the provider.
 | *Its branch … stays on …* | Nothing of Orbit Web's removes it: delete it at the provider if you do not want it |
 
 **Switching it off.** `ORBIT_WEB_FACTORY_AUTO_PR=0` has each one asked for again. `repository.pull_request` set to `deny`
-in the account's policy stops them all, and *Suspend* on the Factory's card stops whatever has not begun; reading back
-what may have happened goes on either way, and no record is lost.
+in the account's policy stops them all, and *Suspend the Factory…* on its card stops whatever has not begun, for good until
+you say otherwise. Reading back what may have happened goes on either way, and no record is lost.
 
 ### What checks a delivery
 
@@ -2192,3 +2233,34 @@ Web ships nothing that deploys**, so on an installation as it comes neither can 
 They open with a deployment driver (`EXTERNAL_EFFECT_DRIVER`), which is code and not a setting. When that driver is taken
 away again, work that was given for one of the two stays what it is and can no longer be released: call it off, or bring the
 driver back.
+
+### The databases it may read
+
+**Company settings → Integrations → Databases → Add a database** registers a PostgreSQL its engineer may read: one `SELECT` at a
+time, read-only, with a limit of rows, bytes and time. *Check it* asks the database whether the sign-in can do more than read:
+until that has passed nobody reads it, and then only whom **Company settings → Access** lets. What it may show is said here, and
+holds wherever a query reads a table:
+
+- **Schemas it shows, and only these tables.** A table that is not among them is refused wherever it stands in the query.
+- **Only some rows.** A column and its value: only rows that hold it are shown, whatever the query asks. A table without that
+  column is refused; allow a view that has it instead (`allowedViews`, through the API).
+- **Columns kept covered.** Shown as `[masked]`, by their last four characters or as a digest, in every table that has a column
+  of that name and under whatever name a query gives them. An answer that goes by such a column says that it was given masks. A
+  view is a table of its own here: name the column as the view calls it.
+- **Let what is read go to the AI provider.** Unless this is on, and the project lets raw data go there too, the engineer's AI
+  is told how many rows there are and what kind each value is, and never a value.
+
+A project may name which of them its work uses, which AI providers it may be given to, and what it may spend (**Projects**).
+An answer is the same whatever is in what is not shown, so the engineer is not told how a query would be run (`EXPLAIN`) where a
+table is filtered or has a covered column. A view or a function you approved reads what it reads: the rows and columns above are
+not held against what is inside it, so approve none that shows more. *Archive…* closes a database and removes its passwords from
+this machine; what was read and written stays on record.
+
+### What it was taught: capabilities
+
+A capability is a way of reading a database under a name of its own: commands with a query each, kept as a version with its
+digest. It is drafted through the API (`POST /api/factory/capabilities/draft`) and stands under **Company settings →
+Integrations → Capabilities**. *Try it…* runs it once on a database you choose, as its engineer would and no further, and says
+what it does not hold to. *Turn it on* is there once that has passed. It reads the databases of the order's project only,
+under the same limits as any query. *Take it away…* ends it at once, for work that is under way too, and *Go back to …*
+brings back a version that was in use before.

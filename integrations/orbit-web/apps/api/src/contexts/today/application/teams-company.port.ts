@@ -13,4 +13,7 @@ export interface TeamsCompany {
   // An account is removed: what was let of it ends with it, in the caller's transaction, which holds the account's audit
   // chain. Returns what went, in words for the record of it (none: nothing did).
   ended(orbitId: string, connectionId: string, by: string, at: string): Promise<string[]>;
+  // An account is to send nothing any more: what was let go and Microsoft was not asked for yet is called off with it, so that
+  // none of it goes when the account may send again. In the caller's transaction, and answered, as `ended` is.
+  silenced(orbitId: string, connectionId: string, at: string): Promise<string[]>;
 }

@@ -6,10 +6,12 @@
 // or a person was asked.
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, test } from "node:test";
-import type { FactoryPullRequestReview, ProjectBindingConfig } from "@orbit-web/contracts";
+import type { EmployeeDetail, FactoryPullRequestReview, ProjectBindingConfig } from "@orbit-web/contracts";
+import { FactoryRepository } from "../../src/contexts/factory/infrastructure/factory.repository.js";
+import { HiringService } from "../../src/contexts/workforce/application/hiring.service.js";
 import { CHECKS, FactoryOffice, InAzureRepos, OnGitHub, type Engineer, type Place } from "../../src/testing/factory-office.js";
 import { eventually, type Reply } from "../../src/testing/harness.js";
-import { codeOf, ok } from "../../src/testing/today-kit.js";
+import { codeOf, ifMatch, ok } from "../../src/testing/today-kit.js";
 
 const PLACES: [string, Parameters<FactoryOffice["open"]>[0]][] = [
   ["on GitHub", (kit) => new OnGitHub(kit)],
@@ -63,6 +65,9 @@ for (const [where, place] of PLACES) {
       assert.deepEqual((await office.asked(one.fae.orderId)).filter((i) => i.kind === "reconciliation"), [], "nobody is asked about one that is there");
     };
     const opened = (): number => there.writes().length;
+    // Whoever is asked next, and then so many more times, asks to be left alone for twenty minutes.
+    const busy = (times = 1): void => there.fault(/./, { status: 429, headers: { "retry-after": "1200" }, body: { message: "Slow down" } }, times);
+    const waitsForItsNextTry = (orderId: string): Promise<FactoryPullRequestReview> => office.pullWhen(orderId, (p) => p.status === "opening" && p.nextAt !== null && Date.parse(p.nextAt) - office.now().getTime() > 15 * 60_000);
 
     test("it waits for a person, and what they approve is made once: its branch, then itself, each read back", async () => {
       const one = await proposed("feat/totals", { words: { body: "Zahlen stimmen: ünïcode, \"quotes\" and `code`.", draft: true } });
@@ -313,8 +318,10 @@ for (const [where, place] of PLACES) {
       await undo();
     });
 
-    test("while the Factory is suspended nothing is begun, and what may be out there is still read", async () => {
+    test("while the Factory is suspended nothing is begun and what may be out there is still read; once it goes on, a person says what becomes of what was let go before", async () => {
       const waits = await proposed("feat/paused");
+      const { orderId } = waits.fae;
+      const theirs = async (): Promise<string[]> => (await office.asked(orderId)).flatMap((i) => (i.kind === "reconciliation" ? [i.reason ?? ""] : []));
       await office.suspend();
       const refused = await office.approve(waits.p.approvalId);
       assert.deepEqual([refused.status, /suspended/.test(messageOf(refused)), there.out("feat/paused").pushes], [409, true, 0]);
@@ -322,23 +329,190 @@ for (const [where, place] of PLACES) {
       office.stopsAt("after_consume_before_dispatch", "branch", () => office.suspend());
       ok(await office.b.send("POST", `/api/governance/approvals/${waits.p.approvalId}/execute`, {}));
       await office.turn();
-      const paused = await office.pullWhen(waits.fae.orderId, (p) => /suspended/.test(p.reason ?? ""));
-      assert.deepEqual([paused.status, there.out("feat/paused").pushes], ["opening", 0]);
+      const paused = await office.pullWhen(orderId, (p) => /suspended/.test(p.reason ?? ""));
+      assert.deepEqual([paused.status, there.out("feat/paused").pushes, await theirs()], ["opening", 0, []]);
+      assert.match(paused.reason ?? "", /Once it goes on, a person says whether this is still to be opened\.$/);
+
+      // It goes on, and what its owner approved before does not go out with it: they are asked, at once and once.
       await office.resume();
-      office.later(6);
-      // Its branch is made and the answer lost; the Factory is suspended before anybody reads what came of it.
+      const mine = await office.pullWhen(orderId, (p) => p.status === "needs_you");
+      assert.deepEqual([mine.may, await theirs()], [["look", "again", "stop"], ["The Software Factory was suspended after this was let go, so Orbit Web does not go on with it by itself: say whether it is still to be opened."]]);
+      office.later(30);
+      await office.turn();
+      assert.deepEqual([(await now(waits)).status, there.out("feat/paused").pushes, (await theirs()).length], ["needs_you", 0, 1], "and nobody else says it for them");
+      await office.suspend();
+      const early = await office.decide(mine.intentId, "again");
+      assert.deepEqual([early.status, codeOf(early), (await now(waits)).status], [409, "factory_suspended", "needs_you"]);
+      await office.resume();
+
+      // They have it go on: its branch is made and the answer lost, and the Factory is suspended before anybody reads what
+      // came of it.
       there.loses("push", async () => {
         await office.suspend();
       });
-      await office.turn();
+      ok(await office.decide(mine.intentId, "again"));
       await eventually(() => there.out("feat/paused").pushes, (n) => n === 1, 20_000);
       await office.turn();
-      const read = await office.pullWhen(waits.fae.orderId, (p) => p.branchOut);
-      assert.deepEqual([read.status, there.out("feat/paused").pulls], ["opening", []], "its branch is known, and no pull request is opened of it");
+      const read = await office.pullWhen(orderId, (p) => p.branchOut);
+      assert.deepEqual([read.status, there.out("feat/paused").pulls, await theirs()], ["opening", [], []], "its branch is known, and no pull request is opened of it");
       await office.resume();
-      office.later(6);
-      await office.turn();
+      const half = await office.pullWhen(orderId, (p) => p.status === "needs_you");
+      assert.deepEqual([half.branchOut, there.out("feat/paused").pulls], [true, []]);
+      ok(await office.decide(half.intentId, "again"));
+      await office.pullWhen(orderId, (p) => p.status === "opened");
       await madeOnce(waits);
+
+      // What is let go after that goes as ever; and one they do not want any more ends where it is.
+      const after = await proposed("feat/paused-2");
+      ok(await office.approve(after.p.approvalId));
+      await rested(after);
+      await madeOnce(after);
+      const dropped = await proposed("feat/paused-3");
+      office.stopsAt("after_consume_before_dispatch", "branch", () => office.suspend());
+      ok(await office.approve(dropped.p.approvalId));
+      await office.pullWhen(dropped.fae.orderId, (p) => /suspended/.test(p.reason ?? ""));
+      await office.resume();
+      ok(await office.decide((await office.pullWhen(dropped.fae.orderId, (p) => p.status === "needs_you")).intentId, "stop"));
+      await office.turn();
+      assert.deepEqual([(await now(dropped)).status, there.out("feat/paused-3").pushes], ["failed", 0]);
+    });
+
+    test("a suspension ends nothing of what was let go before it, however long it lasts and whoever looks while it begins", async () => {
+      const one = await proposed("feat/long-pause");
+      busy();
+      ok(await office.approve(one.p.approvalId));
+      await waitsForItsNextTry(one.fae.orderId);
+      // Its turn comes at the very moment the engineer stands still.
+      const hiring = office.h.app.get(HiringService);
+      const employment = hiring.employment.bind(hiring);
+      hiring.employment = async (...a: Parameters<HiringService["employment"]>) => {
+        await employment(...a);
+        office.later(25);
+        await office.turn();
+      };
+      await office.suspend().finally(() => (hiring.employment = employment));
+      for (const hours of [0, 23, 2, 48]) {
+        office.later(hours * 60);
+        await office.turn();
+        const p = await now(one);
+        assert.deepEqual([p.status, /the Software Factory is suspended/i.test(p.reason ?? "")], ["opening", true], `${hours} hours later: ${p.reason}`);
+      }
+      await office.resume();
+      const mine = await office.pullWhen(one.fae.orderId, (p) => p.status === "needs_you");
+      assert.equal(there.out("feat/long-pause").pushes, 0);
+      ok(await office.decide(mine.intentId, "again"));
+      await office.pullWhen(one.fae.orderId, (p) => p.status === "opened");
+      await madeOnce(one);
+    });
+
+    test("a project that lets none go by themselves any more ends what still waited, and none of it comes back when it does again", async () => {
+      const project = await office.binding({ automaticPullRequests: true });
+      const fae = await office.engineer({ project });
+      await fae.verified("feat/switched", fileOf("feat/switched"));
+      // Let go without a person, and its provider asks to be left alone before anything of it is sent.
+      office.stopsAt("after_consume_before_dispatch", "branch", () => busy());
+      const going = fae.propose();
+      const waits = await waitsForItsNextTry(fae.orderId);
+      assert.deepEqual([waits.automatic, there.out("feat/switched").pushes], [true, 0]);
+      await office.says(project, { automaticPullRequests: false });
+      const ended = await office.pullWhen(fae.orderId, (p) => p.status === "failed");
+      assert.match(ended.reason ?? "", /^It was let go without a person's approval, and the project .+ does not let one go without a person's approval now\./);
+      assert.equal((await going).isError, true);
+      await office.says(project, { automaticPullRequests: true });
+      office.later(25);
+      await office.turn();
+      const still = await office.pull(fae.orderId);
+      assert.deepEqual([still.status, still.proposalId, there.out("feat/switched").pushes, still.may], ["failed", ended.proposalId, 0, ["propose"]]);
+      // Whoever proposes it now has it go as the project says now.
+      assert.match((await fae.propose()).text, /^The pull request is open: https:/);
+      assert.equal(there.out("feat/switched").pushes, 1);
+    });
+
+    test("a project's switch that is off for a while is noticed wherever what it let go stands, and a person's word counts from when it is given", async () => {
+      let project = await office.binding({ automaticPullRequests: true });
+      const offForAWhile = async (): Promise<void> => {
+        await office.says(project, { automaticPullRequests: false });
+        project = await office.says(project, { automaticPullRequests: true });
+      };
+      const lastAsked = (): Promise<number | null> => office.h.app.get(FactoryRepository).lastThatAsked(office.h.accountId ?? "", project.id);
+      assert.equal(await lastAsked(), null);
+      // Its branch is made, and the switch goes off and on before anybody knows. (Orbit Web may look between the two, or after.)
+      const fae = await office.engineer({ project });
+      await fae.verified("feat/blink", fileOf("feat/blink"));
+      there.loses("push", offForAWhile);
+      const said = await fae.propose();
+      assert.equal(said.isError, true, said.text);
+      const ended = await office.pullWhen(fae.orderId, (p) => p.status === "failed");
+      assert.match(ended.reason ?? "", /^It was let go without a person's approval, and the project .+ (let none go without one for a while since|does not let one go without a person's approval now)\. Its branch feat\/blink stays on /);
+      assert.deepEqual([there.out("feat/blink").pushes, there.out("feat/blink").pulls, await lastAsked()], [1, [], 2]);
+
+      // Nobody answered three times, and its owner is asked. Whatever the switch did before they said that it goes on is over.
+      const again = await office.engineer({ project });
+      await again.verified("feat/blink-2", fileOf("feat/blink-2"));
+      there.fault(there.opens, "drop", 3);
+      const going = again.propose();
+      const asks = await eventually(
+        async () => {
+          office.later(5);
+          await office.turn();
+          return office.pull(again.orderId);
+        },
+        (p) => p.status === "needs_you",
+        30_000,
+      );
+      await going;
+      const rulesOf = async (): Promise<number> => Number((await office.h.sql("SELECT binding_revision AS n FROM factory.dispatch_intents WHERE id = $1", [asks.intentId]))[0]?.n);
+      assert.equal(await rulesOf(), 3);
+      await offForAWhile();
+      ok(await office.decide(asks.intentId, "again"));
+      await office.pullWhen(again.orderId, (p) => p.status === "opened");
+      assert.deepEqual([there.out("feat/blink-2").pushes, there.out("feat/blink-2").pulls.length, await lastAsked(), await rulesOf()], [1, 1, 4, 5]);
+    });
+
+    test("what lets one go is taken back for a while: what was let go before ends there, and does not go once it is given again", async () => {
+      const engineer = async (command: string): Promise<void> => {
+        const { employeeId } = await office.readiness();
+        const { version } = ok<EmployeeDetail>(await office.b.get(`/api/employees/${employeeId}`));
+        ok(await office.b.send("POST", `/api/employees/${employeeId}/employment`, { command, reason: "for the test", ...(command === "suspend" ? { held: "keep_paused" } : {}) }, ifMatch(version)));
+      };
+      let undo: (() => Promise<unknown>) | null = null;
+      const ways: { what: string; off: () => Promise<unknown>; on: () => Promise<unknown>; why: RegExp }[] = [
+        { what: "access", off: () => office.access("READ_ONLY"), on: () => office.access("READ_WRITE"), why: /^The engineer's access does not let it: / },
+        { what: "policy", off: async () => (undo = await office.rule("repository.pull_request", "deny")), on: async () => undo?.(), why: /^The account's policy does not let a pull request be opened on / },
+        { what: "employment", off: () => engineer("suspend"), on: () => engineer("reinstate"), why: /^The Software Factory's engineer is not at work now\./ },
+      ];
+      for (const { what, off, on, why } of ways) {
+        const branch = `feat/taken-back-${what}`;
+        const one = await proposed(branch);
+        busy();
+        ok(await office.approve(one.p.approvalId));
+        await waitsForItsNextTry(one.fae.orderId);
+        await off();
+        const ended = await office.pullWhen(one.fae.orderId, (p) => p.status !== "opening");
+        assert.equal(ended.status, "failed", what);
+        assert.match(ended.reason ?? "", why, what);
+        await on();
+        office.later(25);
+        await office.turn();
+        assert.deepEqual([(await now(one)).status, there.out(branch).pushes], ["failed", 0], `${what}, given again`);
+      }
+    });
+
+    test("an installation that lets none go by themselves any more ends what still waited when its server starts, and the next start does not bring it back", async () => {
+      const fae = await office.engineer({ project: { automaticPullRequests: true } });
+      await fae.verified("feat/installation", fileOf("feat/installation"));
+      office.stopsAt("after_consume_before_dispatch", "branch", () => busy());
+      const going = fae.propose().catch(() => null);
+      assert.equal((await waitsForItsNextTry(fae.orderId)).automatic, true);
+      await office.again({ ORBIT_WEB_FACTORY_AUTO_PR: "false" });
+      await office.turn();
+      const ended = await office.pullWhen(fae.orderId, (p) => p.status !== "opening");
+      assert.deepEqual([ended.status, ended.reason], ["failed", "It was let go without a person's approval, and this installation opens none without a person's approval now."]);
+      await office.again();
+      office.later(25);
+      await office.turn();
+      assert.deepEqual([(await office.pull(fae.orderId)).status, there.out("feat/installation").pushes], ["failed", 0]);
+      await going;
     });
 
     test("a server that stops, wherever it does, leaves no second branch and no second pull request", async () => {
@@ -667,6 +841,16 @@ for (const [where, place] of PLACES) {
       assert.match(ended.reason ?? "", /the work it is of was cancelled[\s\S]+Its branch feat\/gone-2 stays/i);
       const again = await office.proposeAgain(two.p.proposalId);
       assert.deepEqual([again.status, codeOf(again)], [409, "order_not_active"]);
+
+      // One that waits for its next try does not wait for it to be told.
+      const three = await proposed("feat/gone-3");
+      busy();
+      ok(await office.approve(three.p.approvalId));
+      await waitsForItsNextTry(three.fae.orderId);
+      await office.callsOff(three.fae.orderId);
+      const gone = await office.pullWhen(three.fae.orderId, (p) => p.status !== "opening");
+      assert.deepEqual([gone.status, gone.reason, there.out("feat/gone-3").pushes], ["failed", "The work it is of was cancelled.", 0]);
+      office.later(25);
     });
 
     test("what its provider does not take now is tried again later, and what it refuses for good is said", async () => {

@@ -28,9 +28,10 @@ import { conflictWith, stale } from "../../shared/domain.js";
 import { buildFactoryDeliveryReview, type AcceptedDelivery } from "../domain/delivery-review.js";
 import type { ReleaseFact } from "../domain/delivery-way.js";
 import { MAY_STAND, type DispatchIntentRecord } from "../domain/external-effects.js";
-import { overOf, wasAccepted } from "../domain/order-end.js";
+import { overOf, standsAs, wasAccepted } from "../domain/order-end.js";
 import type { ProposedPullRequest } from "../domain/pull-request-standing.js";
 import { followedDeliveries, requiredOf } from "./delivery-checks.repository.js";
+import { GOES_ON, ORDERS_AND_WORK } from "./orders.sql.js";
 
 const str = (v: unknown): string => String(v);
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
@@ -48,6 +49,8 @@ export interface FactoryPositionRecord {
   consentBy: string | null;
   suspendedAt: string | null;
   suspendedReason: string | null;
+  // How often it was suspended so far, this time included.
+  suspendedCount: number;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -65,6 +68,7 @@ const positionOf = (r: Row): FactoryPositionRecord => ({
   consentBy: strOrNull(r.consent_by),
   suspendedAt: isoOrNull(r.suspended_at),
   suspendedReason: strOrNull(r.suspended_reason),
+  suspendedCount: Number(r.suspended_count),
   createdBy: str(r.created_by),
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
@@ -366,7 +370,8 @@ export class FactoryRepository {
   async setSuspended(orbitId: string, positionId: string, suspendedAt: string | null, reason: string | null, at: string, expectedVersion: number): Promise<number> {
     const row = await this.db.one(
       `UPDATE factory.positions
-          SET suspended_at = $3, suspended_reason = $4, updated_at = $5, version = version + 1
+          SET suspended_at = $3, suspended_reason = $4, updated_at = $5, version = version + 1,
+              suspended_count = suspended_count + CASE WHEN suspended_at IS NULL AND $3::timestamptz IS NOT NULL THEN 1 ELSE 0 END
         WHERE account_id = $1 AND id = $2 AND version = $6
         RETURNING version`,
       [orbitId, positionId, suspendedAt, reason, at, expectedVersion],
@@ -393,11 +398,9 @@ export class FactoryRepository {
     return Number(row.version);
   }
 
+  // Those whose work goes on: it was neither accepted nor called off, and did not fail (domain/order-end.ts).
   async countOpenOrders(orbitId: string): Promise<number> {
-    const row = await this.db.one(
-      "SELECT count(*)::int AS n FROM factory.orders WHERE account_id = $1 AND state NOT IN ('ACCEPTED', 'DELIVERED', 'CANCELLED')",
-      [orbitId],
-    );
+    const row = await this.db.one(`SELECT count(*)::int AS n FROM ${ORDERS_AND_WORK} WHERE o.account_id = $1 AND ${GOES_ON}`, [orbitId]);
     return Number(row?.n ?? 0);
   }
 
@@ -421,6 +424,12 @@ export class FactoryRepository {
       [orbitId, b.id, b.revision, b.name, b.digest, jsonParam(b.config), by, at],
     );
     return b;
+  }
+
+  // The last revision of a project's rules under which no pull request went without a person's approval (null: each let them).
+  async lastThatAsked(orbitId: string, bindingId: string): Promise<number | null> {
+    const row = await this.db.one("SELECT max(revision) AS n FROM factory.project_binding_revisions WHERE account_id = $1 AND binding_id = $2 AND config -> 'automaticPullRequests' IS DISTINCT FROM 'true'::jsonb", [orbitId, bindingId]);
+    return row === null || row.n === null ? null : Number(row.n);
   }
 
   async insertBinding(orbitId: string, id: string, name: string, digest: string, config: ProjectBindingConfig, by: string, at: string): Promise<ProjectBindingView> {
@@ -623,6 +632,8 @@ export class FactoryRepository {
       [orbitId, id],
     );
     if (row === null) return null;
+    const [missionState, assignmentState] = [str(row.mission_state), str(row.assignment_state)];
+    const state = standsAs({ state: str(row.state), missionState, assignmentState });
     return {
       id: str(row.id),
       missionId: str(row.mission_id),
@@ -630,10 +641,10 @@ export class FactoryRepository {
       employeeId: str(row.employee_id),
       departmentId: str(row.department_id),
       stage: str(row.stage) as FactoryStage,
-      state: str(row.state),
-      missionState: str(row.mission_state),
-      assignmentState: str(row.assignment_state),
-      over: overOf(str(row.state), str(row.mission_state), str(row.assignment_state)),
+      state,
+      missionState,
+      assignmentState,
+      over: overOf(state, missionState, assignmentState),
       deliveryTarget: str(row.delivery_target) as DeliveryTarget,
       projectBindingId: strOrNull(row.project_binding_id),
       transferDigest: str(row.transfer_digest),
@@ -1156,7 +1167,8 @@ export class FactoryRepository {
     ]);
     const deliveryTarget = str(row.delivery_target) as DeliveryTarget;
     const stage = str(row.stage) as FactoryStage;
-    const [state, missionState, assignmentState] = [str(row.state), str(row.mission_state), str(row.assignment_state)];
+    const [missionState, assignmentState] = [str(row.mission_state), str(row.assignment_state)];
+    const state = standsAs({ state: str(row.state), missionState, assignmentState });
     return {
       id: str(row.id),
       requirementId: str(row.requirement_id),

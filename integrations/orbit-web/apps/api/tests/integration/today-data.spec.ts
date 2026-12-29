@@ -46,13 +46,13 @@ import { startHarness, type Browser, type Harness, type Reply } from "../../src/
 
 const ifMatch = (v: number) => ({ "if-match": `"${v}"` });
 
-// Thursday 2027-01-07, 09:00 in Ha Noi: after that day's 08:00.
-const clock = { at: Date.parse("2027-01-07T02:00:00Z"), now: () => new Date(clock.at) };
+// Thursday 2038-01-07, 09:00 in Ha Noi: after that day's 08:00.
+const clock = { at: Date.parse("2038-01-07T02:00:00Z"), now: () => new Date(clock.at) };
 
 const DAY: TodayPreferences = {
   timezone: "Asia/Ho_Chi_Minh",
   workDays: [1, 2, 3, 4, 5],
-  daysOff: ["2027-02-08"],
+  daysOff: ["2038-02-08"],
   discoveryOn: true,
   syncMinutes: 30,
   briefingOn: true,
@@ -170,8 +170,8 @@ describe("Orbit Today: its data, its permissions, and how a person's day runs", 
     assert.equal((await h.sql("SELECT 1 FROM today.preferences")).length, 0);
 
     const saved = ok(await save(b, 0));
-    assert.deepEqual([saved.saved, saved.version, saved.daysOff, saved.quietHours], [true, 1, ["2027-02-08"], { from: "19:00", until: "07:30" }]);
-    assert.deepEqual(saved.nextBriefing, { at: "2027-01-08T01:00:00.000Z", period: "2027-01-08" }, "today's hour is behind: Friday's");
+    assert.deepEqual([saved.saved, saved.version, saved.daysOff, saved.quietHours], [true, 1, ["2038-02-08"], { from: "19:00", until: "07:30" }]);
+    assert.deepEqual(saved.nextBriefing, { at: "2038-01-08T01:00:00.000Z", period: "2038-01-08" }, "today's hour is behind: Friday's");
     assert.deepEqual(ok(await read(b)), saved);
     assert.equal(await audited(b, "event_type = 'office.command' AND data->>'command' = 'today.preferences.save'"), 1);
   });
@@ -195,15 +195,15 @@ describe("Orbit Today: its data, its permissions, and how a person's day runs", 
 
   test("what is still to come moves with the hour, the zone and the days; a briefing already made is not made again", async () => {
     // Thursday's briefing was made (at 08:00, before this person's first save here: planted as it is kept).
-    await h.sql("INSERT INTO today.briefings (id, account_id, period, due_at, timezone, first, document, read_upto, made_at) VALUES ($1, $2, '2027-01-07', '2027-01-07T01:00:00Z', 'Asia/Ho_Chi_Minh', true, '{}', 0, now())", [randomUUID(), b.accountId]);
+    await h.sql("INSERT INTO today.briefings (id, account_id, period, due_at, timezone, first, document, read_upto, made_at) VALUES ($1, $2, '2038-01-07', '2038-01-07T01:00:00Z', 'Asia/Ho_Chi_Minh', true, '{}', 0, now())", [randomUUID(), b.accountId]);
     let v = ok(await save(b, 1, { ...DAY, briefingAt: "14:00" }));
-    assert.deepEqual(v.nextBriefing, { at: "2027-01-08T07:00:00.000Z", period: "2027-01-08" }, "14:00 today is ahead, and today's was made");
+    assert.deepEqual(v.nextBriefing, { at: "2038-01-08T07:00:00.000Z", period: "2038-01-08" }, "14:00 today is ahead, and today's was made");
     v = ok(await save(b, 2, { ...DAY, timezone: "America/New_York" }));
-    assert.deepEqual(v.nextBriefing, { at: "2027-01-08T13:00:00.000Z", period: "2027-01-08" });
+    assert.deepEqual(v.nextBriefing, { at: "2038-01-08T13:00:00.000Z", period: "2038-01-08" });
     v = ok(await save(b, 3, { ...DAY, briefingOn: false }));
     assert.equal(v.nextBriefing, null);
-    v = ok(await save(b, 4, { ...DAY, workDays: [1], daysOff: ["2027-01-11"] }));
-    assert.deepEqual(v.nextBriefing, { at: "2027-01-18T01:00:00.000Z", period: "2027-01-18" }, "Monday the 11th is off");
+    v = ok(await save(b, 4, { ...DAY, workDays: [1], daysOff: ["2038-01-11"] }));
+    assert.deepEqual(v.nextBriefing, { at: "2038-01-18T01:00:00.000Z", period: "2038-01-18" }, "Monday the 11th is off");
     v = ok(await save(b, 5));
     assert.equal(v.version, 6);
   });
@@ -286,8 +286,8 @@ describe("Orbit Today: its data, its permissions, and how a person's day runs", 
     assert.equal(v.version, 6);
     const lost = await save(b, 5);
     assert.deepEqual([lost.status, code(lost)], [412, "stale_version"]);
-    const again = h.sql("INSERT INTO today.briefings (id, account_id, period, due_at, timezone, first, document, read_upto, made_at) VALUES ($1, $2, '2027-01-07', now(), 'UTC', false, '{}', 0, now())", [randomUUID(), b.accountId]);
+    const again = h.sql("INSERT INTO today.briefings (id, account_id, period, due_at, timezone, first, document, read_upto, made_at) VALUES ($1, $2, '2038-01-07', now(), 'UTC', false, '{}', 0, now())", [randomUUID(), b.accountId]);
     await assert.rejects(again, /duplicate key/, "one briefing per account and day");
-    assert.deepEqual(ok(await save(b, 6, { ...DAY, briefingAt: "23:00" })).nextBriefing, { at: "2027-01-08T16:00:00.000Z", period: "2027-01-08" });
+    assert.deepEqual(ok(await save(b, 6, { ...DAY, briefingAt: "23:00" })).nextBriefing, { at: "2038-01-08T16:00:00.000Z", period: "2038-01-08" });
   });
 });

@@ -6,14 +6,14 @@
 // is a CEO, that it runs on the AI they allowed, that the company's policy lets it, that the day has a briefing to plan
 // from and is not over, that something waits -- and that what they let a day cost is not spent.
 import { Inject, Injectable } from "@nestjs/common";
-import type { CeoDayBlock, CeoDayReceiver, RuntimeKind, TodayPreferences } from "@orbit-web/contracts";
+import type { CeoDayBlock, CeoDayReceiver, CeoDayView, RuntimeKind, TodayPreferences } from "@orbit-web/contracts";
 import { CLOCK, type Clock } from "../../../core/clock.js";
 import { DomainError } from "../../shared/domain.js";
 import { isWorkDay, localOf } from "../../today/domain/day.js";
 import { TodayBriefingRepository, type KeptBriefing } from "../../today/infrastructure/briefings.repository.js";
 import { TodayPreferencesRepository } from "../../today/infrastructure/preferences.repository.js";
 import { OfficeRepository } from "../../workforce/infrastructure/repositories.js";
-import { dayEnds } from "../domain/day.js";
+import { dayEnds, dayFailureWords, nextPlan, type DayFailure } from "../domain/day.js";
 import { DayRepository, type DayTry, type KeptDaySettings } from "../infrastructure/day.repository.js";
 import { DayReading, NOT_ALLOWED, WHERE, type DayAllowed } from "./day-reading.js";
 import { ExecutiveTurns, type CeoForTurn } from "./turns.js";
@@ -101,12 +101,26 @@ export class DayGate {
     if (allowed !== null && !allowed.ok) return { code: allowed.code, message: allowed.message };
     const denied = await this.reading.planning(orbitId);
     if (denied !== null) return { code: "policy", message: denied };
-    if (s.briefing === null || s.briefing.period !== s.day) return { code: "no_briefing", message: withoutBriefing(s.preferences, s.day) };
+    if (s.briefing === null || s.briefing.period !== s.day) return { code: s.preferences.briefingOn ? "no_briefing" : "briefing_off", message: withoutBriefing(s.preferences, s.day) };
     if (s.now >= s.ends) return { code: "day_over", message: `Your day is over: it ended at ${localOf(s.preferences.timezone, s.ends).time}.` };
     if ((await this.reading.count(orbitId, s.settings)) === 0) return { code: "nothing_to_do", message: "Nothing that your CEO may be given waits for you now, so there is nothing to plan." };
     if (s.used >= s.settings.runsADay) return { code: "budget_used", message: `Your CEO's AI ran ${s.used === 1 ? "once" : `${s.used} times`} for plans of today, which is all you allow a day. You can allow more in ${WHERE}.` };
     return null;
   }
+}
+
+// The next the CEO prepares by itself.
+export function nextOf({ settings, preferences, now, briefing, day, last }: DayStanding): CeoDayView["next"] {
+  if (settings === null) return null;
+  const today = briefing !== null && briefing.period === day;
+  const next = nextPlan(settings, preferences, now, briefing, today && last !== null && last.outcome !== "interrupted");
+  return next === null ? null : { at: new Date(next.at).toISOString(), period: next.period };
+}
+
+// Why the last run brought none, unless one came since (`madeAt`: when the newest of the day was made).
+export function failedOf({ last }: DayStanding, madeAt: string | null): CeoDayView["failed"] {
+  if (last === null || last.endedAt === null || last.outcome === "made" || (madeAt !== null && madeAt > last.askedAt)) return null;
+  return { code: last.code ?? "failed", message: dayFailureWords((last.code ?? "cli_error") as DayFailure, last.detail), at: last.endedAt };
 }
 
 const IN_CHAT = "You can ask your CEO to plan your day in CEO Chat.";

@@ -49,8 +49,10 @@ export interface RecordCheckpointInput {
   readonly maxRepairs?: number;
 }
 
+const ENDED: Readonly<Record<string, string>> = { ACCEPTED: "was accepted", CANCELLED: "was cancelled", FAILED: "failed" };
 function assertGoesOn({ state }: { readonly state: string }): void {
-  if (state === "ACCEPTED" || state === "CANCELLED") throw conflictWith("order_over", `This work was ${state === "ACCEPTED" ? "accepted" : "cancelled"}: nothing more is recorded of it.`);
+  const how = ENDED[state];
+  if (how !== undefined) throw conflictWith("order_over", `This work ${how}: nothing more is recorded of it.`);
 }
 
 @Injectable()

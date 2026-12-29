@@ -26,6 +26,7 @@ import { APP_CONFIG } from "../../../core/tokens.js";
 import { TeamsApi, type TeamsCall } from "../../../infra/microsoft/teams.api.js";
 import { ProviderError } from "../../../infra/providers/transport.js";
 import { OfficeGovernance, systemActor } from "../../shared/application/commands.js";
+import { Rounds } from "../../shared/application/rounds.js";
 import { DomainError, missing } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { afterFailure } from "../domain/pace.js";
@@ -98,8 +99,7 @@ export class TeamsSubscriptionsService implements OnApplicationBootstrap, OnModu
   private readonly door: string | null;
   private readonly partings = new Set<Promise<void>>();
   private timer: NodeJS.Timeout | null = null;
-  private looking: Promise<void> | null = null;
-  private next: Promise<void> | null = null;
+  private readonly rounds = new Rounds(() => this.round());
 
   constructor(
     @Inject(APP_CONFIG) config: AppConfig,
@@ -132,23 +132,12 @@ export class TeamsSubscriptionsService implements OnApplicationBootstrap, OnModu
   async onModuleDestroy(): Promise<void> {
     if (this.timer !== null) clearInterval(this.timer);
     this.stopping.abort();
-    await Promise.all([this.looking, ...this.partings]);
+    await Promise.all([this.rounds.end(), ...this.partings]);
   }
 
-  // Sees to everything that is up. One look at a time; however often it is asked for during one, one more follows it.
+  // Sees to everything that is up.
   look(): Promise<void> {
-    if (this.stopping.signal.aborted) return Promise.resolve();
-    if (this.looking === null) {
-      this.looking = this.round().finally(() => {
-        this.looking = null;
-      });
-      return this.looking;
-    }
-    this.next ??= this.looking.then(() => {
-      this.next = null;
-      return this.look();
-    });
-    return this.next;
+    return this.rounds.ask();
   }
 
   private async round(): Promise<void> {

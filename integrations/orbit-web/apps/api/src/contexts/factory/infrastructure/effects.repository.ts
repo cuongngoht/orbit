@@ -63,6 +63,8 @@ export const intentOf = (r: Row): DispatchIntentRecord => ({
   leaseToken: maybe(r.lease_token),
   leaseExpiresAt: isoOr(r.lease_expires_at),
   validUntil: iso(r.valid_until),
+  suspendedCount: Number(r.suspended_count),
+  bindingRevision: Number(r.binding_revision),
   resultSummary: (r.result_summary as Record<string, unknown> | null) ?? null,
   errorDetail: maybe(r.error_detail),
   version: Number(r.version),
@@ -99,7 +101,7 @@ export type ProposalChange = Partial<Pick<ExternalProposalRecord, "state" | "app
 
 export type NewIntent = Pick<DispatchIntentRecord, "id" | "proposalId" | "orderId" | "approvalKey" | "operationKey" | "step" | "validUntil" | "dueAt">;
 
-export type IntentChange = Partial<Pick<DispatchIntentRecord, "state" | "step" | "branchAt" | "dueAt" | "tries" | "leaseToken" | "leaseExpiresAt" | "validUntil" | "resultSummary" | "errorDetail">>;
+export type IntentChange = Partial<Pick<DispatchIntentRecord, "state" | "step" | "branchAt" | "dueAt" | "tries" | "leaseToken" | "leaseExpiresAt" | "validUntil" | "suspendedCount" | "bindingRevision" | "resultSummary" | "errorDetail">>;
 
 export type AttemptChange = Partial<Pick<ExternalAttemptRecord, "state" | "remoteRef" | "remoteSha" | "remoteTree" | "providerPayload" | "reconciledAt" | "reconciledBy" | "endedAt">>;
 
@@ -222,10 +224,15 @@ export class EffectsRepository {
 
   // ---- intents -----------------------------------------------------------------------------------------------------------------
 
+  // (With how often the Factory was suspended by now, and its project's rules as they are: what is let go is let go as things
+  // stand.)
   async insertIntent(orbitId: string, i: NewIntent, at: string): Promise<DispatchIntentRecord> {
     const row = await this.db.one(
-      `INSERT INTO factory.dispatch_intents (id, account_id, proposal_id, order_id, approval_key, operation_key, state, step, valid_until, due_at, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $10) RETURNING *`,
+      `INSERT INTO factory.dispatch_intents (id, account_id, proposal_id, order_id, approval_key, operation_key, state, step, valid_until, due_at, created_at, updated_at, suspended_count, binding_revision)
+       VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $10,
+               coalesce((SELECT p.suspended_count FROM factory.positions p WHERE p.account_id = $2 AND p.position_kind = 'SOFTWARE_FACTORY_ENGINEER'), 0),
+               coalesce((SELECT b.revision FROM factory.orders o JOIN factory.project_bindings b ON b.account_id = o.account_id AND b.id = o.project_binding_id WHERE o.account_id = $2 AND o.id = $4), 0))
+       RETURNING *`,
       [i.id, orbitId, i.proposalId, i.orderId, i.approvalKey, i.operationKey, i.step, i.validUntil, i.dueAt, at],
     );
     return intentOf(row as Row);
@@ -250,13 +257,26 @@ export class EffectsRepository {
     return rows.map((r) => ({ orbitId: str(r.account_id), id: str(r.id) }));
   }
 
+  // An account's pull requests that were let go and are not settled: they wait for their next step, or somebody out there may
+  // have them.
+  async underWay(orbitId: string): Promise<string[]> {
+    const rows = await this.db.query("SELECT id FROM factory.dispatch_intents WHERE account_id = $1 AND state IN ('pending', 'in_flight', 'unknown') AND step IN ('branch', 'pull_request') ORDER BY id", [orbitId]);
+    return rows.map((r) => str(r.id));
+  }
+
+  // Whose accounts have any (but for those that were suspended).
+  async accountsUnderWay(): Promise<string[]> {
+    const rows = await this.db.query("SELECT DISTINCT i.account_id FROM factory.dispatch_intents i JOIN app.accounts a ON a.id = i.account_id AND a.status = 'active' WHERE i.state IN ('pending', 'in_flight', 'unknown') AND i.step IN ('branch', 'pull_request')");
+    return rows.map((r) => str(r.account_id));
+  }
+
   // A change of one as it was read. Null: somebody changed it since, and nothing is written.
   writeIntent(read: DispatchIntentRecord, change: IntentChange, at: string): Promise<DispatchIntentRecord | null> {
     const i = { ...read, ...change };
     return this.one(
-      `UPDATE factory.dispatch_intents SET state = $4, step = $5, branch_at = $6, due_at = $7, tries = $8, lease_token = $9, lease_expires_at = $10, result_summary = $11::jsonb, error_detail = $12, updated_at = $13, valid_until = $14, version = version + 1
+      `UPDATE factory.dispatch_intents SET state = $4, step = $5, branch_at = $6, due_at = $7, tries = $8, lease_token = $9, lease_expires_at = $10, result_summary = $11::jsonb, error_detail = $12, updated_at = $13, valid_until = $14, suspended_count = $15, binding_revision = $16, version = version + 1
         WHERE account_id = $1 AND id = $2 AND version = $3 RETURNING *`,
-      [read.orbitId, read.id, read.version, i.state, i.step, i.branchAt, i.dueAt, i.tries, i.leaseToken, i.leaseExpiresAt, i.resultSummary === null ? null : jsonParam(i.resultSummary), cut(i.errorDetail, 1000), at, i.validUntil],
+      [read.orbitId, read.id, read.version, i.state, i.step, i.branchAt, i.dueAt, i.tries, i.leaseToken, i.leaseExpiresAt, i.resultSummary === null ? null : jsonParam(i.resultSummary), cut(i.errorDetail, 1000), at, i.validUntil, i.suspendedCount, i.bindingRevision],
       intentOf,
     );
   }

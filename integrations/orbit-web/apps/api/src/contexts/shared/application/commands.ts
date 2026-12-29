@@ -108,8 +108,14 @@ export class OfficeGovernance {
   // each time would bury the chain and make reads wait for one another on its lock. One it does not allow is decided as
   // any other request is: recorded, and refused.
   async authorizeRead(actor: Actor, action: string, resource: string): Promise<void> {
+    if (!(await this.mayRead(actor, action, resource))) await this.authorize(actor, action, resource);
+  }
+
+  // Whether the policy in effect lets it be read, for a page that leaves out what it does not: nothing is refused, so
+  // nothing is recorded.
+  async mayRead(actor: Actor, action: string, resource: string): Promise<boolean> {
     const asked = await this.policy.preview(actor.governance, { action, resource, scope: scopeOf(actor.principal), grantDepartmentId: actor.grantDepartmentId ?? null });
-    if (asked.verdict !== "allow") await this.authorize(actor, action, resource);
+    return asked.verdict === "allow";
   }
 
   // Holds the account's audit chain to the end of the command's transaction (AuditService.holdChain). A command that locks

@@ -37,7 +37,7 @@ export interface Migration {
 }
 
 const INITIAL = String.raw`
--- Orbit Web 0.9.0 starts from an empty database: one that 0.8.x or an earlier build of 0.9.0 made (before it had 29 migrations) is refused by this very line, never upgraded.
+-- Orbit Web 0.9.0 starts from an empty database: one that 0.8.x or an earlier build of 0.9.0 made (before it had 31 migrations) is refused by this very line, never upgraded.
 CREATE SCHEMA app;
 CREATE SCHEMA research;
 CREATE SCHEMA governance;
@@ -5912,6 +5912,24 @@ CREATE TRIGGER orders_accepted_delivery_stays BEFORE UPDATE ON factory.orders FO
 ALTER TABLE factory.ci_receipts ADD CONSTRAINT ci_receipts_only_notes CHECK (NOT trusted);
 `;
 
+// (0.9.0) WHAT WAS RECORDED TOGETHER (ADR 0067): every record of one request, one reading or one event carries the same
+// correlation, and Governance › Audit shows them by it.
+const AUDIT_TOGETHER = String.raw`
+CREATE INDEX audit_by_correlation ON governance.audit_events (chain_id, correlation_id, seq);
+`;
+
+// (0.9.0) WHAT WAS LET GO BEFORE SOMETHING WAS SWITCHED OFF (ADR 0067 F8): how often the Factory was suspended so far, and of
+// what was let go how often it had been by then, and at which revision its project's rules were. Where the Factory was
+// suspended since, nothing more of it is written until a person says so; and what went without a person's approval goes no
+// further once its project let none go so, for however short a while.
+const FACTORY_PAUSES = String.raw`
+ALTER TABLE factory.positions ADD COLUMN suspended_count integer NOT NULL DEFAULT 0 CHECK (suspended_count >= 0);
+ALTER TABLE factory.dispatch_intents
+  ADD COLUMN suspended_count integer NOT NULL DEFAULT 0 CHECK (suspended_count >= 0),
+  -- (0: its work names no project.)
+  ADD COLUMN binding_revision integer NOT NULL DEFAULT 0 CHECK (binding_revision >= 0);
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -6087,5 +6105,15 @@ ALTER TABLE workforce.assignments
     version: 29,
     name: "factory_checks",
     sql: FACTORY_CHECKS,
+  },
+  {
+    version: 30,
+    name: "audit_together",
+    sql: AUDIT_TOGETHER,
+  },
+  {
+    version: 31,
+    name: "factory_pauses",
+    sql: FACTORY_PAUSES,
   },
 ];

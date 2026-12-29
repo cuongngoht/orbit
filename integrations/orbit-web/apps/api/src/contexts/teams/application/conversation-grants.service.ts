@@ -10,7 +10,8 @@
 // transaction. Only those that are new to the grant in force are asked about: a person who shortens a grant, or adds one
 // conversation to it, is not refused for another that Microsoft could not name just then. Inside the transaction the account
 // is read again under a lock, and so is the holder; the live grant is revoked and the next one written, so the history
-// stays, each with its record naming the holder.
+// stays, each with its record naming the holder. Once all of the change is written, what was let go by what was held before
+// is held to it, in the same transaction (outbound-sender.ts).
 import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
 import type { ConversationGrantView, TeamsConversation, UpdateConversationAccess } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
@@ -23,6 +24,7 @@ import { conflictWith, refused } from "../../shared/domain.js";
 import type { TodayConnection } from "../../today/infrastructure/connections.repository.js";
 import { ConversationGrantRepository, type GrantHolder, type NewConversationGrant } from "../infrastructure/conversation-grants.repository.js";
 import { ConversationDirectory } from "./conversation-directory.js";
+import { OutboundSender } from "./outbound-sender.js";
 import { TeamsAccounts } from "./teams-accounts.js";
 
 // What a grant gives, as its record says it (never what a conversation is called: that is its people's).
@@ -53,6 +55,7 @@ export class ConversationGrantsService implements ConversationAccess, OnModuleIn
     @Inject(TeamsAccounts) private readonly accounts: TeamsAccounts,
     @Inject(ConversationGrantRepository) private readonly grants: ConversationGrantRepository,
     @Inject(ConversationDirectory) private readonly directory: ConversationDirectory,
+    @Inject(OutboundSender) private readonly sender: OutboundSender,
     @Inject(ConversationAccessSlot) private readonly slot: ConversationAccessSlot,
   ) {}
 
@@ -94,6 +97,10 @@ export class ConversationGrantsService implements ConversationAccess, OnModuleIn
     await assertGrantee(this.db, orbitId, holder, null, "conversation");
     const conversations = await this.called(c, holder, change.conversations);
     return () => this.give(actor, holder, c.view.id, change, conversations);
+  }
+
+  lookAgain(accountId: string, employeeId: string | null): Promise<void> {
+    return this.sender.lookAgain(accountId, employeeId);
   }
 
   private async decided(actor: Actor, holder: Grantee, c: TodayConnection): Promise<void> {

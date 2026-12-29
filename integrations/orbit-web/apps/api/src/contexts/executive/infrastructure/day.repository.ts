@@ -202,9 +202,9 @@ export class DayRepository {
     return r === null ? null : planOf(r);
   }
 
-  // When one was last written for a day, whatever became of it.
-  async lastMade(orbitId: string, period: string): Promise<string | null> {
-    return strOrNull((await this.db.one("SELECT max(made_at) AS made_at FROM executive.day_plans WHERE account_id = $1 AND period = $2", [orbitId, period]))?.made_at);
+  // When one was last written for a day, whatever became of it -- or for any day, when none is named.
+  async lastMade(orbitId: string, period: string | null = null): Promise<string | null> {
+    return strOrNull((await this.db.one("SELECT max(made_at) AS made_at FROM executive.day_plans WHERE account_id = $1 AND ($2::text IS NULL OR period = $2)", [orbitId, period]))?.made_at);
   }
 
   // The plan that goes with a briefing, made once: its words come with the first run that writes them.

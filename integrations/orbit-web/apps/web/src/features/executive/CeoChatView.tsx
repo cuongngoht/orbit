@@ -110,7 +110,7 @@ export function CeoChatView({ state, conversationId, about = null, ask = null, g
         {conversationId !== null && (
           <>
             <Tooltip content={t("executive.page.history")} relationship="label">
-              <Button appearance="subtle" icon={<History20Regular />} aria-label={t("executive.page.historyAria")} onClick={() => setHistoryOpen(true)}>
+              <Button appearance="subtle" icon={<History20Regular />} onClick={() => setHistoryOpen(true)}>
                 {!isCompact && t("executive.page.history")}
               </Button>
             </Tooltip>

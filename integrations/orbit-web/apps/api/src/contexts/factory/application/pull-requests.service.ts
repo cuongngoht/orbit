@@ -10,6 +10,7 @@ import { assertPerson, OfficeGovernance, type Actor } from "../../shared/applica
 import { conflictWith, missing } from "../../shared/domain.js";
 import type { ExternalProposalRecord } from "../domain/external-effects.js";
 import { EffectsRepository } from "../infrastructure/effects.repository.js";
+import { FactoryRepository } from "../infrastructure/factory.repository.js";
 import { DeliveryChecks } from "./delivery-checks.service.js";
 import { PullRequestProposals } from "./pull-request-proposals.service.js";
 import { PullRequestRecord, type HeldIntent } from "./pull-request-record.js";
@@ -21,6 +22,7 @@ const MOVED = "What becomes of this pull request changed meanwhile: read it agai
 export class PullRequestsService {
   constructor(
     @Inject(EffectsRepository) private readonly effects: EffectsRepository,
+    @Inject(FactoryRepository) private readonly factory: FactoryRepository,
     @Inject(PullRequestRecord) private readonly record: PullRequestRecord,
     @Inject(PullRequestWorker) private readonly worker: PullRequestWorker,
     @Inject(PullRequestProposals) private readonly proposals: PullRequestProposals,
@@ -67,6 +69,7 @@ export class PullRequestsService {
     return this.act(actor, "factory.pull_request.decide", { proposalId: p.id }, decision, async ({ proposal, intent }, by) => {
       if (intent === null || intent.state !== "needs_human_reconciliation") throw conflictWith("nothing_to_decide", "This pull request does not wait for a person's word.");
       if (decision === "again" && proposal.cancelledAt !== null) throw conflictWith("called_off", "This pull request was called off, and nothing more of it is written: end it where it is.");
+      if (decision === "again" && (await this.factory.position(proposal.orbitId))?.suspendedAt !== null) throw conflictWith("factory_suspended", "The Software Factory is suspended, and nothing new is begun: let it go on first.");
       const held: HeldIntent = { proposal, intent };
       if (decision === "again") return this.record.goesOn(held, await this.effects.latestAttempt(intent.orbitId, intent.id), by);
       return this.record.ended(held, { state: "cancelled", why: "A person of the account ended it there.", by });

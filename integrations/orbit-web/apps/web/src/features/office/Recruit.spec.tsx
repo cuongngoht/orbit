@@ -74,7 +74,7 @@ describe("recruit: the owner's hiring request, planned by the CEO", () => {
     expect(dialog.textContent).toContain("Ana is working on a mission run now");
     expect(within(dialog).getByRole("link", { name: "Open in CEO Chat" })).toHaveAttribute("href", `#/ceo/${CONV}`);
     planned = true;
-    expect(await within(dialog).findByText("Hired 2, each on probation.", undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await within(dialog).findByText("Hired 2, each on probation.")).toBeInTheDocument();
     const list = within(dialog).getByRole("list", { name: "Hired" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Lan member of Legal", "Hoa member of Legal"]);
     await userEvent.click(within(list).getByRole("button", { name: "Lan" }));

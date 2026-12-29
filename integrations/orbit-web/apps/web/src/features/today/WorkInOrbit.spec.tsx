@@ -223,10 +223,11 @@ describe("a software requirement", () => {
     });
     await userEvent.click((await work()).getByRole("button", { name: "Draft a software requirement" }));
     const dialog = within(await screen.findByRole("dialog"));
-    const objective = dialog.getByRole("textbox", { name: /^Requirement objective/ });
+    const objective = dialog.getByRole("textbox", { name: /^What should be done/ });
     // Named, because the Factory may read the place it is in.
     expect(objective).toHaveValue("Settle acme/app #12: ");
     await userEvent.type(objective, "keep the session over a redirect");
+    await userEvent.type(dialog.getByRole("textbox", { name: /^What makes it good enough/ }), "The session survives");
     await userEvent.click(dialog.getByRole("button", { name: "Save as a draft" }));
     const [card] = await made();
     expect(card).toHaveTextContent("A draft, revision 1. Nobody works on it.");
@@ -244,7 +245,7 @@ describe("a software requirement", () => {
     const { a } = open(itemDetail());
     a.on("GET", `${at(ITEM_ISSUE)}/delegation`, () => delegationChoices({ factory: { ready: true, reads: false } }));
     await userEvent.click((await work()).getByRole("button", { name: "Draft a software requirement" }));
-    expect(within(await screen.findByRole("dialog")).getByRole("textbox", { name: /^Requirement objective/ })).toHaveValue("");
+    expect(within(await screen.findByRole("dialog")).getByRole("textbox", { name: /^What should be done/ })).toHaveValue("");
   });
 
   test("gone on with, it opens where it stands: an accepted one at its transfer, and nothing is drafted again", async () => {
@@ -254,7 +255,7 @@ describe("a software requirement", () => {
     const page = await work();
     expect(page.getByText("Accepted, revision 1. The Software Factory was not given it yet.")).toBeInTheDocument();
     await userEvent.click(page.getByRole("button", { name: "Go on with it" }));
-    expect(await screen.findByRole("heading", { name: "Preview & Authorize Transfer" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Give it to the Software Factory" })).toBeInTheDocument();
     expect(sent(a)).toEqual([]);
   });
 

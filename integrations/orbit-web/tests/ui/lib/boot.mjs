@@ -73,12 +73,18 @@ export async function boot(o = {}) {
   const code = mkdtempSync(join(tmpdir(), "orbit-ui-git-"));
   const git = (name) => new GitRepository(name, code);
   const env = { ...FAST, ORBIT_WEB_STATIC_DIR: WEB_DIST, ORBIT_WEB_PUBLIC_ORIGIN: PUBLIC_ORIGIN, ORBIT_WEB_ALLOWED_HOSTS: new URL(PUBLIC_ORIGIN).hostname, ORBIT_WEB_GITHUB_URL: pathToFileURL(code).href };
-  const h = await startHarness({ fake, overrides: [[SANDBOX_PROVIDER, sandbox], [CLOCK, clock], [PUBLIC_HTTPS, microsoft.http]], env: { ...env, ...(o.env ?? {}) } });
-  const close = h.close.bind(h);
-  h.close = async (keep) => {
-    await close(keep);
-    rmSync(code, { recursive: true, force: true });
+  // `h`: the server as it runs now (`restart` puts another one in its place).
+  let h = null;
+  const start = async (more = {}) => {
+    const next = await startHarness({ fake, overrides: [[SANDBOX_PROVIDER, sandbox], [CLOCK, clock], [PUBLIC_HTTPS, microsoft.http]], env: { ...env, ...(o.env ?? {}) }, ...more });
+    const close = next.close.bind(next);
+    next.close = async (keep) => {
+      await close(keep);
+      if (!keep) rmSync(code, { recursive: true, force: true });
+    };
+    return next;
   };
+  h = await start();
   microsoft.reach = () => h.url;
   microsoft.atOnce = true;
   sandbox.readInput = (p) => h.app.get(AttemptInputs).read(p);
@@ -109,5 +115,15 @@ export async function boot(o = {}) {
     await h.app.get(TodaySyncRunner).tick();
     await h.app.get(JobQueue).drained(30_000);
   };
-  return { h, sandbox, fake, github, azure, microsoft, ceo, git, publicOrigin: PUBLIC_ORIGIN, installationLists, clock, minute, later, eventually, scriptedEmployee, program };
+  const ctx = { h, sandbox, fake, github, azure, microsoft, ceo, git, publicOrigin: PUBLIC_ORIGIN, installationLists, clock, minute, later, eventually, scriptedEmployee, program };
+  // The server stops, `meanwhile` happens, and it is started again as whoever runs it does: on its own files and its own
+  // database, at the address the pages that are open know. (`ctx.h` is the new one.)
+  ctx.restart = async (meanwhile = async () => undefined) => {
+    const { dataDir, database, url } = h;
+    await h.close(true);
+    await meanwhile();
+    h = await start({ dataDir, database, port: Number(new URL(url).port) });
+    ctx.h = h;
+  };
+  return ctx;
 }

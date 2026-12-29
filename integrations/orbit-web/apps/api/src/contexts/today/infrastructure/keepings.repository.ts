@@ -26,7 +26,7 @@ export class TodayKeepings {
     await this.db.run("DELETE FROM today.source_wakes WHERE account_id = $1 AND source_id IN (SELECT id FROM today.sources WHERE account_id = $1 AND connection_id = $2)", [orbitId, connectionId]);
     await this.db.query(HOLD_EVENTS, [eventsLock(orbitId)]);
     await this.db.run(`UPDATE today.rounds SET ended_at = $3, ended_reason = 'connection_ended' WHERE account_id = $1 AND ended_at IS NULL AND item_id IN (${items})`, [orbitId, connectionId, at]);
-    await this.db.run(`UPDATE today.reminders SET state = 'cancelled', settled_at = $3, settled_reason = 'connection_ended' WHERE account_id = $1 AND state = 'scheduled' AND item_id IN (${items})`, [orbitId, connectionId, at]);
+    await this.db.run(`UPDATE today.reminders SET state = 'cancelled', settled_at = $3, settled_reason = 'its connection ended' WHERE account_id = $1 AND state = 'scheduled' AND item_id IN (${items})`, [orbitId, connectionId, at]);
     await this.db.run(`DELETE FROM today.personal_states WHERE account_id = $1 AND item_id IN (${items})`, [orbitId, connectionId]);
     await this.db.run(`DELETE FROM today.item_events WHERE account_id = $1 AND item_id IN (${items})`, [orbitId, connectionId]);
     await this.db.run(`UPDATE today.items SET ${EMPTY}, emptied_at = $3, version = version + 1 WHERE account_id = $1 AND connection_id = $2 AND emptied_at IS NULL`, [orbitId, connectionId, at]);

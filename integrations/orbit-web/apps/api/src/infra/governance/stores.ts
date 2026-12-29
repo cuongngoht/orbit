@@ -122,6 +122,8 @@ export interface AuditPageQuery {
   before?: number;
   limit: number;
   types?: readonly string[];
+  // Those recorded under one correlation (0.9.0).
+  correlationId?: string;
   workspaceId?: string;
   outcome?: string;
 }
@@ -223,7 +225,7 @@ export class AuditStore {
     return Number((await this.db.one("SELECT head_seq FROM audit_chains WHERE id = $1", [chainOf(accountId)]))?.head_seq ?? 0);
   }
 
-  // Newest first, below `before` (a seq), at most `limit`, of the given types / workspace / outcome when named.
+  // Newest first, below `before` (a seq), at most `limit`, of the given types / correlation / workspace / outcome when named.
   async page(accountId: string | null, q: AuditPageQuery): Promise<AuditEvent[]> {
     const where = ["chain_id = $1"];
     const args: (string | number | readonly string[])[] = [chainOf(accountId)];
@@ -233,10 +235,17 @@ export class AuditStore {
     };
     if (q.before !== undefined) add("seq < ?", q.before);
     if (q.types !== undefined && q.types.length > 0) add("event_type = ANY(?::text[])", q.types);
+    if (q.correlationId !== undefined) add("correlation_id = ?", q.correlationId);
     if (q.workspaceId !== undefined) add("workspace_id = ?", q.workspaceId);
     if (q.outcome !== undefined) add("outcome = ?", q.outcome);
     args.push(q.limit);
     return (await this.db.query(`SELECT ${AUDIT_COLUMNS} FROM audit_events WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT $${args.length}`, args)).map(eventOf);
+  }
+
+  // Which of these correlations anything was recorded under (0.9.0).
+  async recordedUnder(accountId: string | null, correlationIds: readonly string[]): Promise<Set<string>> {
+    const rows = await this.db.query("SELECT c.id FROM unnest($2::text[]) AS c (id) WHERE EXISTS (SELECT 1 FROM audit_events WHERE chain_id = $1 AND correlation_id = c.id)", [chainOf(accountId), correlationIds]);
+    return new Set(rows.map((r) => str(r.id)));
   }
 
   // Every record of a chain, in the order it was recorded: what a check of the chain reads.

@@ -1,17 +1,18 @@
-// PURE TRANSFER DRAFT EXTRACTION FROM CEO CONVERSATION (Executive, pure UI domain):
-// Derives pre-filled Software Factory transfer provenance (cited accepted records, source missions, concise objective,
-// and AC-1..AC-N acceptance criteria) from a CEO conversation without side effects or network calls.
+// WHAT A CONVERSATION WITH THE CEO SAYS OF THE WORK IT LED TO (pure): the accepted records it cites, the missions it speaks
+// of, what somebody asked for, and the criteria the CEO wrote down. Only what was said there: what nobody said is left for
+// its owner to say. (0.9.0; until then an objective and a criterion were made up where there was none.)
 import type { ExecutiveMessage, ExecutiveMissionLink } from "@orbit-web/contracts";
 
 export interface ConversationTransferDraft {
   readonly missionIds: string[];
   readonly recordIds: string[];
   readonly recordTitles: string[];
-  readonly initialObjective: string;
-  readonly initialCriteria: string;
+  // (null: it cites records, and they say more of the work than any one message.)
+  readonly objective: string | null;
+  // One to a line.
+  readonly criteria: string;
 }
 
-const DEFAULT_CRITERIA = "Independently verified against pinned acceptance criteria";
 const MAX_ITEMS = 40;
 const MAX_OBJECTIVE_CHARS = 500;
 const MAX_CRITERIA_LINES = 12;
@@ -43,13 +44,8 @@ function extractAcLines(text: string): string[] {
   return out;
 }
 
-function summarizeObjective(conversationTitle: string | null, recordTitles: readonly string[], messages: readonly ExecutiveMessage[]): string {
+function askedFor(conversationTitle: string | null, messages: readonly ExecutiveMessage[]): string {
   const latestCeo = [...messages].reverse().find((m) => m.role === "ceo" && m.text.trim().length > 0);
-  if (recordTitles.length > 0) {
-    const first = recordTitles[0]!;
-    const suffix = recordTitles.length > 1 ? ` (+${recordTitles.length - 1} cited record(s))` : "";
-    return `Implement verified feature from accepted record "${first}"${suffix} and open a Pull Request for review.`.slice(0, MAX_OBJECTIVE_CHARS);
-  }
   if (latestCeo?.proposal?.title) {
     return latestCeo.proposal.title.slice(0, MAX_OBJECTIVE_CHARS);
   }
@@ -60,7 +56,7 @@ function summarizeObjective(conversationTitle: string | null, recordTitles: read
   return (conversationTitle ?? "").trim().slice(0, MAX_OBJECTIVE_CHARS);
 }
 
-export function extractTransferDraftFromConversation(view: {
+export function transferDraftOf(view: {
   conversation?: { title?: string | null } | null;
   links: readonly ExecutiveMissionLink[];
   messages: readonly ExecutiveMessage[];
@@ -99,7 +95,7 @@ export function extractTransferDraftFromConversation(view: {
     missionIds: [...missions].slice(0, MAX_ITEMS),
     recordIds,
     recordTitles,
-    initialObjective: summarizeObjective(view.conversation?.title ?? null, recordTitles, view.messages),
-    initialCriteria: criteria.length > 0 ? criteria.join("\n") : DEFAULT_CRITERIA,
+    objective: recordIds.length > 0 ? null : askedFor(view.conversation?.title ?? null, view.messages),
+    criteria: criteria.join("\n"),
   };
 }

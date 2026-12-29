@@ -17,8 +17,8 @@ import type { Browser, Harness, Reply } from "../../src/testing/harness.js";
 import { codeOf, ifMatch, ok, TodayKit } from "../../src/testing/today-kit.js";
 
 const HCM = "Asia/Ho_Chi_Minh";
-// Wednesday 6 January 2027, 09:00 in Ho Chi Minh City.
-const MORNING = "2027-01-06T02:00:00.000Z";
+// Wednesday 6 January 2038, 09:00 in Ho Chi Minh City.
+const MORNING = "2038-01-06T02:00:00.000Z";
 
 const kit = new TodayKit();
 const { github } = kit;
@@ -82,34 +82,34 @@ describe("Orbit Today: what a person plans with what waits for them", () => {
 
   test("pinned, put off, waiting, a time set aside: the list follows at once, and nothing outside hears of it", async () => {
     const p = await someone();
-    const due = "2027-01-06T08:00:00Z";
+    const due = "2038-01-06T08:00:00Z";
     github.work.issue(p.repo, "Due today", { by: cara, assignees: [p.gh], milestone: { title: "v2", dueOn: due } });
     await issues(p, "Pin me", "Put me off", "Ask Cara");
     assert.deepEqual((await find(p.b, "Pin me")).plan, { pinned: false, slot: null, snoozedUntil: null, waitingOn: null, version: 0 });
 
     const pinned = await plan(p.b, "Pin me", { pinned: true });
     assert.deepEqual(pinned.plan, { pinned: true, slot: null, snoozedUntil: null, waitingOn: null, version: 1 });
-    await plan(p.b, "Put me off", { snooze: { day: "2027-01-06", time: "13:30" } });
+    await plan(p.b, "Put me off", { snooze: { day: "2038-01-06", time: "13:30" } });
     await plan(p.b, "Ask Cara", { waitingOn: "Cara" });
-    const slot = await plan(p.b, "Due today", { slot: { day: "2027-01-06", from: "10:00", until: "10:45" } });
-    assert.deepEqual([slot.plan.slot, slot.overlaps], [{ start: "2027-01-06T03:00:00.000Z", end: "2027-01-06T03:45:00.000Z" }, []]);
+    const slot = await plan(p.b, "Due today", { slot: { day: "2038-01-06", from: "10:00", until: "10:45" } });
+    assert.deepEqual([slot.plan.slot, slot.overlaps], [{ start: "2038-01-06T03:00:00.000Z", end: "2038-01-06T03:45:00.000Z" }, []]);
 
     let x = await board(p.b);
     assert.deepEqual([titles(x, "today"), titles(x, "waiting").sort(), x.needsYou], [["Pin me", "Due today"], ["Ask Cara", "Put me off"], 2]);
-    assert.deepEqual((await find(p.b, "Put me off")).plan.snoozedUntil, "2027-01-06T06:30:00.000Z");
+    assert.deepEqual((await find(p.b, "Put me off")).plan.snoozedUntil, "2038-01-06T06:30:00.000Z");
     assert.equal((await find(p.b, "Ask Cara")).plan.waitingOn?.who, "Cara");
-    assert.deepEqual(x.agenda.map((a) => [a.title, a.label, a.start, a.overlaps]), [["Due today", "#1", "2027-01-06T03:00:00.000Z", []]]);
+    assert.deepEqual(x.agenda.map((a) => [a.title, a.label, a.start, a.overlaps]), [["Due today", "#1", "2038-01-06T03:00:00.000Z", []]]);
     // The page of one thing says the same, and its due date is what its provider says.
     const one = ok<TodayItemDetail>(await p.b.get(`/api/today/items/${await keyOf(p.b, "Due today")}`));
-    assert.deepEqual([one.item.plan, one.item.due?.day, one.item.group], [slot.plan, "2027-01-06", "today"]);
-    assert.deepEqual([one.day, one.timezone, x.day, x.timezone, x.setup.day], ["2027-01-06", HCM, "2027-01-06", HCM, true], "every time of day is said in the person's own zone");
+    assert.deepEqual([one.item.plan, one.item.due?.day, one.item.group], [slot.plan, "2038-01-06", "today"]);
+    assert.deepEqual([one.day, one.timezone, x.day, x.timezone, x.setup.day], ["2038-01-06", HCM, "2038-01-06", HCM, true], "every time of day is said in the person's own zone");
 
     // Taken back, one by one; and what is put off is back by itself when its time comes.
     await plan(p.b, "Ask Cara", { waitingOn: null });
     await plan(p.b, "Pin me", { pinned: false });
     await plan(p.b, "Due today", { slot: null });
     assert.deepEqual(titles(await board(p.b), "today").sort(), ["Ask Cara", "Due today", "Pin me"]);
-    kit.goTo("2027-01-06T06:30:00.000Z");
+    kit.goTo("2038-01-06T06:30:00.000Z");
     x = await board(p.b);
     assert.deepEqual([titles(x, "waiting"), x.agenda, (await find(p.b, "Put me off")).plan.snoozedUntil], [[], [], null]);
     await kit.assertOnlyRead();
@@ -143,10 +143,10 @@ describe("Orbit Today: what a person plans with what waits for them", () => {
   test("two times that run into each other: it is said, and the person sorts it out", async () => {
     const p = await someone();
     await issues(p, "First", "Second", "Third");
-    const day = "2027-01-07";
+    const day = "2038-01-07";
     await plan(p.b, "First", { slot: { day, from: "09:00", until: "10:00" } });
     const second = await plan(p.b, "Second", { slot: { day, from: "09:30", until: "11:00" } });
-    assert.deepEqual(second.overlaps.map((o) => [o.title, o.start, o.end]), [["First", "2027-01-07T02:00:00.000Z", "2027-01-07T03:00:00.000Z"]]);
+    assert.deepEqual(second.overlaps.map((o) => [o.title, o.start, o.end]), [["First", "2038-01-07T02:00:00.000Z", "2038-01-07T03:00:00.000Z"]]);
     assert.deepEqual((await plan(p.b, "Third", { slot: { day, from: "11:00", until: "11:30" } })).overlaps, [], "one that begins as another ends runs into nothing");
     const agenda = (await board(p.b)).agenda;
     assert.deepEqual(agenda.map((a) => [a.title, a.overlaps.length]), [["First", 1], ["Second", 1], ["Third", 0]]);
@@ -159,10 +159,10 @@ describe("Orbit Today: what a person plans with what waits for them", () => {
     await issues(p, "Mine");
     const key = await keyOf(p.b, "Mine");
     const refused = async (change: unknown): Promise<unknown[]> => ((r) => [r.status, codeOf(r)])(await patch(p.b, key, change, 0));
-    assert.deepEqual(await refused({ snooze: { day: "2027-01-06", time: "08:00" } }), [422, "time_is_over"]);
-    assert.deepEqual(await refused({ slot: { day: "2027-01-05", from: "09:00", until: "10:00" } }), [422, "time_is_over"]);
-    assert.deepEqual(await refused({ snooze: { day: "2029-01-06", time: "08:00" } }), [422, "time_too_far"]);
-    assert.deepEqual(await refused({ dueAt: "2027-02-01" }), [400, "invalid_request"]);
+    assert.deepEqual(await refused({ snooze: { day: "2038-01-06", time: "08:00" } }), [422, "time_is_over"]);
+    assert.deepEqual(await refused({ slot: { day: "2038-01-05", from: "09:00", until: "10:00" } }), [422, "time_is_over"]);
+    assert.deepEqual(await refused({ snooze: { day: "2040-01-06", time: "08:00" } }), [422, "time_too_far"]);
+    assert.deepEqual(await refused({ dueAt: "2038-02-01" }), [400, "invalid_request"]);
     assert.deepEqual(await refused({}), [400, "invalid_request"]);
     const bare = await p.b.send("PATCH", `/api/today/items/${key}/plan`, { pinned: true });
     assert.deepEqual([bare.status, codeOf(bare)], [428, "if_match_required"]);
@@ -203,7 +203,7 @@ describe("Orbit Today: what a person plans with what waits for them", () => {
     const again = await find(p.b, "Round half up");
     assert.deepEqual([again.group, again.plan], ["today", { pinned: false, slot: null, snoozedUntil: null, waitingOn: null, version: 1 }]);
     // A page that still shows the plan of last time says its version, and a new plan is a new one.
-    assert.deepEqual((await plan(p.b, "Round half up", { slot: { day: "2027-01-07", from: "09:00", until: "10:00" } })).plan, { pinned: false, slot: { start: "2027-01-07T02:00:00.000Z", end: "2027-01-07T03:00:00.000Z" }, snoozedUntil: null, waitingOn: null, version: 2 });
+    assert.deepEqual((await plan(p.b, "Round half up", { slot: { day: "2038-01-07", from: "09:00", until: "10:00" } })).plan, { pinned: false, slot: { start: "2038-01-07T02:00:00.000Z", end: "2038-01-07T03:00:00.000Z" }, snoozedUntil: null, waitingOn: null, version: 2 });
   });
 
   test("a decision that is put off is still asked for where it is decided, and work waits for it as before", async () => {
@@ -213,7 +213,7 @@ describe("Orbit Today: what a person plans with what waits for them", () => {
     await kit.plan(p.b, key, { snooze: { next: "work_day" } });
     const x = await board(p.b);
     assert.deepEqual([x.needsYou, titles(x, "decide"), titles(x, "waiting")], [0, [], ["Which price point?"]]);
-    assert.equal(x.groups.waiting.items[0]?.plan.snoozedUntil, "2027-01-07T01:00:00.000Z", "at 08:00 of the next working day");
+    assert.equal(x.groups.waiting.items[0]?.plan.snoozedUntil, "2038-01-07T01:00:00.000Z", "at 08:00 of the next working day");
     const inbox = ok<{ items: { title: string; missionId: string; state: string }[] }>(await p.b.get("/api/inbox?state=open"));
     assert.deepEqual(inbox.items.map((i) => [i.title, i.missionId, i.state]), [["Which price point?", missionId, "open"]]);
     // Settled where it is decided, it is over here too, whatever was planned with it.

@@ -51,7 +51,9 @@ export class AccessSettingsService {
     await this.rules.check(orbitId, { scope: "company" }, asked.rules);
     const changed = await this.db.tx(async () => {
       await this.audit.holdChain(orbitId);
-      return this.rules.apply(actor, { scope: "company" }, asked.rules);
+      const applied = await this.rules.apply(actor, { scope: "company" }, asked.rules);
+      await this.conversations.lookAgain(orbitId, null);
+      return applied;
     });
     if (changed) this.hooks.changed(orbitId, { cause: "the company's access changed" });
     return this.company(orbitId);
@@ -134,6 +136,7 @@ export class AccessSettingsService {
       if (row === null || row.archived_at !== null) throw conflictWith("department_archived", `${d.name} was archived meanwhile: its access is nobody's to change.`);
       await this.rules.apply(actor, subject, asked.rules);
       for (const write of writes) await write();
+      await this.conversations.lookAgain(orbitId, null);
     });
     this.hooks.changed(orbitId, { departmentId: d.id, cause: `${d.name}'s access changed` });
     return this.department(orbitId, d.id);

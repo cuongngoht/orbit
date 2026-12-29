@@ -1,5 +1,6 @@
 // A real Chromium pointed at a booted Orbit Web, at the viewports and colour schemes the release is accepted at: a browser
-// nobody signed in with yet, or one signed in through the login page, as the harness's owner or as `o.user`.
+// nobody signed in with yet, or one signed in through the login page, as the harness's owner or as `o.user`. `o.timezone`:
+// where the clock of its person stands (this machine's, when nothing is said).
 import { createRequire } from "node:module";
 
 // Playwright is installed beside this machine's Chromium, not in Orbit Web's dependencies (it is not one of them).
@@ -14,7 +15,7 @@ export const VIEWPORTS = {
 export const THEMES = ["light", "dark"];
 
 export async function openPage(browser, o = {}) {
-  const context = await browser.newContext({ viewport: o.viewport ?? VIEWPORTS.desktop, colorScheme: o.theme ?? "light", deviceScaleFactor: o.scale ?? 1, reducedMotion: o.reducedMotion ?? "no-preference" });
+  const context = await browser.newContext({ viewport: o.viewport ?? VIEWPORTS.desktop, colorScheme: o.theme ?? "light", deviceScaleFactor: o.scale ?? 1, reducedMotion: o.reducedMotion ?? "no-preference", ...(o.timezone ? { timezoneId: o.timezone } : {}) });
   const page = await context.newPage();
   const problems = [];
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));

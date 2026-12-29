@@ -2,9 +2,8 @@
 // reminds them of and briefs them on, what work is made of it, who they are at each provider, what of theirs is watched,
 // and how its readings go. Every route is the signed-in person's own; a change names the version it was made against
 // (`If-Match`), and what may not be made twice the key of the one time it is meant (`Idempotency-Key`).
-import type { AskTodaySync, ChangeTodayPlan, ChosenTodaySources, DelegateTodayItem, FinishMicrosoftSignIn, HandledTodayConversation, SetTodaySignsIn, StartedMicrosoftSignIn, StartTodaySignIn, TodayBoard, TodayBriefingPage, TodayBriefingSummary, TodayBriefingView, TodayCliProvider, TodayConnectionsView, TodayConnectionView, TodayConversationView, TodayDelegated, TodayDelegationAsk, TodayDelegationChoices, TodayDelegationPreview, TodayFilter, TodayGroup, TodayItemDetail, TodayItemPage, TodayLinkChanged, TodayLinkView, TodayMissionSources, TodayNamed, TodayNotices, TodayPins, TodayPlanChanged, TodayPreferences, TodayPreferencesView, TodayRequirementDrafted, TodayScopePage, TodayScopePreview, TodayScopeRef, TodaySeen, TodaySignInView, TodaySourceRetried, TodaySourceView, TodaySyncAccepted, TodaySyncRunPage, TodayVisited } from "@orbit-web/contracts";
+import type { AskTodaySync, ChangeTodayPlan, ChosenTodaySources, DelegateTodayItem, FactoryRequirementDraftRequest, FinishMicrosoftSignIn, HandledTodayConversation, SetTodaySignsIn, StartedMicrosoftSignIn, StartTodaySignIn, TodayBoard, TodayBriefingPage, TodayBriefingSummary, TodayBriefingView, TodayCliProvider, TodayConnectionsView, TodayConnectionView, TodayConversationView, TodayDelegated, TodayDelegationAsk, TodayDelegationChoices, TodayDelegationPreview, TodayFilter, TodayGroup, TodayItemDetail, TodayItemPage, TodayLinkChanged, TodayLinkView, TodayMissionSources, TodayNamed, TodayNotices, TodayPins, TodayPlanChanged, TodayPreferences, TodayPreferencesView, TodayRequirementDrafted, TodayScopePage, TodayScopePreview, TodayScopeRef, TodaySeen, TodaySignInView, TodaySourceRetried, TodaySourceView, TodaySyncAccepted, TodaySyncRunPage, TodayVisited } from "@orbit-web/contracts";
 import { get, idempotent, ifMatch, send } from "../../services/api";
-import type { DraftFactoryRequirementInput } from "../office/factoryApi";
 
 const BASE = "/api/today";
 const connection = (id: string): string => `${BASE}/connections/${encodeURIComponent(id)}`;
@@ -40,7 +39,7 @@ export const today = {
   delegation: (key: string, signal?: AbortSignal) => get<TodayDelegationChoices>(`${item(key)}/delegation`, signal),
   delegationPreview: (key: string, asked: TodayDelegationAsk) => send<TodayDelegationPreview>("POST", `${item(key)}/delegation-preview`, asked),
   delegate: (key: string, asked: DelegateTodayItem, once: string) => send<TodayDelegated>("POST", `${item(key)}/delegate`, asked, idempotent(once)),
-  draftRequirement: (key: string, asked: DraftFactoryRequirementInput, once: string) => send<TodayRequirementDrafted>("POST", `${item(key)}/requirement`, asked, idempotent(once)),
+  draftRequirement: (key: string, asked: FactoryRequirementDraftRequest, once: string) => send<TodayRequirementDrafted>("POST", `${item(key)}/requirement`, asked, idempotent(once)),
   link: (key: string, missionId: string) => send<TodayLinkChanged>("POST", `${item(key)}/link`, { missionId }),
   // The work goes on as it is. `upTo`: the last change of the thing that was shown; of a conversation, when the last message
   // that was shown was written.

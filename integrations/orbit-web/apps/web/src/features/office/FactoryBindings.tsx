@@ -2,57 +2,51 @@
 // to them -- where a change may go, which checks have to pass on it, which files are held apart, and whether a verified pull
 // request goes without asking the owner. A rule counts when it is used: a change of one counts for the work that is under way
 // too, and the page says so.
-import { Button, Checkbox, Field, Input, Label, Switch, Text, Textarea, makeStyles, shorthands, tokens, useId } from "@fluentui/react-components";
-import { Add16Regular, Edit16Regular } from "@fluentui/react-icons";
+import { Button, Checkbox, Field, Input, Label, Switch, Text, Textarea, makeStyles, mergeClasses, useId } from "@fluentui/react-components";
+import { Edit16Regular } from "@fluentui/react-icons";
 import {
   REQUIRED_WORKFLOWS_MAX,
   RUNTIME_KINDS,
+  RUNTIME_LABELS,
   isBranchName,
   isPathRule,
+  type DatabaseConnectionView,
   type ProjectBindingConfig,
   type ProjectBindingView,
   type ProjectRequiredWorkflow,
   type RepositoryCatalogEntry,
   type RepositoryWorkflowView,
   type RepositoryWorkflowsView,
+  type RuntimeKind,
 } from "@orbit-web/contracts";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useResource, type Resource } from "../../hooks/useResource";
 import { useI18n, type I18nContextValue } from "../../i18n";
 import { useOpener } from "../today/keyboard";
 import { factoryApi } from "./factoryApi";
+import { Facts, Thing, Things, useThingStyles, type Fact } from "./FactoryParts";
 import { ProblemBar, problemOf, short, useOfficeStyles, type Problem } from "./parts";
 
 const useStyles = makeStyles({
-  root: { display: "flex", flexDirection: "column", gap: "10px", minWidth: 0 },
-  head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", minWidth: 0 },
-  list: { listStyleType: "none", paddingLeft: 0, marginTop: 0, marginBottom: 0, display: "flex", flexDirection: "column", gap: "10px" },
-  item: {
-    display: "flex",
-    flexDirection: "column",
-    gap: "8px",
-    paddingTop: "12px",
-    paddingRight: "14px",
-    paddingBottom: "12px",
-    paddingLeft: "14px",
-    borderRadius: "10px",
-    backgroundColor: "var(--orbit-card-bg)",
-    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-    minWidth: 0,
-  },
-  fields: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))", gap: "10px 14px", alignItems: "start" },
-  repositories: { display: "flex", flexDirection: "column", maxHeight: "220px", overflowY: "auto", minWidth: 0, overflowWrap: "anywhere" },
-  // A name, and under it what it is the name of or what is said of it.
-  named: { display: "flex", flexDirection: "column", minWidth: 0 },
+  choices: { display: "flex", flexDirection: "column", maxHeight: "220px", overflowY: "auto", minWidth: 0, overflowWrap: "anywhere" },
   checks: { display: "flex", flexDirection: "column", gap: "8px", minWidth: 0 },
   checksOf: { display: "flex", flexDirection: "column", alignItems: "flex-start", minWidth: 0, overflowWrap: "anywhere" },
   // What is said of one that was chosen, under its name.
   ofIt: { marginLeft: "28px", display: "flex", flexDirection: "column", alignItems: "flex-start", minWidth: 0 },
-  acts: { display: "flex", gap: "8px", flexWrap: "wrap" },
 });
 
 type T = I18nContextValue["t"];
 export type Registered = Pick<RepositoryCatalogEntry, "id" | "fullName" | "defaultBranch">;
+export type KnownDatabase = Pick<DatabaseConnectionView, "id" | "name">;
+
+// What a project may name: the company's repositories and its databases (null: they could not be read, and what a project
+// names of them stays as it is), and whether this installation lets a project's verified pull request go without its owner
+// (null: not known).
+export interface Surroundings {
+  readonly registered: readonly Registered[] | null;
+  readonly databases: readonly KnownDatabase[] | null;
+  readonly installationLets: boolean | null;
+}
 
 const NOTHING: ProjectBindingConfig = {
   allowedRepositoryIds: [],
@@ -81,6 +75,8 @@ interface Draft {
   sensitive: boolean;
   automatic: boolean;
   environments: string;
+  databases: readonly string[];
+  providers: readonly RuntimeKind[];
   raw: boolean;
 }
 
@@ -96,6 +92,8 @@ const draftOf = (b: ProjectBindingView | null): Draft => {
     sensitive: c.allowSensitiveChanges,
     automatic: c.automaticPullRequests,
     environments: c.environments.join(", "),
+    databases: c.databaseConnectionIds,
+    providers: c.dataExportPolicy.allowedProviders,
     raw: c.dataExportPolicy.allowRawDataExport,
   };
 };
@@ -112,7 +110,8 @@ const checksOf = (d: Draft, registered: readonly Registered[] | null): ProjectRe
   return d.checks.filter((w) => of.includes(w.repositoryId));
 };
 
-// What the form has no field for stays as it is.
+// What the form has no field for stays as it is. (A database that is not here any more stays named until somebody lets it
+// go: a project that names none may read every one.)
 const configOf = (d: Draft, was: ProjectBindingConfig, registered: readonly Registered[] | null): ProjectBindingConfig => ({
   ...was,
   allowedRepositoryIds: repositoriesOf(d, registered),
@@ -123,10 +122,11 @@ const configOf = (d: Draft, was: ProjectBindingConfig, registered: readonly Regi
   allowSensitiveChanges: d.sensitive,
   automaticPullRequests: d.automatic,
   environments: named(d.environments),
-  dataExportPolicy: { ...was.dataExportPolicy, allowRawDataExport: d.raw },
+  databaseConnectionIds: [...d.databases],
+  dataExportPolicy: { allowedProviders: RUNTIME_KINDS.filter((k) => d.providers.includes(k)), allowRawDataExport: d.raw },
 });
 
-type Wrong = Partial<Record<"name" | "base" | "prefix" | "held" | "checks", string>>;
+type Wrong = Partial<Record<"name" | "base" | "prefix" | "held" | "checks" | "providers", string>>;
 function wrongIn(d: Draft, registered: readonly Registered[] | null, t: T): Wrong {
   const branch = named(d.base).find((x) => !isBranchName(x));
   const path = lines(d.held).find((x) => !isPathRule(x));
@@ -136,6 +136,7 @@ function wrongIn(d: Draft, registered: readonly Registered[] | null, t: T): Wron
     ...(d.prefix.trim() === "" || isBranchName(`${d.prefix.trim()}x`) ? {} : { prefix: t("factory.bindings.form.prefix.wrong") }),
     ...(path === undefined ? {} : { held: t("factory.bindings.form.held.wrong", { path }) }),
     ...(checksOf(d, registered).length <= REQUIRED_WORKFLOWS_MAX ? {} : { checks: t("factory.bindings.form.checks.tooMany", { max: REQUIRED_WORKFLOWS_MAX }) }),
+    ...(d.providers.length > 0 ? {} : { providers: t("factory.bindings.form.providers.wrong") }),
   };
 }
 
@@ -244,11 +245,48 @@ function RepositoryChecks({ repository, chosen, onChoose }: { repository: Regist
   );
 }
 
-function BindingForm({ binding, registered, installationLets, onSaved, onClose, onReload }: { binding: ProjectBindingView | null; registered: readonly Registered[] | null; installationLets: boolean | null; onSaved: (b: ProjectBindingView) => Promise<void>; onClose: () => void; onReload: () => void }) {
+// Some of a list, by a name of their own. `about`: what choosing them means. `wrong`: what is wrong with what is chosen.
+function Choice<X extends string>({ title, about, all, chosen, wrong, onChoose }: { title: string; about?: string; all: readonly (readonly [x: X, name: string])[]; chosen: readonly X[]; wrong?: string; onChoose: (next: X[]) => void }) {
+  const o = useOfficeStyles();
+  const s = useStyles();
+  const p = useThingStyles();
+  const id = useId("choice");
+  const says = [about === undefined ? null : `${id}-about`, wrong === undefined ? null : `${id}-wrong`].filter((x) => x !== null).join(" ");
+  return (
+    <div className={p.named}>
+      <Label id={id}>{title}</Label>
+      {about !== undefined && (
+        <Text as="p" id={`${id}-about`} size={200} className={mergeClasses(o.muted, p.plain)}>
+          {about}
+        </Text>
+      )}
+      <div className={s.choices} role="group" aria-labelledby={id} aria-describedby={says === "" ? undefined : says}>
+        {all.map(([x, name]) => (
+          <Checkbox key={x} checked={chosen.includes(x)} label={name} onChange={(_, c) => onChoose(c.checked === true ? [...chosen, x] : chosen.filter((y) => y !== x))} />
+        ))}
+      </div>
+      {wrong !== undefined && (
+        <Text id={`${id}-wrong`} size={200} className={o.danger} role="alert">
+          {wrong}
+        </Text>
+      )}
+    </div>
+  );
+}
+
+// The company's databases, and those the project names that are not among them.
+const databasesOf = (named: readonly string[], known: readonly KnownDatabase[] | null, t: T): (readonly [string, string])[] => [
+  ...(known ?? []).map((x) => [x.id, x.name] as const),
+  ...named.filter((id) => !(known ?? []).some((x) => x.id === id)).map((id) => [id, known === null ? short(id, 8) : t("factory.bindings.databases.gone", { id: short(id, 8) })] as const),
+];
+
+function BindingForm({ binding, around, onSaved, onClose, onReload }: { binding: ProjectBindingView | null; around: Surroundings; onSaved: (b: ProjectBindingView) => Promise<void>; onClose: () => void; onReload: () => void }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
+  const p = useThingStyles();
   const id = useId("binding");
+  const { registered, installationLets } = around;
   const [d, setD] = useState<Draft>(() => draftOf(binding));
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -275,10 +313,11 @@ function BindingForm({ binding, registered, installationLets, onSaved, onClose, 
     }
   };
   const checked = (registered ?? []).filter((r) => d.repositories.includes(r.id));
+  const databases = databasesOf(binding?.config.databaseConnectionIds ?? [], around.databases, t);
   const title = binding === null ? t("factory.bindings.form.new") : t("factory.bindings.form.edit", { name: binding.name });
   return (
     <form className={o.form} noValidate aria-label={title} onSubmit={(e) => void save(e)}>
-      <div className={s.fields}>
+      <div className={p.fields}>
         <Field label={t("factory.bindings.form.name")} validationMessage={said("name")}>
           <Input ref={first} value={d.name} maxLength={120} onChange={(_, x) => set({ name: x.value })} />
         </Field>
@@ -292,30 +331,18 @@ function BindingForm({ binding, registered, installationLets, onSaved, onClose, 
           <Input value={d.environments} onChange={(_, x) => set({ environments: x.value })} />
         </Field>
       </div>
-      <div className={s.named}>
-        <Label id={`${id}-repositories`}>{t("factory.bindings.form.repositories")}</Label>
-        {registered === null || registered.length === 0 ? (
-          <Text as="p" size={200} className={o.muted} style={{ marginTop: 0, marginBottom: 0 }}>
-            {t(registered === null ? "factory.bindings.form.unread" : "factory.bindings.form.noneRegistered")}
-          </Text>
-        ) : (
-          <div className={s.repositories} role="group" aria-labelledby={`${id}-repositories`}>
-            {registered.map((r) => (
-              <Checkbox
-                key={r.id}
-                checked={d.repositories.includes(r.id)}
-                label={r.fullName}
-                onChange={(_, x) => set({ repositories: x.checked === true ? [...d.repositories, r.id] : d.repositories.filter((y) => y !== r.id) })}
-              />
-            ))}
-          </div>
-        )}
-      </div>
+      <Choice
+        title={t("factory.bindings.form.repositories")}
+        about={registered === null ? t("factory.bindings.form.unread") : registered.length === 0 ? t("factory.bindings.form.noneRegistered") : undefined}
+        all={(registered ?? []).map((r) => [r.id, r.fullName] as const)}
+        chosen={d.repositories}
+        onChoose={(repositories) => set({ repositories })}
+      />
       {registered !== null && registered.length > 0 && (
         <div className={s.checks} role="group" aria-labelledby={`${id}-checks`} aria-describedby={`${id}-checks-hint`}>
-          <div className={s.named}>
+          <div className={p.named}>
             <Label id={`${id}-checks`}>{t("factory.bindings.form.checks")}</Label>
-            <Text as="p" id={`${id}-checks-hint`} size={200} className={o.muted} style={{ marginTop: 0, marginBottom: 0 }}>
+            <Text as="p" id={`${id}-checks-hint`} size={200} className={mergeClasses(o.muted, p.plain)}>
               {t(checked.length === 0 ? "factory.bindings.form.checks.noRepository" : "factory.bindings.form.checks.hint")}
             </Text>
           </div>
@@ -338,9 +365,19 @@ function BindingForm({ binding, registered, installationLets, onSaved, onClose, 
       <Field hint={t(installationLets === false ? "factory.bindings.form.automatic.notHere" : "factory.bindings.form.automatic.here")}>
         <Switch checked={d.automatic} label={t("factory.bindings.form.automatic")} onChange={(_, x) => set({ automatic: x.checked })} />
       </Field>
+      <Choice title={t("factory.bindings.form.providers")} about={t("factory.bindings.form.providers.hint")} all={RUNTIME_KINDS.map((k) => [k, RUNTIME_LABELS[k]] as const)} chosen={d.providers} wrong={said("providers")} onChoose={(providers) => set({ providers })} />
+      {databases.length > 0 && (
+        <Choice
+          title={t("factory.bindings.form.databases")}
+          about={t(around.databases === null ? "factory.bindings.form.databases.unread" : "factory.bindings.form.databases.hint")}
+          all={databases}
+          chosen={d.databases}
+          onChoose={(next) => set({ databases: next })}
+        />
+      )}
       <Switch checked={d.raw} label={t("factory.bindings.form.export")} onChange={(_, x) => set({ raw: x.checked })} />
       <ProblemBar problem={problem} onLoadLatest={onReload} />
-      <div className={s.acts}>
+      <div className={p.acts}>
         <Button type="submit" size="small" appearance="primary" className={o.touch} disabledFocusable={busy}>
           {t(binding === null ? "factory.bindings.form.create" : "factory.bindings.form.save")}
         </Button>
@@ -377,135 +414,99 @@ const heldText = (c: ProjectBindingConfig, t: T): string => {
   return t(c.allowSensitiveChanges ? "factory.bindings.held.asks" : "factory.bindings.held.refused", { what });
 };
 
-function Row({ b, registered, installationLets, onSaved, onReload }: { b: ProjectBindingView; registered: readonly Registered[] | null; installationLets: boolean | null; onSaved: (b: ProjectBindingView) => Promise<void>; onReload: () => void }) {
-  const { t } = useI18n();
-  const o = useOfficeStyles();
-  const s = useStyles();
-  const [changing, setChanging] = useState(false);
-  const opener = useOpener(changing);
-  const c = b.config;
-  const nameOf = (id: string): string => registered?.find((r) => r.id === id)?.fullName ?? (registered === null ? short(id, 8) : t("factory.bindings.gone"));
-  const facts: [string, string][] = [
-    [t("factory.bindings.repositories"), c.allowedRepositoryIds.length === 0 ? t("factory.bindings.noRepositories") : c.allowedRepositoryIds.map(nameOf).join(", ")],
-    [t("factory.bindings.onto"), c.baseBranches.length === 0 ? t("factory.bindings.defaultBranch") : c.baseBranches.join(", ")],
-    ...(c.branchPrefix === null ? [] : [[t("factory.bindings.prefix"), c.branchPrefix] as [string, string]]),
-    [t("factory.bindings.pulls"), pullsText(c, installationLets, t)],
-    ...(c.allowedRepositoryIds.length === 0 ? [] : [[t("factory.bindings.checks"), requiredText(c, nameOf, t)] as [string, string]]),
-    [t("factory.bindings.held"), heldText(c, t)],
-    ...(c.environments.length === 0 ? [] : [[t("factory.bindings.environments"), c.environments.join(", ")] as [string, string]]),
+// (Every AI unless it names some: only then is it worth a line. What no field of the form changes is said all the same.)
+function limitsOf(c: ProjectBindingConfig, databases: readonly KnownDatabase[] | null, t: T): Fact[] {
+  const { allowedProviders } = c.dataExportPolicy;
+  return [
+    ...(RUNTIME_KINDS.every((k) => allowedProviders.includes(k)) ? [] : [[t("factory.bindings.providers"), allowedProviders.length === 0 ? t("factory.bindings.providers.none") : allowedProviders.map((k) => RUNTIME_LABELS[k]).join(", ")] as Fact]),
+    ...(c.maxSpendUsd === null ? [] : [[t("factory.bindings.most"), t("factory.bindings.most.is", { usd: c.maxSpendUsd })] as Fact]),
+    [
+      t("factory.bindings.databases"),
+      c.databaseConnectionIds.length === 0
+        ? t("factory.bindings.databases.all")
+        : databasesOf(c.databaseConnectionIds, databases, t)
+            .filter(([id]) => c.databaseConnectionIds.includes(id))
+            .map(([, name]) => name)
+            .join(", "),
+    ],
     [t("factory.bindings.export"), t(c.dataExportPolicy.allowRawDataExport ? "factory.bindings.export.on" : "factory.bindings.export.off")],
   ];
+}
+
+function Project({ b, around, onSaved, onReload }: { b: ProjectBindingView; around: Surroundings; onSaved: (b: ProjectBindingView) => Promise<void>; onReload: () => void }) {
+  const { t } = useI18n();
+  const o = useOfficeStyles();
+  const p = useThingStyles();
+  const [changing, setChanging] = useState(false);
+  const opener = useOpener(changing);
+  const { registered, installationLets } = around;
+  const c = b.config;
+  const nameOf = (id: string): string => registered?.find((r) => r.id === id)?.fullName ?? (registered === null ? short(id, 8) : t("factory.bindings.gone"));
+  const facts: Fact[] = [
+    [t("factory.bindings.repositories"), c.allowedRepositoryIds.length === 0 ? t("factory.bindings.noRepositories") : c.allowedRepositoryIds.map(nameOf).join(", ")],
+    [t("factory.bindings.onto"), c.baseBranches.length === 0 ? t("factory.bindings.defaultBranch") : c.baseBranches.join(", ")],
+    ...(c.branchPrefix === null ? [] : [[t("factory.bindings.prefix"), c.branchPrefix] as Fact]),
+    [t("factory.bindings.pulls"), pullsText(c, installationLets, t)],
+    ...(c.allowedRepositoryIds.length === 0 ? [] : [[t("factory.bindings.checks"), requiredText(c, nameOf, t)] as Fact]),
+    [t("factory.bindings.held"), heldText(c, t)],
+    ...(c.environments.length === 0 ? [] : [[t("factory.bindings.environments"), c.environments.join(", ")] as Fact]),
+    ...limitsOf(c, around.databases, t),
+  ];
+  const saved = async (next: ProjectBindingView): Promise<void> => {
+    await onSaved(next);
+    setChanging(false);
+  };
   return (
-    <li className={s.item} aria-label={b.name}>
-      <div className={s.head}>
-        <Text as="h4" size={300} weight="semibold" className={o.headingReset}>
-          {b.name}
-        </Text>
+    <Thing
+      name={b.name}
+      beside={
         <Text size={200} className={o.muted}>
           {t("factory.bindings.revision", { n: b.revision })} · <span className={o.mono}>{short(b.digest)}</span>
         </Text>
-      </div>
+      }
+    >
       {changing ? (
-        <BindingForm
-          key={b.version}
-          binding={b}
-          registered={registered}
-          installationLets={installationLets}
-          onSaved={async (next) => {
-            await onSaved(next);
-            setChanging(false);
-          }}
-          onClose={() => setChanging(false)}
-          onReload={onReload}
-        />
+        <BindingForm key={b.version} binding={b} around={around} onSaved={saved} onClose={() => setChanging(false)} onReload={onReload} />
       ) : (
         <>
-          <dl className={o.dl}>
-            {facts.map(([what, is]) => (
-              <div key={what} style={{ display: "contents" }}>
-                <dt className={o.dt}>{what}</dt>
-                <dd className={o.dd}>{is}</dd>
-              </div>
-            ))}
-          </dl>
-          <div className={s.acts}>
+          <Facts facts={facts} />
+          <div className={p.acts}>
             <Button ref={opener} size="small" icon={<Edit16Regular />} className={o.touch} aria-label={t("factory.bindings.edit.aria", { name: b.name })} onClick={() => setChanging(true)}>
               {t("factory.bindings.edit")}
             </Button>
           </div>
         </>
       )}
-    </li>
+    </Thing>
   );
 }
 
-// `registered`: the company's repositories (null: they could not be read). `installationLets`: whether this installation lets
-// a project's verified pull request go without its owner (null: not known).
-export function FactoryBindings({ bindings, registered, installationLets }: { bindings: Resource<ProjectBindingView[]>; registered: readonly Registered[] | null; installationLets: boolean | null }) {
+export function FactoryBindings({ bindings, ...around }: { bindings: Resource<ProjectBindingView[]> } & Surroundings) {
   const { t } = useI18n();
-  const o = useOfficeStyles();
-  const s = useStyles();
-  const [adding, setAdding] = useState(false);
-  const [said, setSaid] = useState<string | null>(null);
-  const opener = useOpener(adding);
-  const all = bindings.data;
-  const again = async (text: string): Promise<void> => {
-    await bindings.reload();
-    setSaid(text);
-  };
+  const reload = (): void => void bindings.reload();
   return (
-    <section className={s.root} aria-label={t("factory.bindings.title")}>
-      <div className={s.head}>
-        <Text as="h3" size={300} weight="semibold" className={o.headingReset}>
-          {t("factory.bindings.title")}
-        </Text>
-        {!adding && (
-          <Button
-            ref={opener}
-            size="small"
-            icon={<Add16Regular />}
-            className={o.touch}
-            onClick={() => {
-              setSaid(null);
-              setAdding(true);
-            }}
-          >
-            {t("factory.bindings.new")}
-          </Button>
-        )}
-      </div>
-      <Text size={200} className={o.muted}>
-        {t("factory.bindings.about")}
-      </Text>
-      <div role="status">{said !== null && <Text size={200}>{said}</Text>}</div>
-      <ProblemBar problem={bindings.error === null ? null : { text: bindings.error, stale: false }} />
-      {adding && (
-        <div className={s.item}>
+    <Things
+      title={t("factory.bindings.title")}
+      about={t("factory.bindings.about")}
+      read={bindings}
+      empty={t("factory.bindings.empty")}
+      adding={{
+        label: t("factory.bindings.new"),
+        form: (close, section) => (
           <BindingForm
             binding={null}
-            registered={registered}
-            installationLets={installationLets}
+            around={around}
             onSaved={async (b) => {
-              await again(t("factory.bindings.created", { name: b.name }));
-              setAdding(false);
+              await section.did(t("factory.bindings.created", { name: b.name }));
+              close();
             }}
-            onClose={() => setAdding(false)}
-            onReload={() => void bindings.reload()}
+            onClose={close}
+            onReload={reload}
           />
-        </div>
-      )}
-      {all !== null && all.length === 0 && !adding && (
-        <Text size={200} className={o.muted}>
-          {t("factory.bindings.empty")}
-        </Text>
-      )}
-      {all !== null && all.length > 0 && (
-        <ul className={s.list} aria-label={t("factory.bindings.title")}>
-          {all.map((b) => (
-            <Row key={b.id} b={b} registered={registered} installationLets={installationLets} onSaved={(next) => again(t("factory.bindings.saved", { name: next.name }))} onReload={() => void bindings.reload()} />
-          ))}
-        </ul>
-      )}
-    </section>
+        ),
+      }}
+    >
+      {(b, section) => <Project key={b.id} b={b} around={around} onSaved={(next) => section.did(t("factory.bindings.saved", { name: next.name }))} onReload={reload} />}
+    </Things>
   );
 }

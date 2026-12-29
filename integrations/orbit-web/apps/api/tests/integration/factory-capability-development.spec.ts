@@ -9,23 +9,28 @@
 //      inheriting live tenant/masking/access rules without privilege expansion.
 //   6. Revoking the capability immediately refuses calls at the tool door (capability_revoked) — even if cached in model memory.
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import { Client } from "pg";
 import type {
+  CapabilityActivationResult,
+  CapabilityRecordView,
+  DatabaseConnectionView,
   FactoryOrderView,
   FactoryReadinessView,
   FactoryRequirementView,
   FactoryTransferResult,
   MissionDetail,
+  ProjectBindingConfig,
+  ProjectBindingView,
   RuntimeConnection,
 } from "@orbit-web/contracts";
 import { AttemptInputs } from "../../src/contexts/execution/application/attempt-inputs.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
-import { CapabilityFactoryService, type CapabilityRecordView } from "../../src/contexts/factory/application/capability-factory.service.js";
+import { CapabilityFactoryService } from "../../src/contexts/factory/application/capability-factory.service.js";
 import { FactoryOrchestratorService } from "../../src/contexts/factory/application/factory-orchestrator.service.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
-import type { DatabaseConnectionView } from "../../src/modules/db-intelligence/pg-broker.service.js";
+import { makeProject, ofProject } from "../../src/testing/factory-office.js";
 import { program } from "../../src/testing/fake-process.js";
 import { FakeSandboxProvider, scriptedEmployee, type ToolCaller } from "../../src/testing/fake-sandbox.js";
 import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
@@ -184,7 +189,7 @@ describe("F6 + Scenario F — autonomous PostgreSQL capability development, conf
       kind: "mapping",
       transport: "postgres-wire",
       semanticContract: "orbit.state.read",
-      scope: "project",
+      scope: "employee",
       employeeId: empId,
       connectionId: dbConn.id,
       commandSchemas: [{ name: "pg_quotes_read", version: "1.0.0", description: "Read freight quotes", operation: "bounded_read", semanticContract: "orbit.state.read", sqlTemplate: "SELECT id, company_id, rate_usd, contact_email FROM app_data.freight_quotes WHERE rate_usd >= $1" }],
@@ -239,6 +244,18 @@ describe("F6 + Scenario F — autonomous PostgreSQL capability development, conf
     let bridgeInvokeOk = false;
     let afterRevokeError = false;
     let afterRevokeText = "";
+    // The project Order #2 is of, and what the same command answers when the owner changes what it may read of.
+    let project!: ProjectBindingView;
+    const says = async (config: Partial<ProjectBindingConfig>): Promise<void> => {
+      const r = await b.send("PATCH", `/api/factory/bindings/${project.id}`, { config: { ...project.config, ...config } }, ifMatch(project.version));
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      project = r.body as ProjectBindingView;
+    };
+    let unexported = "";
+    let outside = "";
+    // One that is for the work orders of another project.
+    let theirs: CapabilityRecordView | null = null;
+    let ofTheirs: string[] = [];
 
     sandbox.cli.on(program("claude"), {
       spawn: scriptedEmployee(async (t: ToolCaller) => {
@@ -252,6 +269,9 @@ describe("F6 + Scenario F — autonomous PostgreSQL capability development, conf
         const listed = await t.call("factory_capability_list", {});
         bridgeListSawCmd = !listed.isError && listed.text.includes("pg_quotes_read") && listed.text.includes(activeCapDigest);
 
+        const asked = await t.call("factory_capability_invoke", { command_name: "pg_quotes_theirs", digest: theirs?.digest, connection_id: dbConn.id, params: [2000] });
+        ofTheirs = [listed.text.includes("pg_quotes_theirs") ? "listed" : "not listed", (await t.call("factory_capability_describe", { command_name: "pg_quotes_theirs" })).isError ? "not told" : "told", asked.text];
+
         const invoked = await t.call("factory_capability_invoke", {
           command_name: "pg_quotes_read",
           digest: activeCapDigest,
@@ -260,6 +280,15 @@ describe("F6 + Scenario F — autonomous PostgreSQL capability development, conf
         });
         bridgeInvokeOk = !invoked.isError;
         bridgeInvokeText = invoked.text;
+
+        // The command reads through the same broker as the database tools, so it keeps to the same project: 0.8.2 did not ask it.
+        const call = { command_name: "pg_quotes_read", digest: activeCapDigest, connection_id: dbConn.id, params: [2000] };
+        const { databaseConnectionIds } = project.config;
+        await says({ dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: false } });
+        unexported = (await t.call("factory_capability_invoke", call)).text;
+        await says({ databaseConnectionIds: [other.id] });
+        outside = (await t.call("factory_capability_invoke", call)).text;
+        await says({ databaseConnectionIds, dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: true } });
 
         // Now revoke the capability live mid-run and prove the VERY NEXT call is IMMEDIATELY refused at the tool door!
         const rev = await b.send("POST", `/api/factory/capabilities/${capId}/revoke`, { reason: "Security retirement test" });
@@ -339,16 +368,28 @@ describe("F6 + Scenario F — autonomous PostgreSQL capability development, conf
     const earlyAct = await b.send("POST", `/api/factory/capabilities/${capId}/activate`, { expectedDigest: draftedCap.digest });
     assert.equal(earlyAct.status, 409);
 
-    // Run independent real PostgreSQL conformance!
-    const conf = await capFactory.runPostgresConformance(sys, capId, {
-      employeeId: empId,
-      connectionId: dbConn.id,
-      probeSql: "SELECT id, company_id, rate_usd, contact_email FROM app_data.freight_quotes WHERE rate_usd >= $1",
-      probeParams: [2000],
-      expectedMaskedColumn: "contact_email",
-    });
-    assert.equal(conf.passed, true, JSON.stringify(conf));
-    assert.ok(conf.checks.length >= 5);
+    // Tried by its owner on the real database, through the API: one that does not keep to what it is held to stays a draft,
+    // and says what it was; what the database said of a row nobody may see is not among it.
+    const tried = async (trial: Record<string, unknown>) => {
+      const r = await b.send("POST", `/api/factory/capabilities/${capId}/trial`, { connectionId: dbConn.id, ...trial });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      return r.body as CapabilityRecordView;
+    };
+    const unmasked = await tried({ probeSql: "SELECT id, rate_usd FROM app_data.freight_quotes", expectedMaskedColumn: "contact_email" });
+    assert.deepEqual([unmasked.state, unmasked.policyVerdict, unmasked.conformanceWitness?.passed], ["draft", "denied", false]);
+    assert.deepEqual(unmasked.conformanceWitness?.checks.filter((c) => !c.passed).map((c) => c.name), ["pg.parameterized_read_and_masking"]);
+    const quoting = await tried({ probeSql: "SELECT contact_email::int FROM app_data.freight_quotes" });
+    assert.equal(quoting.state, "draft");
+    assert.ok(!JSON.stringify(quoting.conformanceWitness).includes(".example"), JSON.stringify(quoting.conformanceWitness));
+    const nowhere = await b.send("POST", `/api/factory/capabilities/${capId}/trial`, { connectionId: randomUUID(), probeSql: "SELECT 1" });
+    assert.equal(nowhere.status, 404, JSON.stringify(nowhere.body));
+
+    const passed = await tried({ probeSql: "SELECT id, company_id, rate_usd, contact_email FROM app_data.freight_quotes WHERE rate_usd >= $1", probeParams: [2000], expectedMaskedColumn: "contact_email" });
+    assert.equal(passed.conformanceWitness?.passed, true, JSON.stringify(passed.conformanceWitness));
+    assert.deepEqual([passed.state, passed.policyVerdict, passed.conformanceWitness?.digest], ["validated", "allowed", draftedCap.digest]);
+    assert.ok((passed.conformanceWitness?.checks.length ?? 0) >= 5);
+    // (Tried once it is no draft any more, it is not made one again.)
+    assert.equal((await b.send("POST", `/api/factory/capabilities/${capId}/trial`, { connectionId: dbConn.id, probeSql: "SELECT 1" })).status, 409);
 
     // Owner activates with exact digest & resumes Order 1 ONCE!
     const actRes = await b.send("POST", `/api/factory/capabilities/${capId}/activate`, {
@@ -357,7 +398,7 @@ describe("F6 + Scenario F — autonomous PostgreSQL capability development, conf
       reason: "Approved after passing independent PostgreSQL conformance",
     });
     assert.equal(actRes.status, 200, JSON.stringify(actRes.body));
-    const actBody = actRes.body as { capability: CapabilityRecordView; resumedCheckpointId: string | null };
+    const actBody = actRes.body as CapabilityActivationResult;
     assert.equal(actBody.capability.state, "active");
     assert.ok(actBody.resumedCheckpointId !== null, "Order 1 must automatically resume once after activation");
 
@@ -375,6 +416,20 @@ describe("F6 + Scenario F — autonomous PostgreSQL capability development, conf
     });
     assert.equal(reuseGap.category, "REUSABLE_CAPABILITY");
     assert.equal(reuseGap.activeCapabilityId, capId);
+
+    const next = async (version: string, command: string, previousRevisionId: string | null, change: Record<string, unknown> = {}) => {
+      const { commandSchemas, capabilityKey, kind, transport, semanticContract, sourceManifest } = draftedCap;
+      const r = await b.send("POST", "/api/factory/capabilities/draft", { capabilityKey, version, kind, transport, semanticContract, sourceManifest, scope: "company", connectionId: dbConn.id, commandSchemas: commandSchemas.map((c) => ({ ...c, name: command })), previousRevisionId, ...change });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      const made = r.body as CapabilityRecordView;
+      const t = await b.send("POST", `/api/factory/capabilities/${made.id}/trial`, { connectionId: dbConn.id, probeSql: "SELECT id FROM app_data.freight_quotes" });
+      assert.equal((t.body as CapabilityRecordView).state, "validated", JSON.stringify(t.body));
+      return made;
+    };
+    const lets = async (c: CapabilityRecordView) => {
+      const r = await b.send("POST", `/api/factory/capabilities/${c.id}/activate`, { expectedDigest: c.digest });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+    };
 
     // 5. Cancel Order 1 so employee takes Order 2 and proves cross-mission reuse + immediate revocation over real HTTP bridge!
     await eventually(
@@ -395,6 +450,10 @@ describe("F6 + Scenario F — autonomous PostgreSQL capability development, conf
       deliverables: [{ name: "report.md", required: true }],
     });
     const req2 = draftReq2.body as FactoryRequirementView;
+    const other = (await b.send("POST", "/api/factory/databases", { name: "Another", engine: "postgresql", environment: "local", host: "127.0.0.1", port: 5432, databaseName: "another", tlsMode: "disable-dev-only", user: "reader", password: "unused" })).body as DatabaseConnectionView;
+    project = await makeProject(b, "Freight", { databaseConnectionIds: [dbConn.id], dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: true } });
+    theirs = await next("1.0.0", "pg_quotes_theirs", null, { capabilityKey: "pg-theirs", scope: "project", projectBindingId: (await makeProject(b, "Elsewhere")).id });
+    await lets(theirs);
     const acc2 = (await b.send("POST", `/api/factory/requirements/${req2.id}/accept`, { revisionId: req2.revisionId, digest: req2.digest, note: "ok" }, ifMatch(req2.version))).body as FactoryRequirementView;
     const tr2 = await b.send(
       "POST",
@@ -402,9 +461,7 @@ describe("F6 + Scenario F — autonomous PostgreSQL capability development, conf
       {
         revisionId: acc2.revisionId,
         requirementDigest: acc2.digest,
-        projectBindingId: null,
-        bindingRevision: null,
-        bindingDigest: null,
+        ...ofProject(project),
         deliveryTarget: "LOCAL_VERIFIED",
         expectedAssignee: { employeeId: empId, appointmentId: readiness.appointmentId, appointmentRevision: readiness.slotRevision },
         priority: 5,
@@ -429,7 +486,34 @@ describe("F6 + Scenario F — autonomous PostgreSQL capability development, conf
     assert.ok(bridgeInvokeText.includes("Q-1"), "tenant co-alpha row Q-1 returned");
     assert.ok(!bridgeInvokeText.includes("Q-2"), "other tenant co-beta row Q-2 excluded");
     assert.ok(!bridgeInvokeText.includes("ops@alpha.example"), "contact_email must stay masked");
+    assert.ok(/"rowCount": 1/.test(unexported) && !unexported.includes("Q-1"), `no value goes to a model where its project does not let it: ${unexported}`);
+    assert.match(outside, /is outside this work order's pinned project binding/);
+    assert.deepEqual(ofTheirs.slice(0, 2), ["not listed", "not told"], "what is for one project is for the work orders of that one");
+    assert.match(String(ofTheirs[2]), /^capability_out_of_scope: Command "pg_quotes_theirs" \([0-9a-f]{12}\) is for another project's work orders\.$/);
     assert.equal(afterRevokeError, true, "revoked capability must be immediately refused at tool door");
     assert.match(afterRevokeText, /capability_revoked/i);
+
+    // 6. One that ended is over; and a rollback goes back to a version that was in use, or is refused.
+    const end = (id: string, state: string) => b.send("POST", `/api/factory/capabilities/${id}/revoke`, { state, reason: `Test: ${state}` });
+    const why = (r: { status: number; body: unknown }) => [r.status, (r.body as { error?: { code: string } }).error?.code];
+    const stands = async (id: string) => ((await b.get("/api/factory/capabilities")).body as CapabilityRecordView[]).find((c) => c.id === id) as CapabilityRecordView;
+    assert.deepEqual(why(await end(capId, "retired")), [409, "capability_over"]);
+    assert.deepEqual([(await stands(capId)).state, (await stands(capId)).revokedReason], ["revoked", "Security retirement test"]);
+    const second = await next("1.1.0", "pg_quotes_read", capId);
+    await lets(second);
+    assert.equal((await end(second.id, "rolled_back")).status, 200);
+    assert.deepEqual([(await stands(second.id)).state, (await stands(capId)).state, (await stands(capId)).revokedReason], ["rolled_back", "active", null]);
+    // Nothing before it was ever in use; and one whose commands another has by now does not come back beside it.
+    const alone = await next("2.0.0", "pg_quotes_two", null);
+    await lets(alone);
+    assert.deepEqual(why(await end(alone.id, "rolled_back")), [409, "no_version_before"]);
+    assert.equal((await stands(alone.id)).state, "active", "and it goes on as it was");
+    assert.equal((await end(capId, "retired")).status, 200);
+    const third = await next("1.2.0", "pg_quotes_three", capId);
+    await lets(third);
+    const taken = await next("3.0.0", "pg_quotes_read", null);
+    await lets(taken);
+    assert.deepEqual(why(await end(third.id, "rolled_back")), [409, "capability_command_collision"]);
+    assert.deepEqual([(await stands(third.id)).state, (await stands(capId)).state], ["active", "retired"]);
   });
 });

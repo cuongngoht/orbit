@@ -169,14 +169,18 @@ export default async function delegation({ ctx, open, step }) {
   await step("what is to be built becomes a requirement: a draft, gone on with, accepted -- and nobody was set to work", async () => {
     const before = (await missions()).length;
     await work.getByRole("button", { name: "Draft a software requirement" }).click();
-    await dialog.getByRole("textbox", { name: /^Requirement objective/ }).fill("The export takes less than a second for ten thousand rows.");
+    await dialog.getByRole("textbox", { name: /^What should be done/ }).fill("The export takes less than a second for ten thousand rows.");
+    // It says nothing its owner did not: what it is held to is theirs to say, and without it nothing is kept.
+    await dialog.getByRole("button", { name: "Save as a draft" }).click();
+    await dialog.getByText("Say at least one thing it is held to: its result is checked against exactly these.").waitFor();
+    await dialog.getByRole("textbox", { name: /^What makes it good enough/ }).fill("Ten thousand rows are written in less than a second.");
     await dialog.getByRole("button", { name: "Save as a draft" }).click();
     await dialog.waitFor({ state: "detached" });
     await card.getByText("A draft, revision 1. Nobody works on it.").waitFor();
     await work.getByRole("button", { name: "Go on with it" }).click();
-    await dialog.getByRole("button", { name: "Accept Requirement" }).click();
-    await dialog.getByRole("heading", { name: "Preview & Authorize Transfer" }).waitFor();
-    await dialog.getByRole("button", { name: "Done (Keep Factory Idle)" }).click();
+    await dialog.getByRole("button", { name: "Accept it" }).click();
+    await dialog.getByRole("heading", { name: "Give it to the Software Factory" }).waitFor();
+    await dialog.getByRole("button", { name: "Not now" }).click();
     await card.getByText("Accepted, revision 1. The Software Factory was not given it yet.").waitFor();
     assert.equal((await missions()).length, before);
     assert.equal(ok(await b.get("/api/factory/orders"), "orders").length, 0);

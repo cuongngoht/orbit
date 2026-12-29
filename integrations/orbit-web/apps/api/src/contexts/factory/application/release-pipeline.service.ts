@@ -7,7 +7,16 @@
 // What runs there and whether it is well is its owner's word: nothing here looks at the environment itself. That word is only
 // ever about a release that was approved, carried out and confirmed (external-effects.service.ts).
 import { Inject, Injectable } from "@nestjs/common";
-import { checkFactoryReleaseObservation, isWorkforceId, type FactoryProposalInput } from "@orbit-web/contracts";
+import {
+  checkFactoryReleaseObservation,
+  isWorkforceId,
+  type FactoryPipelineRegistration,
+  type FactoryPipelineView,
+  type FactoryProposalInput,
+  type FactoryReleaseRequest,
+  type FactoryRollbackRequest,
+  type PipelineEnvironment,
+} from "@orbit-web/contracts";
 import { canonicalJson } from "@orbit-web/governance-core";
 import { createHash, randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
@@ -26,31 +35,12 @@ import {
   type ExternalProposalRecord,
 } from "./external-effects.service.js";
 
-export interface PipelineRecord {
-  readonly id: string;
-  readonly orbitId: string;
-  readonly name: string;
-  readonly provider: "github_actions" | "azure_devops" | "custom_test";
-  readonly repositoryRef: string;
-  readonly workflowKey: string;
-  readonly workflowRevision: string;
-  readonly environment: "staging" | "production";
-  readonly targetKey: string;
-  readonly verifiesPinnedInput: boolean;
-  readonly rollbackPolicy: Record<string, unknown>;
-  readonly lastVerifiedRevision: string | null;
-  readonly lastVerifiedArtifactDigest: string | null;
-  readonly lastVerifiedAt: string | null;
-  readonly archivedAt: string | null;
-  readonly version: number;
-}
-
 export interface ReleaseRecordView {
   readonly id: string;
   readonly orderId: string;
   readonly pipelineId: string;
   readonly proposalId: string | null;
-  readonly environment: "staging" | "production";
+  readonly environment: PipelineEnvironment;
   readonly targetKey: string;
   readonly releaseKind: "deploy" | "rollback" | "migrate";
   readonly revision: string;
@@ -91,62 +81,19 @@ interface NewRelease {
   readonly rollbackFrom: string | null;
 }
 
-export interface RegisterPipelineInput {
-  readonly name: string;
-  readonly provider: "github_actions" | "azure_devops" | "custom_test";
-  readonly repositoryRef: string;
-  readonly workflowKey: string;
-  readonly workflowRevision: string;
-  readonly environment: "staging" | "production";
-  readonly targetKey: string;
-  readonly verifiesPinnedInput?: boolean;
-  readonly rollbackPolicy?: Record<string, unknown>;
-  readonly lastVerifiedRevision?: string | null;
-  readonly lastVerifiedArtifactDigest?: string | null;
-}
-
-export interface ProposeReleaseInput {
-  readonly pipelineId: string;
-  readonly revision: string;
-  readonly artifactDigest: string;
-  readonly dependencyPins?: Record<string, string>;
-  readonly inputs?: Record<string, unknown>;
-  readonly migrationDigest?: string | null;
-  readonly migrationPlan?: Record<string, unknown> | null;
-  readonly recoveryReadinessVerified?: boolean;
-  readonly rollbackPlan: {
-    targetRevision?: string;
-    targetArtifactDigest?: string;
-    dbCompatible?: boolean;
-    notes: string;
-  };
-  readonly summary?: string;
-}
-
-export interface ProposeRollbackInput {
-  readonly pipelineId: string;
-  readonly fromReleaseId?: string | null;
-  readonly targetRevision: string;
-  readonly targetArtifactDigest: string;
-  readonly dbCompatibilityChecked: boolean;
-  readonly dbCompatibilityNote?: string;
-  readonly summary?: string;
-}
-
 const str = (v: unknown): string => String(v);
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
 const isoOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : v instanceof Date ? v.toISOString() : String(v));
 
-const pipelineOf = (r: Row): PipelineRecord => ({
+const pipelineOf = (r: Row): FactoryPipelineView => ({
   id: str(r.id),
-  orbitId: str(r.account_id),
   name: str(r.name),
-  provider: str(r.provider) as PipelineRecord["provider"],
+  provider: str(r.provider) as FactoryPipelineView["provider"],
   repositoryRef: str(r.repository_ref),
   workflowKey: str(r.workflow_key),
   workflowRevision: str(r.workflow_revision),
-  environment: str(r.environment) as PipelineRecord["environment"],
+  environment: str(r.environment) as FactoryPipelineView["environment"],
   targetKey: str(r.target_key),
   verifiesPinnedInput: Boolean(r.verifies_pinned_input),
   rollbackPolicy: (r.rollback_policy as Record<string, unknown>) ?? {},
@@ -196,15 +143,12 @@ export class ReleasePipelineService {
 
   // ---- Pipeline catalog (owner-only registration) ------------------------------------------------------------------
 
-  async registerPipeline(actor: Actor, input: RegisterPipelineInput): Promise<PipelineRecord> {
+  async registerPipeline(actor: Actor, input: FactoryPipelineRegistration): Promise<FactoryPipelineView> {
     assertPerson(actor, "register a deployment pipeline");
     const orbitId = actor.command.orbitId;
-    if (!input.name?.trim() || !input.repositoryRef?.trim() || !input.workflowKey?.trim() || !input.workflowRevision?.trim() || !input.targetKey?.trim()) {
-      throw invalid("invalid_pipeline", "name, repositoryRef, workflowKey, workflowRevision, and targetKey are required.");
-    }
     const id = randomUUID();
     const at = new Date().toISOString();
-    let created!: PipelineRecord;
+    let created!: FactoryPipelineView;
     await this.governance.command(actor, "factory.pipeline.register", id, async () => {
       await this.governance.authorize(actor, "factory.manage", id, { account: orbitId });
       try {
@@ -223,13 +167,13 @@ export class ReleasePipelineService {
           [
             id,
             orbitId,
-            input.name.trim(),
+            input.name,
             input.provider,
-            input.repositoryRef.trim(),
-            input.workflowKey.trim(),
-            input.workflowRevision.trim(),
+            input.repositoryRef,
+            input.workflowKey,
+            input.workflowRevision,
             input.environment,
-            input.targetKey.trim(),
+            input.targetKey,
             input.verifiesPinnedInput ?? true,
             jsonParam(input.rollbackPolicy ?? {}),
             input.lastVerifiedRevision ?? null,
@@ -250,12 +194,12 @@ export class ReleasePipelineService {
     return created;
   }
 
-  async listPipelines(orbitId: string): Promise<PipelineRecord[]> {
+  async listPipelines(orbitId: string): Promise<FactoryPipelineView[]> {
     const rows = await this.db.query("SELECT * FROM factory.pipelines WHERE account_id = $1 AND archived_at IS NULL ORDER BY created_at DESC", [orbitId]);
     return rows.map(pipelineOf);
   }
 
-  async getPipeline(orbitId: string, pipelineId: string): Promise<PipelineRecord | null> {
+  async getPipeline(orbitId: string, pipelineId: string): Promise<FactoryPipelineView | null> {
     const row = await this.db.one("SELECT * FROM factory.pipelines WHERE account_id = $1 AND id = $2", [orbitId, pipelineId]);
     return row === null ? null : pipelineOf(row);
   }
@@ -266,7 +210,7 @@ export class ReleasePipelineService {
     actor: Actor,
     orderId: string,
     kind: "staging_deploy" | "production_deploy" | "production_migrate",
-    input: ProposeReleaseInput,
+    input: FactoryReleaseRequest,
   ): Promise<ProposedRelease> {
     const orbitId = actor.command.orbitId;
     const order = await this.factory.getOrder(orbitId, orderId);
@@ -364,7 +308,7 @@ export class ReleasePipelineService {
       inputDigest,
       dependencyPins: input.dependencyPins ?? {},
       migrationDigest: input.migrationDigest ?? null,
-      rollbackPlan: input.rollbackPlan,
+      rollbackPlan: { ...input.rollbackPlan },
       rollbackFrom: null,
     });
   }
@@ -487,7 +431,7 @@ export class ReleasePipelineService {
   async proposeRollback(
     actor: Actor,
     orderId: string,
-    input: ProposeRollbackInput,
+    input: FactoryRollbackRequest,
   ): Promise<ProposedRelease> {
     const orbitId = actor.command.orbitId;
     const order = await this.factory.getOrder(orbitId, orderId);
@@ -510,8 +454,9 @@ export class ReleasePipelineService {
 
     // If rolling back from a release that included DB migrations, require explicit DB compatibility confirmation!
     if (input.fromReleaseId) {
-      const fromRow = await this.db.one("SELECT migration_digest, migration_state FROM factory.release_records WHERE account_id = $1 AND id = $2", [orbitId, input.fromReleaseId]);
-      const hadMigration = fromRow !== null && (fromRow.migration_digest !== null || fromRow.migration_state === "applied");
+      const fromRow = await this.db.one("SELECT migration_digest, migration_state FROM factory.release_records WHERE account_id = $1 AND id = $2 AND pipeline_id = $3", [orbitId, input.fromReleaseId, pipeline.id]);
+      if (fromRow === null) throw missing("Release of this pipeline to roll back from");
+      const hadMigration = fromRow.migration_digest !== null || fromRow.migration_state === "applied";
       if (hadMigration && !input.dbCompatibilityChecked) {
         throw refused(
           "db_rollback_compatibility_required",
@@ -563,10 +508,10 @@ export class ReleasePipelineService {
 
   // What is proposed, the release that is written down for it, and the end of the ones it takes the place of are one
   // transaction: a proposal that is refused leaves the earlier one as it was.
-  private proposed(actor: Actor, orderId: string, pipeline: PipelineRecord, effect: FactoryProposalInput, r: NewRelease): Promise<ProposedRelease> {
+  private proposed(actor: Actor, orderId: string, pipeline: FactoryPipelineView, effect: FactoryProposalInput, r: NewRelease): Promise<ProposedRelease> {
     return this.governance.command(actor, "factory.release.propose", orderId, async () => {
       await this.governance.holdChain(actor);
-      if (r.kind !== "rollback") await this.giveWay(pipeline.orbitId, orderId, pipeline.targetKey);
+      if (r.kind !== "rollback") await this.giveWay(actor.command.orbitId, orderId, pipeline.targetKey);
       const made = await this.externalEffects.propose(actor, orderId, effect);
       const row = await this.db.one(
         `INSERT INTO factory.release_records (
@@ -579,7 +524,7 @@ export class ReleasePipelineService {
            $13, $14::jsonb, $15, 'proposed', $16, $17, $17
          ) RETURNING *`,
         [
-          ...[randomUUID(), pipeline.orbitId, orderId, pipeline.id, made.proposal.id, pipeline.environment, pipeline.targetKey],
+          ...[randomUUID(), actor.command.orbitId, orderId, pipeline.id, made.proposal.id, pipeline.environment, pipeline.targetKey],
           ...[r.kind, r.revision, r.artifactDigest, r.inputDigest, jsonParam(r.dependencyPins)],
           ...[r.migrationDigest, jsonParam(r.rollbackPlan), r.rollbackFrom, actor.command.actor, new Date().toISOString()],
         ],
@@ -589,6 +534,7 @@ export class ReleasePipelineService {
   }
 
   async listOrderReleases(orbitId: string, orderId: string): Promise<ReleaseRecordView[]> {
+    if ((await this.factory.getOrder(orbitId, orderId)) === null) throw missing("Software Work Order");
     const rows = await this.db.query("SELECT * FROM factory.release_records WHERE account_id = $1 AND order_id = $2 ORDER BY created_at DESC", [orbitId, orderId]);
     return rows.map(releaseOf);
   }

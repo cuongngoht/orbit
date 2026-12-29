@@ -43,6 +43,7 @@ import { asksFor } from "../domain/targets.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER, type ExternalEffectDriver } from "./effect-driver.port.js";
 import { EngineToolsService } from "./engine-tools.service.js";
+import { PullRequestRecord } from "./pull-request-record.js";
 
 @Injectable()
 export class FactoryProvisioningService {
@@ -64,6 +65,7 @@ export class FactoryProvisioningService {
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(AccessHooks) private readonly hooks: AccessHooks,
+    @Inject(PullRequestRecord) private readonly pullRequests: PullRequestRecord,
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
     @Optional() @Inject(EngineToolsService) private readonly engineTools: EngineToolsService | null = null,
     @Optional() @Inject(PolicyService) private readonly policy: PolicyService | null = null,
@@ -126,6 +128,7 @@ export class FactoryProvisioningService {
         connectionId: null,
         model: null,
         effort: null,
+        webSearch: null,
         resourceStrategy: pos?.resourceStrategy ?? "MAX_AUTHORIZED",
         resources: null,
         consentGranted: false,
@@ -170,6 +173,7 @@ export class FactoryProvisioningService {
         connectionId: null,
         model: null,
         effort: null,
+        webSearch: null,
         resourceStrategy: pos.resourceStrategy,
         resources: null,
         consentGranted: pos.consentGrantedAt !== null,
@@ -250,6 +254,7 @@ export class FactoryProvisioningService {
       connectionId: el?.execution.connectionId ?? profile?.execution.connectionId ?? null,
       model: el?.execution.model ?? profile?.execution.model ?? null,
       effort: el?.execution.effort ?? profile?.execution.effort ?? null,
+      webSearch: profile?.execution.webSearch ?? null,
       resourceStrategy: pos.resourceStrategy,
       resources: currentResources,
       consentGranted: pos.consentGrantedAt !== null,
@@ -371,7 +376,7 @@ export class FactoryProvisioningService {
           createdBy: actor.command.actor,
           createdAt: at,
         },
-        { skip: req.skipProbation, reason: req.skipReason },
+        { skip: req.skipProbation, reason: req.skipReason ?? "" },
       );
 
       await this.hiring.employInTransaction(actor, emp, profile, chosenResources, "configured as Software Factory Engineer", at);
@@ -482,6 +487,8 @@ export class FactoryProvisioningService {
   }
 
   // POST /api/factory/suspend — owner suspends Factory: stops new work, settles active attempt cleanly, closes tool door, preserves evidence.
+  // The Factory stands still first, then its engineer: whoever looks in between finds the Factory suspended, never one whose
+  // engineer is gone. (It goes on the other way round.)
   async suspend(actor: Actor, body: unknown): Promise<FactoryReadinessView> {
     assertPerson(actor, "suspends Software Factory");
     const req = accepted(checkFactorySuspension(body));
@@ -489,6 +496,16 @@ export class FactoryProvisioningService {
     const dept = await this.departments.findBySystemKind(orbitId, FACTORY_SYSTEM_KIND);
     const pos = await this.factory.position(orbitId);
     if (dept === null || dept.archivedAt !== null || pos === null) throw conflictWith("factory_unprovisioned", "Software Factory is turned off: enable Software Factory first.");
+    await this.governance.command(actor, "factory.suspend", pos.id, async () => {
+      await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
+      const locked = await this.factory.position(orbitId, true);
+      if (locked === null) throw missing("Software Factory position");
+      const at = new Date().toISOString();
+      const v = await this.factory.setSuspended(orbitId, locked.id, at, req.reason || null, at, locked.version);
+      await this.pullRequests.lookAgain(orbitId);
+      await this.outbox.touched(orbitId, ["roster"]);
+      await this.governance.recorded(actor, "factory.suspend", "factory_position", locked.id, v, req.reason || "suspended");
+    });
     if (pos.employeeId !== null) {
       const empId = pos.employeeId;
       for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -510,24 +527,13 @@ export class FactoryProvisioningService {
           throw err;
         }
       }
+      this.hooks.changed(orbitId, { employeeId: empId, cause: "Software Factory suspended by owner" });
     }
-    await this.governance.command(actor, "factory.suspend", pos.id, async () => {
-      await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
-      const locked = await this.factory.position(orbitId, true);
-      if (locked === null) throw missing("Software Factory position");
-      const at = new Date().toISOString();
-      const v = await this.factory.setSuspended(orbitId, locked.id, at, req.reason || "Suspended by owner.", at, locked.version);
-      await this.outbox.touched(orbitId, ["roster"]);
-      await this.governance.recorded(actor, "factory.suspend", "factory_position", locked.id, v, req.reason || "suspended");
-      if (locked.employeeId !== null) {
-        const employeeId = locked.employeeId;
-        this.db.afterCommit(() => this.hooks.changed(orbitId, { employeeId, cause: "Software Factory suspended by owner" }));
-      }
-    });
     return this.readiness(orbitId);
   }
 
-  // POST /api/factory/resume — explicit owner resumption of Software Factory.
+  // POST /api/factory/resume — explicit owner resumption of Software Factory. A pull request that was let go before does not go
+  // on by itself with it: it is put before a person again (pull-request-worker.ts).
   async resume(actor: Actor, body: unknown): Promise<FactoryReadinessView> {
     assertPerson(actor, "resumes Software Factory");
     const req = accepted(checkFactorySuspension(body));
@@ -563,6 +569,7 @@ export class FactoryProvisioningService {
       if (locked === null) throw missing("Software Factory position");
       const at = new Date().toISOString();
       const v = await this.factory.setSuspended(orbitId, locked.id, null, null, at, locked.version);
+      await this.pullRequests.lookAgain(orbitId);
       await this.outbox.touched(orbitId, ["roster"]);
       await this.governance.recorded(actor, "factory.resume", "factory_position", locked.id, v, req.reason || "resumed");
     });
@@ -655,9 +662,10 @@ export class FactoryProvisioningService {
     }
     if (employeeId !== null) {
       const held = await this.db.one(
-        "SELECT id FROM workforce.assignments WHERE account_id = $1 AND employee_id = $2 AND state NOT IN ('COMPLETED', 'CANCELLED', 'FAILED_FINAL') LIMIT 1",
+        "SELECT id, state FROM workforce.assignments WHERE account_id = $1 AND employee_id = $2 AND state NOT IN ('COMPLETED', 'CANCELLED', 'FAILED_FINAL') ORDER BY state = 'CANCELLING' LIMIT 1",
         [orbitId, employeeId],
       );
+      if (held?.state === "CANCELLING") throw conflictWith("factory_has_active_orders", "The Software Factory Engineer is still being stopped on work that was cancelled: try again in a moment.");
       if (held !== null) {
         throw conflictWith("factory_has_active_orders", "The Software Factory Engineer still has open work: finish or cancel it before disabling Software Factory.");
       }

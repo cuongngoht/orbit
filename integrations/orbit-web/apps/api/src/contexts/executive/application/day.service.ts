@@ -20,11 +20,11 @@ import { TodayPlanService } from "../../today/application/plan.service.js";
 import { instantAt, localOf } from "../../today/domain/day.js";
 import { itemIdOf } from "../../today/domain/entry.js";
 import { agendaOf } from "../../today/domain/plan.js";
-import { dayFailureWords, dayEnds, nextPlan, type DayFailure } from "../domain/day.js";
+import { dayEnds } from "../domain/day.js";
 import { laidOut, slotOf } from "../domain/day-layout.js";
 import { readWords, type DayPlanLine, type DayPlanWords } from "../domain/day-plan.js";
 import { DayRepository, type DayPlanAuthor, type DayPlanGiven, type DayPlanRecord, type PlanNames } from "../infrastructure/day.repository.js";
-import { DayGate, type DayStanding } from "./day-gate.js";
+import { DayGate, failedOf, nextOf, type DayStanding } from "./day-gate.js";
 import { DayPlanner } from "./day-planner.js";
 
 const RESOURCE = "today:ceo";
@@ -236,18 +236,4 @@ function inTheDay(lines: readonly CeoPlanLineView[], words: DayPlanWords, { mome
 function othersOf(lines: readonly CeoPlanLineView[], { moment, preferences, entries }: TodayList): TodayAgendaEntry[] {
   const ours = new Set(lines.map((l) => l.key));
   return agendaOf(entries).filter((a) => !ours.has(a.key) && localOf(preferences.timezone, Date.parse(a.start)).day === moment.day);
-}
-
-// The next the CEO prepares by itself.
-function nextOf({ settings, preferences, now, briefing, day, last }: DayStanding): CeoDayView["next"] {
-  if (settings === null) return null;
-  const today = briefing !== null && briefing.period === day;
-  const next = nextPlan(settings, preferences, now, briefing, today && last !== null && last.outcome !== "interrupted");
-  return next === null ? null : { at: new Date(next.at).toISOString(), period: next.period };
-}
-
-// Why the last run brought none, unless one came since.
-function failedOf({ last }: DayStanding, madeAt: string | null): CeoDayView["failed"] {
-  if (last === null || last.endedAt === null || last.outcome === "made" || (madeAt !== null && madeAt > last.askedAt)) return null;
-  return { code: last.code ?? "failed", message: dayFailureWords((last.code ?? "cli_error") as DayFailure, last.detail), at: last.endedAt };
 }

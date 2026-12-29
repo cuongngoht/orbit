@@ -77,6 +77,7 @@ export class EmployeeAccessService {
       await this.db.one("SELECT id FROM workforce.employees WHERE account_id = $1 AND id = $2 FOR NO KEY UPDATE", [accountId, employeeId]);
       await this.rules.apply(actor, subject, asked.rules);
       for (const write of writes) await write();
+      await this.conversations.lookAgain(accountId, employeeId);
     });
     this.hooks.changed(accountId, { employeeId, cause: "the employee's access changed" });
     return this.view(accountId, employeeId);

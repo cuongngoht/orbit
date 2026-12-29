@@ -32,43 +32,51 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Put, Query, Req, Res } from "@nestjs/common";
 import {
   checkFactoryCancelProposal,
+  checkFactoryCapabilityActivation,
+  checkFactoryCapabilityDraft,
+  checkFactoryCapabilityEnd,
+  checkFactoryCapabilityTrial,
   checkFactoryIntentDecision,
+  checkFactoryPipeline,
   checkFactoryProposal,
+  checkFactoryRelease,
+  checkFactoryRollback,
+  checkFactoryRuntimeChoice,
   IDEMPOTENCY_HEADER,
+  type CapabilityActivationResult,
+  type CapabilityRecordView,
   type FactoryCheckNoteView,
   type FactoryEffectView,
   type FactoryEngineStatusView,
   type FactoryEvidenceRecordView,
+  type FactoryOperationalMetricsView,
   type FactoryOrderView,
+  type FactoryPipelineView,
   type FactoryProvisionResult,
   type FactoryPullRequestAnswer,
   type FactoryReadinessView,
   type FactoryRequirementView,
   type ProjectBindingView,
   type RepositoryWorkflowsView,
+  type RuntimeSelectionView,
 } from "@orbit-web/contracts";
 import type { Request, Response } from "express";
 import { accepted } from "../../../common/errors.js";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
-import { CapabilityFactoryService, type CapabilityRecordView, type DraftCapabilityInput } from "../application/capability-factory.service.js";
+import { CapabilityFactoryService } from "../application/capability-factory.service.js";
 import { CheckNotes } from "../application/check-notes.service.js";
 import { DeliveryChecks } from "../application/delivery-checks.service.js";
 import { EngineToolsService } from "../application/engine-tools.service.js";
 import { ExternalEffectsService } from "../application/external-effects.service.js";
-import { FactoryMetricsService, type FactoryOperationalMetricsView } from "../application/factory-metrics.service.js";
+import { FactoryMetricsService } from "../application/factory-metrics.service.js";
 import { FactoryOrchestratorService } from "../application/factory-orchestrator.service.js";
 import { FactoryProvisioningService } from "../application/factory-provisioning.service.js";
 import { FactoryRequirementsService } from "../application/factory-requirements.service.js";
 import { FactoryVerifierService } from "../application/factory-verifier.service.js";
 import { PullRequestsService } from "../application/pull-requests.service.js";
-import {
-  ReleasePipelineService,
-  type ProposeReleaseInput,
-  type ProposeRollbackInput,
-  type RegisterPipelineInput,
-} from "../application/release-pipeline.service.js";
-import { RuntimeSelectorService, type RuntimeSelectionView, type SelectNextAttemptRuntimeRequest } from "../application/runtime-selector.service.js";
+import { ReleasePipelineService } from "../application/release-pipeline.service.js";
+import { RuntimeSelectorService } from "../application/runtime-selector.service.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 
 @Controller("factory")
@@ -220,8 +228,8 @@ export class FactoryController {
 
   @Post("orders/:id/select-runtime")
   @HttpCode(HttpStatus.OK)
-  selectRuntime(@Param("id") id: string, @Body() body: SelectNextAttemptRuntimeRequest): Promise<RuntimeSelectionView> {
-    return this.runtimeSelector.selectForNextAttempt(ownerActor(), id, body ?? {});
+  selectRuntime(@Param("id") id: string, @Body() body: unknown): Promise<RuntimeSelectionView> {
+    return this.runtimeSelector.selectForNextAttempt(ownerActor(), id, accepted(checkFactoryRuntimeChoice(body ?? {})));
   }
 
   // ---- governed Orbit Engine subset status & consent ---------------------------------------------------------------
@@ -246,23 +254,27 @@ export class FactoryController {
 
   @Post("capabilities/draft")
   @HttpCode(HttpStatus.CREATED)
-  draftCapability(@Body() body: DraftCapabilityInput): Promise<CapabilityRecordView> {
-    return this.capabilities.draftCandidate(ownerActor(), body);
+  draftCapability(@Body() body: unknown): Promise<CapabilityRecordView> {
+    return this.capabilities.draftCandidate(ownerActor(), accepted(checkFactoryCapabilityDraft(body)));
+  }
+
+  @Post("capabilities/:id/trial")
+  @HttpCode(HttpStatus.OK)
+  tryCapability(@Param("id") id: string, @Body() body: unknown): Promise<CapabilityRecordView> {
+    return this.capabilities.tryDraft(ownerActor(), id, accepted(checkFactoryCapabilityTrial(body)));
   }
 
   @Post("capabilities/:id/activate")
   @HttpCode(HttpStatus.OK)
-  activateCapability(
-    @Param("id") id: string,
-    @Body() body: { expectedDigest: string; resumeOrderId?: string; reason?: string },
-  ) {
-    return this.capabilities.activateCapability(ownerActor(), id, body);
+  activateCapability(@Param("id") id: string, @Body() body: unknown): Promise<CapabilityActivationResult> {
+    return this.capabilities.activateCapability(ownerActor(), id, accepted(checkFactoryCapabilityActivation(body)));
   }
 
   @Post("capabilities/:id/revoke")
   @HttpCode(HttpStatus.OK)
-  revokeCapability(@Param("id") id: string, @Body() body: { reason?: string; state?: "revoked" | "retired" | "rolled_back" }): Promise<CapabilityRecordView> {
-    return this.capabilities.revokeCapability(ownerActor(), id, body?.reason ?? "Revoked by owner", body?.state ?? "revoked");
+  revokeCapability(@Param("id") id: string, @Body() body: unknown): Promise<CapabilityRecordView> {
+    const { reason, state } = accepted(checkFactoryCapabilityEnd(body ?? {}));
+    return this.capabilities.revokeCapability(ownerActor(), id, reason ?? "Revoked by owner", state ?? "revoked");
   }
 
   // ---- effects outside Orbit Web, pull requests and the checks that ran on them (ADR 0065 §§15, 16.1; ADR 0067 F8) --
@@ -335,14 +347,14 @@ export class FactoryController {
   // ---- registered pipelines, staging/production releases, verification & rollback (ADR 0065 §§16.2–16.4) ---------
 
   @Get("pipelines")
-  listPipelines() {
+  listPipelines(): Promise<FactoryPipelineView[]> {
     return this.pipelines.listPipelines(ownerActor().command.orbitId);
   }
 
   @Post("pipelines")
   @HttpCode(HttpStatus.CREATED)
-  registerPipeline(@Body() body: RegisterPipelineInput) {
-    return this.pipelines.registerPipeline(ownerActor(), body);
+  registerPipeline(@Body() body: unknown): Promise<FactoryPipelineView> {
+    return this.pipelines.registerPipeline(ownerActor(), accepted(checkFactoryPipeline(body)));
   }
 
   @Get("orders/:id/releases")
@@ -352,26 +364,26 @@ export class FactoryController {
 
   @Post("orders/:id/releases/staging")
   @HttpCode(HttpStatus.CREATED)
-  proposeStagingDeploy(@Param("id") id: string, @Body() body: ProposeReleaseInput) {
-    return this.pipelines.proposeRelease(ownerActor(), id, "staging_deploy", body);
+  proposeStagingDeploy(@Param("id") id: string, @Body() body: unknown) {
+    return this.pipelines.proposeRelease(ownerActor(), id, "staging_deploy", accepted(checkFactoryRelease(body)));
   }
 
   @Post("orders/:id/releases/production")
   @HttpCode(HttpStatus.CREATED)
-  proposeProductionDeploy(@Param("id") id: string, @Body() body: ProposeReleaseInput) {
-    return this.pipelines.proposeRelease(ownerActor(), id, "production_deploy", body);
+  proposeProductionDeploy(@Param("id") id: string, @Body() body: unknown) {
+    return this.pipelines.proposeRelease(ownerActor(), id, "production_deploy", accepted(checkFactoryRelease(body)));
   }
 
   @Post("orders/:id/releases/production-migrate")
   @HttpCode(HttpStatus.CREATED)
-  proposeProductionMigrate(@Param("id") id: string, @Body() body: ProposeReleaseInput) {
-    return this.pipelines.proposeRelease(ownerActor(), id, "production_migrate", body);
+  proposeProductionMigrate(@Param("id") id: string, @Body() body: unknown) {
+    return this.pipelines.proposeRelease(ownerActor(), id, "production_migrate", accepted(checkFactoryRelease(body)));
   }
 
   @Post("orders/:id/releases/rollback")
   @HttpCode(HttpStatus.CREATED)
-  proposeRollback(@Param("id") id: string, @Body() body: ProposeRollbackInput) {
-    return this.pipelines.proposeRollback(ownerActor(), id, body);
+  proposeRollback(@Param("id") id: string, @Body() body: unknown) {
+    return this.pipelines.proposeRollback(ownerActor(), id, accepted(checkFactoryRollback(body)));
   }
 
   @Post("releases/:id/verify")

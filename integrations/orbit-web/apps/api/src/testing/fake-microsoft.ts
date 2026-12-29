@@ -149,6 +149,13 @@ export class FakeMicrosoft extends FakeProvider {
     for (const [token, g] of this.accessTokens) if (g.person === person) this.accessTokens.delete(token);
   }
 
+  // This person took back at Microsoft all they had allowed the apps: their sign-ins end, and an app is let do nothing until
+  // they allow it again.
+  withdraw(person: MicrosoftPerson): void {
+    this.revoke(person);
+    for (const app of this.apps.values()) this.consentOf(app, person).clear();
+  }
+
   // Whose token this is, and what it may do (null: Microsoft gave no such token, or it is over).
   granted(token: string): Granted | null {
     const g = this.accessTokens.get(token) ?? null;

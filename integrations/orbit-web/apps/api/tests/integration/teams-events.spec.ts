@@ -62,7 +62,7 @@ describe("what is written in a Teams conversation starts work", () => {
   const told = (): Promise<GraphSubscription[]> => eventually(async () => teams.standing(), (s) => s.length === 2);
 
   before(async () => {
-    kit.goTo("2027-01-05T02:00:00Z");
+    kit.goTo("2038-01-05T02:00:00Z");
     h = await kit.open("Contoso");
     leaks.listen();
     b = kit.b;
@@ -446,7 +446,7 @@ describe("where Microsoft cannot call this server", () => {
   });
 
   test("a conversation is looked through once a day, and its source says that", async () => {
-    kit.goTo("2027-01-05T02:00:00Z");
+    kit.goTo("2038-01-05T02:00:00Z");
     await kit.open("Contoso");
     await kit.setUp(kit.b, contoso);
     const c = teams.chat("oneOnOne", [lan, me]);

@@ -339,11 +339,11 @@ There is no second mission engine, approval ledger, scheduler or audit log.
   and nothing held apart is touched. Everything else waits for the approval of exactly that commit on that branch.
 - **The approval is spent and the intent stored in one transaction**, and nothing is asked of the network in it. What has to
   be looked at out there first -- the base moved, the branch is there -- is looked at before, with no transaction held.
-- **Two steps, each asked for again, each under a lease.** The branch, then the request. Before each: the order and its work
-  still stand, the Factory is not suspended, the policy, the engineer's access, the binding, the verified tree; then the
-  repository itself. Whoever wins the lease writes down the try, sends one thing, and may write what came of it only while
-  the lease is still theirs. A branch is only ever made, never moved, and never the default or a protected one. "The branch
-  is there" and "the request is open" are recorded apart.
+- **Two steps, each asked for again, each under a lease.** The branch, then the request. Before each: the order and its
+  work still stand, the Factory is not suspended and was not since this was let go, the policy, the engineer's access,
+  the binding, the verified tree; then the repository itself. Whoever wins the lease writes down the try, sends one
+  thing, and may write what came of it only while the lease is still theirs. A branch is only ever made, never moved,
+  and never the default or a protected one. "The branch is there" and "the request is open" are recorded apart.
 - **What nobody answered is read, and not sent again.** For four minutes "nothing is there" proves nothing: it may still be
   under way. (A request that waits two minutes for its turn is given up unsent, so nothing of it sets out later.) After
   that, the request is there and is taken for it, whoever pressed the button; or the branch is, at that very commit, and the
@@ -351,8 +351,8 @@ There is no second mission engine, approval ledger, scheduler or audit log.
   Needs me. They look, which only reads, go on, leave it, or call it off.
 - **What it stood on is gone.** A base that moved and another candidate end a proposal, which says so, and the change is
   verified again on the new base. Work that is called off, an access taken away and a rule that no longer allows it end it too.
-  While the Factory is suspended it waits. Reading back stays possible throughout, and nothing out there is ever removed: a
-  branch that was pushed stays, and is named.
+  While the Factory is suspended it waits, and once the Factory goes on its owner says whether it is still to be opened.
+  Reading back stays possible throughout, and nothing out there is ever removed: a branch that was pushed stays, and is named.
 - **A candidate has one request, and a repaired change one of its own.** The same verified tree is not proposed a second time
   in a repository, under whatever name and whatever was proposed in between. To write a repaired one over the earlier branch
   would be to change what somebody may be reviewing: the earlier request is recorded as replaced and is left as it is.
@@ -562,6 +562,110 @@ chat's can.
 
 There is no Teams app package, tab or bot, and a personal Microsoft account has no chats Orbit Web could read.
 
+### What goes on by itself is seen in one place
+
+Nine things go on while nobody looks: reading GitHub and Azure DevOps, reading Teams, the briefing, reminders, the CEO's plan,
+rules, drafts of reviews, the Factory's deliveries, and what is on its way out. *Settings → Activity* (`GET /api/activity`)
+answers three questions of each: does it do what I asked of it, what has stopped and why, and where do I put that right.
+
+- **It is a place to look.** It decides nothing and writes nothing; it asks the owners of these things. Everything on it is
+  switched, settled and put right in the one place that is its own, and its line leads there. One thing had no other place
+  and stays here, as in 0.8.2: what Orbit Web gave up on is tried again.
+- **Off is not "never set up", and what is on but cannot do its work says what is in its way.** The CEO's plan is made from
+  the day's briefing: with the briefing off it says so, and leads to that switch.
+- **One cause is one trouble**, with everything it stands in the way of, and since when. What Orbit Web goes on with by itself
+  is told apart from what waits for a person. Work that was given up is a trouble only while what it was for still waits.
+- **What the policy withholds is named as withheld.** The page follows the account and asks again and again, so a "no" to it
+  is no refusal to record.
+- **The log is read from the records of those who ran it** (`GET /api/activity/log`); there is no second one. A line says what
+  it was about, when it was due, how long it took, how often it was tried and how it ended. Where something was recorded in the
+  audit, it leads to everything that was recorded together (`GET /api/governance/audit?correlation=`). What is said of a
+  failure is Orbit Web's own sentence, or one that went through the filter everything it keeps of a failure goes through;
+  nothing that was written in a ticket, a message or a change is in it.
+
+### Each thing is switched off by itself, and nothing goes out by itself afterwards
+
+| What | Where it is switched off |
+|---|---|
+| Reading GitHub and Azure DevOps | *Settings → Today*, "Read what I watch on a schedule"; one source paused, or its account disconnected, in *Settings → Connections* |
+| Reading Teams | the account's chats paused; the account disconnected; the installation's Microsoft app removed |
+| Briefing · reminders | a switch each in *Settings → Today* |
+| The CEO's plan | the plan, and what the CEO is given of the day, in *Settings → Your CEO* |
+| Rules · drafts of reviews | the rule disabled or retired; its source paused; its grant revoked; the conversation it reads taken back |
+| The Factory's pull requests | a project's own switch for those that go by themselves; the Factory suspended; the Factory turned off |
+| Messages employees propose | sending taken back from the account; proposing taken back from the employee |
+
+- **A switch deletes nothing.** What ran before is in the log and in the records as it was.
+- **On again, a thing goes by what is so now and makes up for nothing it missed.** An event is held against the rules that were
+  on when it came. A briefing of a morning it was off is not written. A review that still waits long enough gets its draft,
+  once.
+- **What was let go before does not write outside by itself afterwards.** What waits for its next try is asked about at the
+  moment something it stands on changes, and not only at that try: a right that was taken away and given back in between
+  would never be missed. What may not go any more ends there and then, without asking a provider anything.
+  - *A message* that was approved is called off when its account may send no more, and when its employee may not propose it
+    any more: their right to, or their department's, its conversation, a rule, their employment, the policy. A sign-in that
+    was begun before sending was stopped brings nothing back: a sign-in is used for what was asked with it, and for what the
+    account may when it is finished.
+  - *A pull request* that was approved, or let go by a project's own switch, and is not open yet when the Factory is suspended
+    is put before its owner once the Factory goes on. Its intent keeps how often the Factory had been suspended when it was let
+    go: a count and not a time, because the clocks of two servers settle no order. While the Factory stands still nothing of
+    its runs out of time, and no page names an hour at which it goes on. (The Factory is stopped before its engineer and goes
+    on after them, so nobody who looks in between finds one whose engineer is gone.)
+  - *One that went by a project's switch alone* ends with that switch and does not come back with it. The history of the
+    project's rules, which nobody changes, says whether they let it go all the while; a switch that was off for a minute was
+    off. A person's word on it counts from when it is given. `ORBIT_WEB_FACTORY_AUTO_PR` is asked about when a server starts.
+  - With its engineer's access, their employment, its work or the policy, whatever still waits ends as well.
+- **Reading back goes on**: what may be out there already is looked up, whatever is switched off, and nothing more is written
+  for it. A pull request that is found open then is told as what it is.
+- **Work that was called off, or failed, holds nothing.** An order's own record hears of an acceptance and of nothing else, so
+  how it stands is told by its work. In 0.8.2 an order whose work was called off was under way for ever, and the Factory could
+  never be turned off again.
+
+### One contract for a request
+
+- **A body is one table: its fields, and what each must be** (`packages/contracts`). All that is wrong with it is said at once,
+  each field by its name and never with its value. A field nobody knows is refused and never dropped: a limit that was written
+  wrong would otherwise be a limit nobody holds to. What needs more than the body to be judged is its service's.
+- **An id that names nothing here is a 404**, in a body as in an address, and so is one that is no id at all. What is another
+  account's is answered word for word as what is not there.
+- **Reading changes nothing.** A GET leaves every table as it was, but for the heartbeat of what runs meanwhile and the record
+  of who looked at whose performance.
+- It is asked of every route the running application declares, so a route that is added later is held to it as well.
+
+### What a database shows is decided where its rows are read
+
+The Factory's engineer reads a project's PostgreSQL through a broker: one `SELECT` at a time, of the tables a person allowed,
+read-only and bounded. A connection may name the column by which only one tenant's rows are shown, and columns that are masked.
+0.8.2 held both against the *result*, by the names the query itself gives its columns.
+
+What a read has to keep is one sentence: **an answer is the same whatever is in what may not be shown** -- another tenant's rows,
+what stands behind a mask, a table or a function nobody approved. The rest follows from it.
+
+- **In the place of each table a query reads stands what the connection may show of it**: the rows its filter lets through, and
+  its masked columns as their masks. No alias, join or expression steps around that.
+- **A statement is taken apart as PostgreSQL takes it apart**, and what cannot be is refused. A checker with a reading of its own
+  is walked past: `SELECT salary AS as FROM payroll`, a comment that a carriage return ends, a function that is called by a
+  field's name. Every relation is held against the list of allowed ones, wherever it stands: after a comma, in parentheses,
+  behind `TABLE`, or under the name of a CTE.
+- **What only the database can tell is asked of it before the read runs**: which table a bare name is, and whether a function of
+  its own goes by a name of PostgreSQL's. The table that was found is what is read, by its whole name.
+- **A limit that cannot be proven of a table lets none of its rows be shown.** Where rows are filtered, a table without that
+  column is refused.
+- **What a database says of a value is a value of its**: an error that quotes one is named, and the value is left out.
+- **How a query would be run is told of tables that are shown whole.** That goes by every row of a table, so with a condition
+  that guesses at one the way PostgreSQL takes is an answer.
+- **The sentence itself is tested.** Two databases that differ in nothing but what may not be shown are asked more than a hundred
+  questions, and answer them alike to the word. Each of these questions tells the two apart when the same reader puts it to
+  PostgreSQL directly. A third holds what may be shown and nothing else: what may be asked is answered as PostgreSQL itself
+  answers it there -- two columns of one name are both told, a value that is not there is told as none, a date as its own day.
+- **A capability's command goes the same way**: to the databases of the order's project only, under the same filter, masks and
+  rule for what may be given to an AI provider.
+- **What is put away leaves no password behind.** A sign-in that is replaced, refused by the database or archived with it is
+  removed from the machine.
+- *What it does not do.* A view and a function a person approved read what they read, and an operator or a cast that the
+  database's owner made does what it does: neither the filter nor the masks nor the list of tables holds inside them. And two
+  masks may be alike where the values are not, so an answer that compares, joins or groups by one says so.
+
 ## Who may do what
 
 | Actor | Reads Today | Connections, scopes, limits, rules | Synchronizes | Plans the day | Creates a mission | Pushes, opens a pull request |
@@ -628,6 +732,9 @@ Paths are under `integrations/orbit-web/apps/api/src/` unless they start with `p
 | A project's protected paths | read from the patch's text, so a name git quotes was missed; `docker/**` matched nothing | read from git's trees, with `*` and `**`; what decides builds, checks and reviews is held apart always |
 | "Allowed environments" of a project | kept and signed, and nothing read it | a deployment, a rollback or a database write elsewhere is refused |
 | Suspending the Factory while its work is paused | refused | done |
+| A pull request that was let go and is not open yet when the Factory is suspended | goes on by itself once the Factory does | its owner says then whether it is still to be opened |
+| An order whose work was called off, or failed | shown under way for ever; the Factory could never be turned off again | says so, and holds nothing |
+| Suspending the Factory without saying why | recorded as "Suspended by owner." | recorded without a reason |
 | `trusted` on a CI receipt | the client says | refused; what a person enters is a note, and the server reads the runs itself |
 | `requiredWorkflows` | the caller of `propose` says | on the versioned binding, the owner's (`gateDefinitions`, which nothing read, is gone) |
 | Accepting `PR_VERIFIED` | verification receipts only | the tree, the pull request and required CI, green on the verified commit, read again right before |
@@ -643,6 +750,28 @@ Paths are under `integrations/orbit-web/apps/api/src/` unless they start with `p
 | An owner's decision on work, and a lead's plan | took the work before the account's audit chain, and could meet whoever records something of that work | the chain first, as ADR 0064 has it |
 | A `git_merge` | the caller's numbers | the order's own pull request, its commit and branch, its checks passed; read again before it is sent |
 | A pull request by a connector outside the Factory | `connector.write` | unchanged |
+| A wrong, unknown or missing field in a request to the Factory or its databases | dropped without a word, or a 500 | 400, each such field by its name |
+| An id that is none, in an address | 500 | 404 |
+| A list under an order or a database that is not there | an empty list | 404 |
+| Registering a database with a row filter, masks or schemas that are written wrong | registered without them | refused |
+| A query that gives a masked column another name, or reads a table without the row filter's column | shown as it is, whoever's rows they are | masked; refused |
+| A table that was not allowed, named after a comma, in parentheses, behind `TABLE` or as a CTE; a function that was not, called by a field's name | read; run | refused |
+| A database's error that quotes a value of its | passed on | named, without the value |
+| How a query would be run (`EXPLAIN`) | told of every table, with what is expected in it | told of tables that are shown whole; refused of others (`plan_not_shown`) |
+| Two columns of one name in an answer, a value that is not there behind a mask, a date | one of the two; `[redacted]`; a moment, which could be the day before | both, the second as `sum_2`; none; as the database writes it |
+| A look at a schema | every table's name, columns up to the 500th without a word, no key and no reference | the tables that were approved, each whole; the others by name, to be asked for; keys and references |
+| A write to an outside database whose condition stands in a comment, a string or a query in parentheses | taken for one with a condition | refused |
+| A capability's command | went to databases outside the project, and past its rule for what an AI provider may be given | held to both |
+| A capability that was drafted | nothing in the product could try one, so none could be turned on | its owner tries it on a database and turns it on |
+| A capability for one project, or for one engineer | anybody's work orders could use it | is for those it says, and a draft for one project names it |
+| Ending a capability a second time, and taking one back | the first reason was written over; any earlier version came back | refused (`capability_over`); a version that was in use comes back, or none (`no_version_before`) |
+| A writer's sign-in the database refuses; one that is replaced; a database that is archived | 500; the password's file stayed on the machine | 422 `write_credential_refused`; it is removed |
+| Changing the engineer's profile | web search went off, a plugin that was taken away came back, and it could be moved to another AI | what was changed, and nothing else |
+| Giving the Factory a requirement | an exclusion, a risk, a criterion and two reasons were filled in, and recorded as the owner's | only what they said; at least one thing it is held to has to be said |
+| The databases and AI providers a project allows, and what it may spend | held to, and shown nowhere | on the project's page, where the first two are chosen |
+| Archiving a database, revoking, retiring or taking back a capability, suspending the Factory, turning it off | at once | asked once more |
+| The timeline of an order | called a repair done that was never made, and any candidate's tree verified; cut evidence at twelve without a word | says what was done, by whom, and how many there are |
+| A person's own time zone in a browser that calls it by an old name | kept and shown as `Asia/Saigon` | by the name it has now, and offered once |
 | Signing in to Orbit Web | user name and password | the same; and with Microsoft, for an account its person let in with that password |
 | Connecting an Outlook mailbox | needs a registration in the server's environment (`ORBIT_WEB_EMAIL_MICROSOFT_*`) | goes through the installation's Microsoft app; a registration in the environment is still used where there is one |
 
@@ -659,10 +788,10 @@ Every tier is reported by itself; a fake's PASS is never called live.
 | Tier | What it proves | Where |
 |---|---|---|
 | Pure domain | keys, ordering, rounds, periods over daylight saving, digests, what a run proves and which run speaks | `*.spec.ts` beside the code; `packages/*` |
-| PostgreSQL | uniqueness, leases, two workers, restarts, retention, account isolation, refused databases | `apps/api/tests/integration`, on PostgreSQL 17 with pgvector |
+| PostgreSQL | uniqueness, leases, two workers, restarts, retention, account isolation, refused databases; every route's contract; each switch, off and on again; what a governed read tells of what may not be shown | `apps/api/tests/integration`, on PostgreSQL 17 with pgvector |
 | Providers | paging, throttling, faults, a lost answer after a write | stateful fakes of GitHub and Azure DevOps behind the same `gh` and `az` commands |
 | Git | what a review's change is, however it was made; the commit of a proposal, a branch that is only ever made, foreign branches, a moved base; which commit a run tested | real temporary repositories; at both providers' stand-ins a pull request exists only for a branch that is really there, and a test merge is a merge git made |
-| Browser | the 08:00 journey, keyboard, deep links, sizes, accessibility; whole flows through the pages (`flows.mjs`) | `tests/ui`, Playwright and axe |
+| Browser | the 08:00 journey by keyboard, deep links, an access that ends and a server that restarts under an open page, sizes, accessibility; whole flows through the pages (`flows.mjs`) | `tests/ui`, Playwright and axe |
 | Sandbox | limits, inputs without credentials | `apps/api/tests/sandbox`, real containers |
 | Real CLIs | how the pinned `gh` and `az` answer | `gh api` and `az rest`, run for real |
 | Microsoft | consent, the certificate, renewal, a lost or forged notification, a lost answer after a send | a stateful fake behind the same HTTP port: it checks each assertion with the very file that was downloaded, and calls the installation's own hook |
@@ -675,6 +804,10 @@ What each phase must show is in [the acceptance report's matrix](../../integrati
 - An owner sees fewer pull requests open by themselves, and has to confirm more of them, until they opt in.
 - A busy base branch makes a Factory candidate be verified again more often. That is the price of a decision that means
   the exact revision.
+- Whoever suspends the Factory for a minute has to let the pull requests go again that were just on their way. Otherwise
+  switching it on would be what sends them.
+- On a database whose rows are filtered, a table without that column cannot be read at all, not even one that holds nobody's
+  data. A view that has the column can be allowed in its place. Nor is it told there how a query would be run.
 - A project with no required workflow configured cannot reach `PR_VERIFIED`, and work with no project cannot be asked to.
   The page says what to configure.
 - Staging and production wait for somebody to bind a deployment driver, which is code and not a setting. That takes

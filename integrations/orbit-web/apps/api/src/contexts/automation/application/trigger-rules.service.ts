@@ -23,6 +23,8 @@ import {
   inputMappingProblems,
   isWorkforceId,
   type EventProjection,
+  type EventSourceView,
+  type MissionTemplateRevisionView,
   type RuleSimulation,
   type TriggerRuleDocument,
   type TriggerRuleRevisionView,
@@ -40,6 +42,7 @@ import { evaluateConditions } from "../domain/conditions.js";
 import { gapWords, grantGaps, limitReached, limitWords } from "../domain/grant-scope.js";
 import { mapInput } from "../domain/input-mapping.js";
 import { projectPayload } from "../domain/projection.js";
+import type { RuleBlock } from "../domain/rule-block.js";
 import { IncomingEventRepository } from "../infrastructure/events.repository.js";
 import { AutomationGrantRepository } from "../infrastructure/grants.repository.js";
 import { AutomationOfficeReader } from "../infrastructure/office.reader.js";
@@ -53,6 +56,15 @@ const now = (): string => new Date().toISOString();
 const sameDocument = (a: TriggerRuleDocument, b: TriggerRuleDocument): boolean => requestDigest(a) === requestDigest(b);
 // What a template's missions go to that no department holds: automation starts work in departments only.
 const NO_DEPARTMENT = "the template revision's missions go to the CEO, or to an employee in no department: automation starts work in departments only";
+
+// What a rule's document names, as it stands now, and everything of it that is in the way.
+interface RuleGround {
+  source: EventSourceView | null;
+  revision: MissionTemplateRevisionView | null;
+  departmentId: string | null;
+  policy: RuleSimulation["policy"];
+  blocks: RuleBlock[];
+}
 
 @Injectable()
 export class TriggerRulesService {
@@ -165,45 +177,61 @@ export class TriggerRulesService {
     const event = await this.eventFor(orbitId, req.event, d, blockers);
     const typeMatched = d.eventTypes.includes(event.type);
     const conditions = evaluateConditions(d.conditions, event.projection);
-    const source = await this.sources.get(orbitId, d.sourceId, at);
-    if (source === null) blockers.push("the event source is not this account's");
-    else if (source.state !== "active") blockers.push(`the event source is ${source.state}`);
-    else if (source.settings.eventTypes.length > 0 && !source.settings.eventTypes.includes(event.type)) blockers.push(`the event source takes only ${source.settings.eventTypes.join(", ")}`);
-    const revision = await this.templates.revision(orbitId, d.templateId, d.templateRevision);
-    const template = revision === null ? null : await this.templates.get(orbitId, d.templateId);
-    if (revision === null) blockers.push("the template revision is not this account's");
-    else if (template?.state !== "active") blockers.push("the mission template is retired");
+    const { source, revision, departmentId, policy, blocks } = await this.ground(orbitId, d, at);
+    const said = (...of: RuleBlock["of"][]): string[] => blocks.filter((b) => of.includes(b.of)).map((b) => b.words);
+    blockers.push(...said("source"));
+    if (source?.state === "active" && source.settings.eventTypes.length > 0 && !source.settings.eventTypes.includes(event.type)) blockers.push(`the event source takes only ${source.settings.eventTypes.join(", ")}`);
+    blockers.push(...said("template"));
     let input: RuleSimulation["input"] = { ok: false, errors: ["the template revision is not there"] };
     let mission: RuleSimulation["mission"] = null;
-    let departmentId: string | null = null;
     if (revision !== null) {
       const mapped = mapInput(revision.document.inputSchema, d.input, event.projection);
       const fit = mapped.ok ? checkTemplateInput(revision.document.inputSchema, mapped.value) : null;
       input = !mapped.ok ? mapped : fit !== null && fit.ok ? { ok: true, value: fit.value } : { ok: false, errors: fit?.ok === false ? fit.errors : [] };
       if (!input.ok) blockers.push("the event's fields do not make an input the template revision takes");
-      departmentId = await this.office.departmentOf(orbitId, revision.document.target);
-      if (departmentId === null) blockers.push(NO_DEPARTMENT);
       mission = { title: revision.document.title, templateId: d.templateId, templateRevision: d.templateRevision, target: revision.document.target, departmentId };
     }
+    blockers.push(...said("department", "grant", "limit", "reading", "review", "policy"));
+    return { event, typeMatched, conditionsHold: conditions.holds, matched: typeMatched && conditions.holds, trace: conditions.trace, input, mission, policy, blockers };
+  }
+
+  // What keeps a rule with this document from starting anything now, whichever event it is given (none: nothing does).
+  // Asked by whoever shows what goes on by itself; it decides nothing.
+  async blocksOf(orbitId: string, d: TriggerRuleDocument): Promise<RuleBlock[]> {
+    return (await this.ground(orbitId, d, now())).blocks;
+  }
+
+  private async ground(orbitId: string, d: TriggerRuleDocument, at: string): Promise<RuleGround> {
+    const blocks: RuleBlock[] = [];
+    const inTheWay = (of: RuleBlock["of"], words: string, id: string | null = null): void => void blocks.push({ of, id, words });
+    const source = await this.sources.get(orbitId, d.sourceId, at);
+    if (source === null) inTheWay("source", "the event source is not this account's");
+    else if (source.state !== "active") inTheWay("source", `the event source is ${source.state}`, source.id);
+    const revision = await this.templates.revision(orbitId, d.templateId, d.templateRevision);
+    const template = revision === null ? null : await this.templates.get(orbitId, d.templateId);
+    if (revision === null) inTheWay("template", "the template revision is not this account's");
+    else if (template?.state !== "active") inTheWay("template", "the mission template is retired", d.templateId);
+    const departmentId = revision === null ? null : await this.office.departmentOf(orbitId, revision.document.target);
+    if (revision !== null && departmentId === null) inTheWay("department", NO_DEPARTMENT);
     const grant = await this.grants.get(orbitId, d.grantId, at);
-    if (grant === null) blockers.push("the automation grant is not this account's");
-    else if (grant.state !== "active") blockers.push(`the automation grant is ${grant.state}`);
+    if (grant === null) inTheWay("grant", "the automation grant is not this account's");
+    else if (grant.state !== "active") inTheWay("grant", `the automation grant is ${grant.state}`, grant.id);
     else {
       const gaps = grantGaps(grant.scope, { sourceId: d.sourceId, templateId: d.templateId, departmentId }).filter((g) => g !== "department" || departmentId !== null);
-      if (gaps.length > 0) blockers.push(`the automation grant does not cover ${gapWords(gaps)}`);
+      if (gaps.length > 0) inTheWay("grant", `the automation grant does not cover ${gapWords(gaps)}`, grant.id);
       const limit = limitReached(grant.scope.limits, grant.usage);
-      if (limit !== null) blockers.push(limitWords(limit, grant.scope.limits));
+      if (limit !== null) inTheWay("limit", limitWords(limit, grant.scope.limits), grant.id);
     }
     const unread = source === null || revision === null ? null : await this.rights.gap(orbitId, source, revision.document.target);
-    if (unread !== null) blockers.push(unread.words);
+    if (unread !== null) inTheWay("reading", unread.words);
     const gap = d.review === null || revision === null ? null : await this.reviews.gap(orbitId, d.review, revision.document.target);
-    if (gap !== null) blockers.push(gap.words);
+    if (gap !== null) inTheWay("review", gap.words);
     // What the policy in effect would say now, asked as the dispatch would ask -- recording nothing.
     const policy = grant === null || departmentId === null ? null : await this.policyNow(orbitId, grant.id, departmentId, "automation.execute");
-    if (policy?.verdict === "deny") blockers.push(`the account's policy does not allow automation.execute (${policy.reasonCodes.join(", ")})`);
+    if (policy?.verdict === "deny") inTheWay("policy", `the account's policy does not allow automation.execute (${policy.reasonCodes.join(", ")})`);
     const prepare = d.review === null || grant === null || departmentId === null ? null : await this.policyNow(orbitId, grant.id, departmentId, "review.prepare");
-    if (prepare !== null && prepare.verdict !== "allow") blockers.push(`the account's policy does not allow review.prepare (${prepare.reasonCodes.join(", ")})`);
-    return { event, typeMatched, conditionsHold: conditions.holds, matched: typeMatched && conditions.holds, trace: conditions.trace, input, mission, policy, blockers };
+    if (prepare !== null && prepare.verdict !== "allow") inTheWay("policy", `the account's policy does not allow review.prepare (${prepare.reasonCodes.join(", ")})`);
+    return { source, revision, departmentId, policy, blocks };
   }
 
   // The event a simulation is about: a recorded one of this account (its fields as kept), or a sample read the way an

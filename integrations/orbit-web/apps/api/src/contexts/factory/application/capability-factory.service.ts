@@ -11,18 +11,31 @@
 // - Always validates live EffectiveAccessService + PgBrokerService rules at invocation time.
 // - Revoked/retired/rolled-back capabilities or digest mismatches are rejected immediately at the tool door.
 import { Inject, Injectable } from "@nestjs/common";
+import type {
+  CapabilityActivationResult,
+  CapabilityCommandDef,
+  CapabilityEnding,
+  CapabilityKind,
+  CapabilityRecordView,
+  CapabilityScope,
+  CapabilityTrialCheck,
+  CapabilityTrialReport,
+  FactoryCapabilityActivation,
+  FactoryCapabilityDraft,
+  FactoryCapabilityState,
+  FactoryCapabilityTrial,
+} from "@orbit-web/contracts";
 import { canonicalJson } from "@orbit-web/governance-core";
 import { createHash, randomUUID } from "node:crypto";
 import { Db, jsonParam, pgCode, UNIQUE_VIOLATION, type Row } from "../../../infra/db/db.js";
-import { redactSecrets } from "../../../infra/security/redact.js";
 import type { GovernanceContext } from "../../../modules/auth/principal.js";
-import { PgBrokerService } from "../../../modules/db-intelligence/pg-broker.service.js";
+import { databaseWords, PgBrokerService, tablesOf } from "../../../modules/db-intelligence/pg-broker.service.js";
 import { EffectiveAccessService, readable } from "../../../modules/employee-access/effective-access.service.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import type { ConnectorTools, RunToolScope } from "../../execution/application/connector-tools.port.js";
 import type { ToolAnswer, ToolSpec } from "../../execution/application/tools.service.js";
 import { OfficeGovernance, type Actor } from "../../shared/application/commands.js";
-import { conflictWith, invalid, missing, refused } from "../../shared/domain.js";
+import { conflictWith, missing, refused } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import {
   classifyCapabilityGap,
@@ -31,85 +44,8 @@ import {
   validateCapabilityCommands,
   type CapabilityGapDecision,
 } from "../domain/capability-gap.js";
-import { FactoryRepository } from "../infrastructure/factory.repository.js";
+import { FactoryRepository, type FactoryOrderStanding } from "../infrastructure/factory.repository.js";
 import { FactoryOrchestratorService } from "./factory-orchestrator.service.js";
-
-export type CapabilityKind = "workflow" | "adapter" | "mapping";
-export type CapabilityScope = "employee" | "project" | "company";
-export type CapabilityState = "draft" | "validated" | "active" | "revoked" | "retired" | "rolled_back";
-
-export interface CapabilityCommandDef {
-  name: string;
-  version: string;
-  description: string;
-  operation: "discover_schema" | "bounded_read" | "safe_explain";
-  semanticContract: string;
-  sqlTemplate?: string;
-}
-
-export interface CapabilityRecordView {
-  id: string;
-  capabilityKey: string;
-  version: string;
-  kind: CapabilityKind;
-  transport: string;
-  semanticContract: string;
-  scope: CapabilityScope;
-  projectBindingId: string | null;
-  employeeId: string | null;
-  dependencyClosure: string[];
-  digest: string;
-  effects: string[];
-  commandSchemas: CapabilityCommandDef[];
-  sourceManifest: Record<string, unknown>;
-  conformanceWitness: Record<string, unknown> | null;
-  policyVerdict: "pending" | "allowed" | "requires_consent" | "denied";
-  state: CapabilityState;
-  generationDepth: number;
-  repairAttempts: number;
-  consentBy: string | null;
-  consentAt: string | null;
-  activatedAt: string | null;
-  revokedAt: string | null;
-  revokedReason: string | null;
-  previousRevisionId: string | null;
-  createdBy: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface DraftCapabilityInput {
-  capabilityKey: string;
-  version: string;
-  kind: CapabilityKind;
-  transport: string;
-  semanticContract: string;
-  scope: CapabilityScope;
-  projectBindingId?: string | null;
-  employeeId?: string | null;
-  connectionId?: string | null;
-  dependencyClosure?: string[];
-  effects?: string[];
-  commandSchemas: CapabilityCommandDef[];
-  sourceManifest: Record<string, unknown>;
-  generationDepth?: number;
-  repairAttempts?: number;
-  previousRevisionId?: string | null;
-}
-
-export interface ConformanceCheckResult {
-  name: string;
-  passed: boolean;
-  detail: string;
-}
-
-export interface CapabilityConformanceReport {
-  capabilityId: string;
-  digest: string;
-  passed: boolean;
-  checks: ConformanceCheckResult[];
-  testedAt: string;
-}
 
 const CAP_LIST_TOOL = "factory_capability_list";
 const CAP_DESCRIBE_TOOL = "factory_capability_describe";
@@ -121,6 +57,10 @@ const str = (v: unknown): string => String(v);
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
 const isoOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : v instanceof Date ? v.toISOString() : String(v));
+
+// Whom one is for, as its page says: the whole company, the work orders of one project, or an engineer.
+const isFor = (c: CapabilityRecordView, order: Pick<FactoryOrderStanding, "projectBindingId" | "employeeId">): boolean =>
+  c.scope === "company" || (c.scope === "project" ? c.projectBindingId === order.projectBindingId : c.employeeId === null || c.employeeId === order.employeeId);
 
 function computeCapabilityDigest(input: {
   capabilityKey: string;
@@ -231,7 +171,7 @@ export class CapabilityFactoryService implements ConnectorTools {
     return r === null ? null : this.rowToView(r);
   }
 
-  async draftCandidate(actor: Actor, input: DraftCapabilityInput): Promise<CapabilityRecordView> {
+  async draftCandidate(actor: Actor, input: FactoryCapabilityDraft): Promise<CapabilityRecordView> {
     const orbitId = actor.command.orbitId;
     const depth = input.generationDepth ?? 1;
     const repairs = input.repairAttempts ?? 0;
@@ -241,12 +181,7 @@ export class CapabilityFactoryService implements ConnectorTools {
     if (repairs > MAX_CAPABILITY_DRAFT_REPAIRS) {
       throw conflictWith("draft_repair_budget_exceeded", `Capability draft repair attempts (${repairs}) exceeds ceiling (${MAX_CAPABILITY_DRAFT_REPAIRS}).`);
     }
-    if (!/^[a-z0-9][a-z0-9._-]{1,80}$/i.test(input.capabilityKey)) {
-      throw invalid("invalid_capability_key", "capabilityKey must be 2..81 safe characters.");
-    }
-    if (!Array.isArray(input.commandSchemas) || input.commandSchemas.length === 0) {
-      throw invalid("missing_command_schemas", "A capability candidate must declare at least one typed command schema.");
-    }
+    await this.assertNames(orbitId, input);
 
     // Refuse drafting around a permission or credential denial, or for unsupported privileged drivers!
     if (input.kind !== "workflow" && input.employeeId) {
@@ -342,6 +277,34 @@ export class CapabilityFactoryService implements ConnectorTools {
     return created;
   }
 
+  // What a draft names is something of this account's. (The tables hold it to that, but do not say which of them it was.)
+  private async assertNames(orbitId: string, input: FactoryCapabilityDraft): Promise<void> {
+    const named: [string | null | undefined, string, string][] = [
+      [input.projectBindingId, "factory.project_bindings", "Project binding"],
+      [input.employeeId, "workforce.employees", "Employee"],
+      [input.connectionId, "db_intelligence.connections", "Database connection"],
+      [input.previousRevisionId, "factory.capabilities", "Previous revision of the capability"],
+    ];
+    for (const [id, table, what] of named) {
+      if (typeof id === "string" && (await this.db.one(`SELECT 1 FROM ${table} WHERE account_id = $1 AND id = $2`, [orbitId, id])) === null) throw missing(what);
+    }
+  }
+
+  // (0.9.0) A draft tried by its owner, with what the Factory's engineer may read and never with more: until then nothing in
+  // the product tried one, so none could ever be let in.
+  async tryDraft(actor: Actor, capabilityId: string, trial: FactoryCapabilityTrial): Promise<CapabilityRecordView> {
+    if (actor.owner === null) throw refused("owner_required", "Only the account's owner can have a capability tried.");
+    const orbitId = actor.command.orbitId;
+    if ((await this.getCapability(orbitId, capabilityId)) === null) throw missing("Capability");
+    if ((await this.db.one("SELECT 1 FROM db_intelligence.connections WHERE account_id = $1 AND id = $2 AND archived_at IS NULL", [orbitId, trial.connectionId])) === null) throw missing("Database connection");
+    const employeeId = (await this.factory.position(orbitId))?.employeeId ?? null;
+    if (employeeId === null) throw conflictWith("engineer_not_configured", "The Software Factory has no engineer yet: a capability is tried with what its engineer may read.");
+    // (Asked before anything of the database is read, and again as what came of it is written down.)
+    await this.governance.command(actor, "factory.capability.trial", capabilityId, () => this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId }));
+    await this.runPostgresConformance(actor, capabilityId, { employeeId, ...trial });
+    return (await this.getCapability(orbitId, capabilityId)) as CapabilityRecordView;
+  }
+
   // Independent real-PostgreSQL conformance verification covering all 10 ADR 0065 §12 dimensions!
   async runPostgresConformance(
     actor: Actor,
@@ -355,7 +318,7 @@ export class CapabilityFactoryService implements ConnectorTools {
       expectedMaskedColumn?: string;
       unattestedConnectionId?: string;
     },
-  ): Promise<CapabilityConformanceReport> {
+  ): Promise<CapabilityTrialReport> {
     if (actor.governance.principal.kind === "agent") {
       throw refused("self_conformance_forbidden", "A capability candidate cannot self-certify conformance; independent verification is required.");
     }
@@ -364,13 +327,13 @@ export class CapabilityFactoryService implements ConnectorTools {
     if (cap === null) throw missing("Capability candidate");
     if (cap.state !== "draft") throw conflictWith("capability_not_draft", `Capability is in state "${cap.state}" and cannot run draft conformance.`);
 
-    const checks: ConformanceCheckResult[] = [];
+    const checks: CapabilityTrialCheck[] = [];
     const runCheck = async (name: string, fn: () => Promise<string>): Promise<void> => {
       try {
         const detail = await fn();
         checks.push({ name, passed: true, detail });
       } catch (err) {
-        checks.push({ name, passed: false, detail: redactSecrets(err instanceof Error ? err.message : String(err)) });
+        checks.push({ name, passed: false, detail: databaseWords(err) });
       }
     };
 
@@ -420,7 +383,14 @@ export class CapabilityFactoryService implements ConnectorTools {
 
     // 5. Safe non-executing EXPLAIN vs EXPLAIN ANALYZE refusal
     await runCheck("pg.safe_explain_only", async () => {
-      await this.pgBroker.safeExplain(orbitId, input.employeeId, input.connectionId, input.probeSql, input.probeParams ?? []);
+      // (Of a table that is not shown whole no plan is told at all.)
+      const told = await this.pgBroker.safeExplain(orbitId, input.employeeId, input.connectionId, input.probeSql, input.probeParams ?? []).then(
+        () => "safe EXPLAIN succeeded",
+        (err: unknown) => {
+          if ((err as { code?: unknown }).code !== "plan_not_shown") throw err;
+          return "no plan is told of a table that is not shown whole";
+        },
+      );
       let analyzeDenied = false;
       try {
         await this.pgBroker.safeExplain(orbitId, input.employeeId, input.connectionId, `EXPLAIN ANALYZE ${input.probeSql}`, input.probeParams ?? []);
@@ -428,7 +398,7 @@ export class CapabilityFactoryService implements ConnectorTools {
         analyzeDenied = true;
       }
       if (!analyzeDenied) throw new Error("EXPLAIN ANALYZE was not refused!");
-      return "safe EXPLAIN succeeded and EXPLAIN ANALYZE refused";
+      return `${told} and EXPLAIN ANALYZE refused`;
     });
 
     // 6. Excessive privilege check (if an unattested/privileged connection was provided)
@@ -445,20 +415,23 @@ export class CapabilityFactoryService implements ConnectorTools {
 
     const passed = checks.every((c) => c.passed);
     const testedAt = new Date().toISOString();
-    const report: CapabilityConformanceReport = { capabilityId: cap.id, digest: cap.digest, passed, checks, testedAt };
+    const report: CapabilityTrialReport = { capabilityId: cap.id, digest: cap.digest, passed, checks, testedAt };
 
     await this.governance.command(actor, "factory.capability.conformance", cap.id, async () => {
       if (actor.owner !== null) await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
       else await this.governance.holdChain(actor);
-      await this.db.query(
+      const written = await this.db.run(
         `UPDATE factory.capabilities
             SET conformance_witness = $3::jsonb,
                 state = $4,
                 policy_verdict = $5,
                 updated_at = $6
-          WHERE account_id = $1 AND id = $2`,
+          WHERE account_id = $1 AND id = $2 AND state = 'draft'`,
         [orbitId, cap.id, jsonParam(report), passed ? "validated" : "draft", passed ? "allowed" : "denied", testedAt],
       );
+      // (It was let in, or ended, while it was tried: what became of it since stands.)
+      if (written === 0) throw conflictWith("capability_not_draft", "This capability is no draft any more: something became of it while it was tried.");
+      await this.governance.recorded(actor, "factory.capability.conformance", "factory_capability", cap.id, 1, `${cap.capabilityKey}@${cap.version}: ${passed ? "passed" : `failed ${checks.filter((c) => !c.passed).map((c) => c.name).join(", ")}`}`);
     });
 
     return report;
@@ -467,8 +440,8 @@ export class CapabilityFactoryService implements ConnectorTools {
   async activateCapability(
     actor: Actor,
     capabilityId: string,
-    opts: { expectedDigest: string; resumeOrderId?: string; reason?: string },
-  ): Promise<{ capability: CapabilityRecordView; resumedCheckpointId: string | null }> {
+    opts: FactoryCapabilityActivation,
+  ): Promise<CapabilityActivationResult> {
     if (actor.owner === null) throw refused("owner_required", "Only the account's owner can activate a capability.");
     const orbitId = actor.command.orbitId;
     const cap = await this.getCapability(orbitId, capabilityId);
@@ -479,18 +452,13 @@ export class CapabilityFactoryService implements ConnectorTools {
     if (cap.digest !== opts.expectedDigest) {
       throw conflictWith("capability_digest_mismatch", "Capability digest changed since inspection; re-verify before activation.");
     }
-    const existingActiveCommands = await this.activeCommandNames(orbitId);
-    const col = validateCapabilityCommands(
-      cap.commandSchemas.map((c) => c.name),
-      existingActiveCommands,
-    );
-    if (!col.ok) {
-      throw conflictWith("capability_command_collision", `Cannot activate: command name collision (${col.collisions.join(", ")}).`);
-    }
 
     let activated!: CapabilityRecordView;
     await this.governance.command(actor, "factory.capability.activate", cap.id, async () => {
       await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
+      // (Asked while the account's chain is held: of two that are let in at once, the second sees the first.)
+      const free = validateCapabilityCommands(cap.commandSchemas.map((c) => c.name), await this.activeCommandNames(orbitId));
+      if (!free.ok) throw conflictWith("capability_command_collision", `Cannot activate: command name collision (${free.collisions.join(", ")}).`);
       const at = new Date().toISOString();
       const row = await this.db.one(
         `UPDATE factory.capabilities
@@ -543,7 +511,7 @@ export class CapabilityFactoryService implements ConnectorTools {
     return { capability: activated, resumedCheckpointId };
   }
 
-  async revokeCapability(actor: Actor, capabilityId: string, reason: string, targetState: "revoked" | "retired" | "rolled_back" = "revoked"): Promise<CapabilityRecordView> {
+  async revokeCapability(actor: Actor, capabilityId: string, reason: string, targetState: CapabilityEnding = "revoked"): Promise<CapabilityRecordView> {
     if (actor.owner === null) throw refused("owner_required", "Only the account's owner can revoke, retire or roll back a capability.");
     const orbitId = actor.command.orbitId;
     const cap = await this.getCapability(orbitId, capabilityId);
@@ -553,22 +521,17 @@ export class CapabilityFactoryService implements ConnectorTools {
     await this.governance.command(actor, `factory.capability.${targetState}`, cap.id, async () => {
       await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
       const at = new Date().toISOString();
+      // One that ended is over: how it ended, and why, stays as it was said then.
       const row = await this.db.one(
         `UPDATE factory.capabilities
             SET state = $3, revoked_at = $4, revoked_reason = $5, updated_at = $4
-          WHERE account_id = $1 AND id = $2
+          WHERE account_id = $1 AND id = $2 AND state IN ('draft', 'validated', 'active')
           RETURNING *`,
         [orbitId, cap.id, targetState, at, reason],
       );
-      updated = this.rowToView(row as Row);
-      // On rollback with a previous validated/retired revision, restore the previous revision to active if no collision.
-      if (targetState === "rolled_back" && cap.previousRevisionId !== null) {
-        await this.db.query(
-          `UPDATE factory.capabilities SET state = 'active', revoked_at = NULL, revoked_reason = NULL, updated_at = $3
-            WHERE account_id = $1 AND id = $2 AND state IN ('retired', 'revoked', 'validated')`,
-          [orbitId, cap.previousRevisionId, at],
-        );
-      }
+      if (row === null) throw conflictWith("capability_over", `Capability "${cap.capabilityKey}@${cap.version}" is in use no more: there is nothing left to end.`);
+      updated = this.rowToView(row);
+      if (targetState === "rolled_back") await this.goBack(orbitId, updated, at);
       await this.audit.record(actor.governance, {
         type: "settings.privileged.changed",
         outcome: "withdrawn",
@@ -637,7 +600,7 @@ export class CapabilityFactoryService implements ConnectorTools {
       return { text: "Capability tools are restricted to authorized Software Factory work orders.", isError: true };
     }
 
-    const activeCaps = (await this.listCapabilities(orbitId)).filter((c) => c.state === "active");
+    const activeCaps = (await this.listCapabilities(orbitId)).filter((c) => c.state === "active" && isFor(c, order));
 
     if (name === CAP_LIST_TOOL) {
       const items = activeCaps.flatMap((c) =>
@@ -665,7 +628,7 @@ export class CapabilityFactoryService implements ConnectorTools {
           };
         }
       }
-      return { text: `Capability command "${cmdName}" is not active or has been revoked.`, isError: true };
+      return { text: `Capability command "${cmdName}" is not active, has been revoked, or is not for this work order.`, isError: true };
     }
 
     if (name === CAP_INVOKE_TOOL) {
@@ -680,6 +643,9 @@ export class CapabilityFactoryService implements ConnectorTools {
       for (const c of allCaps) {
         const cmd = c.commandSchemas.find((x) => x.name === cmdName);
         if (cmd) {
+          if (c.state === "active" && c.digest === pinnedDigest && !isFor(c, order)) {
+            return { text: `capability_out_of_scope: Command "${cmdName}" (${pinnedDigest.slice(0, 12)}) is for ${c.scope === "project" ? "another project's work orders" : "another engineer"}.`, isError: true };
+          }
           if (c.state === "active" && c.digest === pinnedDigest) {
             matchedCap = c;
             matchedCmd = cmd;
@@ -704,8 +670,9 @@ export class CapabilityFactoryService implements ConnectorTools {
       const recordReuse = () =>
         this.db.query("UPDATE factory.capabilities SET reuse_count = reuse_count + 1 WHERE account_id = $1 AND id = $2", [orbitId, matchedCap!.id]).catch(() => undefined);
       try {
+        const { projectAllowsRawExport } = await this.pgBroker.ofProject(orbitId, order, connectionId);
         if (matchedCmd.operation === "discover_schema") {
-          const out = await this.pgBroker.discoverSchema(orbitId, employeeId, connectionId, scope.runId);
+          const out = await this.pgBroker.discoverSchema(orbitId, employeeId, connectionId, scope.runId, tablesOf(args));
           await recordReuse();
           return { text: JSON.stringify({ capabilityKey: matchedCap.capabilityKey, digest: matchedCap.digest, runtime: scope.runtime, ...out }, null, 2), isError: false, uses: [`database:${connectionId}`] };
         }
@@ -719,12 +686,12 @@ export class CapabilityFactoryService implements ConnectorTools {
         const out = await this.pgBroker.boundedReadQuery(orbitId, employeeId, connectionId, sql, params, {
           runId: scope.runId,
           forModelProvider: true,
-          projectAllowsRawExport: true,
+          projectAllowsRawExport,
         });
         await recordReuse();
         return { text: JSON.stringify({ capabilityKey: matchedCap.capabilityKey, digest: matchedCap.digest, runtime: scope.runtime, ...out }, null, 2), isError: false, uses: [`database:${connectionId}`] };
       } catch (err) {
-        return { text: redactSecrets(err instanceof Error ? err.message : String(err)), isError: true };
+        return { text: databaseWords(err), isError: true };
       }
     }
 
@@ -732,6 +699,18 @@ export class CapabilityFactoryService implements ConnectorTools {
   }
 
   // ---- helpers ------------------------------------------------------------------------------------------------------
+
+  // The version before this one is used again: one the owner let in once, and whose commands nobody else has taken since.
+  // Where there is none, nothing is rolled back -- it is retired or revoked, and is not said to have been replaced.
+  private async goBack(orbitId: string, from: CapabilityRecordView, at: string): Promise<void> {
+    const before = from.previousRevisionId === null ? null : await this.getCapability(orbitId, from.previousRevisionId);
+    if (before === null || before.activatedAt === null || before.state === "active") {
+      throw conflictWith("no_version_before", `No version of "${from.capabilityKey}" before ${from.version} was ever in use: there is nothing to go back to. Retire it or revoke it instead.`);
+    }
+    const free = validateCapabilityCommands(before.commandSchemas.map((c) => c.name), await this.activeCommandNames(orbitId));
+    if (!free.ok) throw conflictWith("capability_command_collision", `Cannot go back to ${before.version}: another capability has its command names by now (${free.collisions.join(", ")}).`);
+    await this.db.run("UPDATE factory.capabilities SET state = 'active', revoked_at = NULL, revoked_reason = NULL, updated_at = $3 WHERE account_id = $1 AND id = $2", [orbitId, before.id, at]);
+  }
 
   private async findActiveByTransport(orbitId: string, transport: string, semanticContract: string): Promise<CapabilityRecordView | null> {
     const r = await this.db.one(
@@ -769,9 +748,9 @@ export class CapabilityFactoryService implements ConnectorTools {
       effects: (r.effects as string[]) ?? [],
       commandSchemas: (r.command_schemas as CapabilityCommandDef[]) ?? [],
       sourceManifest: (r.source_manifest as Record<string, unknown>) ?? {},
-      conformanceWitness: (r.conformance_witness as Record<string, unknown> | null) ?? null,
+      conformanceWitness: (r.conformance_witness as CapabilityTrialReport | null) ?? null,
       policyVerdict: str(r.policy_verdict) as CapabilityRecordView["policyVerdict"],
-      state: str(r.state) as CapabilityState,
+      state: str(r.state) as FactoryCapabilityState,
       generationDepth: Number(r.generation_depth),
       repairAttempts: Number(r.repair_attempts),
       consentBy: strOrNull(r.consent_by),

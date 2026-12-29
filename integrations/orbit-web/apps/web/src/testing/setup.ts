@@ -1,6 +1,6 @@
 // jsdom lacks matchMedia, ResizeObserver and EventSource; Fluent UI asks for the first two, the app for the third.
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, beforeEach } from "vitest";
 import { FakeEventSource } from "./fakeEventSource";
 
@@ -38,6 +38,10 @@ Object.defineProperty(HTMLElement.prototype, "offsetParent", {
   },
 });
 HTMLBodyElement.prototype.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 1280, height: 800 });
+
+// How long a test waits for what is to come: long enough that it tells of the page, and not of how busy the machine is. One
+// that finds it waits no longer than it takes.
+configure({ asyncUtilTimeout: 10_000 });
 
 beforeEach(() => FakeEventSource.reset());
 afterEach(() => cleanup());

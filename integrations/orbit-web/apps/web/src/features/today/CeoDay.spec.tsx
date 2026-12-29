@@ -178,6 +178,7 @@ describe("when there is none", () => {
   const cases: [CeoDayBlock, string | null, string | null][] = [
     ["runtime_not_allowed", "Open Your CEO", "#/?settings=ceo"],
     ["budget_used", "Open Your CEO", "#/?settings=ceo"],
+    ["briefing_off", "Open Today's settings", "#/?settings=today"],
     ["no_briefing", "Open Today's settings", "#/?settings=today"],
     ["no_company", "Create a company", "#/office"],
     ["no_ceo", "Open the Office", "#/office"],

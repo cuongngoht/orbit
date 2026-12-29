@@ -78,6 +78,10 @@ export interface DispatchIntentRecord {
   readonly leaseToken: string | null;
   readonly leaseExpiresAt: string | null;
   readonly validUntil: string;
+  // When somebody let it go last: how often the Factory had been suspended, and the revision its project's rules were at (0:
+  // its work names no project).
+  readonly suspendedCount: number;
+  readonly bindingRevision: number;
   readonly resultSummary: Record<string, unknown> | null;
   readonly errorDetail: string | null;
   readonly version: number;

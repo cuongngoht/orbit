@@ -4,6 +4,7 @@
 // removes a record.
 import {
   Button,
+  Link,
   MessageBar,
   MessageBarBody,
   Popover,
@@ -36,6 +37,7 @@ import { errorText, get, send } from "../../services/api";
 import { useAppEvent } from "../../services/events/AppEvents";
 import { humanAuditSummary, humanEventTitle, humanOutcome, humanReasonCode } from "./humanize";
 import { Card, EmptyState, ErrorBar, Word, byWhom, hasEmployeeRef, plural, principalOf, resourceOf, short, useGovernanceNames, useParts, when } from "./parts";
+import { togetherIn } from "./together";
 
 const CATEGORY_KEY_OF_PREFIX: Record<string, MessageKey> = {
   account: "governance.audit.cat.account",
@@ -87,6 +89,8 @@ const ALL_EVENT_OPTIONS: EventOption[] = (Object.keys(AUDIT_EVENTS) as Array<key
 }));
 
 const useStyles = makeStyles({
+  // (What it names is one long word: it is broken where the line ends.)
+  together: { minWidth: 0, overflowWrap: "anywhere" },
   cardOk: { borderLeftWidth: "3px", borderLeftColor: tokens.colorPaletteGreenBorder2 },
   cardDeny: { borderLeftWidth: "3px", borderLeftColor: tokens.colorPaletteRedBorder2 },
   cardInfo: { borderLeftWidth: "3px", borderLeftColor: tokens.colorNeutralStroke1 },
@@ -254,6 +258,7 @@ function EventTypePicker({ value, onChange }: { value: string; onChange: (value:
     setOpen(false);
   };
 
+  const shown = value ? humanEventTitle(value) : t("governance.audit.everyRecord");
   return (
     <Popover
       open={open}
@@ -265,7 +270,7 @@ function EventTypePicker({ value, onChange }: { value: string; onChange: (value:
     >
       <PopoverTrigger disableButtonEnhancement>
         <Button
-          aria-label={t("governance.audit.recordTypeAria")}
+          aria-label={t("governance.audit.recordTypeAria", { shown })}
           appearance="outline"
           shape="circular"
           className={mergeClasses(st.pickerBtn, value !== "" && st.pickerBtnActive)}
@@ -274,7 +279,7 @@ function EventTypePicker({ value, onChange }: { value: string; onChange: (value:
         >
           <span className={st.pickerBtnInner}>
             <Filter16Regular aria-hidden style={{ flexShrink: 0 }} />
-            <span className={st.pickerBtnLabel}>{value ? humanEventTitle(value) : t("governance.audit.everyRecord")}</span>
+            <span className={st.pickerBtnLabel}>{shown}</span>
           </span>
         </Button>
       </PopoverTrigger>
@@ -533,7 +538,13 @@ function Record({
   );
 }
 
-export function AuditPage({ item }: { item: string | null }) {
+export function AuditPage({ item: named }: { item: string | null }) {
+  const together = togetherIn(named);
+  // (Another set of records is another list, from its newest.)
+  return <AuditList key={together ?? ""} item={together === null ? named : null} together={together} />;
+}
+
+function AuditList({ item, together }: { item: string | null; together: string | null }) {
   const { t } = useI18n();
   const s = useParts();
   const st = useStyles();
@@ -544,7 +555,7 @@ export function AuditPage({ item }: { item: string | null }) {
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const one = useResource<AuditEvent>(item ? () => get(`/api/governance/audit/${encodeURIComponent(item)}`) : null, [item]);
-  const page = useResource<Page>(() => get(`/api/governance/audit?limit=50${type ? `&type=${type}` : ""}${before !== null ? `&before=${before}` : ""}`), [type, before]);
+  const page = useResource<Page>(() => get(`/api/governance/audit?limit=50${together !== null ? `&correlation=${encodeURIComponent(together)}` : ""}${type ? `&type=${type}` : ""}${before !== null ? `&before=${before}` : ""}`), [together, type, before]);
   const needsNames = [...(one.data ? [one.data] : []), ...(page.data?.events ?? [])].some(
     (ev) => hasEmployeeRef(ev.agentId ?? ev.principalId) || auditEmployeeIdsOf(ev).length > 0,
   );
@@ -611,6 +622,14 @@ export function AuditPage({ item }: { item: string | null }) {
           </MessageBarBody>
         </MessageBar>
       )}
+      {together !== null && (
+        <div className={s.row}>
+          <Text size={200} className={st.together}>
+            {t("governance.audit.together")} <span className={s.codeChip}>{together}</span>
+          </Text>
+          <Link href="#/governance/audit">{t("governance.audit.showEveryRecord")}</Link>
+        </div>
+      )}
       <ErrorBar text={error} />
       {item && one.data && (!needsNames || namesSettled) && (
         <ul className={s.list} aria-label={t("governance.audit.requestedRecordAria")}>
@@ -629,8 +648,8 @@ export function AuditPage({ item }: { item: string | null }) {
             <EmptyState
               icon={<AuditChainIcon size={22} />}
               tone="teal"
-              title={type ? t("governance.audit.emptyMatchingTitle") : t("governance.audit.emptyTitle")}
-              body={type ? t("governance.audit.emptyMatchingBody", { type }) : t("governance.audit.emptyBody")}
+              title={type || together !== null ? t("governance.audit.emptyMatchingTitle") : t("governance.audit.emptyTitle")}
+              body={type ? t("governance.audit.emptyMatchingBody", { type }) : together !== null ? t("governance.audit.emptyTogether") : t("governance.audit.emptyBody")}
               action={
                 type ? (
                   <Button

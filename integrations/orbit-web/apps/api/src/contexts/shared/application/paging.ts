@@ -27,11 +27,11 @@ export function idFilter(v: unknown): string | null | false {
   return isWorkforceId(id) ? id : false;
 }
 
-// A filter by one of `states` (null when absent).
-export function stateFilter<S extends string>(v: unknown, states: readonly S[]): S | null {
+// A filter by one of `states` (null when absent), under the name the query gives it.
+export function stateFilter<S extends string>(v: unknown, states: readonly S[], name = "state"): S | null {
   if (v === undefined || v === null || v === "") return null;
   const state = String(v);
-  if (!(states as readonly string[]).includes(state)) throw invalid("invalid_request", `state must be one of ${states.join(", ")}`);
+  if (!(states as readonly string[]).includes(state)) throw invalid("invalid_request", `${name} must be one of ${states.join(", ")}`);
   return state as S;
 }
 

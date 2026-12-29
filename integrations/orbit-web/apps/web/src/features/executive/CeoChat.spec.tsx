@@ -5,6 +5,7 @@ import type { Resource } from "../../hooks/useResource";
 import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { FakeEventSource } from "../../testing/fakeEventSource";
 import { pushApp } from "../../testing/events";
+import { factoryReadiness } from "../../testing/factoryFixtures";
 import { renderLive } from "../../testing/render";
 import { CEO_PLAN, ceoDayView, ceoPlanView, DECISION, ITEM_ISSUE, ITEM_REVIEW, itemDetail, orbitItem, talkItem, TODAY_DAY, TODAY_NOW, todayItem } from "../../testing/todayFixtures";
 import { IntentCard, MissionProposalCard } from "./cards";
@@ -432,7 +433,7 @@ describe("what an answer is", () => {
     expect(container.textContent).toBe("");
   });
 
-  test("Transfer to Software Factory from a conversation forwards cited records and missions from intents", async () => {
+  test("a conversation leads to the Software Factory with what it cites, and with nothing nobody said", async () => {
     const REC_1 = "11111111-1111-4111-8111-111111111111";
     const MIS_1 = "22222222-2222-4222-8222-222222222222";
     const detail: ExecutiveConversationDetail = {
@@ -454,48 +455,14 @@ describe("what an answer is", () => {
     };
     fakeApi()
       .on("GET", `/api/executive/conversations/${CONV}`, () => detail)
-      .on("GET", "/api/factory/readiness", () => ({
-        status: "READY",
-        departmentId: "d-sf",
-        departmentName: "Software Factory",
-        departmentVersion: 1,
-        positionId: "p-1",
-        positions: 1,
-        headcount: 1,
-        employeeId: "e-sf",
-        employeeName: "Software Factory Engineer",
-        employeeVersion: 1,
-        employment: "active",
-        appointmentId: "a-sf",
-        appointmentState: "active",
-        slotRevision: 1,
-        sandboxState: "READY",
-        runtime: "agy",
-        connectionId: "k1",
-        model: "gemini-4-neon",
-        effort: null,
-        resourceStrategy: "MAX_AUTHORIZED",
-        consentGranted: true,
-        suspended: false,
-        suspendedReason: null,
-        activeOrderId: null,
-        queuedOrders: 0,
-        supportedTargets: ["LOCAL_VERIFIED", "PR_VERIFIED"],
-        closedTargets: [],
-        blockers: [],
-        asOf: "2026-12-18T00:00:00.000Z",
-      }))
+      .on("GET", "/api/factory/readiness", () => factoryReadiness())
       .on("GET", "/api/factory/bindings", () => []);
     show(available, CONV);
-    const btn = await screen.findByRole("button", { name: "Transfer to Software Factory…" });
-    fireEvent.click(btn);
-    const dialog = await screen.findByRole("dialog");
-    const linkCheckbox = (await within(dialog).findByRole("checkbox", {
-      name: /Link 1 cited accepted record\(s\) from this conversation \(staged read-only in \/input\/\): cuong\.docx/i,
-    })) as HTMLInputElement;
-    expect(linkCheckbox.checked).toBe(true);
-    const objectiveBox = within(dialog).getByPlaceholderText(/Describe the approved software requirement/i) as HTMLTextAreaElement;
-    expect(objectiveBox.value).toContain("cuong.docx");
+    fireEvent.click(await screen.findByRole("button", { name: "Give it to the Software Factory…" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("checkbox", { name: "Give it the accepted record this conversation cites, to read: cuong.docx" })).toBeChecked();
+    expect(dialog.getByRole("textbox", { name: /^What should be done/ })).toHaveValue("Make what the record “cuong.docx” calls for.");
+    expect(dialog.getByRole("textbox", { name: /^What makes it good enough/ })).toHaveValue("");
   });
 });
 

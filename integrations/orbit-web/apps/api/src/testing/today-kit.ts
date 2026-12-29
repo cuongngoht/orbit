@@ -50,6 +50,8 @@ export const ifMatch = (v: number): Record<string, string> => ({ "if-match": `"$
 export const PUBLIC_ORIGIN = "http://localhost:8799";
 export const PUBLIC_HTTPS_ORIGIN = "https://orbit.example.com";
 export const codeOf = (r: Reply): string => (r.body as { error: { code: string } }).error.code;
+// Further than Orbit Today looks back for anything (90 days).
+const FAR_AHEAD = 100 * 86_400_000;
 
 // The answer's body, of a request that must have been taken.
 export function ok<T>(r: Reply, status = 200): T {
@@ -79,9 +81,12 @@ export class TodayKit {
     this.ahead += minutes * 60_000;
   }
 
-  // Moves the clock to this instant.
+  // Moves the clock to this instant. A test's days lie years ahead: what goes by the machine's own clock -- a mission, a
+  // decision, an approval -- is then long past on them, whatever day the tests are run on.
   goTo(at: string): void {
-    this.ahead += Date.parse(at) - this.now().getTime();
+    const ahead = Date.parse(at) - Date.now();
+    assert.ok(ahead > FAR_AHEAD, `${at} is too near to today: what a test finds there would depend on the day it is run`);
+    this.ahead = ahead;
   }
 
   // What Orbit Today does by the clock at this minute, done to its end -- by these servers at once (none: the one this kit

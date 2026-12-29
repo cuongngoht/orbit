@@ -272,6 +272,10 @@ import { ChangeGit } from "./pull-reviews/infrastructure/change-git.js";
 import { ReviewFiles } from "./pull-reviews/infrastructure/review-files.js";
 import { ReviewRepository } from "./pull-reviews/infrastructure/reviews.repository.js";
 import { PullReviewsController } from "./pull-reviews/presentation/pull-reviews.controller.js";
+import { ActivityService } from "./activity/application/activity.service.js";
+import { ActivityLogReader } from "./activity/infrastructure/activity-log.reader.js";
+import { StandingReader } from "./activity/infrastructure/standing.reader.js";
+import { ActivityController } from "./activity/presentation/activity.controller.js";
 import { ReviewRequestReader } from "./today/infrastructure/review-requests.reader.js";
 import { CONFINED_WORK } from "./work/application/confined-work.port.js";
 import { AzTransport } from "../infra/providers/az.transport.js";
@@ -674,6 +678,9 @@ const PROVIDERS: Provider[] = [
   ReviewSnapshots,
   ReviewChecks,
   PullReviewKeeper,
+  StandingReader,
+  ActivityLogReader,
+  ActivityService,
   PullReviewsService,
   ReviewRulesService,
   ReviewOutlookService,
@@ -739,7 +746,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, MicrosoftModule, SourcesModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],
     };
   }

@@ -14,6 +14,7 @@ import { Db, type Row } from "../../../infra/db/db.js";
 import type { CheckOutcome, CheckRun, Delivered, FollowedPullRequest, Tested } from "../domain/checks.js";
 import type { FollowedDelivery } from "../domain/delivery-review.js";
 import { overOf, wasAccepted } from "../domain/order-end.js";
+import { GOES_ON, ORDERS_AND_WORK } from "./orders.sql.js";
 import type { RepositoryPlace } from "./pull-request.hosts.js";
 
 const str = (v: unknown): string => String(v);
@@ -221,8 +222,9 @@ export class DeliveryChecksRepository {
   async dueOfProject(orbitId: string, bindingId: string, now: string): Promise<string[]> {
     const rows = await this.db.query(
       `WITH theirs AS (
-         SELECT r.id FROM factory.pull_requests r JOIN factory.orders o ON o.account_id = r.account_id AND o.id = r.order_id
-          WHERE r.account_id = $1 AND o.project_binding_id = $2 AND o.state NOT IN ('ACCEPTED', 'CANCELLED') AND r.tree = ${CANDIDATE}
+         SELECT r.id FROM ${ORDERS_AND_WORK}
+         JOIN factory.pull_requests r ON r.account_id = o.account_id AND r.order_id = o.id
+          WHERE r.account_id = $1 AND o.project_binding_id = $2 AND ${GOES_ON} AND r.tree = ${CANDIDATE}
           ORDER BY r.id FOR UPDATE OF r
        )
        UPDATE factory.pull_requests r SET check_due_at = $3, check_news_at = $3 FROM theirs WHERE r.account_id = $1 AND r.id = theirs.id

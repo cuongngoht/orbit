@@ -76,7 +76,7 @@ describe("Microsoft says when something is written in Teams", () => {
   const codeIn = (r: { text: string }): string => (JSON.parse(r.text) as { error: { code: string } }).error.code;
 
   before(async () => {
-    kit.goTo("2027-01-05T02:00:00Z");
+    kit.goTo("2038-01-05T02:00:00Z");
     h = await kit.start();
     leaks.listen();
     await kit.setUp(h.owner as Browser, contoso);

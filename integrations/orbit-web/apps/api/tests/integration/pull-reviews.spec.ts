@@ -130,7 +130,7 @@ describe("reviews prepared for a person", () => {
     return { ai, departmentId, mai, repositoryId };
   }
 
-  // Somebody with such a company for acme/tools, which Orbit Today reads for them. It is Tuesday, 5 January 2027, 08:00.
+  // Somebody with such a company for acme/tools, which Orbit Today reads for them. It is Tuesday, 5 January 2038, 08:00.
   async function owner(): Promise<Owner> {
     const n = owners++;
     const gh = PEOPLE[n] as GitHubPerson;
@@ -187,7 +187,7 @@ describe("reviews prepared for a person", () => {
   }
 
   before(async () => {
-    kit.goTo("2027-01-05T08:00:00Z");
+    kit.goTo("2038-01-05T08:00:00Z");
     h = await kit.start(WITH);
     sandbox.readInput = (path) => kit.h.app.get(AttemptInputs).read(path);
     sandbox.cli.on(program("claude"), {

@@ -97,7 +97,7 @@ import { useAnswered } from "./AutomationParts";
 import { DeliveryCard } from "./DeliveryCard";
 import { whatFailed } from "./FactoryChecks";
 import { FactoryMissionDeliveryReview } from "./FactoryDeliveryReviewCard";
-import { DELIVERY_TARGET_SHORT, useMissionOrder } from "./factoryApi";
+import { useMissionOrder } from "./factoryApi";
 import { ReviewDrafts } from "../reviews/ReviewDrafts";
 import { MissionOrigin } from "../today/MissionOrigin";
 import { FactoryOrderTimeline } from "./FactoryOrderTimeline";
@@ -2217,7 +2217,7 @@ function Handoff({
       {reviewable && a.actions.includes("accept") && delivery !== null && delivery.short.length > 0 && (
         <Callout tone="warn">
           <Text size={200} className={o.wrap}>
-            {t("factory.accept.notYet", { target: DELIVERY_TARGET_SHORT[delivery.deliveryTarget], why: delivery.short.join("; ") })}
+            {t("factory.accept.notYet", { target: t(`factory.target.${delivery.deliveryTarget}`), why: delivery.short.join("; ") })}
           </Text>
         </Callout>
       )}

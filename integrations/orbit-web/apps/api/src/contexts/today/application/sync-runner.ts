@@ -19,6 +19,7 @@ import { Db } from "../../../infra/db/db.js";
 import { ProviderError, RequestMeter } from "../../../infra/providers/transport.js";
 import { CLOCK, type Clock } from "../../../core/clock.js";
 import { OfficeGovernance, systemActor } from "../../shared/application/commands.js";
+import { Rounds } from "../../shared/application/rounds.js";
 import { DomainError } from "../../shared/domain.js";
 import { JobQueue, type JobContext, type JobOutcome, type JobRecord } from "../../shared/infrastructure/jobs.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
@@ -85,7 +86,7 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
   private timer: NodeJS.Timeout | null = null;
   // The next look for what rests, and when that is by this machine's own count.
   private rested: { fires: number; timer: NodeJS.Timeout } | null = null;
-  private ticking: Promise<void> | null = null;
+  private readonly rounds = new Rounds(() => this.round().catch((err: unknown) => this.logger.error(`the sources' readings could not be scheduled: ${err instanceof Error ? err.message : String(err)}`)));
   private readonly listeners: ((orbitId: string) => Promise<void>)[] = [];
 
   constructor(
@@ -121,7 +122,7 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
     if (this.timer !== null) clearInterval(this.timer);
     if (this.rested !== null) clearTimeout(this.rested.timer);
     this.stopping.abort();
-    await this.ticking?.catch(() => undefined);
+    await this.rounds.end();
   }
 
   // Who is told of an account that a run found something new for, before the run's job is over: one after the other.
@@ -224,14 +225,9 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
 
   // ---- the schedule -----------------------------------------------------------------------------------------------------
 
-  // Gives what is due a run. One round at a time; asked for during one, it is that one's answer.
+  // Gives what is due a run.
   tick(): Promise<void> {
-    this.ticking ??= this.round()
-      .catch((err: unknown) => this.logger.error(`the sources' readings could not be scheduled: ${err instanceof Error ? err.message : String(err)}`))
-      .finally(() => {
-        this.ticking = null;
-      });
-    return this.ticking;
+    return this.rounds.ask();
   }
 
   private async round(): Promise<void> {

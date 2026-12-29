@@ -3,6 +3,8 @@
 //   - only somebody a person let propose may, with an account whose person lets Orbit Web send, and to a chat;
 //   - a person approves the very words, the chat, who is in it and the account it goes out as: other words, or somebody new
 //     in the chat, are asked for again, and what let the employee propose it is asked again each time it comes nearer;
+//   - an account that is to send nothing any more calls off what was approved and is not out yet: it does not go by itself
+//     once the account may send again; nor does what an employee was let propose, once that was taken back for a while;
 //   - the account's policy may let messages go by themselves, but never those of work that a rule started;
 //   - it is sent once. When nobody knows whether it was -- the answer was lost, or the server stopped -- it is looked for in
 //     the chat, and when it is not there a person says: it is never sent again by itself;
@@ -26,7 +28,7 @@ const SAYS = /^POST graph\.microsoft\.com\/v1\.0\/chats\/[^/]+\/messages$/;
 const PEOPLE = /^GET graph\.microsoft\.com\/v1\.0\/chats\/[^/]+\/members$/;
 // A word that is in every proposed message: nothing but the messages themselves may hold it.
 const SAID = "kestrel-seven";
-const ROOMS = ["Release 4", "Other words", "Changing people", "Rights", "Policy", "Rules", "Lost answers", "Refusals", "Stopped", "Two servers", "Once", "Called off", "Kept"] as const;
+const ROOMS = ["Release 4", "Other words", "Changing people", "Rights", "Silence", "Signed in anew", "Taken back", "Policy", "Rules", "Lost answers", "Refusals", "Stopped", "Two servers", "Once", "Called off", "Kept"] as const;
 
 const messageOf = (r: Reply): string => (r.body as { error?: { message?: string } }).error?.message ?? "";
 
@@ -83,9 +85,28 @@ describe("an employee proposes a message to a Teams chat, and Orbit Web sends it
     return Promise.all(ids.map(message));
   }
   const one = async (c: TeamsChatRoom, text: string): Promise<TeamsOutboundView> => (await propose(c, text))[0] as TeamsOutboundView;
+  const employment = async (command: string): Promise<void> => {
+    const { version } = ok<{ version: number }>(await b.get(`/api/employees/${kit.who.Mai}`));
+    ok(await b.send("POST", `/api/employees/${kit.who.Mai}/employment`, { command, reason: "for the test" }, ifMatch(version)));
+  };
+  const accountNow = async (): Promise<TodayConnectionView> => ok<{ teams: { connection: TodayConnectionView }[] }>(await b.get("/api/today/connections")).teams[0]?.connection as TodayConnectionView;
+  const stopSending = async (): Promise<void> => void ok(await b.send("POST", `/api/today/connections/${account.id}/stop-sending`, {}, ifMatch((await accountNow()).version)));
+
+  // Lets a message go while Microsoft asks for twenty minutes before it takes anything: it waits for its next try.
+  const waitsForItsNextTry = async (id: string): Promise<void> => {
+    teams.fault(SAYS, { status: 429, headers: { "retry-after": "1200" }, body: { error: { code: "TooManyRequests", message: "Slow down." } } });
+    await approve(id);
+    await eventually(() => message(id), (m) => m.reason === "Not sent yet: Microsoft asks Orbit Web to wait. Orbit Web tries again.");
+  };
+  // Every try that waits is made now.
+  const triesAreMade = async (): Promise<void> => {
+    await h.sql("UPDATE workforce.jobs SET run_at = now() WHERE kind = $1 AND state IN ('ready', 'retry_wait')", [SEND_JOB]);
+    await h.app.get(JobQueue).drained(30_000);
+    await kit.minute();
+  };
 
   before(async () => {
-    kit.goTo("2027-01-05T02:00:00Z");
+    kit.goTo("2038-01-05T02:00:00Z");
     h = await kit.open("Contoso");
     leaks.listen();
     b = kit.b;
@@ -252,16 +273,11 @@ describe("an employee proposes a message to a Teams chat, and Orbit Web sends it
     await letMai();
     await goes(a, taken);
 
-    const now = ok<{ teams: { connection: TodayConnectionView }[] }>(await b.get("/api/today/connections")).teams[0]?.connection as TodayConnectionView;
-    ok(await b.send("POST", `/api/today/connections/${account.id}/stop-sending`, {}, ifMatch(now.version)));
+    await stopSending();
     a = await refusedNow(silenced, /ann@contoso\.example does not let Orbit Web send messages any more/);
     account = await kit.teams(b, me, account.id, true, true);
     await goes(a, silenced);
 
-    const employment = async (command: string): Promise<void> => {
-      const { version } = ok<{ version: number }>(await b.get(`/api/employees/${kit.who.Mai}`));
-      ok(await b.send("POST", `/api/employees/${kit.who.Mai}/employment`, { command, reason: "for the test" }, ifMatch(version)));
-    };
     await employment("suspend");
     a = await refusedNow(suspended, /does not work here any more/);
     await employment("reinstate");
@@ -279,6 +295,116 @@ describe("an employee proposes a message to a Teams chat, and Orbit Web sends it
     assert.match((await settled(between.id, "refused")).reason ?? "", /^Not sent: Mai may not read that chat with ann@contoso\.example any more/);
     assert.deepEqual(written(c), [taken.text, silenced.text, suspended.text]);
     assert.deepEqual(await settledAs(between.id), ["refused"]);
+    await letMai();
+  });
+
+  test("an account that is to send nothing any more calls off what is not out yet, and lets none of it go when it may send again", async () => {
+    const c = rooms.Silence;
+    account = await kit.teams(b, me, account.id, true, true);
+    await letMai();
+    const [approved, waits] = (await propose(c, `${SAID}: approved in time`, `${SAID}: not yet approved`)) as [TeamsOutboundView, TeamsOutboundView];
+    await waitsForItsNextTry(approved.id);
+    await stopSending();
+    const off = await message(approved.id);
+    assert.deepEqual([off.state, off.reason], ["cancelled", "Its Teams account was to send nothing any more before it was sent."]);
+    assert.equal((await message(waits.id)).state, "awaiting_approval", "a person has not decided on this one, and may yet: it goes only if the account may send by then");
+
+    kit.later(21);
+    account = await kit.teams(b, me, account.id, true, true);
+    await triesAreMade();
+    assert.deepEqual([(await message(approved.id)).state, written(c)], ["cancelled", []]);
+    await approve(waits.id);
+    await settled(waits.id, "sent");
+    assert.deepEqual(written(c), [waits.text]);
+    const [said] = await h.sql("SELECT data->>'detail' AS detail FROM governance.audit_events WHERE event_type = 'office.command' AND data->>'command' = 'today.connection.stop_sending' ORDER BY seq DESC LIMIT 1");
+    assert.equal(said?.detail, "ann@contoso.example sends nothing any more; 1 message not sent yet called off");
+  });
+
+  test("signing in to an account again never lets it send by itself, and calls off what waits when it is no longer let send", async () => {
+    const c = rooms["Signed in anew"];
+    account = await kit.teams(b, me, account.id, true, true);
+    await letMai();
+    // Begun while the account might send, and finished after its person said that it sends nothing any more.
+    const begun = await kit.startTeams(b, { connectionId: account.id, channels: false, sending: false });
+    await stopSending();
+    account = ok(await kit.finishTeams(b, teams.signIn(begun.authorizationUrl, me)));
+    assert.equal(account.canWrite, false, "nobody asked for that since it was taken back");
+    // Its person asked for it in as many words: that sign-in lets it send.
+    account = await kit.teams(b, me, account.id, false, true);
+    assert.equal(account.canWrite, true);
+
+    const m = await one(c, `${SAID}: waits while its account signs in`);
+    await waitsForItsNextTry(m.id);
+    kit.later(21);
+    // They take back at Microsoft what they had allowed, sign in once more, and do not let it send this time.
+    teams.withdraw(me);
+    const less = await kit.startTeams(b, { connectionId: account.id, channels: false, sending: false });
+    account = ok(await kit.finishTeams(b, teams.signIn(less.authorizationUrl, me, { grants: ["openid", "profile", "offline_access", "Chat.Read"] })));
+    const off = await message(m.id);
+    assert.deepEqual([account.canWrite, off.state, off.reason], [false, "cancelled", "Its Teams account was to send nothing any more before it was sent."]);
+    const [said] = await h.sql("SELECT data->>'detail' AS detail FROM governance.audit_events WHERE event_type = 'office.command' AND data->>'command' = 'today.connection.keep' ORDER BY seq DESC LIMIT 1");
+    assert.equal(said?.detail, "microsoft_teams as ann@contoso.example; it sends nothing any more; 1 message not sent yet called off");
+    account = await kit.teams(b, me, account.id, true, true);
+    await triesAreMade();
+    assert.deepEqual([(await message(m.id)).state, written(c)], ["cancelled", []]);
+  });
+
+  test("what let an employee propose is taken back for a while: what was let go before does not go by itself afterwards", async () => {
+    const c = rooms["Taken back"];
+    const mai = employee("Mai");
+    const engineering = department("Engineering");
+    const elsewhere = [...Object.values(rooms), alone].filter((x) => x !== c).map(keyOf);
+    const rule = async (mode: string): Promise<void> => void ok(await b.send("PUT", `/api/employees/${kit.who.Mai}/access`, { rules: [{ kind: "teams_account", resourceId: account.id, mode }] }));
+    let undo: (() => Promise<unknown>) | null = null;
+    const PROPOSES_NOT = /^Not sent: Mai is not let propose messages with ann@contoso\.example any more\.$/;
+    const READS_NOT = /^Not sent: Mai may not read that chat with ann@contoso\.example any more/;
+    // How it is taken back, and given again.
+    const ways: { what: string; before?: () => Promise<unknown>; off: () => Promise<unknown>; on: () => Promise<unknown>; why: RegExp }[] = [
+      { what: "proposing", off: () => letMai({ propose: false }), on: () => letMai(), why: PROPOSES_NOT },
+      { what: "that chat alone", off: () => kit.give(mai, account, elsewhere, { propose: true }), on: () => letMai(), why: READS_NOT },
+      { what: "all of it", off: () => kit.takeBack(mai, account), on: () => letMai(), why: READS_NOT },
+      { what: "a rule that lets them read only", off: () => rule("READ_ONLY"), on: () => rule("INHERIT"), why: PROPOSES_NOT },
+      { what: "their work here", off: () => employment("suspend"), on: () => employment("reinstate"), why: READS_NOT },
+      { what: "the account's policy", off: async () => (undo = await kit.policy(b, "teams.send", "deny")), on: async () => undo?.(), why: /^The account's policy in effect does not let it be sent \(.+; decision .+\)\.$/ },
+      {
+        what: "their department's",
+        before: async () => {
+          await kit.takeBack(mai, account);
+          await kit.give(engineering, account, [keyOf(c)], { propose: true });
+        },
+        off: () => kit.give(engineering, account, [keyOf(c)], { propose: false }),
+        on: () => kit.give(engineering, account, [keyOf(c)], { propose: true }),
+        why: PROPOSES_NOT,
+      },
+    ];
+    for (const { what, before: prepare, off, on, why } of ways) {
+      await prepare?.();
+      const m = await one(c, `${SAID}: ${what} is taken back`);
+      await waitsForItsNextTry(m.id);
+      await off();
+      const ended = await eventually(() => message(m.id), (x) => x.state !== "ready");
+      assert.equal(ended.state, "refused", what);
+      assert.match(ended.reason ?? "", why, what);
+      assert.deepEqual(await settledAs(m.id), ["refused"], what);
+      kit.later(21);
+      await on();
+      await triesAreMade();
+      assert.deepEqual([(await message(m.id)).state, written(c)], ["refused", []], `${what}, given again`);
+    }
+    // What still lets it go is no reason to call it off: their own grant again, then one that covers other chats too, then
+    // theirs gone while their department's covers this one.
+    await letMai();
+    const stays = await one(c, `${SAID}: goes on`);
+    await waitsForItsNextTry(stays.id);
+    await kit.give(mai, account, [keyOf(c)], { propose: true });
+    await kit.takeBack(mai, account);
+    await h.app.get(JobQueue).drained(5000);
+    assert.equal((await message(stays.id)).state, "ready");
+    kit.later(21);
+    await triesAreMade();
+    await settled(stays.id, "sent");
+    assert.deepEqual(written(c), [stays.text]);
+    await kit.takeBack(engineering, account);
     await letMai();
   });
 

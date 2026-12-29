@@ -58,7 +58,7 @@ describe("Orbit Today: when a person is reminded, and of what", () => {
   const askedFor = async (b: Browser): Promise<number> => Number((await h.sql("SELECT count(*) AS n FROM today.sync_runs WHERE account_id = $1 AND reason = 'reminder'", [b.accountId]))[0]?.n);
 
   before(async () => {
-    kit.goTo("2027-01-04T02:00:00Z");
+    kit.goTo("2038-01-04T02:00:00Z");
     h = await kit.start();
   });
   after(async () => kit.h.close());
@@ -66,46 +66,46 @@ describe("Orbit Today: when a person is reminded, and of what", () => {
   // ---- the times a person chose --------------------------------------------------------------------------------------------
 
   test("put off until 13:30 and closed at 13:20: it is looked at again before the time, and only what is still open is told", async () => {
-    kit.goTo("2027-01-04T02:00:00Z"); // Monday, 09:00
+    kit.goTo("2038-01-04T02:00:00Z"); // Monday, 09:00
     const p = await someone();
     const pull = github.work.pullRequest(p.repo, "Closed in time", { by: cara, reviewers: [p.gh] });
     github.work.pullRequest(p.repo, "Still open", { by: cara, reviewers: [p.gh] });
     await read(p);
-    for (const title of ["Closed in time", "Still open"]) await kit.plan(p.b, await keyOf(p.b, title), { snooze: { day: "2027-01-04", time: "13:30" } });
-    kit.goTo("2027-01-04T06:20:00Z");
+    for (const title of ["Closed in time", "Still open"]) await kit.plan(p.b, await keyOf(p.b, title), { snooze: { day: "2038-01-04", time: "13:30" } });
+    kit.goTo("2038-01-04T06:20:00Z");
     github.work.close(pull);
-    kit.goTo("2027-01-04T06:27:00Z");
+    kit.goTo("2038-01-04T06:27:00Z");
     await kit.minute();
     assert.deepEqual([await askedFor(p.b), await told(p.b)], [0, []], "there is time");
     // Two minutes before, its source is read: discovery is off, and what is about to be said is asked for all the same.
-    kit.goTo("2027-01-04T06:28:30Z");
+    kit.goTo("2038-01-04T06:28:30Z");
     await kit.minute();
     assert.equal(await askedFor(p.b), 1);
     assert.deepEqual(await told(p.b), [], "not before its time");
-    kit.goTo("2027-01-04T06:30:05Z");
+    kit.goTo("2038-01-04T06:30:05Z");
     await kit.minute();
     const now = await notices(p.b);
-    assert.deepEqual([now.day, now.timezone], ["2027-01-04", "Asia/Ho_Chi_Minh"]);
-    assert.deepEqual([now.unread, now.unchecked, now.reminders.map((r) => [r.kind, r.title, r.label, r.origin, r.place, r.at])], [1, [], [["snooze", "Still open", "#2", "github", `acme/${p.repo.name}`, "2027-01-04T06:30:00.000Z"]]]);
+    assert.deepEqual([now.day, now.timezone], ["2038-01-04", "Asia/Ho_Chi_Minh"]);
+    assert.deepEqual([now.unread, now.unchecked, now.reminders.map((r) => [r.kind, r.title, r.label, r.origin, r.place, r.at])], [1, [], [["snooze", "Still open", "#2", "github", `acme/${p.repo.name}`, "2038-01-04T06:30:00.000Z"]]]);
     // The review that waited is not told of a second time by its wait: the person had planned it.
     assert.deepEqual((await kept(p.b)).filter((r) => r.startsWith("snooze")), ["snooze Closed in time cancelled (it ended)", "snooze Still open told"]);
     assert.equal(await askedFor(p.b), 1, "read once for both");
-    kit.goTo("2027-01-04T07:30:00Z");
+    kit.goTo("2038-01-04T07:30:00Z");
     await kit.minute();
     assert.equal((await notices(p.b)).unread, 1, "and told once");
   });
 
   test("told once, by two servers at once, and by the one that starts after both", async () => {
-    kit.goTo("2027-01-04T08:00:00Z");
+    kit.goTo("2038-01-04T08:00:00Z");
     const p = await someone();
     github.work.issue(p.repo, "Call the bank", { by: cara, assignees: [p.gh] });
     await read(p);
     await kit.plan(p.b, await keyOf(p.b, "Call the bank"), { snooze: { minutes: 30 } });
     const second = await kit.another({ dataDir: h.dataDir, database: h.database, signIn: false });
     try {
-      kit.goTo("2027-01-04T08:29:00Z");
+      kit.goTo("2038-01-04T08:29:00Z");
       await kit.minute(h, second);
-      kit.goTo("2027-01-04T08:30:30Z");
+      kit.goTo("2038-01-04T08:30:30Z");
       await kit.minute(h, second);
     } finally {
       await second.close(true);
@@ -126,7 +126,7 @@ describe("Orbit Today: when a person is reminded, and of what", () => {
   });
 
   test("a time that came while no server ran is told by the next one that starts, once it knows it still holds", async () => {
-    kit.goTo("2027-01-04T08:40:00Z");
+    kit.goTo("2038-01-04T08:40:00Z");
     const p = await someone();
     github.work.issue(p.repo, "Send the draft", { by: cara, assignees: [p.gh] });
     const gone = github.work.issue(p.repo, "Handled meanwhile", { by: cara, assignees: [p.gh] });
@@ -134,7 +134,7 @@ describe("Orbit Today: when a person is reminded, and of what", () => {
     for (const title of ["Send the draft", "Handled meanwhile"]) await kit.plan(p.b, await keyOf(p.b, title), { snooze: { minutes: 20 } });
     const { dataDir, database } = h;
     await h.close(true);
-    kit.goTo("2027-01-05T02:00:00Z");
+    kit.goTo("2038-01-05T02:00:00Z");
     github.work.close(gone);
     // What had been kept of any job is no part of it.
     h = await kit.start({ dataDir, database });
@@ -147,26 +147,26 @@ describe("Orbit Today: when a person is reminded, and of what", () => {
   });
 
   test("planned otherwise before its time: the first time says nothing, the new one is told", async () => {
-    kit.goTo("2027-01-05T03:00:00Z");
+    kit.goTo("2038-01-05T03:00:00Z");
     const p = await someone();
     github.work.issue(p.repo, "Write the report", { by: cara, assignees: [p.gh] });
     await read(p);
     const key = await keyOf(p.b, "Write the report");
     await kit.plan(p.b, key, { snooze: { minutes: 30 } });
-    await kit.plan(p.b, key, { snooze: null, slot: { day: "2027-01-05", from: "11:00", until: "12:00" } });
-    kit.goTo("2027-01-05T03:31:00Z");
+    await kit.plan(p.b, key, { snooze: null, slot: { day: "2038-01-05", from: "11:00", until: "12:00" } });
+    kit.goTo("2038-01-05T03:31:00Z");
     await kit.minute();
     assert.deepEqual(await told(p.b), []);
-    kit.goTo("2027-01-05T03:59:00Z");
+    kit.goTo("2038-01-05T03:59:00Z");
     await kit.minute();
-    kit.goTo("2027-01-05T04:00:30Z");
+    kit.goTo("2038-01-05T04:00:30Z");
     await kit.minute();
     assert.deepEqual(await told(p.b), ["slot Write the report"]);
     assert.deepEqual(await kept(p.b), ["snooze Write the report cancelled (planned otherwise)", "slot Write the report told"]);
   });
 
   test("a decision inside Orbit is not asked for anywhere: told on its minute, and never once it is settled", async () => {
-    kit.goTo("2027-01-05T04:30:00Z");
+    kit.goTo("2038-01-05T04:30:00Z");
     const p = await someone();
     const decisions = h.app.get(DecisionRepository);
     const missionId = randomUUID();
@@ -192,7 +192,7 @@ describe("Orbit Today: when a person is reminded, and of what", () => {
   // ---- what cannot be looked at ----------------------------------------------------------------------------------------------
 
   test("its source does not answer: it is held, and said to be so; told once it is known to hold, or let go of", async () => {
-    kit.goTo("2027-01-05T06:00:00Z");
+    kit.goTo("2038-01-05T06:00:00Z");
     const p = await someone();
     github.work.issue(p.repo, "Pay the invoice", { by: cara, assignees: [p.gh] });
     await read(p);
@@ -200,9 +200,9 @@ describe("Orbit Today: when a person is reminded, and of what", () => {
     await kit.plan(p.b, key, { snooze: { minutes: 30 } });
     github.fault(new RegExp(`/repos/acme/${p.repo.name}`), { status: 502, body: { message: "Server Error" } }, 50);
     try {
-      kit.goTo("2027-01-05T06:28:30Z");
+      kit.goTo("2038-01-05T06:28:30Z");
       await kit.minute();
-      kit.goTo("2027-01-05T06:30:30Z");
+      kit.goTo("2038-01-05T06:30:30Z");
       await kit.minute();
       const x = await notices(p.b);
       assert.deepEqual([x.unread, x.reminders, x.unchecked.map((r) => [r.kind, r.title, r.toldAt, r.behind?.standing, r.behind?.trouble?.code])], [0, [], [["snooze", "Pay the invoice", null, "failing", "provider_unavailable"]]]);
@@ -223,22 +223,22 @@ describe("Orbit Today: when a person is reminded, and of what", () => {
   });
 
   test("what the person may no longer see is held without its name; disconnected, it is over", async () => {
-    kit.goTo("2027-01-05T08:00:00Z");
+    kit.goTo("2038-01-05T08:00:00Z");
     const p = await someone();
     github.work.issue(p.repo, "The secret title", { by: cara, assignees: [p.gh] });
     await read(p);
     await kit.plan(p.b, await keyOf(p.b, "The secret title"), { snooze: { minutes: 30 } });
     p.repo.readers.delete(p.gh.id);
-    kit.goTo("2027-01-05T08:29:00Z");
+    kit.goTo("2038-01-05T08:29:00Z");
     await kit.minute();
-    kit.goTo("2027-01-05T08:30:30Z");
+    kit.goTo("2038-01-05T08:30:30Z");
     await kit.minute();
     const x = await notices(p.b);
     assert.deepEqual([x.unread, x.unchecked.map((r) => [r.title, r.label, r.place, r.behind?.standing])], [0, [[null, null, `acme/${p.repo.name}`, "access_lost"]]]);
     assert.ok(!JSON.stringify(x).includes("secret"));
     const c = (await kit.connection(p.b, "github")) as TodayConnectionView;
     ok(await p.b.send("POST", `/api/today/connections/${c.id}/disconnect`, undefined, ifMatch(c.version)));
-    assert.deepEqual([(await notices(p.b)).unchecked, (await kept(p.b)).map((r) => r.split(" (")[1])], [[], ["connection_ended)"]]);
+    assert.deepEqual([(await notices(p.b)).unchecked, (await kept(p.b)).map((r) => r.split(" (")[1])], [[], ["its connection ended)"]]);
     kit.later(30);
     await kit.minute();
     assert.equal((await notices(p.b)).unread, 0);
@@ -247,38 +247,38 @@ describe("Orbit Today: when a person is reminded, and of what", () => {
   // ---- what Orbit reminds of by itself ------------------------------------------------------------------------------------------
 
   test("a due date near and past, each once, at an hour that is not quiet; moved, it is another", async () => {
-    kit.goTo("2027-01-05T09:00:00Z"); // Tuesday, 16:00
+    kit.goTo("2038-01-05T09:00:00Z"); // Tuesday, 16:00
     const p = await someone();
-    const issue = github.work.issue(p.repo, "Ship it", { by: cara, assignees: [p.gh], milestone: { title: "v2", dueOn: "2027-01-07T08:00:00Z" } });
+    const issue = github.work.issue(p.repo, "Ship it", { by: cara, assignees: [p.gh], milestone: { title: "v2", dueOn: "2038-01-07T08:00:00Z" } });
     await read(p);
     await kit.minute();
     // Due on Thursday the 7th: near from midnight of the 6th on, which is told at 07:30.
-    kit.goTo("2027-01-05T18:00:00Z");
+    kit.goTo("2038-01-05T18:00:00Z");
     await kit.minute();
     assert.deepEqual(await told(p.b), [], "01:00 in the night");
-    kit.goTo("2027-01-06T00:29:00Z");
+    kit.goTo("2038-01-06T00:29:00Z");
     await kit.minute();
-    kit.goTo("2027-01-06T00:30:30Z");
+    kit.goTo("2038-01-06T00:30:30Z");
     await kit.minute();
     const [r] = (await notices(p.b)).reminders as [TodayReminderView];
-    assert.deepEqual([r.kind, r.title, r.due, r.dueAt], ["due_soon", "Ship it", { day: "2027-01-07", at: null, from: "Milestone v2" }, "2027-01-06T00:30:00.000Z"]);
+    assert.deepEqual([r.kind, r.title, r.due, r.dueAt], ["due_soon", "Ship it", { day: "2038-01-07", at: null, from: "Milestone v2" }, "2038-01-06T00:30:00.000Z"]);
     // The day moves by a week: that is said, the old day is not said to be over, and the new one has its own.
-    kit.goTo("2027-01-06T03:00:00Z");
-    github.work.edit(issue, { milestone: { title: "v2", dueOn: "2027-01-14T08:00:00Z" } });
+    kit.goTo("2038-01-06T03:00:00Z");
+    github.work.edit(issue, { milestone: { title: "v2", dueOn: "2038-01-14T08:00:00Z" } });
     await read(p);
     await kit.minute();
     const moved = (await notices(p.b)).reminders.find((x) => x.kind === "changed") as TodayReminderView;
-    assert.deepEqual([moved.title, moved.change?.type, moved.change?.detail], ["Ship it", "due", { from: "2027-01-07", to: "2027-01-14" }]);
-    kit.goTo("2027-01-08T00:29:00Z");
+    assert.deepEqual([moved.title, moved.change?.type, moved.change?.detail], ["Ship it", "due", { from: "2038-01-07", to: "2038-01-14" }]);
+    kit.goTo("2038-01-08T00:29:00Z");
     await kit.minute();
-    kit.goTo("2027-01-08T00:31:00Z");
+    kit.goTo("2038-01-08T00:31:00Z");
     await kit.minute();
     assert.deepEqual((await kept(p.b)).filter((x) => x.startsWith("overdue")), ["overdue Ship it cancelled (not wanted any more)", "overdue Ship it scheduled"]);
     assert.deepEqual(await told(p.b), ["changed Ship it", "due_soon Ship it"]);
   });
 
   test("a review that waits as long as the person said is told once; reviewed in time, it is not; asked for again, it waits anew", async () => {
-    kit.goTo("2027-01-08T02:00:00Z"); // Friday, 09:00
+    kit.goTo("2038-01-08T02:00:00Z"); // Friday, 09:00
     const p = await someone();
     await read(p);
     kit.later(1);
@@ -286,38 +286,38 @@ describe("Orbit Today: when a person is reminded, and of what", () => {
     kit.later(1);
     await read(p);
     await kit.minute();
-    kit.goTo("2027-01-08T05:00:00Z");
+    kit.goTo("2038-01-08T05:00:00Z");
     github.work.review(done, p.gh);
-    kit.goTo("2027-01-08T05:59:30Z");
+    kit.goTo("2038-01-08T05:59:30Z");
     await kit.minute();
     assert.deepEqual(await told(p.b), [], "not four hours yet");
-    kit.goTo("2027-01-08T06:01:30Z");
+    kit.goTo("2038-01-08T06:01:30Z");
     await kit.minute();
     assert.deepEqual(await told(p.b), ["review_wait Slow"]);
     // Reviewed, and asked for again in the evening: another wait, told on Monday morning.
-    kit.goTo("2027-01-08T10:00:00Z");
+    kit.goTo("2038-01-08T10:00:00Z");
     github.work.review(slow, p.gh, "CHANGES_REQUESTED");
     await read(p);
     await kit.minute();
     assert.equal((await notices(p.b)).unread, 0, "what was told of the review that is done says nothing any more");
-    kit.goTo("2027-01-08T11:00:00Z");
+    kit.goTo("2038-01-08T11:00:00Z");
     github.work.request(slow, p.gh, cara);
     await read(p);
     await kit.minute();
     // That it is theirs again is a change that matters; it is 18:00.
     assert.deepEqual(await told(p.b), ["changed Slow"]);
-    kit.goTo("2027-01-10T03:00:00Z"); // Sunday
+    kit.goTo("2038-01-10T03:00:00Z"); // Sunday
     await kit.minute();
     assert.deepEqual(await told(p.b), ["changed Slow"]);
-    kit.goTo("2027-01-11T00:29:00Z");
+    kit.goTo("2038-01-11T00:29:00Z");
     await kit.minute();
-    kit.goTo("2027-01-11T00:31:00Z");
+    kit.goTo("2038-01-11T00:31:00Z");
     await kit.minute();
     assert.deepEqual(await told(p.b), ["changed Slow", "review_wait Slow"]);
   });
 
   test("what the person waits for moves: they hear of it; so do they not of a new title, nor of what they saw themselves", async () => {
-    kit.goTo("2027-01-11T02:00:00Z"); // Monday, 09:00
+    kit.goTo("2038-01-11T02:00:00Z"); // Monday, 09:00
     const p = await someone();
     const pull = github.work.pullRequest(p.repo, "Waits for Cara", { by: cara, reviewers: [p.gh] });
     const seen = github.work.pullRequest(p.repo, "Looked at", { by: cara, reviewers: [p.gh] });
@@ -343,14 +343,14 @@ describe("Orbit Today: when a person is reminded, and of what", () => {
   });
 
   test("before a first save, and with reminders turned off, nothing is told but the times the person chose; on again, only what comes", async () => {
-    kit.goTo("2027-01-11T04:00:00Z"); // Monday, 11:00
+    kit.goTo("2038-01-11T04:00:00Z"); // Monday, 11:00
     const n = people++;
     const gh = PEOPLE[n] as GitHubPerson;
     const b = await h.as(`person-${n + 1}`, { connect: false });
     const repo = repository(gh);
     const [source] = (await kit.watch(b, await kit.connect(b, gh), kit.repo(repo))) as [TodaySourceView];
-    github.work.issue(repo, "Late already", { by: cara, assignees: [gh], milestone: { title: "v1", dueOn: "2027-01-08T08:00:00Z" } });
-    github.work.issue(repo, "Due tomorrow", { by: cara, assignees: [gh], milestone: { title: "v2", dueOn: "2027-01-12T08:00:00Z" } });
+    github.work.issue(repo, "Late already", { by: cara, assignees: [gh], milestone: { title: "v1", dueOn: "2038-01-08T08:00:00Z" } });
+    github.work.issue(repo, "Due tomorrow", { by: cara, assignees: [gh], milestone: { title: "v2", dueOn: "2038-01-12T08:00:00Z" } });
     await kit.read(b, source);
     await kit.minute();
     assert.deepEqual(await kept(b), [], "nobody asked for any");
@@ -371,15 +371,15 @@ describe("Orbit Today: when a person is reminded, and of what", () => {
     // On again at 12:01: near since midnight, and over since Saturday, are both no news.
     await kit.prefer(b, { remindersOn: true });
     await kit.minute();
-    kit.goTo("2027-01-13T00:29:00Z");
+    kit.goTo("2038-01-13T00:29:00Z");
     await kit.minute();
-    kit.goTo("2027-01-13T00:31:00Z");
+    kit.goTo("2038-01-13T00:31:00Z");
     await kit.minute();
     assert.deepEqual(await told(b), ["overdue Due tomorrow", "snooze Due tomorrow", "snooze Late already"]);
   });
 
   test("a reminder is one person's: nobody else reads it, or marks it read", async () => {
-    kit.goTo("2027-01-13T02:00:00Z");
+    kit.goTo("2038-01-13T02:00:00Z");
     const [p, other] = [await someone(), await someone()];
     github.work.issue(p.repo, "Theirs alone", { by: cara, assignees: [p.gh] });
     await read(p);

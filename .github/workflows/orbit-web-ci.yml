@@ -21,7 +21,9 @@ jobs:
   checks:
     name: Typecheck, lint, tests, builds
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # The checks of 0.9.0 take about half an hour, most of it the integration tests, which run one file after another.
+    # The limit ends a job that hangs; it must never end one that works.
+    timeout-minutes: 60
     # The API's integration tests run against a real PostgreSQL with pgvector: the same pinned image Orbit Web runs on
     # (scripts/test-db.mjs starts the same one outside GitHub). Each test makes and drops a database of its own on it.
     services:

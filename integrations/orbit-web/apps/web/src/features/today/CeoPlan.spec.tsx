@@ -87,10 +87,21 @@ describe("whose words, whose facts", () => {
     expect(await screen.findByText(/^1 of 2 sources were up to date\./)).toHaveTextContent("acme/docs: could not be read. Last read 6:30");
     expect(within(screen.getByRole("region", { name: "What An does not know" })).getByText("Whether the release is still today.")).toBeInTheDocument();
     const had = within(screen.getByRole("region", { name: "What An was given" }));
-    expect(had.getByText("The first 30 of the 45 things that waited for you, the most pressing first.")).toBeInTheDocument();
+    expect(had.getByText("The first 30 of the 45 things that waited for you as far as Orbit knew, the most pressing first.")).toBeInTheDocument();
     expect(had.getByText(/^Kept back, as you chose: Microsoft Teams\./)).toBeInTheDocument();
     expect(had.getByRole("link", { name: "Open Your CEO" })).toHaveAttribute("href", "#/?settings=ceo");
     expect(had.getByText("An named a department this company does not have: it was left out.")).toBeInTheDocument();
+  });
+
+  test.each([
+    [{ given: 1, waited: 1, complete: true }, "The 1 thing that waited for you."],
+    [{ given: 1, waited: 1, complete: false }, "The 1 thing that waited for you as far as Orbit knew."],
+    [{ given: 2, waited: 2, complete: true }, "All 2 things that waited for you."],
+    [{ given: 2, waited: 2, complete: false }, "The 2 things that waited for you as far as Orbit knew."],
+    [{ given: 30, waited: 45, complete: true }, "The first 30 of the 45 things that waited for you, the most pressing first."],
+  ])("that this was all of it, is said only where everything watched was read: %o", async (over, said) => {
+    open(over);
+    expect(within(await screen.findByRole("region", { name: "What An was given" })).getByText(said)).toBeInTheDocument();
   });
 
   test("asked for in CEO Chat it leads back there; whose words went with their work shows Orbit's part alone", async () => {

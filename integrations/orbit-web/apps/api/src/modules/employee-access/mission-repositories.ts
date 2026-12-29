@@ -8,7 +8,7 @@
 import { HttpStatus, Inject, Injectable } from "@nestjs/common";
 import { ACCESS_CONNECTOR_LABELS, branchAllowed, type MissionRepositoryOffer, type MissionRepositoryRequest, type RepositoryCatalogEntry } from "@orbit-web/contracts";
 import { ApiError } from "../../common/errors.js";
-import type { MissionRepositories, MissionRepository, RepositoryHolders } from "../../contexts/work/application/mission-repositories.port.js";
+import type { ConnectorRefusals, MissionRepositories, MissionRepository, RepositoryHolders } from "../../contexts/work/application/mission-repositories.port.js";
 import { SourcesService } from "../sources/sources.module.js";
 import { AccessStore } from "./access.store.js";
 import { EffectiveAccessService, readable, type AccessMap } from "./effective-access.service.js";
@@ -31,7 +31,18 @@ export class MissionRepositoryGrants implements MissionRepositories {
     @Inject(SourcesService) private readonly sources: SourcesService,
   ) {}
 
-  async resolve(orbitId: string, employeeId: string, asked: readonly MissionRepositoryRequest[], via: RepositoryHolders = []): Promise<MissionRepository[]> {
+  // The connector must still list each of them: an attempt clones it through the connector's sign-in.
+  async refusals(orbitId: string, asked: readonly MissionRepositoryRequest[]): Promise<ConnectorRefusals> {
+    const against = new Map<string, Error>();
+    for (const r of asked) {
+      const entry = await this.store.entryOf(orbitId, r.source, r.id);
+      if (entry === null || entry.archivedAt !== null) continue;
+      await this.sources.authorized(entry.source, entry.externalId).catch((err: unknown) => against.set(entry.id, err instanceof Error ? err : new Error(String(err))));
+    }
+    return against;
+  }
+
+  async resolve(orbitId: string, employeeId: string, asked: readonly MissionRepositoryRequest[], via: RepositoryHolders, against: ConnectorRefusals): Promise<MissionRepository[]> {
     if (asked.length === 0) return [];
     const maps = await this.holders(orbitId, employeeId, via);
     const out: MissionRepository[] = [];
@@ -44,8 +55,8 @@ export class MissionRepositoryGrants implements MissionRepositories {
         const who = via === "all" ? "Neither this employee nor any department may" : via.length > 0 ? "Neither this employee nor the department it passes the work to may" : "This employee may not";
         throw new ApiError(HttpStatus.FORBIDDEN, "repository_not_granted", `${who} read ${entry.fullName}${branch === null ? "" : ` at ${branch}`}: change that in its department's access (or the employee's own Access page) first.`);
       }
-      // The connector must still list it: an attempt clones it through the connector's sign-in.
-      await this.sources.authorized(entry.source, entry.externalId);
+      const refusal = against.get(entry.id);
+      if (refusal !== undefined) throw refusal;
       out.push(repositoryOf(entry, r.branch));
     }
     return out;

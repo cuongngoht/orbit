@@ -112,11 +112,13 @@ function ownNews(e: Placed, before: BriefingDocument["own"]): News | null {
   return e.view.turn !== null || before.open.includes(e.view.key) ? null : "new";
 }
 
-// Nothing happened to it for as long as the person said, and nobody put it off until a time.
+// Nothing happened to it for as long as the person said, up to when it was last read, and nobody put it off until a time.
 function isStale(e: Placed, f: BriefingFacts): boolean {
   const moved = e.itemId === null ? undefined : f.lastMoved.get(e.itemId);
-  const waits = e.group === "today" || (e.group === "waiting" && e.view.plan.snoozedUntil === null);
-  return moved !== undefined && waits && isTheirsToWatch(e) && f.now - Date.parse(moved) >= f.staleDays * DAY;
+  const { checkedAt, unsure, plan } = e.view;
+  if (moved === undefined || checkedAt === null || unsure || !isTheirsToWatch(e)) return false;
+  const waits = e.group === "today" || (e.group === "waiting" && plan.snoozedUntil === null);
+  return waits && Date.parse(checkedAt) - Date.parse(moved) >= f.staleDays * DAY;
 }
 
 const lastDoneFirst = (a: Placed, b: Placed): number => Date.parse(b.view.done?.at ?? "") - Date.parse(a.view.done?.at ?? "");

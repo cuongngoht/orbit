@@ -34,7 +34,7 @@ import { conflictWith, invalid, missing } from "../../shared/domain.js";
 import { Idempotency, requestDigest, type IdempotencyScope, type StoredAnswer } from "../../shared/infrastructure/idempotency.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { MissionTemplatesService } from "../../work/application/mission-templates.service.js";
-import { MissionsService } from "../../work/application/missions.service.js";
+import { MissionsService, NOTHING_AGAINST } from "../../work/application/missions.service.js";
 import { BY_A_PERSON } from "../../work/domain/origin.js";
 import { changedParts, type SaidMessage } from "../domain/delegation.js";
 import { itemIdOf } from "../domain/entry.js";
@@ -191,7 +191,8 @@ export class TodayDelegationService {
 
   private make(actor: Actor, { template, mission, input }: Terms, key: string): Promise<StoredAnswer> {
     if (template !== null) return this.templates.createMission(actor, template, input, key, BY_A_PERSON);
-    return this.missions.create(actor, mission, key, BY_A_PERSON, Object.keys(input).length === 0 ? null : { template: null, input });
+    // The copy it brings along was asked about before anything was held (askedFor): the terms name none that cannot be made.
+    return this.missions.create(actor, mission, key, BY_A_PERSON, Object.keys(input).length === 0 ? null : { template: null, input }, null, NOTHING_AGAINST);
   }
 
   private authorize(actor: Actor, key: string, item: ShownItem, purpose: "delegation" | "requirement"): Promise<unknown> {

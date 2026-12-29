@@ -114,7 +114,8 @@ export const gatewayNote = (isolated: boolean, revision: number | null): string 
 
 @Injectable()
 export class RunGovernanceService implements OnApplicationBootstrap {
-  private runtimeVersion: string | null = null;
+  // The version of each runtime's program here, once it is known: what is installed does not change while this runs.
+  private readonly runtimeVersions = new Map<RuntimeKind, string>();
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -145,7 +146,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
     const accountId = session.accountId;
     const ctx = contextOf({ kind: "system", id: "run-start", accountId });
     const scope: EnforcementScope = "ACCOUNT_WORKSPACE";
-    const checked = await this.precheck(ctx, scope, session.id, runId);
+    const checked = await this.precheck(ctx, scope, session.id, runId, session.runtime);
     if (!checked.ok) return checked;
     await this.resources.register("workspace", { accountId, id: session.id, title: session.title });
     return this.db.tx(async () => {
@@ -168,7 +169,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
         isolation: checked.isolation,
         revision: checked.revision,
       };
-      await this.started(actx, plan, o.mode, binding.startedBy, session.runtime);
+      await this.started(actx, plan, o.mode, binding.startedBy, session.runtime, checked.runtimeVersion);
       return { ok: true, plan };
     });
   }
@@ -180,7 +181,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
     const { accountId, researchWorkspaceId, researchSessionId } = subject;
     const ctx = contextOf({ kind: "system", id: "run-start", accountId });
     const scope: EnforcementScope = "ACCOUNT_RESEARCH";
-    const checked = await this.precheck(ctx, scope, researchWorkspaceId, runId);
+    const checked = await this.precheck(ctx, scope, researchWorkspaceId, runId, o.runtime ?? "claude");
     if (!checked.ok) return checked;
     await this.resources.ensure("research_workspace", { accountId, id: researchWorkspaceId, title: "(research workspace)" });
     return this.db.tx(async () => {
@@ -203,7 +204,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
         isolation: checked.isolation,
         revision: checked.revision,
       };
-      await this.started(actx, plan, "research", binding.startedBy, o.runtime ?? "claude");
+      await this.started(actx, plan, "research", binding.startedBy, o.runtime ?? "claude", checked.runtimeVersion);
       return { ok: true, plan };
     });
   }
@@ -232,6 +233,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
     const runtime = o.runtime ?? "claude";
     if (o.model !== undefined && o.model !== "" && !modelAllowed(models, runtime, o.model)) return this.refused(ctx, scope, employeeId, runId, `The policy does not let this employee run on ${runtime}:${o.model} (it allows ${models?.join(", ") || "none"}): choose another model, or change the policy.`, ["RULE_MATCHED"]);
     await this.resources.ensure("employee", { accountId, id: employeeId, title: subject.title });
+    const runtimeVersion = await this.versionOf(runtime);
     return this.db.tx(async () => {
       const { binding, token } = await this.mint(
         { kind: "assignment", accountId, resourceKind: "employee", resourceId: employeeId, researchSessionId: null, agentId: employeeAgent(employeeId), policyRevision: effective.record.id, startedBy: o.startedByLabel ?? labelOf(o.startedBy), workBranch: null, assignmentId: subject.assignmentId, missionId: subject.missionId ?? null, departmentId, departmentRevision: dept?.record.id ?? null, confined: subject.confined === true },
@@ -259,7 +261,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
         type: "run.started",
         outcome: "started",
         workspaceId: employeeId,
-        data: { scope, runtime: AUDIT_RUNTIME[runtime], runtimeVersion: runtime === "claude" ? this.runtimeVersion : ((await this.toolchain.get()).versions[runtime] ?? null), mode: "employee", isolation: "per-attempt sandbox", startedBy: binding.startedBy, employeeId, assignmentId: subject.assignmentId, missionId: subject.missionId ?? null, departmentId },
+        data: { scope, runtime: AUDIT_RUNTIME[runtime], runtimeVersion, mode: "employee", isolation: "per-attempt sandbox", startedBy: binding.startedBy, employeeId, assignmentId: subject.assignmentId, missionId: subject.missionId ?? null, departmentId },
       });
       const network: EmployeeNetwork = subject.confined === true ? { mode: "RESTRICTED", allow: [] } : composeEmployeeNetwork(effective.constitution, dept?.policy ?? null);
       const runtimeSecurity = composeRuntimeSecurity(effective.constitution, dept?.policy ?? null, this.runtimeFloor());
@@ -275,7 +277,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
     const { accountId, employeeId, departmentId } = subject;
     const ctx = contextOf({ kind: "system", id: "run-start", accountId });
     const scope: EnforcementScope = RUN_SCOPES.executive;
-    const checked = await this.precheck(ctx, scope, employeeId, runId);
+    const checked = await this.precheck(ctx, scope, employeeId, runId, o.runtime);
     if (!checked.ok) return checked;
     const effective = await this.policy.effective(accountId);
     if (effective === null) return this.refused(ctx, scope, employeeId, runId, "This account has no policy in effect, so nothing may run: publish one under Governance → Policy.", ["NO_PUBLISHED_POLICY"]);
@@ -291,7 +293,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
       if (start.verdict !== "allow") return this.refusedStart(ctx, scope, binding, start);
       const isolated = this.config.governance.deployment === "governed";
       const plan: RunPlan = { scope, binding, env: this.envFor(token, "executive"), webTools: false, execute: false, connectors: [], isolated, note: null, isolation: checked.isolation, revision: checked.revision };
-      await this.started(actx, plan, "executive", binding.startedBy, o.runtime);
+      await this.started(actx, plan, "executive", binding.startedBy, o.runtime, checked.runtimeVersion);
       return { ok: true, plan };
     });
   }
@@ -315,14 +317,23 @@ export class RunGovernanceService implements OnApplicationBootstrap {
   }
 
   // What must hold before anything is bound: a policy in effect, and the isolation it obliges.
-  private async precheck(ctx: GovernanceContext, scope: EnforcementScope, resourceId: string, runId: string): Promise<{ ok: true; revisionId: string; revision: number | null; isolation: IsolationState | "not_applicable" } | { ok: false; message: string; reasonCodes: string[] }> {
+  private async precheck(ctx: GovernanceContext, scope: EnforcementScope, resourceId: string, runId: string, runtime: RuntimeKind): Promise<{ ok: true; revisionId: string; revision: number | null; isolation: IsolationState | "not_applicable"; runtimeVersion: string | null } | { ok: false; message: string; reasonCodes: string[] }> {
     const accountId = ctx.accountId as string;
     const effective = await this.policy.effective(accountId);
     if (effective === null) return this.refused(ctx, scope, resourceId, runId, "This account has no policy in effect, so nothing may run: publish one under Governance → Policy.", ["NO_PUBLISHED_POLICY"]);
     const isolation = await this.isolationFor(effective.constitution.obligations.isolation);
     if (isolation.refused) return this.refused(ctx, scope, resourceId, runId, isolation.message, ["ISOLATION_NOT_PROVEN"]);
-    this.runtimeVersion ??= (await this.toolchain.get()).versions.claude;
-    return { ok: true, revisionId: effective.record.id, revision: effective.record.revision, isolation: isolation.state };
+    return { ok: true, revisionId: effective.record.id, revision: effective.record.revision, isolation: isolation.state, runtimeVersion: await this.versionOf(runtime) };
+  }
+
+  // The version of a runtime's program, as the record of a run names it. To know it the programs here are started, so it is
+  // asked for before the transaction opens that binds the run.
+  private async versionOf(runtime: RuntimeKind): Promise<string | null> {
+    const known = this.runtimeVersions.get(runtime);
+    if (known !== undefined) return known;
+    const version = (await this.toolchain.get()).versions[runtime] ?? null;
+    if (version !== null) this.runtimeVersions.set(runtime, version);
+    return version;
   }
 
   private async refused(ctx: GovernanceContext, scope: EnforcementScope, resourceId: string, runId: string, message: string, reasonCodes: string[]): Promise<Refusal> {
@@ -371,7 +382,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
     return { ...gateway, ...egressProxyEnv(g.agentControlHost, g.proxyPort, "run", token), ENABLE_CLAUDEAI_MCP_SERVERS: "false" };
   }
 
-  private async started(ctx: GovernanceContext, plan: RunPlan, mode: string, startedBy: string, runtime: RuntimeKind = "claude"): Promise<void> {
-    await this.audit.record(ctx, { type: "run.started", outcome: "started", workspaceId: plan.binding.resourceId, data: { scope: plan.scope, runtime: AUDIT_RUNTIME[runtime], runtimeVersion: runtime === "claude" ? this.runtimeVersion : ((await this.toolchain.get()).versions[runtime] ?? null), mode, isolation: plan.isolation, startedBy } });
+  private async started(ctx: GovernanceContext, plan: RunPlan, mode: string, startedBy: string, runtime: RuntimeKind, runtimeVersion: string | null): Promise<void> {
+    await this.audit.record(ctx, { type: "run.started", outcome: "started", workspaceId: plan.binding.resourceId, data: { scope: plan.scope, runtime: AUDIT_RUNTIME[runtime], runtimeVersion, mode, isolation: plan.isolation, startedBy } });
   }
 }

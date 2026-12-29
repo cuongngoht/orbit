@@ -606,6 +606,28 @@ describe("the owner's day and their CEO", () => {
     }
   });
 
+  test("asked about a day of which nothing was read, or nothing is watched, the CEO is told that -- never that nothing waits", async () => {
+    const p = await owner();
+    await morning();
+    await read(p);
+    await allow(p);
+    p.mind.answer = () => `As far as I know, nobody.\n\n${decision()}`;
+    // What it was given of the day after the clock, and what the answer is said to stand on.
+    const told = async (): Promise<[string[], string]> => {
+      const sent = await say(p.b, "Who is waiting for me?");
+      await answered(p.b, sent);
+      const [turn] = await h.sql("SELECT context->'records' AS records FROM executive.turns WHERE id = $1", [sent.turn.id]);
+      return [section(p.mind.asked.at(-1) ?? "", "today").split("\n").slice(2), /Orbit Today, as it was [^:]+:\d\d: ([^"]*)/.exec(JSON.stringify(turn?.records))?.[1] ?? ""];
+    };
+    assert.deepEqual(await told(), [["Nothing of it waits for the owner now."], "nothing of it waited for the owner."]);
+    const paused = ok<TodaySourceView>(await kit.move(p.b, p.source, "pause"));
+    assert.deepEqual(await told(), [["Nothing of it waits for the owner now, as far as Orbit knows.", "Not all of it was read: more may wait than is listed."], "nothing of it waited for the owner, as far as Orbit knew. Not all of it was read."]);
+    ok(await kit.move(p.b, paused, "remove"));
+    assert.deepEqual(await told(), [["Nothing of it waits for the owner now, as far as Orbit knows.", "Nothing is watched at a provider: only what waits inside Orbit is known here."], "nothing of it waited for the owner, as far as Orbit knew. Nothing was watched at a provider."]);
+    assert.match((await day(p.b)).blocked?.message ?? "", /^As far as Orbit knows, nothing that your CEO may be given waits for you now/);
+    await onlyRead(p.b);
+  });
+
   test("one thing at a time: a question comes before a plan, and what either waits for is said", async () => {
     const p = await owner();
     issue(p, "Something");

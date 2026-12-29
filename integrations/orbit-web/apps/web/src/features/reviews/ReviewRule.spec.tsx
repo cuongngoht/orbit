@@ -182,7 +182,7 @@ describe("what it would do now", () => {
     open();
     await userEvent.click(within(await card()).getByRole("button", { name: "See what it would do now" }));
     const shown = await within(await card()).findByRole("region", { name: "What it would do now" });
-    expect(await within(shown).findByText("No review waits for you now.")).toBeInTheDocument();
+    expect(await within(shown).findByText("Orbit knows of no review that waits for you now.")).toBeInTheDocument();
     const { expiresInDays: _, ...standing } = AS_MADE;
     expect(asked(a).map((c) => [c.path, c.body])).toEqual([[`${R}/preview?rule=${RULE_REVIEWS}`, standing]]);
     await userEvent.click(within(shown).getByRole("button", { name: "Close" }));

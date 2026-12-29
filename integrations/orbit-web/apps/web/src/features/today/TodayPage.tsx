@@ -17,6 +17,7 @@ import {
   TODAY_ORIGINS,
   TODAY_TALK_DONE_HOURS,
   type TodayBoard,
+  type TodayCoverage,
   type TodayFilter,
   type TodayGroup,
   type TodayItemView,
@@ -77,10 +78,16 @@ const isAny = (f: TodayFilter): boolean => f.origin === null && f.source === nul
 
 const PRESSES: readonly Exclude<TodayTier, "follow_up">[] = ["blocking", "overdue", "due_today", "review", "message", "new"];
 
+// What "nothing" can be said of: of everything, once all that is watched is up to date; of Orbit's own, with nothing
+// watched; or of what was found so far, while something was not read, is paused or is not shown.
+type Known = "all" | "inOrbit" | "soFar";
+const knownOf = (c: TodayCoverage): Known => (c.complete ? "all" : c.sources + c.paused + c.hidden === 0 ? "inOrbit" : "soFar");
+const NEEDS_NONE = { all: "today.page.needNone", inOrbit: "today.page.needNoneInOrbit", soFar: "today.page.needNoneYet" } as const;
+const TODAY_NONE = { all: "today.group.todayNone", inOrbit: "today.group.todayNoneInOrbit", soFar: "today.group.todayNoneYet" } as const;
+
 function headline(b: TodayBoard, t: I18nContextValue["t"]): string {
   if (b.needsYou === 1) return t("today.page.needOne");
-  if (b.needsYou > 1) return t("today.page.need", { n: b.needsYou });
-  return t(b.coverage.complete || b.coverage.sources === 0 ? "today.page.needNone" : "today.page.needNoneYet");
+  return b.needsYou > 1 ? t("today.page.need", { n: b.needsYou }) : t(NEEDS_NONE[knownOf(b.coverage)]);
 }
 
 function Pressing({ board }: { board: TodayBoard }) {
@@ -224,7 +231,7 @@ function Filters({ board, filter, onFilter }: { board: TodayBoard; filter: Today
 function noneOf(group: TodayGroup, board: TodayBoard, t: I18nContextValue["t"]): string {
   if (board.counts[group] > 0) return t("today.group.noMatch");
   if (group === "decide") return t("today.group.decideNone");
-  return t(board.coverage.complete || board.coverage.sources === 0 ? "today.group.todayNone" : "today.group.todayNoneYet");
+  return t(TODAY_NONE[knownOf(board.coverage)]);
 }
 
 // The things of a group that are pinned, each between the pinned it is shown among: a move changes places with one of them.

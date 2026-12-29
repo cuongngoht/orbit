@@ -128,7 +128,7 @@ describe("one thing of Orbit Today", () => {
   test("one that nothing happened to since says that, and nothing is said back", async () => {
     const { a } = kept(itemDetail());
     open(ITEM_ISSUE);
-    expect(await screen.findByText("Nothing changed since you looked 1 day ago.")).toBeInTheDocument();
+    expect(await screen.findByText("Orbit saw no change since you looked 1 day ago.")).toBeInTheDocument();
     changed();
     await waitFor(() => expect(a.calls.filter((c) => c.path === at(ITEM_ISSUE)).length).toBe(2));
     expect(told(a)).toEqual([]);

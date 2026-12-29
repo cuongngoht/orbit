@@ -220,6 +220,37 @@ describe("responsive mobile-first layout", () => {
     expect(await within(dialog).findByRole("list", { name: "Skills of Fix sum" })).toBeInTheDocument();
   });
 
+  test("mobile Settings: the address decides what is shown, while it is open too -- the section it names, and the list where it began", async () => {
+    mobileViewport();
+    signedInApi().on("GET", "/api/auth/sessions", () => sessionViews()).on("GET", "/api/auth/identities", () => []);
+    window.location.hash = "#/?settings=account";
+    render(<App />);
+    const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    const list = () => within(dialog).queryByRole("navigation", { name: "Settings sections" });
+    expect(list()).toBeInTheDocument();
+    // Forward, a link, or an address that is typed: another section is named while the list is open.
+    act(() => {
+      window.location.hash = "#/?settings=appearance";
+    });
+    expect(await within(dialog).findByRole("heading", { name: "Appearance" })).toBeInTheDocument();
+    expect(list()).toBeNull();
+    // Back to where it was opened: the list again, not a section nobody chose.
+    act(() => {
+      window.location.hash = "#/?settings=account";
+    });
+    await waitFor(() => expect(list()).toBeInTheDocument());
+    // What is chosen on the list is opened, whatever the address was: Account as any other.
+    act(() => {
+      window.location.hash = "#/?settings=code";
+    });
+    expect(await within(dialog).findByRole("heading", { name: "Code" })).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Settings" }));
+    await userEvent.click(within(list() as HTMLElement).getByRole("button", { name: /^Account/ }));
+    expect(await within(dialog).findByRole("heading", { name: "Account" })).toBeInTheDocument();
+    await waitFor(() => expect(window.location.hash).toBe("#/?settings=account"));
+    expect(list()).toBeNull();
+  });
+
   test("tablet uses overlay navigation drawer and overlay inspector without crushing chat", async () => {
     tabletViewport();
     signedInApi();

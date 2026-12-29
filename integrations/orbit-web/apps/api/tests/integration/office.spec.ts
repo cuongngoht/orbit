@@ -5,7 +5,7 @@
 // scripted stand-in (the native runtimes are reported separately: no account is used by these tests).
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { DEFAULT_PRESETS, type AssignmentView, type EmployeeDetail, type HandoffView, type Inbox, type MissionAccepted, type MissionDetail, type Office, type RuntimeConnection } from "@orbit-web/contracts";
+import { DEFAULT_PRESETS, type AssignmentView, type AuditPage, type EmployeeDetail, type HandoffView, type Inbox, type MissionAccepted, type MissionDetail, type Office, type RuntimeConnection } from "@orbit-web/contracts";
 import { AttemptInputs } from "../../src/contexts/execution/application/attempt-inputs.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { program } from "../../src/testing/fake-process.js";
@@ -150,6 +150,9 @@ describe("the virtual office, end to end", () => {
     assert.ok(run?.resources?.requested && run.resources.applied && run.resources.observed);
     assert.equal(run?.modelUsage.costUsd, 0.0123);
     assert.equal(run?.observed.runtimeVersion, "2.1.330");
+    // The record of its start names the program that is installed here, from the first attempt on.
+    const started = (await c.b.get("/api/governance/audit?type=run.started")).body as AuditPage;
+    assert.deepEqual([...new Set(started.events.map((e) => `${String(e.data.runtime)} ${String(e.data.runtimeVersion)}`))], ["claude-code 2.1.328"]);
     // The run's token opened its tool endpoint, and no other door.
     assert.equal(seen[0]?.doors["agent gateway"], 401);
     assert.equal(seen[0]?.doors["owner route"], 403);

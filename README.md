@@ -13,6 +13,9 @@ every decision, approval, refusal and look -- is on a hash-chained record.
 - **Governed** -- the account's policy decides every action: allowed, denied, or waiting for one person's approval of
   exactly that action. What is a person's to do -- hiring, approving, changing the policy, looking into a desk -- is
   never an agent's, whatever a rule says.
+- **Yours to steer** -- **Orbit Today** says each morning what needs you, why and until when: from GitHub, Azure DevOps
+  and Microsoft Teams, where you sign in as yourself, and from Orbit's own work. One thing is given to a department when
+  you say so, once, after you saw what goes along.
 - **Isolated by construction** -- each attempt runs in two containers made for it alone: a workstation with a shell and
   no credential, and a model plane with the AI CLI's sign-in and no shell. Its isolation is checked before it acts.
 - **On the record** -- decisions, approvals, refusals, commands and looks go into an audit record whose every entry is
@@ -20,8 +23,8 @@ every decision, approval, refusal and look -- is on a hash-chained record.
 - **Self-hosted and yours** -- one Docker deployment beside PostgreSQL. Each account is a tenant with its own AI
   connections (Claude Code, OpenAI Codex, Google Antigravity); no credential of the server's is ever given to a program.
 
-Orbit's workplace is **[Orbit Web](integrations/orbit-web/README.md) 0.8.0**, its first release. Orbit also comes as a
-**plugin** for AI coding hosts -- one smaller direction, [below](#orbit-in-your-coding-host-the-plugin).
+Orbit's workplace is **[Orbit Web](integrations/orbit-web/README.md) 0.9.0**. Orbit also comes as a **plugin** for AI
+coding hosts -- one smaller direction, [below](#orbit-in-your-coding-host-the-plugin).
 
 ![Orbit Web virtual office overview and live company floor](integrations/orbit-web/docs/images/office-floor.png)
 
@@ -59,6 +62,24 @@ Orbit's workplace is **[Orbit Web](integrations/orbit-web/README.md) 0.8.0**, it
 | **Audit record** | Every decision, approval, refusal, command and look, chained by hash per account. An auditor derives findings from it; a daily report counts and cites the day's records. |
 
 ## Inside the workplace
+
+### Orbit Today
+
+One page says what needs you now, who waits for you, until when, and how much of it could be read: your issues, review
+requests and work items, what was written to you in Microsoft Teams, and what waits for your decision in Orbit. The
+server makes a briefing at your hour, with no browser open and no AI; your CEO plans the day from it when you let it; a
+pull request that waits too long for you has a draft of a review prepared, which nobody posts but you ([Orbit
+Today](integrations/orbit-web/README.md#orbit-today-what-needs-you-and-why)).
+
+![Orbit Today: what needs you, who waits for you, and how much of it could be read](integrations/orbit-web/docs/images/today.png)
+
+### The Software Factory
+
+A requirement you accepted, and then gave to the Factory, becomes a change in a repository of yours: its engineer works
+it out, and it is verified apart from them. Orbit Web pushes its branch and opens its pull request, once -- after you
+approved exactly that, or by itself where the project and the policy say so -- reads GitHub Actions or Azure Pipelines
+itself, and lets you accept only what the checks you ask for passed on, at exactly this revision ([a pull request of the
+Factory's](integrations/orbit-web/README.md#a-pull-request-of-the-factorys)).
 
 ### Virtual office & departments
 
@@ -125,6 +146,9 @@ Beside the office, start direct **Chat / Coding** sessions on GitHub or Azure De
 
 - **Set up.** Sign in, connect the account's AI connections in **Settings → AI Connections**, and the GitHub and Azure
   DevOps sign-ins in **Settings → Connectors**. Add MCP servers as knowledge bases in **Settings → MCP servers**.
+- **Begin the day.** Sign in as yourself at GitHub, Azure DevOps and Microsoft Teams in **Settings → Connections** and
+  choose what to watch. **Today** then says what needs you and what could not be read: put a thing off until an hour,
+  set time aside for it, take what your CEO suggests, or give it to a department.
 - **Hire.** **Office → Hire**: a name, a department and role, a connection with its model and effort, the personal
   sandbox's resources. Grant each employee, on its **Access** tab, the connectors, repositories and knowledge bases it
   may use -- each off until a person turns it on.
@@ -166,10 +190,13 @@ browser ── React + Fluent UI v9 ── HTTPS + SSE ──▶ Orbit Web (Nest
 - **governance-core** -- the vocabulary of actions, the constitution, the evaluation of a request against it, the
   audit chain's rules and the auditor: plain functions, shared by the API and the web app.
 
-The design, decision by decision: [ADR 0061 -- Orbit Web 0.8.0](docs/adr/0061-orbit-web-0-8-0.md), on top of
-[ADR 0060](docs/adr/0060-orbit-web-a-browser-host-around-the-official-clis.md) (Orbit Web as a browser host around the
-official CLIs), and [ADR 0064](docs/adr/0064-orbit-web-0-8-2-operational-hardening.md) for 0.8.2's operational hardening
-(company records, review-first scheduling, inherited access, persistent employee repositories).
+The design, decision by decision: [ADR 0061 -- Orbit Web 0.8.0](docs/adr/0061-orbit-web-0-8-0.md), on top of [ADR
+0060](docs/adr/0060-orbit-web-a-browser-host-around-the-official-clis.md) (Orbit Web as a browser host around the
+official CLIs), [ADR 0064](docs/adr/0064-orbit-web-0-8-2-operational-hardening.md) for 0.8.2's operational hardening
+(company records, review-first scheduling, inherited access, persistent employee repositories), [ADR
+0065](docs/adr/0065-orbit-web-0-8-2-governed-software-factory.md) for the Software Factory, and [ADR
+0067](docs/adr/0067-orbit-web-0-9-0-orbit-today-and-exact-deliveries.md) for 0.9.0: Orbit Today, and deliveries held to
+the exact revision.
 
 ## Run it
 
@@ -179,9 +206,7 @@ Docker is the only thing to install.
 cd integrations/orbit-web/docker
 printf 'ORBIT_WEB_DB_PASSWORD=%s\nORBIT_WEB_POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > .env
 (umask 027 && openssl rand -hex 32 > allocator.secret) && sudo chown 0:10001 allocator.secret
-(cd ../../.. && for t in workstation model-plane storage-helper; do
-  docker build -f integrations/orbit-web/docker/Dockerfile --target "$t" -t "ghcr.io/cuongngoht/orbit-web-$t:0.8.0" . ; done)
-docker compose up -d --build
+docker compose up -d --build        # one image, built from this repository (`git archive HEAD`)
 docker compose exec orbit-web node /opt/orbit-web/apps/api/dist/cli/governance.js owner setup-code
 open http://localhost:3000          # "Set up Orbit Web", with the code printed above
 ```
@@ -223,7 +248,8 @@ Control, and its feature guides -- is in **[docs/plugin.md](docs/plugin.md)**.
 ```bash
 cd integrations/orbit-web
 node scripts/ci.mjs                               # typecheck, lint, unit, integration on PostgreSQL, web tests, builds
-npm run test:sandbox -w @orbit-web/api            # an attempt in real containers (needs Docker and the employee images)
+npm run test:sandbox -w @orbit-web/api            # an attempt in real containers (needs Docker and the image)
+node tests/ui/flows.mjs                           # what a person does, in a real browser
 node tests/docker/smoke.mjs --image=<image>       # an image's checks
 ```
 
@@ -237,6 +263,8 @@ and [AGENTS.md](AGENTS.md), the rules every change to it is held to.
 | [integrations/orbit-web/README.md](integrations/orbit-web/README.md) | The workplace in full: run it, use it, its security model |
 | [docs/adr/0061-orbit-web-0-8-0.md](docs/adr/0061-orbit-web-0-8-0.md) | The decisions behind Orbit Web 0.8.0 |
 | [docs/adr/0064-orbit-web-0-8-2-operational-hardening.md](docs/adr/0064-orbit-web-0-8-2-operational-hardening.md) | The decisions behind Orbit Web 0.8.2's operational hardening |
+| [docs/adr/0065-orbit-web-0-8-2-governed-software-factory.md](docs/adr/0065-orbit-web-0-8-2-governed-software-factory.md) | The decisions behind the Software Factory |
+| [docs/adr/0067-orbit-web-0-9-0-orbit-today-and-exact-deliveries.md](docs/adr/0067-orbit-web-0-9-0-orbit-today-and-exact-deliveries.md) | The decisions behind Orbit Web 0.9.0: Orbit Today, and deliveries held to the exact revision |
 | [docs/plugin.md](docs/plugin.md) | The plugin for AI coding hosts |
 | [docs/architecture.md](docs/architecture.md) | The plugin's architecture: layers, dependency direction, data |
 | [docs/adr/](docs/adr/) | Every architecture decision record |

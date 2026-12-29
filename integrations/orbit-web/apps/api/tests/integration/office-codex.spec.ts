@@ -89,6 +89,56 @@ describe("an employee on OpenAI Codex", () => {
   });
 });
 
+// OBSERVED on the image's codex-cli 0.169.0 behind a way out that reaches no provider: it says so on lines of its own
+// and waits for the network without an end. The attempt's own limit is what ends it, and says what it waited for.
+describe("an AI provider that cannot be reached", () => {
+  let h: Harness;
+  let b: Browser;
+  const sandbox = new FakeSandboxProvider();
+  const offline = "Reconnecting... waiting for network (Connection failed: error sending request)";
+
+  before(async () => {
+    h = await startHarness({ overrides: [[SANDBOX_PROVIDER, sandbox]], env: { ...FAST, ORBIT_WEB_RUN_MINUTE_MS: "200" } });
+    fakeCodexControl(h.fake);
+    b = h.owner as Browser;
+    assert.equal((await b.send("POST", "/api/office/setup", { name: "Codex office" })).status, 200);
+    sandbox.cli.on(program("node", "-e"), { spawn: (child) => child.exit(0) });
+    sandbox.cli.on(program("codex", "exec"), {
+      spawn: (child) => {
+        child.onSignal((signal) => child.exit(null, signal));
+        child.onInputClosed(() => {
+          for (const line of [{ type: "thread.started", thread_id: "th_1" }, { type: "turn.started" }, { type: "error", message: offline }]) child.line(line);
+        });
+      },
+    });
+  });
+
+  after(async () => {
+    await h?.close();
+  });
+
+  test("the attempt is stopped at its limit, and says that it was still waiting for its provider", async () => {
+    const made = await b.send("POST", "/api/connections", { runtime: "codex", method: "api_key", apiKey: "sk-proj-test-key-0123456789abcdefghijABCDE" });
+    const codex = made.body as RuntimeConnection;
+    const light = DEFAULT_PRESETS[0]?.profile;
+    assert.ok(light !== undefined);
+    const hired = await b.send("POST", "/api/employees", {
+      name: "Quang",
+      profile: { title: "Analyst", duties: "Reports.", instructions: "", skills: [], languages: ["en"], knowledge: [], execution: { runtime: "codex", connectionId: codex.id, model: "gpt-6.1-sol", effort: "medium", webSearch: false, orbitPlugin: false }, handoffStandard: "", reportingRule: "", canDelegate: false, maxAssistants: 0, canHirePermanent: false },
+      resources: { ...light, timeoutMinutes: 5 },
+      skipProbation: true,
+      skipReason: "a test employee",
+    });
+    assert.equal(hired.status, 201, JSON.stringify(hired.body));
+    const id = (hired.body as EmployeeDetail).id;
+    await eventually(async () => (await b.get(`/api/employees/${id}`)).body as EmployeeDetail, (d) => d.sandbox.state === "READY");
+    const given = await b.send("POST", "/api/missions", { title: "A report", goal: "Write the report.", targetEmployeeId: id, whenBusy: "reject", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: [] }, { "idempotency-key": "codex-offline-1" });
+    assert.equal(given.status, 201, JSON.stringify(given.body));
+    const [run] = await eventually(() => h.sql("SELECT state, detail FROM workforce.runs WHERE account_id = $1 AND employee_id = $2 ORDER BY attempt_no LIMIT 1", [h.accountId as string, id]), (rows) => rows[0]?.state === "failed", 20_000);
+    assert.equal(run?.detail, `It ran past its limit of 5 minutes and was stopped. It was still waiting for its AI provider when its time was over: ${offline}.`);
+  });
+});
+
 describe("a Codex binary seen offering tools of its own", () => {
   let h: Harness;
   let b: Browser;

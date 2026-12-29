@@ -34,7 +34,8 @@ import { eventually, type Browser, type Harness, type HarnessOptions, type Reply
 import type { TeamsChannelOf, TeamsChatRoom } from "./fake-teams.js";
 import { ifMatch, ok, TodayKit } from "./today-kit.js";
 
-const FAST = {
+// A host whose work begins at once, with room for many at a time.
+export const FAST = {
   ORBIT_WEB_SANDBOX_HOST: "127.0.0.1",
   ORBIT_WEB_WORKER_TICK_MS: "100",
   ORBIT_WEB_RUN_HEARTBEAT_MS: "300",
@@ -85,7 +86,7 @@ export class TeamsOffice extends TodayKit {
     return h;
   }
 
-  private async works(t: ToolCaller): Promise<void> {
+  protected async works(t: ToolCaller): Promise<void> {
     const script = [...this.scripts].find(([marker]) => t.prompt.includes(marker))?.[1];
     await script?.(t);
     await t.call("write_file", { path: "/output/summary.md", content: "Done.\n" });
@@ -178,7 +179,9 @@ export class TeamsOffice extends TodayKit {
   async accept(id: string): Promise<MissionDetail> {
     const m = await eventually(() => this.mission(id), (x) => x.assignments.find((a) => a.parentId === null)?.state === "AWAITING_ACCEPTANCE", 30_000);
     const root = m.assignments.find((a) => a.parentId === null) as MissionDetail["assignments"][number];
-    ok(await this.b.send("POST", `/api/assignments/${root.id}/accept`, { handoffDigest: m.handoffs[0]?.digest }, ifMatch(root.version)));
+    // (The whole's own, which is one of several where parts of it were given on.)
+    const handedIn = m.handoffs.find((x) => x.assignmentId === root.id);
+    ok(await this.b.send("POST", `/api/assignments/${root.id}/accept`, { handoffDigest: handedIn?.digest }, ifMatch(root.version)));
     return this.mission(id);
   }
 

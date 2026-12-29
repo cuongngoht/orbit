@@ -2719,7 +2719,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
                 <Text size={200} weight="semibold">
                   {t(RUN_STATE_KEYS[rootRunWaiting.state])}: {rootRunWaiting.waitingReason ?? t("office.run.noReasonGiven")}
                 </Text>
-                <Text size={200}>{t("office.mission.resourceWaitExplain")}</Text>
+                <Text size={200}>{t(rootRunWaiting.state === "unschedulable" ? "office.mission.unschedulableExplain" : "office.mission.resourceWaitExplain")}</Text>
               </div>
               {current !== "run" && root && (
                 <Button size="small" onClick={() => inspectRun(root.id)} style={{ flexShrink: 0 }}>

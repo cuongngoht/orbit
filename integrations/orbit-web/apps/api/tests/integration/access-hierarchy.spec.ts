@@ -85,8 +85,10 @@ describe("the company → department → employee access hierarchy", () => {
   const ok = (r: Reply, status = 200): void => assert.equal(r.status, status, JSON.stringify(r.body));
   // Whether a mission given to `name` may bring the repository in at `branch` -- what mission creation asks.
   const mayBring = async (name: string, branch: string | null): Promise<string> => {
+    const asked = [{ source: "azure" as const, id: AZURE_REPOSITORY, branch }];
+    const grants = h.app.get(MissionRepositoryGrants);
     try {
-      await h.app.get(MissionRepositoryGrants).resolve(accountId, ids[name] as string, [{ source: "azure", id: AZURE_REPOSITORY, branch }]);
+      await grants.resolve(accountId, ids[name] as string, asked, [], await grants.refusals(accountId, asked));
       return "brought";
     } catch (err) {
       return (err as { code?: string }).code ?? String(err);

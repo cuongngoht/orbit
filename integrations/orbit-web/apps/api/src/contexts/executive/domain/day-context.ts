@@ -25,6 +25,8 @@ export interface DayFacts {
   // Of the others, what was not read as it should be (Orbit's own words for each); and whether what is listed is all there is.
   unread: readonly TodaySourceBehind[];
   complete: boolean;
+  // Whether anything is watched at the providers that are given. Where nothing is, only what waits inside Orbit is known.
+  watches: boolean;
   // The times they set aside already, of whatever is on their list.
   busy: readonly (TodaySlot & { key: string })[];
   // The missions this answer is given under a label of their own.
@@ -165,7 +167,8 @@ function busyLine(f: DayFacts, labels: ContextLabels["work"]): string | null {
 }
 
 function unreadLine(f: DayFacts): string | null {
-  if (f.unread.length === 0) return f.complete ? null : "Not all of it could be read: more may wait than is listed.";
+  if (!f.watches) return `Nothing ${f.withheld.length === 0 ? "" : "else "}is watched at a provider: only what waits inside Orbit is known here.`;
+  if (f.unread.length === 0) return f.complete ? null : "Not all of it was read: more may wait than is listed.";
   const each = f.unread.slice(0, DAY_CONTEXT_LIMITS.unread).map((s) => `${quoted(s.title, DAY_CONTEXT_LIMITS.place)} at ${TODAY_PROVIDER_TEXT[s.provider]} (${STANDING[s.standing]}; last read ${s.lastSuccessAt === null ? "never" : when(f, s.lastSuccessAt)})`);
   const more = f.unread.length > each.length ? `, and ${f.unread.length - each.length} more` : "";
   return `Not read as it should be, so more may wait there than is listed: ${each.join(", ")}${more}.`;
@@ -176,7 +179,12 @@ function clockLine(f: DayFacts): string {
   return `It is ${WEEKDAYS[weekdayOf(day) - 1]} ${day}, ${time}, where the owner is (${f.timezone}); their day ${f.now < f.ends ? "ends" : "ended"} at ${timeOf(f, f.ends)}.`;
 }
 
-const countLine = (given: number, waited: number): string => (waited === 0 ? "Nothing of it waits for the owner now." : given === waited ? `All ${waited} that wait for the owner, the most pressing first:` : `The first ${given} of the ${waited} that wait for the owner, the most pressing first:`);
+// That it is all there is, or that there is nothing, is said only where everything watched was read.
+function countLine(given: number, { waited, complete }: DayFacts): string {
+  if (waited === 0) return `Nothing of it waits for the owner now${complete ? "" : ", as far as Orbit knows"}.`;
+  const how = given < waited ? `The first ${given} of the ${waited}` : `${complete ? "All" : "The"} ${waited}`;
+  return `${how} that wait for the owner${complete ? "" : " as far as Orbit knows"}, the most pressing first:`;
+}
 
 // What Orbit asks of the CEO when it prepares the plan by itself: for which part of which day, and in which language.
 export function dayTaskLines(f: Pick<DayFacts, "now" | "timezone" | "ends">, language: string): string[] {
@@ -194,8 +202,10 @@ export function dayTaskLines(f: Pick<DayFacts, "now" | "timezone" | "ends">, lan
 export function dayGivenLine(f: DayTold): string {
   const from = [...new Set(f.things.map((p) => (p.view.origin === "orbit" ? "Orbit itself" : TODAY_PROVIDER_TEXT[p.view.origin])))].sort();
   const kept = f.withheld.length === 0 ? "" : ` ${f.withheld.map((p) => TODAY_PROVIDER_TEXT[p]).join(" and ")} was kept back.`;
-  const what = f.waited === 0 ? "nothing of it waited for the owner" : `${f.things.length === f.waited ? `all ${f.waited}` : `the first ${f.things.length} of ${f.waited}`} that waited for the owner (${from.join(", ")})`;
-  return `Orbit Today, as it was ${when(f, f.now)}: ${what}.${kept}${f.complete ? "" : " Not all of it could be read."}`;
+  const how = f.things.length < f.waited ? `the first ${f.things.length} of ${f.waited}` : `${f.complete ? "all" : "the"} ${f.waited}`;
+  const what = f.waited === 0 ? `nothing of it waited for the owner${f.complete ? "" : ", as far as Orbit knew"}` : `${how} that waited for the owner${f.complete ? "" : " as far as Orbit knew"} (${from.join(", ")})`;
+  const unread = f.watches ? (f.complete ? "" : " Not all of it was read.") : ` Nothing ${kept === "" ? "" : "else "}was watched at a provider.`;
+  return `Orbit Today, as it was ${when(f, f.now)}: ${what}.${kept}${unread}`;
 }
 
 // An earlier answer's words, each thing in them under the label it has now. One that is not given now has none.
@@ -211,6 +221,6 @@ export function dayContextOf(f: DayFacts): DayContext {
   const things = f.things.slice(0, DAY_CONTEXT_LIMITS.things);
   const labels = Object.fromEntries(things.map((p, i) => [`W${i + 1}`, { key: p.view.key }]));
   const withheld = f.withheld.length === 0 ? null : `The owner keeps back what waits for them at ${f.withheld.map((p) => TODAY_PROVIDER_TEXT[p]).join(" and ")}: it is not given to you.`;
-  const lines = [clockLine(f), countLine(things.length, f.waited), ...things.map((p, i) => thingLine(`W${i + 1}`, f, p)), busyLine(f, labels), withheld, unreadLine(f)];
+  const lines = [clockLine(f), countLine(things.length, f), ...things.map((p, i) => thingLine(`W${i + 1}`, f, p)), busyLine(f, labels), withheld, unreadLine(f)];
   return { lines: lines.filter((l) => l !== null), labels };
 }

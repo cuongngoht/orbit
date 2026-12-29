@@ -239,6 +239,15 @@ describe("Software Factory delivery review projection & handoff enrichment", () 
     }
   });
 
+  test("why it waits for a person is told whole, and what is longer than its line says that it goes on", () => {
+    const told = (errorDetail: string): string => formatFactoryDecisionReason(reviewed({ proposed: [proposed({ proposal: { state: "reconciling" }, intent: { state: "needs_human_reconciliation", errorDetail } })] }), []);
+    const nothingThere = "Nothing of it is on Fabrikam/Fiber/Web: no branch orbit/title. It was sent, and nobody said what came of it. Orbit Web does not send it again by itself.";
+    assert.ok(told(nothingThere).endsWith(`PR waits for your word: ${nothingThere}`), told(nothingThere));
+    const long = told(`GitHub said: ${"word ".repeat(200)}`);
+    assert.match(long, /waits for your word: GitHub said: .*word…$/, "cut between two words, and it says so");
+    assert.ok(long.length <= 500, String(long.length));
+  });
+
   test("one that is asked for and was not proposed is told from one nobody asks for", () => {
     const local = reviewed({ deliveryTarget: "LOCAL_VERIFIED", stage: "CANDIDATE" });
     assert.equal(local.pullRequest.status, "not_applicable");

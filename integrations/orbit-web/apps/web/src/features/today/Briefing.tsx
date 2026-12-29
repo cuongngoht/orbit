@@ -38,7 +38,8 @@ function newsText(b: TodayBriefingSummary, m: Moment, t: T): string {
   if (b.since === null) return t("today.briefing.first");
   const { new: fresh, changed, done } = b.news;
   const when = momentText(b.since, m, t);
-  return fresh + changed + done === 0 ? t("today.briefing.newsNone", { when }) : t("today.briefing.news", { when, new: fresh, changed, done });
+  if (fresh + changed + done > 0) return t("today.briefing.news", { when, new: fresh, changed, done });
+  return t(b.complete ? "today.briefing.newsNone" : "today.briefing.newsNoneYet", { when });
 }
 
 export function BriefingReady({ b, m, go }: { b: TodayBriefingSummary; m: Moment; go: OfficeGo }) {

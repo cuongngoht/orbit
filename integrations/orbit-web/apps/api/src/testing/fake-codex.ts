@@ -95,8 +95,8 @@ export function fakeCodexControl(fake: FakeProcessPort): FakeProcessPort {
     .on(program("codex", "--help"), { run: { stdout: "Commands:\n  exec              Run Codex non-interactively [aliases: e]\n  login             Manage login\n" } })
     .on(program("codex", "exec", "--help"), { run: { stdout: "Commands:\n  resume  Resume a previous session by id or pick the most recent with --last\nOptions:\n      --json\n          Print events to stdout as JSONL\n" } })
     .on(program("codex", "exec", "--skip-git-repo-check"), { run: { code: 1, stderr: "Error loading config.toml: unknown variant `?`, expected one of `disabled`, `cached`, `indexed`, `live`\nin `web_search`\n" } })
-    .on(program("codex", "login", "--with-api-key"), { run: { stdout: "Successfully logged in\n" } })
-    .on(program("codex", "login", "status"), { run: { stderr: "Logged in using an API key - sk-proj-***ABCDE\n" } })
+    .on(program("codex", "login", "--with-api-key"), { run: { stderr: "Reading API key from stdin...\nAPI key saved. Authentication is checked when you send a request.\n" } })
+    .on(program("codex", "login", "status"), { run: { stderr: "API key configured - sk-proj-***ABCDE\nAuthentication is checked when you send a request.\n" } })
     .on(program("codex", "debug", "models"), { run: { stdout: JSON.stringify({ models: CODEX_MODELS }) } })
     .on(program("codex", "exec", "--json"), { run: (call) => codexObservation(call) })
     .on(program("codex", "app-server"), {

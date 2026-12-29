@@ -41,7 +41,7 @@ import { systemActor, type Actor } from "../../shared/application/commands.js";
 import { DomainError } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { ConnectionsReader, usable, type ConnectionFacts } from "../../workforce/infrastructure/connections.reader.js";
-import { classifyCliFailure } from "../domain/run-failure.js";
+import { classifyCliFailure, stillWaited, waitsFor } from "../domain/run-failure.js";
 import { emptyFacts, promptOf, systemPromptOf, type StreamFacts, type UnnamedStep } from "../infrastructure/claude-employee.adapter.js";
 import { employeeNetworkOf, type EmployeeNetworkConfig } from "../infrastructure/employee-network.js";
 import { agyEmployeeAgent, CODEX_MODEL_FILE, EMPLOYEE_RUNTIMES, type EmployeeRuntime } from "../infrastructure/employee-runtimes.js";
@@ -76,9 +76,11 @@ export interface WorkerTimings {
   graceMs: number;
   agingMinutes: number;
   guardMinutes: number;
+  // How long a minute of a run's own time limit lasts: a test makes it short.
+  minuteMs: number;
 }
 
-const DEFAULT_TIMINGS: WorkerTimings = { tickMs: 1000, leaseMs: 60_000, heartbeatMs: 15_000, sweepMs: 30_000, graceMs: 10_000, agingMinutes: 30, guardMinutes: 60 };
+const DEFAULT_TIMINGS: WorkerTimings = { tickMs: 1000, leaseMs: 60_000, heartbeatMs: 15_000, sweepMs: 30_000, graceMs: 10_000, agingMinutes: 30, guardMinutes: 60, minuteMs: 60_000 };
 
 const intEnv = (env: AppConfig["sourceEnv"], name: string, fallback: number): number => {
   const raw = env[name];
@@ -95,6 +97,7 @@ export function workerTimings(env: AppConfig["sourceEnv"]): WorkerTimings {
     graceMs: intEnv(env, "ORBIT_WEB_STOP_GRACE_MS", DEFAULT_TIMINGS.graceMs),
     agingMinutes: agingMinutesOf(env),
     guardMinutes: intEnv(env, "ORBIT_WEB_STARVATION_GUARD_MINUTES", DEFAULT_TIMINGS.guardMinutes),
+    minuteMs: intEnv(env, "ORBIT_WEB_RUN_MINUTE_MS", DEFAULT_TIMINGS.minuteMs),
   };
 }
 
@@ -687,7 +690,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   // Runs the CLI to its end: its stream folded into facts, its init line checked, its time limit kept.
-  private async watch(entry: Active, handle: AttemptHandle, rt: EmployeeRuntime, args: string[], env: Record<string, string>, prompt: string, webSearch: boolean, timeoutMinutes: number): Promise<{ exit: ExitInfo; facts: StreamFacts; violation: string | null; stderr: string }> {
+  private async watch(entry: Active, handle: AttemptHandle, rt: EmployeeRuntime, args: string[], env: Record<string, string>, prompt: string, webSearch: boolean, timeoutMinutes: number): Promise<{ exit: ExitInfo; facts: StreamFacts; violation: string | null; stderr: string; waiting: string | null }> {
     const port = (this.provider as SandboxProvider).modelPlane(handle);
     // The development provider runs the CLI installed here; a container's model plane finds it on its own PATH.
     const program = handle.provider === "process" ? this.config.binaries[rt.runtime] : rt.program;
@@ -696,6 +699,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     let facts = emptyFacts();
     let violation: string | null = null;
     let stderr = "";
+    let waiting: string | null = null;
     let over = false;
     // The run's door at the tool endpoint (ToolsService): held while a step of its own is judged, shut once it is refused.
     const door = (verdict: Promise<string | null>): void => {
@@ -736,6 +740,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
         return;
       }
       if (!isRecord(message)) return;
+      waiting = waitsFor(waiting, message);
       if (facts.init === null && rt.isInit(message)) {
         const v = rt.initViolation(message, webSearch);
         if (v !== null) refuse(v);
@@ -753,7 +758,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const limit = setTimeout(() => {
       this.stop(entry, "timeout");
       expire();
-    }, Math.max(1, timeoutMinutes) * 60_000);
+    }, Math.max(1, timeoutMinutes) * this.timings.minuteMs);
     limit.unref();
     if (entry.stopFor !== null) this.stop(entry, entry.stopFor);
     child.write(rt.input(prompt));
@@ -764,7 +769,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     clearTimeout(limit);
     if (facts.unnamed.length > 0) refuse(foreign("a step its stream did not name, never judged"));
     over = true;
-    return { exit, facts, violation, stderr };
+    return { exit, facts, violation, stderr, waiting };
   }
 
   // Orbit's model catalog entry (OpenAI Codex) or the attempt's agent (Google Antigravity), written into the model plane
@@ -820,7 +825,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     }
   }
 
-  private stoppedEnd(why: StopWhy, profile: Omit<ResourceProfile, never>, byDesign: string | null = null): RunEnd {
+  // `waited`: what it was still waiting for then, said with a limit it ran past.
+  private stoppedEnd(why: StopWhy, profile: Omit<ResourceProfile, never>, byDesign: string | null = null, waited: string | null = null): RunEnd {
     if (why === "handed_over") return { state: "succeeded", detail: `Ended by design: ${BY_DESIGN[byDesign ?? ""] ?? "its work went on elsewhere"}.`, stoppedFor: "handed_over" };
     if (why === "pause") return { state: "cancelled", detail: "Stopped: the assignment was paused.", stoppedFor: "pause" };
     if (why === "cancel") return { state: "cancelled", detail: "Stopped: the assignment was cancelled.", stoppedFor: "cancel" };
@@ -829,15 +835,15 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     if (why === "disconnected") return { state: "failed", detail: "Stopped: the AI connection it ran on was disconnected. Connect it again in Settings → AI Connections, then retry.", stoppedFor: null };
     if (why === "security") return { state: "failed", detail: "Stopped by runtime security: an incident's response required it (Governance → Runtime security). It is held for a person's review before it may run again.", stoppedFor: null };
     if (why === "access_revoked") return { state: "failed", detail: "Stopped: something it was given to read is no longer its to read (a share revoked, a repository its employee may no longer read, or its employee moved to another department). Nothing it did after is handed in; retry once access is settled.", stoppedFor: null };
-    if (why === "timeout") return { state: "failed", detail: `It ran past its limit of ${profile.timeoutMinutes} minutes and was stopped.`, stoppedFor: "timeout" };
+    if (why === "timeout") return { state: "failed", detail: [`It ran past its limit of ${profile.timeoutMinutes} minutes and was stopped.`, waited].filter((s) => s !== null).join(" "), stoppedFor: "timeout" };
     if (why === "shutdown") return { state: "interrupted", detail: "Orbit Web was shut down while this attempt ran: it was stopped. Retry it when Orbit Web is back.", stoppedFor: null };
     return { state: "interrupted", detail: "This worker lost the attempt's lease: another worker reconciles it.", stoppedFor: "recover" };
   }
 
   // How an attempt that ran ended, from what Orbit observed (never from what the agent said about itself).
-  private endOf(entry: Active, w: { exit: ExitInfo; facts: StreamFacts; violation: string | null; stderr: string }, profile: ResourceProfile): RunEnd {
+  private endOf(entry: Active, w: { exit: ExitInfo; facts: StreamFacts; violation: string | null; stderr: string; waiting: string | null }, profile: ResourceProfile): RunEnd {
     if (w.violation !== null) return { state: "failed", detail: `${w.violation} (isolation not established)`, stoppedFor: "refused" };
-    if (entry.stopFor !== null) return this.stoppedEnd(entry.stopFor, profile, entry.byDesign);
+    if (entry.stopFor !== null) return this.stoppedEnd(entry.stopFor, profile, entry.byDesign, stillWaited(w.waiting === null ? null : redactSecrets(w.waiting)));
     if (w.exit.spawnError !== null) return { state: "failed", detail: `The AI CLI could not be started in the model plane (${w.exit.spawnError}).`, stoppedFor: null };
     const r = w.facts.result;
     if (w.exit.code === 0 && r !== null && !r.isError) return { state: "succeeded", detail: null, stoppedFor: null };

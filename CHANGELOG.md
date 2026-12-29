@@ -2,7 +2,11 @@
 
 ## Orbit Web 0.9.0
 
-In development on the branch `0.9.0`; the scope and the decisions are in ADR 0067, and what is built and proved is in
+Orbit Web **0.9.0** answers one question each morning: what do I do today, and why? It finds your work at GitHub, in Azure
+DevOps and in Microsoft Teams under your own sign-ins, briefs and reminds you, lets your CEO plan the day with you, prepares
+a draft of a review that waits too long, and gives a thing to a department when you say so. And its Software Factory opens
+real pull requests, and lets you accept one only for what its checks say about this very commit. The decisions are in ADR
+0067; what was proved, by which test, and what could not be tried before the release is in
 `integrations/orbit-web/docs/0.9.0-acceptance.md`.
 
 **0.9.0 starts from an empty PostgreSQL database.** 0.8.x was experimental: a database made by 0.8.2 or before is refused
@@ -259,6 +263,21 @@ at start and left exactly as it is, with how to back up and start afresh.
 - **Giving a mission from CEO Chat can no longer lock up with another change of the same account** made at that moment.
 - **Archiving an employee can no longer lock up with their accepted work being put on their desk**, nor archiving a
   department with work being given to a member of it. The person was told that something went wrong.
+- **Giving work that brings a repository holds nobody up.** GitHub or Azure DevOps was asked about it with the account's
+  records locked, so everybody else of the account waited for as long as the answer took. It is asked first now, whichever
+  way the work is given.
+- **The record of an employee's run names the version of Claude Code it ran on**, from the first run on. It named none until
+  somebody had used the chat since the server was started.
+- **OpenAI Codex works with an API key.** The Codex in the image says of a key it holds "API key configured", where earlier
+  ones said "Logged in using an API key"; Orbit Web knew only the earlier words, called the connection an error and used it
+  for nothing.
+- **A run whose AI could not be reached says so.** Codex waits for the network for as long as it is let. When the time of an
+  employee's attempt was over, or that of an answer of the CEO, all that was said is that it had taken too long; what it was
+  still waiting for is said with it now.
+- **What a page says of a wait is true of it.** A mission's page blamed memory for every wait, and promised that the work
+  would start by itself where it never can as it is configured. And why the Factory's hand-in waits for you is no longer cut
+  in the middle of a word.
+- **On a phone, a link to a section of Settings opens that section** where Settings is open at its list already.
 
 ## 0.7.0
 

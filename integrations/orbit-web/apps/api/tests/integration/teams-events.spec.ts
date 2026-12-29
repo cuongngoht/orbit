@@ -403,6 +403,7 @@ describe("what is written in a Teams conversation starts work", () => {
   test("two servers and a restart: a message is of one event", async () => {
     const { c, source } = await room();
     const second = await kit.another({ dataDir: h.dataDir, database: h.database, signIn: false });
+    leaks.listen();
     try {
       const said: string[] = [];
       for (let i = 0; i < 4; i += 1) {

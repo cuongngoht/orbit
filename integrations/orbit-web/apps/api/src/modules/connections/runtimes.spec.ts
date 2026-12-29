@@ -40,8 +40,11 @@ test("an API key is named by its fingerprint, never by itself; a key the CLI did
 
 test("codex login status: a masked API key, a ChatGPT sign-in only when it names the account, or nobody", () => {
   const key = "sk-proj-abcdefghijklmnopqrstuvwxyz";
-  assert.deepEqual(readCodexStatus(ran({ stderr: "Logged in using an API key - sk-proj-***vwxyz\n" }), "api_key", key).auth, "connected");
-  assert.equal(readCodexStatus(ran({ stderr: "Logged in using an API key - sk-proj-***vwxyz\n" }), "subscription", null).auth, "auth_required");
+  // As codex-cli 0.169.0 says it, and as the versions before it did.
+  for (const said of ["API key configured - sk-proj-***vwxyz\nAuthentication is checked when you send a request.\n", "Logged in using an API key - sk-proj-***vwxyz\n"]) {
+    assert.equal(readCodexStatus(ran({ stderr: said }), "api_key", key).auth, "connected", said);
+    assert.equal(readCodexStatus(ran({ stderr: said }), "subscription", null).auth, "auth_required", said);
+  }
   const chatgpt = readCodexStatus(ran({ stderr: "Logged in using ChatGPT\n" }), "subscription", null);
   assert.equal(chatgpt.auth, "error", "a sign-in that names no account cannot be held to one Orbit account");
   assert.match(chatgpt.reason ?? "", /names no account/);

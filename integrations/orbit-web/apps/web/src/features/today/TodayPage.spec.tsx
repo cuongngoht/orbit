@@ -356,6 +356,33 @@ describe("how much of it was read", () => {
     expect(group("Today")).toHaveTextContent("Nothing else was found so far.");
   });
 
+  test("with everything paused nothing was read, so nothing is said to be done", async () => {
+    let things: TodayItemView[] = [];
+    api().on("GET", "/api/today", () => todayBoard(things, { coverage: todayCoverage({ sources: 0, updated: 0, paused: 3, complete: false }) }));
+    open();
+    expect(await screen.findByRole("heading", { name: "Nothing found so far needs you" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Everything you watch is paused.");
+    expect(screen.getByText("Not everything you watch is up to date, so something may still wait for you.")).toBeInTheDocument();
+    things = [LEAD_REVIEW];
+    changed(["today"]);
+    await screen.findByRole("region", { name: "Waiting" });
+    expect(group("Today")).toHaveTextContent("Nothing else was found so far.");
+    expect(screen.getByRole("heading", { name: "Nothing found so far needs you" })).toBeInTheDocument();
+  });
+
+  test("with nothing watched it knows of what is Orbit's own, and speaks of that alone", async () => {
+    let things: TodayItemView[] = [];
+    api().on("GET", "/api/today", () => todayBoard(things, { coverage: todayCoverage({ sources: 0, updated: 0, complete: false, lastReadAt: null }) }));
+    open();
+    expect(await screen.findByRole("heading", { name: "Nothing in Orbit needs you now" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Nothing is watched yet.");
+    expect(screen.queryByText("Nothing needs you now")).toBeNull();
+    things = [LEAD_REVIEW];
+    changed(["today"]);
+    await screen.findByRole("region", { name: "Waiting" });
+    expect(group("Today")).toHaveTextContent("Nothing else in Orbit is yours to do.");
+  });
+
   test("Read now asks for a reading, says it reads until that ends, and says who refused", async () => {
     let state: "running" | "completed" = "completed";
     const a = fakeApi()
@@ -416,6 +443,7 @@ describe("how much of it was read", () => {
     const a = api().on("GET", "/api/today", () => todayBoard([], { coverage: nothing, setup: { company: false, connections, day: false, certificateRunsOutAt: null } }));
     const { go } = open();
     expect(await screen.findByText("Connect where your work is")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Nothing in Orbit needs you now" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Connections" })).toHaveAttribute("href", "#/?settings=connections");
     expect(screen.getByText(/need a company\. Everything else here works without one\./)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("link", { name: "Create a company" }));

@@ -46,6 +46,8 @@ export abstract class FakeProvider {
   readonly exchanges: Exchange[] = [];
   // The provider's own clock (a test may move it).
   now = (): Date => new Date();
+  // How long it takes to answer, in milliseconds.
+  takes = 0;
   // How many requests were under way at once, at most.
   peak = 0;
   private underWay = 0;
@@ -100,6 +102,7 @@ export abstract class FakeProvider {
     this.peak = Math.max(this.peak, this.underWay);
     try {
       await this.waited(a);
+      if (this.takes > 0) await new Promise((resolve) => setTimeout(resolve, this.takes));
       const told = this.outcome(a);
       this.exchanges.push({ ...a, status: told?.status ?? null });
       return told;

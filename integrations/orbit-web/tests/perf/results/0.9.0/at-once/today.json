@@ -1,0 +1,374 @@
+{
+  "things": 1000,
+  "requests": 200,
+  "rules": 20,
+  "takes": {
+    "github": 0,
+    "azure": 0
+  },
+  "results": [
+    {
+      "size": 10,
+      "sources": 11,
+      "things": 1000,
+      "first": {
+        "ms": 2624,
+        "github": 219,
+        "unchanged": 0,
+        "azure": 15,
+        "jobs": 2,
+        "readings": 2,
+        "briefings": 0,
+        "items": 1000,
+        "changed": 0,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "again": {
+        "ms": 359,
+        "github": 19,
+        "unchanged": 12,
+        "azure": 15,
+        "jobs": 2,
+        "readings": 2,
+        "briefings": 0,
+        "items": 0,
+        "changed": 0,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "changed": {
+        "ms": 386,
+        "github": 21,
+        "unchanged": 6,
+        "azure": 15,
+        "jobs": 2,
+        "readings": 2,
+        "briefings": 0,
+        "items": 0,
+        "changed": 10,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "day": {
+        "ms": 10340,
+        "github": 380,
+        "unchanged": 240,
+        "azure": 300,
+        "jobs": 41,
+        "readings": 40,
+        "briefings": 1,
+        "items": 0,
+        "changed": 0,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "page": {
+        "Today": {
+          "p50": 71.7,
+          "p95": 107,
+          "most": 158.3
+        },
+        "its next page": {
+          "p50": 61.5,
+          "p95": 102.2,
+          "most": 138.5
+        },
+        "one thing": {
+          "p50": 21.8,
+          "p95": 37.7,
+          "most": 55.5
+        },
+        "the briefing": {
+          "p50": 61.2,
+          "p95": 95.6,
+          "most": 122.9
+        },
+        "Activity": {
+          "p50": 205.7,
+          "p95": 243.8,
+          "most": 286.5
+        },
+        "Activity, what ran": {
+          "p50": 16.5,
+          "p95": 28.2,
+          "most": 44
+        }
+      },
+      "reviews": {
+        "quiet": {
+          "p50": 104,
+          "p95": 127,
+          "most": 128
+        },
+        "busy": {
+          "p50": 174,
+          "p95": 279,
+          "most": 286
+        },
+        "read": 89
+      },
+      "now": {
+        "jobs": 433,
+        "readings": 226,
+        "briefings": 1,
+        "items": 1000,
+        "changed": 10,
+        "twice": 0,
+        "missions": 40,
+        "ai": 120,
+        "writes": 0
+      }
+    },
+    {
+      "size": 50,
+      "sources": 55,
+      "things": 1000,
+      "first": {
+        "ms": 3453,
+        "github": 291,
+        "unchanged": 0,
+        "azure": 61,
+        "jobs": 2,
+        "readings": 2,
+        "briefings": 0,
+        "items": 1000,
+        "changed": 0,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "again": {
+        "ms": 762,
+        "github": 91,
+        "unchanged": 60,
+        "azure": 61,
+        "jobs": 2,
+        "readings": 2,
+        "briefings": 0,
+        "items": 0,
+        "changed": 0,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "changed": {
+        "ms": 935,
+        "github": 93,
+        "unchanged": 54,
+        "azure": 61,
+        "jobs": 2,
+        "readings": 2,
+        "briefings": 0,
+        "items": 0,
+        "changed": 10,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "day": {
+        "ms": 18015,
+        "github": 1820,
+        "unchanged": 1200,
+        "azure": 1220,
+        "jobs": 41,
+        "readings": 40,
+        "briefings": 1,
+        "items": 0,
+        "changed": 0,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "page": {
+        "Today": {
+          "p50": 67.5,
+          "p95": 105.1,
+          "most": 161.3
+        },
+        "its next page": {
+          "p50": 56.7,
+          "p95": 84.6,
+          "most": 105.2
+        },
+        "one thing": {
+          "p50": 19.2,
+          "p95": 27.4,
+          "most": 58
+        },
+        "the briefing": {
+          "p50": 58.6,
+          "p95": 90.2,
+          "most": 120.2
+        },
+        "Activity": {
+          "p50": 183.9,
+          "p95": 213.3,
+          "most": 270.7
+        },
+        "Activity, what ran": {
+          "p50": 14.5,
+          "p95": 23.8,
+          "most": 43.5
+        }
+      },
+      "reviews": {
+        "quiet": {
+          "p50": 90,
+          "p95": 110,
+          "most": 111
+        },
+        "busy": {
+          "p50": 171,
+          "p95": 208,
+          "most": 235
+        },
+        "read": 37
+      },
+      "now": {
+        "jobs": 329,
+        "readings": 122,
+        "briefings": 1,
+        "items": 1000,
+        "changed": 10,
+        "twice": 0,
+        "missions": 40,
+        "ai": 120,
+        "writes": 0
+      }
+    },
+    {
+      "size": 100,
+      "sources": 110,
+      "things": 1000,
+      "first": {
+        "ms": 3367,
+        "github": 381,
+        "unchanged": 0,
+        "azure": 121,
+        "jobs": 2,
+        "readings": 2,
+        "briefings": 0,
+        "items": 1000,
+        "changed": 0,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "again": {
+        "ms": 1080,
+        "github": 181,
+        "unchanged": 120,
+        "azure": 121,
+        "jobs": 2,
+        "readings": 2,
+        "briefings": 0,
+        "items": 0,
+        "changed": 0,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "changed": {
+        "ms": 1243,
+        "github": 183,
+        "unchanged": 114,
+        "azure": 121,
+        "jobs": 2,
+        "readings": 2,
+        "briefings": 0,
+        "items": 0,
+        "changed": 10,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "day": {
+        "ms": 23965,
+        "github": 3620,
+        "unchanged": 2400,
+        "azure": 2420,
+        "jobs": 41,
+        "readings": 40,
+        "briefings": 1,
+        "items": 0,
+        "changed": 0,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "page": {
+        "Today": {
+          "p50": 66.5,
+          "p95": 98.4,
+          "most": 144.3
+        },
+        "its next page": {
+          "p50": 56.9,
+          "p95": 79.7,
+          "most": 112.2
+        },
+        "one thing": {
+          "p50": 20,
+          "p95": 24.5,
+          "most": 33.4
+        },
+        "the briefing": {
+          "p50": 52,
+          "p95": 62.5,
+          "most": 82.5
+        },
+        "Activity": {
+          "p50": 170.1,
+          "p95": 198.8,
+          "most": 217.8
+        },
+        "Activity, what ran": {
+          "p50": 15.9,
+          "p95": 21.7,
+          "most": 29.6
+        }
+      },
+      "reviews": {
+        "quiet": {
+          "p50": 98,
+          "p95": 126,
+          "most": 131
+        },
+        "busy": {
+          "p50": 178,
+          "p95": 270,
+          "most": 298
+        },
+        "read": 23
+      },
+      "now": {
+        "jobs": 302,
+        "readings": 94,
+        "briefings": 1,
+        "items": 1000,
+        "changed": 10,
+        "twice": 0,
+        "missions": 40,
+        "ai": 120,
+        "writes": 0
+      }
+    }
+  ]
+}

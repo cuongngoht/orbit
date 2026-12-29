@@ -24,7 +24,7 @@ import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { LineSplitter } from "../../../infra/process/lines.js";
 import type { ExitInfo, ProcessHandle } from "../../../infra/process/process.port.js";
-import { tail } from "../../../infra/security/redact.js";
+import { redactSecrets, tail } from "../../../infra/security/redact.js";
 import { decideOutcome } from "../../../modules/claude-runner/outcome.js";
 import { TEXT_LIMIT, type MappedEvent } from "../../../modules/claude-runner/stream-mapper.js";
 import { ConnectionProbe } from "../../../modules/connections/probe.js";
@@ -34,6 +34,7 @@ import { SESSION_SANDBOXES, type SessionLease, type SessionSandboxes } from "../
 import { AdmissionService } from "../../execution/application/admission.service.js";
 import { workerTimings, type WorkerTimings } from "../../execution/application/execution.worker.js";
 import { WorkerSignals } from "../../execution/application/worker-signals.js";
+import { stillWaited, waitsFor } from "../../execution/domain/run-failure.js";
 import { ConversationRunRepository, type ConversationRunRecord } from "../../execution/infrastructure/conversation-runs.repository.js";
 import { OrgReader } from "../../work/infrastructure/org.reader.js";
 import { EmployeeEligibility, type Eligibility } from "../../workforce/application/eligibility.js";
@@ -42,7 +43,7 @@ import { executiveRuntimeOf, type ChatStreamMapper, type ExecutiveRuntime, type 
 
 const STDERR_LIMIT = 16 * 1024;
 // How long one run may take before it is stopped where it is.
-export const TURN_LIMIT_MS = 10 * 60_000;
+const TURN_LIMIT_MINUTES = 10;
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -127,6 +128,8 @@ interface Active {
   stoppedBy: StopReason | null;
   refused: string | null;
   stderr: string;
+  // What its CLI says it waits for outside (null: it goes on).
+  waiting: string | null;
   timers: NodeJS.Timeout[];
   plan: RunPlan;
   lease: SessionLease;
@@ -328,6 +331,7 @@ export class CeoRuns implements BeforeApplicationShutdown {
       stoppedBy: null,
       refused: null,
       stderr: "",
+      waiting: null,
       timers: [],
       plan,
       lease,
@@ -339,7 +343,7 @@ export class CeoRuns implements BeforeApplicationShutdown {
     handle.onStderr((chunk) => (a.stderr = (a.stderr + chunk).slice(-STDERR_LIMIT)));
     handle.onExit((exit) => void this.finalize(a, exit).finally(() => resolveDone()));
     a.timers.push(setInterval(() => void (a.finalizing || this.beat(a.run, (why) => this.stop(a, why))), this.timings.heartbeatMs));
-    a.timers.push(setTimeout(() => this.stop(a, "time_limit"), TURN_LIMIT_MS));
+    a.timers.push(setTimeout(() => this.stop(a, "time_limit"), TURN_LIMIT_MINUTES * this.timings.minuteMs));
     for (const t of a.timers) t.unref();
     // The CLI is given its prompt once its start is said: nothing it answers can be said before it. One nobody wants any
     // more is never given it.
@@ -388,6 +392,7 @@ export class CeoRuns implements BeforeApplicationShutdown {
       return;
     }
     if (!isRecord(parsed)) return;
+    a.waiting = waitsFor(a.waiting, parsed);
     const violation = a.rt.violation(parsed);
     if (violation !== null) return this.refuse(a, violation);
     for (const e of a.mapper.push(parsed)) this.onMapped(a, e);
@@ -444,7 +449,7 @@ export class CeoRuns implements BeforeApplicationShutdown {
     if (a.refused !== null) return { state: "failed", code: "tool_refused", detail: null };
     const o = decideOutcome({ stoppedBy: a.stoppedBy === null ? null : a.stoppedBy === "server_restart" || a.stoppedBy === "lost" ? "server_restart" : "user_stop", exit, result: a.mapper.result, stderrTail: tail(a.stderr, 6), cli: a.rt.label });
     if (o.type === "session.completed") return { state: "completed", code: null, detail: null };
-    if (o.type === "session.interrupted") return { state: "interrupted", code: a.stoppedBy ?? "stopped", detail: null };
+    if (o.type === "session.interrupted") return { state: "interrupted", code: a.stoppedBy ?? "stopped", detail: a.stoppedBy === "time_limit" && a.waiting !== null ? stillWaited(redactSecrets(a.waiting)) : null };
     return { state: "failed", code: "cli_error", detail: o.data.message.slice(0, 600) };
   }
 

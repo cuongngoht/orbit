@@ -4,7 +4,7 @@ import { type TodayPlan, type TodaySourceBehind } from "@orbit-web/contracts";
 import { ofItem, ofOrbitWork, type Entry, type FoundItem } from "../../today/domain/entry.js";
 import { orbitKey, type OrbitWork } from "../../today/domain/orbit-work.js";
 import { momentOf, placed, type Placed } from "../../today/domain/ranking.js";
-import { DAY_CONTEXT_LIMITS, dayContextOf, dayGivenLine, dayTaskLines, relabelled, type DayFacts } from "./day-context.js";
+import { DAY_CONTEXT_LIMITS, dayContextOf, dayGivenLine, dayTaskLines, relabelled, type DayFacts, type DayTold } from "./day-context.js";
 
 const HCM = "Asia/Ho_Chi_Minh";
 // Monday 28 December 2026, 08:05 in Ho Chi Minh City.
@@ -23,7 +23,7 @@ const work = (n: number, o: Partial<OrbitWork> = {}): OrbitWork => ({
 const planned = (e: Entry, plan: Partial<TodayPlan>): Entry => ({ ...e, view: { ...e.view, plan: { ...e.view.plan, ...plan } } });
 const list = (...entries: Entry[]): Placed[] => placed(entries, MOMENT);
 const given = (things: Placed[], o: Partial<DayFacts> = {}) =>
-  dayContextOf({ now: NOW, timezone: HCM, ends: Date.parse("2026-12-28T12:00:00Z"), things, waited: things.length, withheld: [], unread: [], complete: true, busy: [], missions: {}, ...o });
+  dayContextOf({ now: NOW, timezone: HCM, ends: Date.parse("2026-12-28T12:00:00Z"), things, waited: things.length, withheld: [], unread: [], complete: true, watches: true, busy: [], missions: {}, ...o });
 const lineOf = (e: Entry, o: Partial<DayFacts> = {}): string => given(list(e), o).lines[2] ?? "";
 
 test("each thing is one line under its label, with what is known of it and who says so", () => {
@@ -57,14 +57,25 @@ test("the clock, how many there are, whose are kept back and what was not read a
   const behind = (o: Partial<TodaySourceBehind> = {}): TodaySourceBehind => ({ sourceId: id(1), connectionId: id(2), provider: "azure_devops", title: "contoso/Payroll", standing: "failing", trouble: null, lastSuccessAt: "2026-12-27T10:00:00.000Z", ...o });
   const { lines } = given(list(ofItem(item(1), HCM), ofItem(item(2), HCM)), { waited: 9, complete: false, withheld: ["microsoft_teams"], unread: [behind(), behind({ provider: "github", title: "acme/api", standing: "signed_out", lastSuccessAt: null })], busy: [{ key: `item:${id(2)}`, start: "2026-12-28T06:30:00.000Z", end: "2026-12-28T07:00:00.000Z" }, { key: "orbit:decision:x", start: "2026-12-29T02:00:00.000Z", end: "2026-12-29T02:30:00.000Z" }] });
   assert.equal(lines[0], "It is Monday 2026-12-28, 08:05, where the owner is (Asia/Ho_Chi_Minh); their day ends at 19:00.");
-  assert.equal(lines[1], "The first 2 of the 9 that wait for the owner, the most pressing first:");
+  assert.equal(lines[1], "The first 2 of the 9 that wait for the owner as far as Orbit knows, the most pressing first:");
   assert.deepEqual(lines.slice(4), [
     "Times the owner set aside already: 13:30-14:00 for W2, 2026-12-29 09:00-09:30 for something not given here.",
     "The owner keeps back what waits for them at Microsoft Teams: it is not given to you.",
     'Not read as it should be, so more may wait there than is listed: "contoso/Payroll" at Azure DevOps (its last reading failed; last read 2026-12-27 17:00), "acme/api" at GitHub (the owner\'s sign-in there ended; last read never).',
   ]);
   assert.deepEqual(given([]).lines.slice(1), ["Nothing of it waits for the owner now."]);
-  assert.deepEqual(given([], { complete: false, now: Date.parse("2026-12-28T12:00:00Z") }).lines, ["It is Monday 2026-12-28, 19:00, where the owner is (Asia/Ho_Chi_Minh); their day ended at 19:00.", "Nothing of it waits for the owner now.", "Not all of it could be read: more may wait than is listed."]);
+  assert.deepEqual(given([], { complete: false, now: Date.parse("2026-12-28T12:00:00Z") }).lines, ["It is Monday 2026-12-28, 19:00, where the owner is (Asia/Ho_Chi_Minh); their day ended at 19:00.", "Nothing of it waits for the owner now, as far as Orbit knows.", "Not all of it was read: more may wait than is listed."]);
+});
+
+test("that this is all there is, is said only of what was read to the end; and that nothing is watched, where nothing is", () => {
+  const two = list(ofItem(item(1), HCM), ofItem(item(2), HCM));
+  const counted = (o: Partial<DayFacts>): string | undefined => given(two, o).lines[1];
+  assert.equal(counted({}), "All 2 that wait for the owner, the most pressing first:");
+  assert.equal(counted({ complete: false }), "The 2 that wait for the owner as far as Orbit knows, the most pressing first:");
+  assert.equal(counted({ waited: 9 }), "The first 2 of the 9 that wait for the owner, the most pressing first:");
+  const nothing = { complete: false, watches: false };
+  assert.deepEqual(given([], nothing).lines.slice(1), ["Nothing of it waits for the owner now, as far as Orbit knows.", "Nothing is watched at a provider: only what waits inside Orbit is known here."]);
+  assert.deepEqual(given([], { ...nothing, withheld: ["github"] }).lines.slice(2), ["The owner keeps back what waits for them at GitHub: it is not given to you.", "Nothing else is watched at a provider: only what waits inside Orbit is known here."]);
 });
 
 test("what Orbit asks for by itself says for which part of the day, in which language, and that nobody reads the answer", () => {
@@ -75,10 +86,15 @@ test("what Orbit asks for by itself says for which part of the day, in which lan
 });
 
 test("what an answer stood on is counted, and never named", () => {
-  const told = { now: NOW, timezone: HCM, ends: NOW + 1, things: list(ofItem(item(1, { title: "Secret title" }), HCM), ofOrbitWork([work(2, { title: "Secret question" })], HCM)[0] as Entry), waited: 5, withheld: ["microsoft_teams" as const], unread: [], complete: false, busy: [] };
-  const line = dayGivenLine(told);
-  assert.equal(line, "Orbit Today, as it was 2026-12-28 08:05: the first 2 of 5 that waited for the owner (GitHub, Orbit itself). Microsoft Teams was kept back. Not all of it could be read.");
-  assert.equal(dayGivenLine({ ...told, things: [], waited: 0, withheld: [], complete: true }), "Orbit Today, as it was 2026-12-28 08:05: nothing of it waited for the owner.");
+  const told: DayTold = { now: NOW, timezone: HCM, ends: NOW + 1, things: list(ofItem(item(1, { title: "Secret title" }), HCM), ofOrbitWork([work(2, { title: "Secret question" })], HCM)[0] as Entry), waited: 5, withheld: ["microsoft_teams"], unread: [], complete: false, watches: true, busy: [] };
+  const line = (o: Partial<DayTold> = {}): string => dayGivenLine({ ...told, ...o }).replace("Orbit Today, as it was 2026-12-28 08:05: ", "");
+  assert.equal(line(), "the first 2 of 5 that waited for the owner as far as Orbit knew (GitHub, Orbit itself). Microsoft Teams was kept back. Not all of it was read.");
+  assert.equal(line({ waited: 2, withheld: [] }), "the 2 that waited for the owner as far as Orbit knew (GitHub, Orbit itself). Not all of it was read.");
+  assert.equal(line({ waited: 2, withheld: [], complete: true }), "all 2 that waited for the owner (GitHub, Orbit itself).");
+  const none = { things: [], waited: 0, withheld: [] };
+  assert.equal(line({ ...none, complete: true }), "nothing of it waited for the owner.");
+  assert.equal(line({ ...none, watches: false }), "nothing of it waited for the owner, as far as Orbit knew. Nothing was watched at a provider.");
+  assert.equal(line({ ...none, watches: false, withheld: ["github"] }), "nothing of it waited for the owner, as far as Orbit knew. GitHub was kept back. Nothing else was watched at a provider.");
 });
 
 test("an earlier answer names each thing by the label it has now", () => {

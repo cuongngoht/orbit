@@ -67,3 +67,24 @@ export function classifyCliFailure(obs: CliFailureObservation): ClassifiedCliFai
   const detail = `${why}${cleanTail.length > 0 && !redundantTail ? ` (${cleanTail})` : ""}.`;
   return { kind: "cli_error", detail };
 }
+
+// What an AI CLI says it waits for outside while it goes on trying -- its provider not reached, a limit --, until the
+// next thing it does (null). As OBSERVED behind a way out that refused every host: codex-cli 0.169.0 says it in an
+// `error` line and waits for the network without an end of its own; Claude Code 2.1.328 says each of its ten tries, and
+// then gives up by itself. The words of an `error` line are the CLI's: whoever shows them takes secrets out first, so
+// they are kept whole here.
+export function waitsFor(before: string | null, line: Readonly<Record<string, unknown>>): string | null {
+  if (line.type === "error" && typeof line.message === "string") return line.message.replace(/\s+/g, " ").trim() || null;
+  if (line.type !== "system") return null;
+  if (line.subtype !== "api_retry") return before;
+  return `${String(line.attempt)} of ${String(line.max_retries)} tries failed${typeof line.error_status === "number" ? ` (HTTP ${line.error_status})` : ""}`;
+}
+
+const WAIT_LENGTH = 300;
+
+// Said of a run whose own time limit stopped it while it waited: a limit alone would hide what it was that never came.
+export function stillWaited(waiting: string | null): string | null {
+  if (waiting === null) return null;
+  const said = waiting.length <= WAIT_LENGTH ? waiting : `${waiting.slice(0, WAIT_LENGTH).replace(/\s+\S*$/, "")}\u2026`;
+  return `It was still waiting for its AI provider when its time was over: ${said}${/[.!?\u2026]$/.test(said) ? "" : "."}`;
+}

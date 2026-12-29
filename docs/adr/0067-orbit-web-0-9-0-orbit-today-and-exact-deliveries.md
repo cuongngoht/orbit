@@ -170,7 +170,8 @@ There is no second mission engine, approval ledger, scheduler or audit log.
   seen, and what was already there at the first reading is never called new.
 - What ended stays for seven days, with how it ended. What was only delivered to be read is listed and not counted.
 - "All done" is never said while a source is incomplete; the page says "4 of 5 sources are up to date" instead, names
-  the others with why, and counts what is kept and not shown.
+  the others with why, and counts what is kept and not shown. A paused source is not a complete one, and where nothing is
+  watched only Orbit's own is known: the page, the briefing and what the CEO is told say "nothing" of that much alone.
 - A page of the list carries the moment it was first made at, so the next one goes on from the same day and skips
   nothing. The counts are those of everything, whatever is filtered.
 - Reading has no effect. That a person looked at an item is said by the page in a request of its own, up to the event it
@@ -697,9 +698,14 @@ Everything that changes something is recorded either way.
 | `teams.read` | people, services and employees | an employee's reading of a Teams conversation it was let read, which is its resource |
 | `teams.send` | people, services and employees | a message to a Teams chat; a person approves it, unless the owner's policy says otherwise |
 
-Lock order is ADR 0064's: capacity, then an account's audit chain, then its rows. No transaction is held across a network
-or a model call. A long job holds a lease with its own id, and what it writes back is written only while it still holds
-it.
+Lock order is ADR 0064's: capacity, then an account's audit chain, then its rows. A long job holds a lease with its own id,
+and what it writes back is written only while it still holds it.
+
+No transaction is held across a network or a model call. What has to be asked of somebody else is asked before one opens,
+and what they said is judged again inside it, in its turn. Every test file that starts a server holds to that: it fails when
+a program was started, a provider or a mailbox asked, or an AI set to work inside a transaction, whatever else it tests
+(`testing/outside.ts`). That is how two places of 0.8.2 were found: giving work that brings a repository asked GitHub or
+Azure DevOps with the account's records locked, and a run's record asked the programs here for their versions.
 
 ## F1 to F9 against the source
 
@@ -770,6 +776,13 @@ Paths are under `integrations/orbit-web/apps/api/src/` unless they start with `p
 | Giving the Factory a requirement | an exclusion, a risk, a criterion and two reasons were filled in, and recorded as the owner's | only what they said; at least one thing it is held to has to be said |
 | The databases and AI providers a project allows, and what it may spend | held to, and shown nowhere | on the project's page, where the first two are chosen |
 | Archiving a database, revoking, retiring or taking back a capability, suspending the Factory, turning it off | at once | asked once more |
+| Giving work that brings a repository, while GitHub or Azure DevOps answers slowly | everybody else of the account waited, for as long as the answer took | asked before anything is locked; the answers are the same |
+| The record of an employee's run on Claude | named no version until a chat had run since the server's start | names it, from the first run on |
+| A connection to OpenAI Codex with an API key | an error, and used for nothing: the image's Codex says it in other words than its earlier versions did | connected; both ways of saying it are understood |
+| An employee's attempt, or an answer of the CEO, that is stopped at its time limit while its AI provider cannot be reached | says that it took too long | says also what it was still waiting for, in the words of the AI's own program |
+| What a mission's page says of a run that waits | that memory is in use and that it starts by itself, whatever it waits for, and also where it can never start | that it starts by itself once that is over; or that it does not, and where it is told what would let it |
+| Why a hand-in of the Factory waits, in Needs me | cut after 140 characters, inside a word too | up to 240 characters, at a word's end, with a sign where it goes on |
+| A link to a section of Settings, on a phone where Settings is open at its list | the list stayed | the section opens |
 | The timeline of an order | called a repair done that was never made, and any candidate's tree verified; cut evidence at twelve without a word | says what was done, by whom, and how many there are |
 | A person's own time zone in a browser that calls it by an old name | kept and shown as `Asia/Saigon` | by the name it has now, and offered once |
 | Signing in to Orbit Web | user name and password | the same; and with Microsoft, for an account its person let in with that password |

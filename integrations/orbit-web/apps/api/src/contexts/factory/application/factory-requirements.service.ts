@@ -18,6 +18,7 @@ import {
   isWorkforceId,
   type FactoryOrderView,
   type FactoryRequirementView,
+  type FactoryTransferRequest,
   type FactoryTransferResult,
   type MissionAccepted,
   type MissionRepositoryRequest,
@@ -241,6 +242,8 @@ export class FactoryRequirementsService {
     const orbitId = actor.command.orbitId;
     const scope: IdempotencyScope = { orbitId, actor: actor.command.actor, operation: "factory.transfer", key };
     const canonicalRequest = { requirementId, expectedVersion, ...req };
+    // What its project's connectors say of the repositories is asked before the transfer holds anything.
+    const against = await this.missions.connectorRefusals(scope, await this.boundRepositories(orbitId, requirementId, req));
 
     return this.governance.command(actor, "factory.transfer", requirementId, async () => {
       // 1. Current authorization & account visibility BEFORE returning any stored idempotent answer.
@@ -453,6 +456,9 @@ export class FactoryRequirementsService {
             },
             internalKey,
             origin,
+            null,
+            null,
+            against,
           ),
       );
 
@@ -553,6 +559,17 @@ export class FactoryRequirementsService {
       await this.idempotency.complete(scope, canonicalRequest, answer);
       return answer;
     });
+  }
+
+  // The repositories of the project a transfer names, as their connectors know them. The transfer reads the project again
+  // itself, and is refused where that is not what the person was shown.
+  private async boundRepositories(orbitId: string, requirementId: string, req: FactoryTransferRequest): Promise<MissionRepositoryRequest[]> {
+    const requirement = isWorkforceId(requirementId) ? await this.repo.getRequirement(orbitId, requirementId) : null;
+    const bindingId = requirement?.revisionId === req.revisionId ? (req.projectBindingId ?? requirement.current.projectBindingId) : null;
+    const binding = bindingId === null ? null : await this.repo.getBinding(orbitId, bindingId);
+    if (binding === null) return [];
+    const bound = new Set(binding.config.allowedRepositoryIds);
+    return (await this.accessStore.catalog(orbitId)).filter((c) => bound.has(c.id)).map((c) => ({ source: c.source, id: c.externalId, branch: null }));
   }
 
   // ---- orders ------------------------------------------------------------------------------------------------------

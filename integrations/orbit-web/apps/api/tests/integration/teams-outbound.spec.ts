@@ -584,6 +584,7 @@ describe("an employee proposes a message to a Teams chat, and Orbit Web sends it
     const c = rooms["Two servers"];
     const list = await propose(c, `${SAID}: a`, `${SAID}: b`, `${SAID}: c`);
     const second = await kit.another({ dataDir: h.dataDir, database: h.database, signIn: false });
+    leaks.listen();
     try {
       teams.fault(SAYS, "lose", 1);
       await Promise.all(list.map((m) => approve(m.id)));

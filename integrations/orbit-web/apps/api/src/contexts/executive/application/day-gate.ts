@@ -103,7 +103,7 @@ export class DayGate {
     if (denied !== null) return { code: "policy", message: denied };
     if (s.briefing === null || s.briefing.period !== s.day) return { code: s.preferences.briefingOn ? "no_briefing" : "briefing_off", message: withoutBriefing(s.preferences, s.day) };
     if (s.now >= s.ends) return { code: "day_over", message: `Your day is over: it ended at ${localOf(s.preferences.timezone, s.ends).time}.` };
-    if ((await this.reading.count(orbitId, s.settings)) === 0) return { code: "nothing_to_do", message: "Nothing that your CEO may be given waits for you now, so there is nothing to plan." };
+    if ((await this.reading.count(orbitId, s.settings)) === 0) return { code: "nothing_to_do", message: "As far as Orbit knows, nothing that your CEO may be given waits for you now, so there is nothing to plan." };
     if (s.used >= s.settings.runsADay) return { code: "budget_used", message: `Your CEO's AI ran ${s.used === 1 ? "once" : `${s.used} times`} for plans of today, which is all you allow a day. You can allow more in ${WHERE}.` };
     return null;
   }

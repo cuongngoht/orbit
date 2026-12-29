@@ -34,6 +34,7 @@ import { hashPassword } from "../modules/auth/passwords.js";
 import { SESSION_COOKIE } from "../modules/auth/principals.js";
 import { createTestDatabase, type TestDatabase } from "./database.js";
 import { FakeProcessPort, program, type Call, type FakeChild } from "./fake-process.js";
+import { Outside } from "./outside.js";
 
 // The repository's own Orbit plugin: the nearest directory above this file whose manifest names "orbit".
 export function orbitPluginDir(): string {
@@ -298,7 +299,8 @@ export async function startHarness(o: HarnessOptions = {}): Promise<Harness> {
   ensureDataDirs(config.data);
   const fake = o.fake ?? signedIn(new FakeProcessPort(new NodeProcessPort()));
   let builder = Test.createTestingModule({ imports: [AppModule.forRoot(config)] }).overrideProvider(PROCESS_PORT).useValue(fake);
-  for (const [token, value] of o.overrides ?? []) builder = builder.overrideProvider(token).useValue(value);
+  const outside = new Outside();
+  for (const [token, value] of o.overrides ?? []) builder = builder.overrideProvider(token).useValue(outside.heard(token, value));
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ ...NEST_OPTIONS, logger: false });
   configureApp(app, config);
@@ -308,6 +310,8 @@ export async function startHarness(o: HarnessOptions = {}): Promise<Harness> {
   config.port = port;
   const url = `http://127.0.0.1:${port}`;
   const db = app.get(Db);
+  outside.of(db);
+  const unwatch = fake.watch(outside.program);
   const identities = claudeIdentities(fake);
   const before = identities.fallback;
   const fallback: ClaudeIdentities["fallback"] = async (accountId) => {
@@ -420,6 +424,7 @@ export async function startHarness(o: HarnessOptions = {}): Promise<Harness> {
     sql: (text, params = []) => db.query(text, params),
     close: async (keepData = false) => {
       await app.close();
+      unwatch();
       // A server beside another one of the same installation: that one goes on answering for the accounts.
       if (identities.fallback === fallback) identities.fallback = before;
       if (keepData) return;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { classifyCliFailure } from "./run-failure.js";
+import { classifyCliFailure, stillWaited, waitsFor } from "./run-failure.js";
 
 describe("CLI failure diagnostic classifier (execution domain)", () => {
   test("classifies RESOURCE_EXHAUSTED / 429 quota errors cleanly with reset window and Repin guidance without raw truncated JSON", () => {
@@ -67,5 +67,42 @@ describe("CLI failure diagnostic classifier (execution domain)", () => {
     });
     assert.equal(signaled.kind, "cli_error");
     assert.equal(signaled.detail, "the AI CLI was stopped by SIGKILL (OOM killer terminated child).");
+  });
+});
+
+// The lines are what the CLIs of the image printed behind a way out that refused every host (2026-12-29).
+describe("what an AI CLI says it waits for while it goes on trying", () => {
+  const after = (...lines: Record<string, unknown>[]): string | null => lines.reduce<string | null>(waitsFor, null);
+  const offline = { type: "error", message: "Reconnecting... waiting for network (Connection failed: error sending request)" };
+
+  test("codex-cli says it on a line of its own, and waits for the network without an end", () => {
+    const fallsBack = { type: "item.completed", item: { id: "item_0", type: "error", message: "Falling back from WebSockets to HTTPS transport." } };
+    const again = { type: "error", message: "Reconnecting... 2/5 (stream disconnected before completion: URL error)" };
+    assert.equal(after({ type: "thread.started", thread_id: "t" }, { type: "turn.started" }), null);
+    assert.equal(after({ type: "turn.started" }, again, fallsBack, offline), offline.message);
+    assert.equal(stillWaited(offline.message), "It was still waiting for its AI provider when its time was over: Reconnecting... waiting for network (Connection failed: error sending request).");
+  });
+
+  test("Claude Code says each of its tries, and with which status one was refused", () => {
+    const again = (attempt: number, error_status: number | null) => ({ type: "system", subtype: "api_retry", attempt, max_retries: 10, retry_delay_ms: 33019, error_status, error: "unknown" });
+    assert.equal(after({ type: "system", subtype: "init", tools: [] }, again(6, null)), "6 of 10 tries failed");
+    assert.equal(after(again(6, null), again(7, 529)), "7 of 10 tries failed (HTTP 529)");
+    assert.equal(after(again(7, 529), { type: "system", subtype: "status" }), "7 of 10 tries failed (HTTP 529)", "another line about itself is no answer");
+  });
+
+  test("the next thing it does ends the wait, and nothing is said of one that is over", () => {
+    assert.equal(after(offline, { type: "item.started", item: { id: "i", type: "agent_message" } }), null);
+    assert.equal(after(offline, { type: "turn.failed", error: { message: "quota" } }), null);
+    assert.equal(after({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, error_status: null }, { type: "assistant", message: { content: [] } }), null);
+    assert.equal(stillWaited(null), null);
+  });
+
+  test("it is one line, kept whole until secrets are out of it, and said no longer than a line", () => {
+    const long = after({ type: "error", message: `Reconnecting...\n${"later ".repeat(100)}` });
+    assert.equal(long, `Reconnecting... ${"later ".repeat(100).trim()}`);
+    const said = stillWaited(long) ?? "";
+    assert.ok(said.length < 400 && said.endsWith("later later\u2026"), said);
+    assert.equal(after({ type: "error", message: " " }), null);
+    assert.equal(after({ type: "error" }), null);
   });
 });

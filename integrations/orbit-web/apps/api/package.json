@@ -15,7 +15,8 @@
     "test:integration": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 --test-reporter=spec \".spec-dist/tests/integration/**/*.spec.js\"",
     "start": "node --disable-warning=ExperimentalWarning dist/main.js",
     "test:sandbox": "npm run test:compile && node --disable-warning=ExperimentalWarning --test --test-concurrency=1 --test-timeout=1800000 --test-reporter=spec \".spec-dist/tests/sandbox/**/*.spec.js\"",
-    "test:native": "npm run test:compile && node --disable-warning=ExperimentalWarning --test --test-concurrency=1 --test-timeout=600000 --test-reporter=spec \".spec-dist/tests/native/**/*.spec.js\""
+    "test:native": "npm run test:compile && node --disable-warning=ExperimentalWarning --test --test-concurrency=1 --test-timeout=600000 --test-reporter=spec \".spec-dist/tests/native/**/*.spec.js\"",
+    "test:live": "npm run test:compile && node --disable-warning=ExperimentalWarning --test --test-concurrency=1 --test-timeout=3600000 --test-reporter=spec \".spec-dist/tests/live/**/*.spec.js\""
   },
   "dependencies": {
     "@nestjs/common": "12.5.1",

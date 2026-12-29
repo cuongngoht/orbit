@@ -23,7 +23,7 @@ import { cutText } from "../../../common/plain-text.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { Inject, Injectable, type OnModuleInit, Optional } from "@nestjs/common";
 import type { Confinement, MissionDelegation, MissionRepositoryRequest, RunPurpose } from "@orbit-web/contracts";
-import { MISSION_REPOSITORIES, type MissionRepositories, type MissionRepository as ResolvedRepository, type RepositoryHolders } from "./mission-repositories.port.js";
+import { MISSION_REPOSITORIES, type ConnectorRefusals, type MissionRepositories, type MissionRepository as ResolvedRepository, type RepositoryHolders } from "./mission-repositories.port.js";
 import {
   checkAccept,
   checkHandOver,
@@ -91,6 +91,9 @@ export interface GivenInput {
   title?: string;
   confined?: Confinement;
 }
+
+// The connectors have nothing against what a mission brings: it brings nothing, or they were asked already.
+export const NOTHING_AGAINST: ConnectorRefusals = new Map();
 
 const refusedBy = (r: FactoryRefusal): DomainError => new DomainError(r.kind, r.code, r.message, r.details);
 
@@ -169,8 +172,9 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
   // person's only when the actor is the account's owner. `given`: its input, and the template revision it is made from (a
   // template's mission: its key answers the same template revision and input again). `delegation` (0.8.2): the
   // departments the owner confirmed for a plan the CEO proposed -- kept on the mission, and what its repositories are held
-  // to (the CEO passes the work to those departments alone).
-  async create(actor: Actor, body: unknown, key: unknown, origin: MissionOrigin, given: GivenInput | null = null, delegation: MissionDelegation | null = null): Promise<StoredAnswer> {
+  // to (the CEO passes the work to those departments alone). `against` (0.9.0): what the connectors said of its repositories,
+  // from a caller that makes it in a transaction of its own and so asked before (connectorRefusals).
+  async create(actor: Actor, body: unknown, key: unknown, origin: MissionOrigin, given: GivenInput | null = null, delegation: MissionDelegation | null = null, against: ConnectorRefusals | null = null): Promise<StoredAnswer> {
     if (!originFits(origin, actor.principal.kind)) throw refused("origin_not_a_person", "Only a person gives a person's mission: whatever else gives one says where it came from.");
     if (isRecord(body) && body.target !== undefined && body.targetEmployeeId !== undefined) {
       const t = body.target as { kind?: unknown; employeeId?: unknown };
@@ -185,6 +189,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     const template = given?.template ?? null;
     const own = { ...(given?.title === undefined ? {} : { title: given.title }), ...(given?.confined === undefined ? {} : { confined: given.confined }) };
     const asked: unknown = template !== null ? { template, input: given?.input, ...own } : { ...req, ...(given === null ? {} : { input: given.input }), ...(delegation === null ? {} : { delegation: delegation.departments }) };
+    const refusals = against ?? (await this.connectorRefusals(scope, req.repositories));
     try {
       return await this.governance.command(actor, "mission.create", req.target.kind === "employee" ? req.target.employeeId : req.target.kind, async () => {
         // A replay answers what the first request was answered, even after the slot moved.
@@ -229,7 +234,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         // The CEO gives work only to departments (roles.ts): by its slot or by its name, work for it waits for nobody.
         if (el.appointment?.role === "ceo" && el.appointment.active && (await this.org.departmentsManaged(orbitId)) === 0) throw conflictWith("ceo_needs_departments", CEO_NEEDS_DEPARTMENTS, { target: req.target });
         if (req.workspaceId !== null) await this.sources.check(orbitId, req.workspaceId, req.sourceRevisionIds);
-        const repositories = await this.repositoriesFor(orbitId, employeeId, req.repositories, delegation !== null ? delegation.departments.map((d) => d.departmentId) : repositoryHolders(req.target, el.appointment));
+        const repositories = await this.repositoriesFor(orbitId, employeeId, req.repositories, delegation !== null ? delegation.departments.map((d) => d.departmentId) : repositoryHolders(req.target, el.appointment), refusals);
         const execution = req.execution === undefined ? el.execution : await this.hiring.executionFor(orbitId, { ...el.execution, ...(req.execution.model !== undefined ? { model: req.execution.model } : {}), ...(req.execution.effort !== undefined ? { effort: req.execution.effort } : {}) }, el.departmentId);
         const held = await this.assignments.heldBy(orbitId, employeeId);
         if ((held !== null || !el.eligible) && req.whenBusy === "reject") throw await this.busy(orbitId, employeeId, held, el, actor.command.correlationId);
@@ -266,6 +271,14 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       }
       throw err;
     }
+  }
+
+  // What the connectors have against the repositories a new mission would bring, asked before anything is held: no
+  // transaction waits for GitHub or Azure DevOps. A request that was answered before (`scope`: its key) asks nobody.
+  async connectorRefusals(scope: IdempotencyScope, asked: readonly MissionRepositoryRequest[]): Promise<ConnectorRefusals> {
+    if (asked.length === 0 || this.repositories === null) return NOTHING_AGAINST;
+    if (this.db.inTransaction()) throw new Error("A mission's repositories are asked about before the transaction that makes it opens.");
+    return (await this.idempotency.answered(scope)) ? NOTHING_AGAINST : this.repositories.refusals(scope.orbitId, asked);
   }
 
   // Who a target names NOW, its slot's row held: refused when nobody holds it, its holder is suspended, or it is not who
@@ -700,10 +713,10 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
 
   // The repositories a new mission asks for, each held to what its employee -- or the departments it may pass the work to
   // -- may read.
-  private async repositoriesFor(orbitId: string, employeeId: string, asked: readonly MissionRepositoryRequest[], via: RepositoryHolders): Promise<ResolvedRepository[]> {
+  private async repositoriesFor(orbitId: string, employeeId: string, asked: readonly MissionRepositoryRequest[], via: RepositoryHolders, against: ConnectorRefusals): Promise<ResolvedRepository[]> {
     if (asked.length === 0) return [];
     if (this.repositories === null) throw invalid("repositories_unavailable", "This installation brings no repository into an employee's work.");
-    return this.repositories.resolve(orbitId, employeeId, asked, via);
+    return this.repositories.resolve(orbitId, employeeId, asked, via, against);
   }
 
   async started(actor: Actor, assignmentId: string, fence: number): Promise<void> {

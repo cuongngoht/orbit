@@ -122,7 +122,10 @@ const SCREENS = [
   { id: "employee-repositories", hash: (s) => `#/office/employee/${s.org.ids.Minh}/repositories`, since: "0.8.2" },
   { id: "employee-access", hash: (s) => `#/office/employee/${s.org.ids.Oanh}/access`, since: "0.8.2" },
   { id: "governance", hash: () => "#/governance/overview" },
-  { id: "settings", hash: () => "?settings=account#/" },
+  // Where one begins, with nothing chosen; and the settings over it. (Up to 0.8.2 "settings" asked for an address the app
+  // does not read, and what stands under that name in those captures is the page behind it.)
+  { id: "new-session", hash: () => "#/" },
+  { id: "settings", hash: () => "#/?settings=account" },
   // Orbit Today (0.9.0): the day, one thing at a provider, what would be given of it, one that was given away with the
   // mission that came of it, a review with the draft that was prepared of it, a question inside Orbit, the day's briefing, the
   // plan her CEO made of it; the person's own sign-ins with what is watched, how their day runs, and what their CEO is given;
@@ -258,7 +261,7 @@ try {
     }
     await context.close();
   }
-  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs) , on a person's own day (tests/ui/lib/today.mjs) and on three companies with a Software Factory (tests/ui/lib/factory.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Controls out of use | Regions wider than shown |", "|---|---|---|---|---|---|---|"];
+  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs), on a person's own day (tests/ui/lib/today.mjs) and on three companies with a Software Factory (tests/ui/lib/factory.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Controls out of use | Regions wider than shown |", "|---|---|---|---|---|---|---|"];
   const cell = (items) => (items.length === 0 ? "0" : items.map((e) => e.replaceAll("|", "\\|").slice(0, 160)).join("<br>"));
   for (const r of rows) lines.push(`| ${r.screen} | ${r.viewport} | ${r.theme} | ${r.axe === null ? "not run" : r.axe.length === 0 ? "0" : r.axe.map((v) => `${v.id} (${v.nodes})`).join(", ")} | ${cell(r.errors)} | ${cell(r.header)} | ${cell(r.wider)} |`);
   writeFileSync(join(out, "REPORT.md"), `${lines.join("\n")}\n`);

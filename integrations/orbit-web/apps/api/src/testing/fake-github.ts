@@ -55,6 +55,8 @@ export class FakeGitHub extends FakeProvider {
   git: (r: GitHubRepo) => GitThere | null = () => null;
   // The names repositories had before: GitHub answers under them until another repository takes one.
   private readonly formerly = new Map<string, GitHubRepo>();
+  // How many of its answers said no more than that nothing is new since the last one.
+  unchanged = 0;
   // Every token GitHub ever gave (a test asserts that none is found anywhere else), and whose each one still is.
   readonly secrets: string[] = [];
   private readonly tokens = new Map<string, number>();
@@ -188,7 +190,10 @@ export class FakeGitHub extends FakeProvider {
     const headers = { "Content-Type": "application/json; charset=utf-8", Date: new Date().toUTCString(), ...(told.status === 200 ? { Etag: etag } : {}), "X-Github-Api-Version-Selected": a.headers.get("x-github-api-version") ?? "", "X-Ratelimit-Limit": "5000", "X-Ratelimit-Remaining": "4999", ...told.headers };
     const stdout = `HTTP/2.0 ${status} ${REASONS[status] ?? ""}\n${Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join("")}\r\n${same ? "" : text}`;
     const message = typeof told.body === "object" && told.body !== null ? String((told.body as { message?: unknown }).message ?? "") : "";
-    if (same) return { code: 1, stdout, stderr: "gh: HTTP 304\n" };
+    if (same) {
+      this.unchanged += 1;
+      return { code: 1, stdout, stderr: "gh: HTTP 304\n" };
+    }
     return status >= 300 ? { code: 1, stdout, stderr: `gh: ${message} (HTTP ${status})\n` } : { code: 0, stdout, stderr: "" };
   }
 

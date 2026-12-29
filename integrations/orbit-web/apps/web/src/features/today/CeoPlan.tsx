@@ -398,15 +398,20 @@ function Line({ l, p, m, taken, h, wrong, into, busy, onTake, onHours, onGive, g
 
 // ---- its page: all of it -----------------------------------------------------------------------------------------------------------------
 
+// How many of the things that waited it was given. That these were all, is said only where everything watched was read.
+function givenText({ given: n, waited: all, complete }: CeoPlanView, t: T): string {
+  const how = n < all ? "Some" : n === 1 ? "One" : "All";
+  return t(`today.ceo.plan.given${how}${complete ? "" : "Yet"}`, { n, all });
+}
+
 // How much of the day the CEO was given, and what Orbit left out of its answer: what the plan is worth.
 function Had({ p }: { p: CeoPlanView }) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
-  const given = p.given === p.waited ? t(p.given === 1 ? "today.ceo.plan.givenOne" : "today.ceo.plan.givenAll", { n: p.given }) : t("today.ceo.plan.givenSome", { n: p.given, all: p.waited });
   return (
     <Section title={t("today.ceo.plan.had", { name: p.author.name })}>
-      <Text>{given}</Text>
+      <Text>{givenText(p, t)}</Text>
       {p.withheld.length > 0 && (
         <Text>
           {t("today.ceo.plan.kept", { providers: p.withheld.map((x) => originName(x, t)).join(", ") })} <Link href={settingsHref("ceo")}>{t("today.ceo.openSettings")}</Link>

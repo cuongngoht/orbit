@@ -39,6 +39,7 @@ import { EXTERNAL_EFFECT_FAULT, type ExternalCrashPoint } from "../contexts/fact
 import { PullRequestWorker } from "../contexts/factory/application/pull-request-worker.js";
 import { JobQueue } from "../contexts/shared/infrastructure/jobs.js";
 import { AzureAuthService } from "../modules/azure-auth/azure-auth.service.js";
+import type { AzureOrganization, AzureTeamProject } from "./fake-azure-devops.js";
 import type { AzurePipelineThere, AzureRunThere } from "./fake-azure-pipelines.js";
 import type { GitHubRepo } from "./fake-github.js";
 import type { GitHubRunThere, GitHubWorkflowThere } from "./fake-github-actions.js";
@@ -147,7 +148,7 @@ export abstract class Place {
   ) {}
 
   // The installation's own sign-in there, and what it may do with the repository.
-  abstract signIn(h: Harness): void;
+  abstract signIn(h: Pick<Harness, "config">): void;
   abstract mayWrite(yes: boolean): void;
   // The repository is gone, and there is another one under its name. Returns what puts the first one back.
   abstract replaced(): () => void;
@@ -232,7 +233,8 @@ export class OnGitHub extends Place {
   readonly opens = /^POST api\.github\.com\/repos\/acme\/tools\/pulls$/;
   readonly lists = /^GET api\.github\.com\/repos\/acme\/tools\/pulls\?/;
   private readonly robot;
-  private readonly there;
+  // What GitHub has of it.
+  readonly there: GitHubRepo;
 
   constructor(kit: Stands, git = new GitRepository("acme/tools")) {
     super(kit, git);
@@ -245,7 +247,7 @@ export class OnGitHub extends Place {
     return this.git.url;
   }
 
-  signIn(h: Harness): void {
+  signIn(h: Pick<Harness, "config">): void {
     this.kit.github.signedIn(h.config.data.github, this.robot);
   }
 
@@ -359,8 +361,9 @@ export class InAzureRepos extends Place {
   readonly opens = /^POST dev\.azure\.com\/Fabrikam\/.*\/pullrequests\?/;
   readonly lists = /^GET dev\.azure\.com\/Fabrikam\/.*\/pullrequests\?/;
   private readonly robot;
-  private readonly organization;
-  private readonly project;
+  // Whose it is, and the project it is in.
+  readonly organization: AzureOrganization;
+  readonly project: AzureTeamProject;
   private readonly there;
 
   constructor(kit: Stands, git = new GitRepository("fabrikam/web")) {
@@ -374,7 +377,7 @@ export class InAzureRepos extends Place {
     kit.azure.git = (r) => (r === this.there ? this.git : null);
   }
 
-  signIn(h: Harness): void {
+  signIn(h: Pick<Harness, "config">): void {
     this.kit.azure.signedIn(h.config.data.azure, this.robot);
   }
 
@@ -728,6 +731,12 @@ export class FactoryOffice extends TodayKit {
     for (const x of ok<FactoryOrderView[]>(await this.b.get("/api/factory/orders"))) if (goesOn(x)) await this.callsOff(x.id);
     const project = o.project === null ? null : o.project !== undefined && "revision" in o.project ? o.project : await this.binding(o.project);
     const order = await this.transfer(o.target ?? "PR_VERIFIED", project, o.objective);
+    return this.engineerOf(order);
+  }
+
+  // The engineer at an order somebody gave the Factory as a page does it.
+  takes(order: Pick<FactoryOrderView, "id" | "rootAssignmentId">): Promise<Engineer> {
+    this.assignments.add(order.rootAssignmentId);
     return this.engineerOf(order);
   }
 

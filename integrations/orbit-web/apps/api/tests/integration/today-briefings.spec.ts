@@ -268,6 +268,33 @@ describe("Orbit Today: the briefing of a working day", () => {
     assert.deepEqual(await periods(p.b), ["2038-02-03", "2038-02-02", "2038-02-01"]);
   });
 
+  test("what stands still is named by how long it was looked at: a list that says nothing new counts, a place that is silent does not", async () => {
+    kit.goTo("2038-02-08T02:00:00Z"); // Monday, 09:00
+    const p = await someone({ staleDays: 2 });
+    const [near, far] = [repository(p.gh), repository(p.gh)];
+    issue(near, "Left lying", p);
+    issue(far, "Not looked at", p);
+    const [sn, sf] = [await watch(p, near), await watch(p, far)];
+    await kit.read(p.b, sn, sf);
+    const morning = async (day: string): Promise<TodayBriefingView> => {
+      kit.goTo(`${day}T00:59:00Z`);
+      await kit.read(p.b, sn, sf);
+      await at(day);
+      return briefing(p.b, day);
+    };
+    assert.deepEqual(named(await morning("2038-02-09"), "stale"), []);
+    // From then on the far one does not answer.
+    github.fault(new RegExp(`/repos/acme/${far.name}`), { status: 502, body: { message: "Server Error" } }, 200);
+    try {
+      assert.deepEqual(named(await morning("2038-02-10"), "stale"), []);
+      const third = await morning("2038-02-11");
+      assert.deepEqual([third.needsYou, third.complete, named(third, "stale")], [2, false, ["Left lying"]], "nobody knows what happened to the other one since Tuesday");
+    } finally {
+      github.clearFaults();
+    }
+    assert.deepEqual(named(await morning("2038-02-12"), "stale").sort(), ["Left lying", "Not looked at"], "it answers again, and nothing had happened there either");
+  });
+
   test("the hour is the person's own when their clock is moved, and a day off has none", async () => {
     kit.goTo("2038-03-12T14:00:00Z"); // Friday, 09:00 in New York; the clock moves on Sunday the 14th
     const p = await someone({ timezone: "America/New_York", daysOff: ["2038-03-16"] });

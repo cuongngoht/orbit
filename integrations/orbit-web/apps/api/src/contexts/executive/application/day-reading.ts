@@ -114,7 +114,7 @@ export class DayReading {
       const withheld = (await this.connected(orbitId)).filter((p) => !settings.providers.includes(p));
       const { day, timezone } = list.moment;
       return {
-        told: { now, timezone, ends: dayEnds(list.preferences, day), things, waited: waiting.length, withheld, unread: worth.behind.map(behindOf), complete: worth.complete, busy: agendaOf(list.entries) },
+        told: { now, timezone, ends: dayEnds(list.preferences, day), things, waited: waiting.length, withheld, unread: worth.behind.map(behindOf), complete: worth.complete, watches: worth.watches, busy: agendaOf(list.entries) },
         items: things.flatMap((e) => e.itemId ?? []),
         given: { keys: things.map((e) => e.view.key), waited: waiting.length, withheld, sources: worth.sources, complete: worth.complete },
         day,
@@ -170,14 +170,16 @@ export function waitingFor({ entries }: TodayList, providers: readonly TodayProv
   return [...waiting.filter(isTheirs), ...waiting.filter((e) => !isTheirs(e))];
 }
 
-// How much of the providers' part was read as it should be: the sources of those that are given, no others.
-function worthOf({ sources, cut }: TodayList, providers: readonly TodayProvider[], hidden: number): { sources: DayPlanGiven["sources"]; behind: WatchedSource[]; complete: boolean } {
+// How much of the providers' part was read as it should be: the sources of those that are given, no others. With none
+// watched there, nothing is known of it.
+function worthOf({ sources, cut }: TodayList, providers: readonly TodayProvider[], hidden: number): { sources: DayPlanGiven["sources"]; behind: WatchedSource[]; complete: boolean; watches: boolean } {
   const chosen = sources.filter((s) => providers.includes(s.view.provider));
   const paused = chosen.filter((s) => s.standing === "paused").length;
   const behind = chosen.filter((s) => s.standing !== "paused" && s.standing !== "updated");
   return {
     sources: { watched: chosen.length - paused, updated: chosen.length - paused - behind.length, paused, hidden, behind: behind.map(({ view, standing }) => ({ sourceId: view.id, standing, trouble: view.trouble, lastSuccessAt: view.lastSuccessAt })) },
     behind,
-    complete: behind.length === 0 && paused === 0 && hidden === 0 && !cut,
+    complete: chosen.length > 0 && behind.length === 0 && paused === 0 && hidden === 0 && !cut,
+    watches: chosen.length > 0,
   };
 }

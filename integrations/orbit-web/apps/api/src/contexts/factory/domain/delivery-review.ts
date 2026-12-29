@@ -302,6 +302,14 @@ export function enrichFactoryHandoffSummary(rawSummary: string, review: FactoryD
   return combined.length <= 12_000 ? combined : `${trimmed.slice(0, Math.max(0, 12_000 - appendix.length - 4))}\n\n${appendix}`;
 }
 
+// As much of a sentence as its line holds, up to a word's end; what is left out is not passed over in silence.
+function inRoom(text: string, room: number): string {
+  if (text.length <= room) return text;
+  const kept = text.slice(0, room - 1);
+  const end = kept.lastIndexOf(" ");
+  return `${kept.slice(0, end > room / 2 ? end : undefined).trimEnd()}…`;
+}
+
 // Where its pull request and its checks stand is said as it is now: that the hand-in lacked one of them is no news of it.
 const SAID_BY_ITSELF = ["pull_request", "required_checks"];
 
@@ -322,11 +330,11 @@ export function formatFactoryDecisionReason(review: FactoryDeliveryReviewView, h
   }
   parts.push(inShort(pr));
   if (checks.commit !== null) parts.push(`Checks: ${checksInWords(checks)}${checks.problem === null ? "" : ` (not read again since: ${checks.problem.why})`}`);
-  return parts.join(" · ").slice(0, 500);
+  return inRoom(parts.join(" · "), 500);
 }
 
 function inShort(pr: FactoryPullRequestReview): string {
-  const why = (pr.reason ?? "see the Factory's timeline").slice(0, 140);
+  const why = inRoom(pr.reason ?? "see the Factory's timeline", 240);
   const state = pr.state ?? "open";
   switch (pr.status) {
     case "opened":

@@ -29,6 +29,9 @@ export class Leaks {
 
   async assertNowhere(h: Harness, secrets: readonly string[]): Promise<void> {
     const found = (text: string): string[] => secrets.filter((s) => text.includes(s));
+    // (A server that started since would have silenced what is listened to, and nothing would be found in nothing.)
+    new Logger("Leaks").warn("is this heard?");
+    assert.match(this.logged.at(-1) ?? "", /is this heard\?/, "call listen() again after a server started");
     assert.deepEqual(found(this.logged.join("\n")), [], "a log");
     assert.deepEqual(found(JSON.stringify(this.streams.map((s) => s.events))), [], "a stream");
     const tables = await h.sql("SELECT table_schema AS s, table_name AS t FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')");

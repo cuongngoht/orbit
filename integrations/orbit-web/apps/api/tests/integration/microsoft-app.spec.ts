@@ -275,9 +275,11 @@ describe("the installation's Microsoft app", () => {
     await kit.teams(ann, lan);
     await h.close(true);
     const db = await kit.another({ dataDir: h.dataDir, database: h.database, env: { ORBIT_WEB_DISABLE_TIMERS: "1" } });
+    leaks.listen();
     await db.sql("UPDATE app.microsoft_app SET client = $1, version = version + 1", [crypto.randomUUID()]);
     await db.close(true);
     h = await kit.start({ dataDir: h.dataDir, database: h.database });
+    leaks.listen();
     ann = await h.signIn("octo");
     bob = await h.signIn("bob");
     assert.equal((await eventually(() => account(ann, lan), (x) => x.connection.state === "reauth_required")).connection.trouble?.code, "app_changed");

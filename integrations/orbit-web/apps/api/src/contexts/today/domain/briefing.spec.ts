@@ -125,6 +125,13 @@ test("what nothing happened to for as long as the person said, unless it was put
   assert.equal(d.parts.find((p) => p.section === "stale")?.lines[0]?.stillSince, still);
 });
 
+test("nothing is said to stand still for a time in which it was not read", () => {
+  const read = { checkedAt: iso(NOW - DAY) };
+  const moved = (days: number): string => iso(NOW - days * DAY);
+  const d = briefingOf(facts(entriesOf([item(1, read), item(2, read), item(3, { unsure: true })]), { lastMoved: new Map([[id(1), moved(5)], [id(2), moved(6)], [id(3), moved(9)]]) }));
+  assert.deepEqual(part(d, "stale"), [key(2)]);
+});
+
 test("what the person pinned comes first, before what presses", () => {
   const plans = new Map<string, KeptPlan>([[key(5), { round: 1, position: 1, slot: null, snoozedUntil: null, waitingOn: null, version: 1 }]]);
   const d = briefingOf(facts(entriesOf([item(1, { dueAt: "2027-01-04T00:00:00Z" }), item(5)]), {}, plans));

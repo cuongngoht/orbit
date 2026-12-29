@@ -184,7 +184,7 @@ describe("a briefing, on its page", () => {
     expect(within(region("Changed")).getByText("14")).toBeInTheDocument();
     expect(within(region("Changed")).getByText("And 13 more.")).toBeInTheDocument();
     expect(lines("Ended")).toEqual(["#31 Drop the old APIacme/app · Pull requestyou reviewed it, yesterday, 3:00 PM"]);
-    expect(lines("Not moving")).toEqual(["#5 Tidy the docsacme/app · Bugnothing happened to it since Tue, Nov 10, 8:00 AM"]);
+    expect(lines("Not moving")).toEqual(["#5 Tidy the docsacme/app · BugOrbit saw nothing happen to it since Tue, Nov 10, 8:00 AM"]);
     await userEvent.click(within(region("Needs your decision")).getByRole("link", { name: "Which market comes first?" }));
     expect(go).toHaveBeenLastCalledWith("today", DECISION);
     await waitFor(() => expect(a.calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([`${at}/read`]));
@@ -225,13 +225,23 @@ describe("a briefing, on its page", () => {
         sources: { watched: 3, updated: 1, paused: 1, hidden: 2, behind: [behind, { ...behind, sourceId: SOURCE_APP, title: null, provider: null, standing: "access_lost", lastSuccessAt: null }] },
       }),
     );
-    expect(await screen.findByText("Nothing that could be read needed you.")).toBeInTheDocument();
+    expect(await screen.findByText("As far as Orbit knew, nothing needed you.")).toBeInTheDocument();
     expect(screen.queryByText("Nothing needed you.")).toBeNull();
     expect(screen.getByText("The first one: how things stood when it was made.")).toBeInTheDocument();
     expect(screen.getByText(/1 of 3 sources were up to date\. 1 source was paused\. 2 things were left out/)).toBeInTheDocument();
     const said = screen.getAllByRole("listitem").map((li) => li.textContent!.replace(/\s+/g, " "));
     expect(said).toContain("acme/docs: could not be read. Last read yesterday, 8:30 AM.");
     expect(said).toContain("A source you no longer watch: no longer readable with your account.");
+  });
+
+  test.each([
+    ["everything watched was read", { complete: true }, "Nothing needed you.", "Nothing happened since yesterday, 8:00 AM."],
+    ["everything watched was paused", { complete: false, sources: { watched: 0, updated: 0, paused: 2, hidden: 0, behind: [] } }, "As far as Orbit knew, nothing needed you.", "As far as Orbit knew, nothing happened since yesterday, 8:00 AM."],
+    ["nothing was watched", { complete: false, sources: { watched: 0, updated: 0, paused: 0, hidden: 0, behind: [] } }, "As far as Orbit knew, nothing needed you.", "As far as Orbit knew, nothing happened since yesterday, 8:00 AM."],
+  ])("a quiet day is told by what was known of it: %s", async (_, over, needed, happened) => {
+    open(briefingView({ timezone: "UTC", needsYou: 0, news: { new: 0, changed: 0, done: 0 }, top: [], parts: [], ...over }));
+    expect(await screen.findByText(needed)).toBeInTheDocument();
+    expect(screen.getByText(happened)).toBeInTheDocument();
   });
 
   test("the others are listed, the newest first, and go on by their cursor; this one is not among them", async () => {

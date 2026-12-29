@@ -14,10 +14,19 @@ export type MissionRepository = AttemptRepository;
 // receiver may pass the work to ("all": the CEO's, any department in office).
 export type RepositoryHolders = readonly string[] | "all";
 
+// Why a repository's own connector does not let it be brought in now (it is signed out, it cannot be reached, it does not
+// list the repository), by the company's id of the repository. One that is not here has nothing against it.
+export type ConnectorRefusals = ReadonlyMap<string, Error>;
+
 export interface MissionRepositories {
-  // Each repository asked, if the company registered it and its employee -- or one of the departments named -- may read it
-  // at that branch; else refused, saying why. Each attempt is held again to what its own employee may read.
-  resolve(orbitId: string, employeeId: string, asked: readonly MissionRepositoryRequest[], via?: RepositoryHolders): Promise<MissionRepository[]>;
+  // What the connectors have against the repositories asked, each asked now. That starts GitHub CLI or the Azure CLI, so it
+  // is asked BEFORE a transaction opens, and nothing is refused here: what is said is handed to resolve(), which refuses in
+  // its own order. One the company has not registered is not asked about.
+  refusals(orbitId: string, asked: readonly MissionRepositoryRequest[]): Promise<ConnectorRefusals>;
+  // Each repository asked, if the company registered it, its employee -- or one of the departments named -- may read it at
+  // that branch and its connector had nothing against it; else refused, saying why. Each attempt is held again to what its
+  // own employee may read.
+  resolve(orbitId: string, employeeId: string, asked: readonly MissionRepositoryRequest[], via: RepositoryHolders, against: ConnectorRefusals): Promise<MissionRepository[]>;
   // What resolve() would let work given to that employee bring now, each at its default branch: every registered
   // repository its employee -- or one of the departments named -- may read, and whose access lets it.
   offered(orbitId: string, employeeId: string, via?: RepositoryHolders): Promise<MissionRepositoryOffer[]>;

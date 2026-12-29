@@ -44,7 +44,7 @@ import {
   type Employment,
   type ExecutiveIntent,
   type ExecutiveMissionFields,
-  type ExpectedAssignee,
+  type ExecutiveMissionRequest,
   type MissionAccepted,
   type MissionDelegation,
   type MissionTarget,
@@ -62,7 +62,8 @@ import { accepted } from "../../../common/errors.js";
 import { conflictWith, DomainError, invalid, missing, unprocessable } from "../../shared/domain.js";
 import { Idempotency, type IdempotencyScope, type StoredAnswer } from "../../shared/infrastructure/idempotency.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
-import { MissionsService } from "../../work/application/missions.service.js";
+import type { ConnectorRefusals } from "../../work/application/mission-repositories.port.js";
+import { MissionsService, NOTHING_AGAINST } from "../../work/application/missions.service.js";
 import { OrgReader } from "../../work/infrastructure/org.reader.js";
 import { AssignmentRepository, MissionRepository } from "../../work/infrastructure/repositories.js";
 import { EmployeeEligibility } from "../../workforce/application/eligibility.js";
@@ -221,6 +222,7 @@ export class ExecutiveService {
     const work = report === null && has("mission") ? accepted(checkExecutiveMission({ ...(body as object), proposalMessageId: null })) : null;
     const text = report === null && work === null ? accepted(checkExecutiveText(body)) : null;
     const scope = this.scopeOf(actor, "executive.conversation", key);
+    const against = work === null ? NOTHING_AGAINST : await this.missions.connectorRefusals(scope, work.mission.repositories);
     return this.governance.command(actor, "executive.conversation", "new", async () => {
       const prior = await this.idempotency.begin(scope, body);
       if (prior !== null) return prior;
@@ -232,7 +234,7 @@ export class ExecutiveService {
       let answer: StoredAnswer;
       if (text !== null && ceo !== null) answer = { status: 201, body: { conversationId: c.id, ...(await this.ask(c, owner, text.text, ceo, at)) } };
       else if (work !== null) {
-        const given = await this.giveIn(actor, owner, c, null, work.mission, work.expectedAssignee, key as string);
+        const given = await this.giveIn(actor, owner, c, work, key as string, against);
         if (given.status !== 201 && given.status !== 202) return given;
         answer = { status: 201, body: { conversationId: c.id, mission: given.body } };
       } else answer = { status: 201, body: { conversationId: c.id, message: await this.addReport(c, (report as { kind: ExecutiveReportKind }).kind), turn: null } };
@@ -426,6 +428,7 @@ export class ExecutiveService {
     if (!isIdempotencyKey(key)) throw invalid("idempotency_key_required", "Send an Idempotency-Key header (8-128 letters, digits, dots, dashes, colons or underscores) with every new mission.");
     const orbitId = actor.command.orbitId;
     const scope: IdempotencyScope = { orbitId, actor: actor.command.actor, operation: `executive.mission:${conversationId}`, key };
+    const against = await this.missions.connectorRefusals(scope, req.mission.repositories);
     return this.governance.command(actor, "executive.mission", conversationId, async () => {
       // The chain first: whoever holds it and then empties an answer here (what it was written from is gone) and this
       // command wait for one another in turn.
@@ -434,22 +437,23 @@ export class ExecutiveService {
       if (prior !== null) return prior;
       await this.requireOffice(orbitId);
       const c = await this.conversationOf(orbitId, conversationId, true);
-      const answer = await this.giveIn(actor, owner, c, req.proposalMessageId, req.mission, req.expectedAssignee, key, req.confirmDuplicate, req.selectedDepartmentIds);
+      const answer = await this.giveIn(actor, owner, c, req, key, against);
       if (answer.status === 201 || answer.status === 202) await this.idempotency.complete(scope, req, answer);
       return answer;
     });
   }
 
   // Inside the command's transaction: the proposal checked (or the owner's own words kept), the mission made where it
-  // goes, linked.
-  private async giveIn(actor: Actor, owner: Owner, c: ConversationRecord, proposalMessageId: string | null, fields: ExecutiveMissionFields, expectedAssignee: ExpectedAssignee, key: string, confirmDuplicate = false, selectedDepartmentIds?: string[]): Promise<StoredAnswer> {
+  // goes, linked. `against`: what the connectors said of its repositories, asked before the transaction opened.
+  private async giveIn(actor: Actor, owner: Owner, c: ConversationRecord, req: ExecutiveMissionRequest, key: string, against: ConnectorRefusals): Promise<StoredAnswer> {
     const orbitId = c.orbitId;
+    const { proposalMessageId, mission: fields, expectedAssignee } = req;
     const proposal = proposalMessageId === null ? null : await this.repo.message(orbitId, proposalMessageId, true);
     if (proposalMessageId !== null && (proposal === null || String(proposal.conversation_id) !== c.id || proposal.proposal === null)) throw missing("The proposal");
     if (proposal !== null && proposal.proposal_state === "dismissed") throw conflictWith("proposal_dismissed", "That proposal was set aside: ask the CEO again, or give the work in your own words.");
     if (proposal !== null && proposal.proposal_state === "given") throw conflictWith("proposal_given", "That proposal was given already: follow its mission, or ask the CEO for new work.", { missionId: proposal.mission_id === null ? null : String(proposal.mission_id) });
-    const routed = await this.routed(orbitId, proposal === null ? null : ((proposal.intent as ExecutiveIntent | null) ?? null), fields, confirmDuplicate, actor.command.actor, selectedDepartmentIds);
-    const answer = await this.missions.create(actor, { ...fields, target: routed.target, expectedAssignee, whenBusy: "enqueue" }, key, { kind: "ceo_chat", conversationId: c.id }, null, routed.delegation);
+    const routed = await this.routed(orbitId, proposal === null ? null : ((proposal.intent as ExecutiveIntent | null) ?? null), fields, req.confirmDuplicate === true, actor.command.actor, req.selectedDepartmentIds);
+    const answer = await this.missions.create(actor, { ...fields, target: routed.target, expectedAssignee, whenBusy: "enqueue" }, key, { kind: "ceo_chat", conversationId: c.id }, null, routed.delegation, against);
     if (answer.status !== 201 && answer.status !== 202) return answer;
     const missionId = (answer.body as MissionAccepted).missionId;
     const at = new Date().toISOString();

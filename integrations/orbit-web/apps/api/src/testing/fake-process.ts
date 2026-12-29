@@ -111,8 +111,21 @@ export class FakeProcessPort implements ProcessPort {
   readonly calls: Call[] = [];
   readonly children: { call: Call; child: FakeChild }[] = [];
   private scripts: Script[] = [];
+  private readonly watchers = new Set<(call: Call) => void>();
 
   constructor(private readonly real: ProcessPort | null = null) {}
+
+  // Tells of every program as it is started, in the context of whoever starts it, until it is told to stop.
+  watch(watcher: (call: Call) => void): () => void {
+    this.watchers.add(watcher);
+    return () => void this.watchers.delete(watcher);
+  }
+
+  private started(call: Call): Call {
+    this.calls.push(call);
+    for (const w of this.watchers) w(call);
+    return call;
+  }
 
   // Later scripts take precedence over earlier ones, so a test can override a default.
   on(match: Matcher, answer: { run?: RunAnswer; spawn?: SpawnScript }): this {
@@ -129,8 +142,7 @@ export class FakeProcessPort implements ProcessPort {
   }
 
   async run(file: string, args: readonly string[], options: RunOptions): Promise<RunResult> {
-    const call: Call = { file, args: [...args], cwd: options.cwd, env: options.env, input: options.input };
-    this.calls.push(call);
+    const call = this.started({ file, args: [...args], cwd: options.cwd, env: options.env, input: options.input });
     const script = this.scripts.find((s) => s.run !== undefined && s.match(file, call.args, call.env));
     if (script?.run !== undefined) return this.unlessStopped(options.signal, (async () => result(typeof script.run === "function" ? await script.run(call) : (script.run as Partial<RunResult>)))());
     if (this.real !== null) return this.real.run(file, args, options);
@@ -147,14 +159,13 @@ export class FakeProcessPort implements ProcessPort {
 
   // Bytes out (a git bundle): always the real program when there is one -- recorded like any other call.
   async runBinary(file: string, args: readonly string[], options: RunOptions): Promise<BinaryResult> {
-    this.calls.push({ file, args: [...args], cwd: options.cwd, env: options.env, input: options.input });
+    this.started({ file, args: [...args], cwd: options.cwd, env: options.env, input: options.input });
     if (this.real !== null) return this.real.runBinary(file, args, options);
     return { code: null, signal: null, spawnError: "ENOENT", stdout: Buffer.alloc(0), stderr: "", timedOut: false, truncated: false };
   }
 
   spawn(file: string, args: readonly string[], options: SpawnOptions): ProcessHandle {
-    const call: Call = { file, args: [...args], cwd: options.cwd, env: options.env, input: undefined };
-    this.calls.push(call);
+    const call = this.started({ file, args: [...args], cwd: options.cwd, env: options.env, input: undefined });
     const script = this.scripts.find((s) => s.spawn !== undefined && s.match(file, call.args, call.env));
     if (script?.spawn === undefined && this.real !== null) return this.real.spawn(file, args, options);
     const child = new FakeChild();

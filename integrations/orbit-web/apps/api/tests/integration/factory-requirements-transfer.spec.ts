@@ -9,6 +9,8 @@
 //       digest, a delivery target the account's policy closes (PRODUCTION_VERIFIED, once production is denied), and stale
 //       expectedAssignee are all rejected.
 //   R2. Source evidence drift: pending Records publication or reclassifying a cited record to 'restricted' blocks transfer.
+//   R3. A project's repository its connector does not list, or cannot be asked about, gives no order; the same request goes
+//       through once that is mended, and asks nobody when it comes again.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type {
@@ -18,12 +20,15 @@ import type {
   FactoryRequirementView,
   FactoryTransferResult,
   ProjectBindingView,
+  RepositoryCatalogEntry,
   RevisionView,
 } from "@orbit-web/contracts";
 import type { Constitution } from "@orbit-web/governance-core";
 import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER } from "../../src/contexts/factory/application/effect-driver.port.js";
 import { FACTORY_TRANSFER_FAULT, type FactoryTransferFault } from "../../src/contexts/factory/application/factory-requirements.service.js";
-import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
+import { GithubAuthService } from "../../src/modules/github/github-auth.service.js";
+import { program } from "../../src/testing/fake-process.js";
+import { eventually, REPOSITORY, signedIn, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
 const codeOf = (r: { body: unknown }): string | undefined => (r.body as { error?: { code?: string } } | null)?.error?.code;
 
@@ -360,5 +365,58 @@ describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollbac
     );
     assert.equal(staleOldRev.status, 409, JSON.stringify(staleOldRev.body));
     assert.equal(codeOf(staleOldRev), "requirement_not_accepted");
+  });
+
+  test("R3: a project's repository its connector does not list, or cannot be asked about, gives no order; mended, the same request goes through, and asks nobody when it comes again", async () => {
+    const registered = await b.send("POST", "/api/company/repositories", { source: "github", id: REPOSITORY });
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+    const made = await b.send("POST", "/api/factory/bindings", {
+      name: "Sums",
+      config: { allowedRepositoryIds: [(registered.body as RepositoryCatalogEntry).id], baseBranches: ["main"], environments: [], dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: false } },
+    });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const binding = made.body as ProjectBindingView;
+    const draft = (await b.send("POST", "/api/factory/requirements", draftPayload("Sums must add up"))).body as FactoryRequirementView;
+    const acc = (await b.send("POST", `/api/factory/requirements/${draft.id}/accept`, { revisionId: draft.revisionId, digest: draft.digest }, { "if-match": `"${draft.version}"` })).body as FactoryRequirementView;
+    const ask = (): ReturnType<Browser["send"]> =>
+      b.send(
+        "POST",
+        `/api/factory/requirements/${draft.id}/transfer`,
+        {
+          revisionId: acc.revisionId,
+          requirementDigest: acc.digest,
+          projectBindingId: binding.id,
+          bindingRevision: binding.revision,
+          bindingDigest: binding.digest,
+          deliveryTarget: "LOCAL_VERIFIED",
+          expectedAssignee: { employeeId: ready.employeeId, appointmentId: ready.appointmentId, appointmentRevision: ready.slotRevision },
+        },
+        { "idempotency-key": "transfer-of-a-project", "if-match": `"${acc.version}"` },
+      );
+    const orders = async (): Promise<number> => Number((await h.sql("SELECT count(*)::int AS n FROM factory.orders WHERE account_id = $1", [accountId]))[0]?.n);
+    const listings = (): number => h.fake.callsOf((file, args) => program("gh", "repo", "list")(file, args) || (program("gh", "api")(file, args) && args.some((a) => a.startsWith("user/repos")))).length;
+    const before = await orders();
+
+    // GitHub does not list it any more: somebody took the installation's account out of it.
+    h.fake.on((file, args) => program("gh", "api")(file, args) && args.some((a) => a.startsWith("user/repos")), { run: { stdout: "" } }).on(program("gh", "repo", "list"), { run: { stdout: "[]" } });
+    assert.equal((await b.get("/api/repositories?source=github&refresh=1")).status, 200);
+    const unlisted = await ask();
+    assert.deepEqual([unlisted.status, codeOf(unlisted), await orders()], [403, "repository_not_listed", before]);
+
+    // The operator signs GitHub out of the installation.
+    h.fake.on(program("gh", "auth", "logout"), { run: {} }).on(program("gh", "auth", "status"), { run: { stdout: JSON.stringify({ hosts: {} }) } });
+    assert.equal((await b.send("POST", "/api/github/logout")).status, 200);
+    const signedOut = await ask();
+    assert.deepEqual([signedOut.status, codeOf(signedOut), await orders()], [409, "github_not_connected", before]);
+
+    // It is all there again, and the request is sent as it was.
+    signedIn(h.fake);
+    assert.equal((await h.app.get(GithubAuthService).connection(true)).state, "connected");
+    const given = await ask();
+    assert.ok(given.status === 201 || given.status === 202, JSON.stringify(given.body));
+    const asked = listings();
+    const again = await ask();
+    assert.deepEqual([again.status, (again.body as FactoryTransferResult).order.id], [given.status, (given.body as FactoryTransferResult).order.id]);
+    assert.deepEqual([await orders(), listings()], [before + 1, asked]);
   });
 });

@@ -277,12 +277,29 @@ function Body({ p, status, reloadStatus }: { p: SettingsDialogProps; status: Set
   return <CodeSection settings={p.settings} onSettings={p.onSettings} />;
 }
 
+// What an address shows on a phone: the section it names. Account is also where Settings opens, and that is the list.
+const stepOf = (section: SettingsSection, connector: ConnectorName | null): "index" | "detail" => (connector !== null || section !== "account" ? "detail" : "index");
+
 export function SettingsDialog(p: SettingsDialogProps) {
   const { t } = useI18n();
   const s = useStyles();
   const { isMobile } = useViewport();
   const [query, setQuery] = useState("");
-  const [mobileStep, setMobileStep] = useState<"index" | "detail">(() => (p.connector !== null || p.section !== "account" ? "detail" : "index"));
+  const connector = p.connector ?? null;
+  const [mobileStep, setMobileStep] = useState<"index" | "detail">(() => stepOf(p.section, connector));
+  // The same address shows the same thing while Settings is open -- Back, Forward, a link --, but for what was chosen on the
+  // list: that is open already.
+  const decidedFor = useRef(p.section);
+  useEffect(() => {
+    if (decidedFor.current === p.section) return;
+    decidedFor.current = p.section;
+    setMobileStep(stepOf(p.section, connector));
+  }, [p.section, connector]);
+  const choose = (section: SettingsSection) => {
+    decidedFor.current = section;
+    p.onSection(section);
+    setMobileStep("detail");
+  };
   const mobileSurfaceRef = useRef<HTMLDivElement>(null);
   const mobileBackRef = useRef<HTMLButtonElement>(null);
   const prevMobileStep = useRef<"index" | "detail">(mobileStep);
@@ -322,14 +339,7 @@ export function SettingsDialog(p: SettingsDialogProps) {
                           <Text weight="semibold">{t(GROUP_KEYS[x.group])}</Text>
                         </div>
                       )}
-                      <button
-                        type="button"
-                        className={s.mobileRow}
-                        onClick={() => {
-                          p.onSection(x.id);
-                          setMobileStep("detail");
-                        }}
-                      >
+                      <button type="button" className={s.mobileRow} onClick={() => choose(x.id)}>
                         <span className={s.mobileRowIcon} aria-hidden>
                           {x.icon}
                         </span>

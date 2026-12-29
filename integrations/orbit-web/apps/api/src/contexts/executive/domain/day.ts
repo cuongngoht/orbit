@@ -69,7 +69,7 @@ export function nextPlan(r: PlanRule, p: TodayPreferences, now: number, newest: 
 // ---- when none came -----------------------------------------------------------------------------------------------------
 
 // Why none was prepared after all, though nothing went wrong.
-export const NOT_NEEDED = { over: "Your day was over before it could be prepared.", nothing: "Nothing waited for you any more when it was to be prepared." } as const;
+export const NOT_NEEDED = { over: "Your day was over before it could be prepared.", nothing: "As far as Orbit knew, nothing waited for you any more when it was to be prepared." } as const;
 
 // Why a run brought no plan, in the words Orbit Today shows; one that ends in a colon says the rest in the run's own.
 const FAILURES: Readonly<Record<TurnFailure | "unusable", string>> = {

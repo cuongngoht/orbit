@@ -118,11 +118,11 @@ function seedGitHub(ctx) {
 function seedAzure(azure) {
   const tenant = randomUUID();
   const ann = azure.person("ann@kite-commerce.example", "Ann Nguyen", { tenant });
-  const cuong = azure.person("cuong@kite-commerce.example", "Cuong Le", { tenant });
+  const chi = azure.person("chi@kite-commerce.example", "Chi Le", { tenant });
   const org = azure.organization("kite-commerce", { tenant, members: [ann] });
   const orders = azure.project(org, "Order platform", { repositories: ["order-api", "order-worker"] });
-  azure.work.item(org, orders, "Reconcile yesterday's payments", { by: cuong, assignedTo: ann, dates: { "Microsoft.VSTS.Scheduling.DueDate": midnight() } });
-  azure.work.pullRequest(org, orders, "order-api", "Retry a payment once, and only once", { by: cuong, reviewers: [ann] });
+  azure.work.item(org, orders, "Reconcile yesterday's payments", { by: chi, assignedTo: ann, dates: { "Microsoft.VSTS.Scheduling.DueDate": midnight() } });
+  azure.work.pullRequest(org, orders, "order-api", "Retry a payment once, and only once", { by: chi, reviewers: [ann] });
   const people = azure.project(org, "People portal", { readers: [ann], repositories: ["portal"] });
   return { ann, people };
 }
@@ -213,7 +213,7 @@ const planOfHerDay = (prompt) => {
     { work: w("Reconcile yesterday's payments"), why: "It is due today, and you pinned it.", minutes: 45 },
     { work: w(REVIEWED), why: `Binh waits for it, and it mends ${w("Checkout loses the discount")}, which is due tomorrow.`, minutes: 30, evidence: [w("Checkout loses the discount")] },
     { work: w("The invoice cuts a long address"), why: "It is overdue. Nothing about it needs you in person.", minutes: 60, department: departmentIn(prompt, "Engineering") },
-    { work: w("Retry a payment once, and only once"), why: "Cuong waits for it.", minutes: 45 },
+    { work: w("Retry a payment once, and only once"), why: "Chi waits for it.", minutes: 45 },
   ];
   return `${dayPlan({ summary: "The payments first, then the review that holds the checkout. The invoice could go to Engineering.", items, unclear: ["Whether the payments provider has answered about the discount."] })}\n\n${decision()}`;
 };

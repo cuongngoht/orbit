@@ -54,10 +54,10 @@ export async function quiet(ctx) {
 }
 
 // For the evidence: Thu, who answers for the releases, may read two of Ann's conversations and propose messages there. A
-// rule starts her work when somebody asks something in the group, which three people do. She proposed two messages to Cuong
+// rule starts her work when somebody asks something in the group, which three people do. She proposed two messages to Chi
 // before, which Ann approved: one stands in the chat, and of the other Microsoft never said whether it does. The answer to
 // the group waits for Ann. Returns where each of it is.
-export async function seedConversations(ctx, org, { account, group, cuong, ask }) {
+export async function seedConversations(ctx, org, { account, group, chi, ask }) {
   const { b } = org;
   const { microsoft } = ctx;
   await org.department("Releases");
@@ -65,8 +65,8 @@ export async function seedConversations(ctx, org, { account, group, cuong, ask }
   await org.ready(["Thu"]);
   await org.appoint("manager", "Thu", "Releases");
   const { chats } = ok(await b.get(`/api/teams/connections/${account.id}/conversations`), "her conversations");
-  const [there, withCuong] = [group, cuong].map((name) => chats.find((c) => c.name === name));
-  const conversations = [there.key, withCuong.key];
+  const [there, withChi] = [group, chi].map((name) => chats.find((c) => c.name === name));
+  const conversations = [there.key, withChi.key];
   ok(await b.send("PUT", `/api/departments/${org.dept.Releases}/access`, { conversations: [{ connectionId: account.id, enabled: true, conversations, propose: true, expiresInDays: 90 }] }), "let them read it");
   const { source } = ok(await b.send("POST", "/api/automation/sources", { name: "December release", kind: "microsoft_teams", conversation: { connectionId: account.id, key: there.key } }), "listen to it");
   const { template, grant } = await answersIn(org, source, "Releases");
@@ -74,9 +74,9 @@ export async function seedConversations(ctx, org, { account, group, cuong, ask }
   ok(await b.send("POST", "/api/automation/rules", { name: "Questions about the release", description: "", state: "enabled", document }), "the rule");
   const thu = answering(org);
   thu.says = () => [
-    { to: withCuong.key, text: "The payment retry goes out tonight. Could you watch the logs until ten?" },
-    { to: withCuong.key, text: "The warehouse feed was late twice this week. Who looks after it now?" },
-    "The invoice stays in this release. Cuong, please send me an address that is cut, and I will look at the template today.",
+    { to: withChi.key, text: "The payment retry goes out tonight. Could you watch the logs until ten?" },
+    { to: withChi.key, text: "The warehouse feed was late twice this week. Who looks after it now?" },
+    "The invoice stays in this release. Chi, please send me an address that is cut, and I will look at the template today.",
   ];
   await ask();
   await quiet(ctx);

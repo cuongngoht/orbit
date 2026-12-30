@@ -36,7 +36,7 @@ const row = (name: string) => screen.getByRole("link", { name }).closest("li")!;
 const changed = (areas: string[]) => pushApp("office.changed", { areas, version: 2, missionId: null });
 const api = () => fakeApi().on("GET", "/api/today/sync-runs", () => syncRuns(syncRun()));
 
-const WORK_ITEM = todayItem({ key: id(3), tier: "due_today", origin: "azure_devops", kind: "work_item", type: "Task", label: "#101", title: "Reconcile the payments", place: "fabrikam/Orders", url: "https://dev.azure.com/fabrikam/Orders/_workitems/edit/101", state: "Doing", author: "Cuong Le", due: { day: "2026-11-20", at: null, from: "Due Date" }, since: { at: "2026-11-20T08:30:00.000Z", basis: "observed" }, look: { seen: false, changes: 0 } });
+const WORK_ITEM = todayItem({ key: id(3), tier: "due_today", origin: "azure_devops", kind: "work_item", type: "Task", label: "#101", title: "Reconcile the payments", place: "fabrikam/Orders", url: "https://dev.azure.com/fabrikam/Orders/_workitems/edit/101", state: "Doing", author: "Chi Le", due: { day: "2026-11-20", at: null, from: "Due Date" }, since: { at: "2026-11-20T08:30:00.000Z", basis: "observed" }, look: { seen: false, changes: 0 } });
 const LEAD_REVIEW = orbitItem({ key: "orbit:review:b1000000-0000-4000-8000-000000000001", group: "waiting", tier: "review", kind: "review", type: "waiting_for_resources", title: "Market draft", said: null, turn: { name: "Mai", employeeId: "e1000000-0000-4000-8000-000000000061" }, needs: [{ key: DECISION, type: "information", title: "Which market comes first?" }] });
 
 describe("Orbit Today", () => {
@@ -156,10 +156,10 @@ describe("Orbit Today", () => {
 
   test("people of one name at two places are said with where they wait, and a name there once is only the name", async () => {
     api()
-      .on("GET", "/api/today", () => todayBoard([reviewItem({ waiting: { name: "Lan", employeeId: null } }), reviewItem({ key: id(7), waiting: { name: "Lan", employeeId: null } }), talkItem(), WORK_ITEM, { ...WORK_ITEM, key: id(8), waiting: { name: "Cuong Le", employeeId: null } }]))
+      .on("GET", "/api/today", () => todayBoard([reviewItem({ waiting: { name: "Lan", employeeId: null } }), reviewItem({ key: id(7), waiting: { name: "Lan", employeeId: null } }), talkItem(), WORK_ITEM, { ...WORK_ITEM, key: id(8), waiting: { name: "Chi Le", employeeId: null } }]))
       .on("POST", "/api/today/visit", () => ({ looking: 0 }));
     open();
-    expect(await screen.findByText(/^Waiting for you:/)).toHaveTextContent("Waiting for you: Lan at GitHub (2), Lan at Microsoft Teams, Cuong Le");
+    expect(await screen.findByText(/^Waiting for you:/)).toHaveTextContent("Waiting for you: Lan at GitHub (2), Lan at Microsoft Teams, Chi Le");
   });
 
   test("a thing with a mission of Orbit's keeps both states apart; what ended is said with how, and presses nothing", async () => {

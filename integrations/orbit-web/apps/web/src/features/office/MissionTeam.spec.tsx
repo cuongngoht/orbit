@@ -571,7 +571,7 @@ describe("how the mission's people talk", () => {
       state: "BLOCKED",
       reason: "Needs scope confirmation.",
       brief: {
-        goal: "Verify compliance against internal AI Governance Policy rules.",
+        goal: "Audit AI Governance Policy\n\nVerify compliance against internal AI Governance Policy rules.",
         deliverables: [{ name: "policy-review.md", required: false }],
         acceptanceCriteria: ["List all policy gaps"],
         dependsOn: ["toolkit"],
@@ -606,7 +606,7 @@ describe("how the mission's people talk", () => {
     // Delegated part displays its objective preview and expected deliverable directly on its card,
     // and full acceptance criteria inside its details drawer.
     const partItem = within(plan).getByRole("treeitem", { name: "Audit AI Governance Policy" });
-    expect(partItem.textContent).toContain("Verify compliance against internal AI Governance Policy rules.");
+    expect(within(partItem).getByText("Verify compliance against internal AI Governance Policy rules.")).toBeInTheDocument();
     expect(partItem.textContent).toContain("policy-review.md (optional)");
     expect(partItem.textContent).toContain("Waits for: Audit AI Toolkit");
     await userEvent.click(within(partItem).getByRole("button", { name: "Technical details for “Audit AI Governance Policy”" }));

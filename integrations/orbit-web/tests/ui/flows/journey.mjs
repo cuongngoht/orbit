@@ -47,11 +47,11 @@ export default async function journey({ ctx, open, step }) {
   const cache = github.work.pullRequest(pricing, "Cache the price list", { by: binh, reviewers: [ann] });
   github.work.issue(warehouse, "Stock counts drift overnight", { by: binh, assignees: [ann] });
   const tenant = "7a0c9b1e-2f4d-4c1a-9a57-1d2f3e4a5b6c";
-  const [annThere, cuong] = [azure.person("ann@kite-commerce.example", "Ann Nguyen", { tenant }), azure.person("cuong@kite-commerce.example", "Cuong Le", { tenant })];
-  const boards = azure.organization("kite-commerce", { tenant, members: [annThere, cuong] });
-  const orders = azure.project(boards, "Order platform", { readers: [annThere, cuong], repositories: ["order-api"] });
-  azure.work.item(boards, orders, "Reconcile yesterday's payments", { by: cuong, assignedTo: annThere, dates: { "Microsoft.VSTS.Scheduling.DueDate": new Date(instant(morning, "00:00")).toISOString() } });
-  azure.work.pullRequest(boards, orders, "order-api", "Retry a payment once, and only once", { by: cuong, reviewers: [annThere] });
+  const [annThere, chi] = [azure.person("ann@kite-commerce.example", "Ann Nguyen", { tenant }), azure.person("chi@kite-commerce.example", "Chi Le", { tenant })];
+  const boards = azure.organization("kite-commerce", { tenant, members: [annThere, chi] });
+  const orders = azure.project(boards, "Order platform", { readers: [annThere, chi], repositories: ["order-api"] });
+  azure.work.item(boards, orders, "Reconcile yesterday's payments", { by: chi, assignedTo: annThere, dates: { "Microsoft.VSTS.Scheduling.DueDate": new Date(instant(morning, "00:00")).toISOString() } });
+  azure.work.pullRequest(boards, orders, "order-api", "Retry a payment once, and only once", { by: chi, reviewers: [annThere] });
 
   const user = await ctx.h.account("ann", { fullName: "Ann Nguyen" });
   const { context, page, problems } = await open({ user: null, timezone: ZONE });
@@ -125,7 +125,7 @@ export default async function journey({ ctx, open, step }) {
     await says(/^4 of 5 sources are up to date\./);
     await page.getByRole("list", { name: "Sources that are behind" }).getByText(/^kite-commerce\/warehouse-sync: could not be read\./).waitFor();
     // (GitHub names a person in its lists by their login alone.)
-    await says("Waiting for you: binh-codes (2), Cuong Le");
+    await says("Waiting for you: binh-codes (2), Chi Le");
     const today = region("Today");
     await today.getByText("6", { exact: true }).waitFor();
     // What is due today comes before the reviews, and those before what was only given to them.

@@ -38,7 +38,7 @@ export default async function activity({ ctx, open, step }) {
   };
 
   await step("to somebody new nothing goes on yet, and each thing says where it begins", async () => {
-    const newcomer = await open({ user: await ctx.h.account("cuong", { fullName: "Cuong Le" }) });
+    const newcomer = await open({ user: await ctx.h.account("chi", { fullName: "Chi Le" }) });
     const { page, keys, section, says, feature } = on(newcomer.page);
     await page.goto(`${ctx.h.url}/#/office/today`);
     await keys.press(page.getByRole("button", { name: "Settings", exact: true }));

@@ -172,6 +172,8 @@ export function ChatScreen({ sessionId, onUpdated, onOpenNav }: { sessionId: str
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the status and the branch moves are what move it
   }, [state.status, branchMoves]);
 
+  // Nothing is drawn before the chat itself was read: what the stream brought by then is scrolled to once it is.
+  const drawn = detail.data !== null;
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -181,7 +183,7 @@ export function ChatScreen({ sessionId, onUpdated, onOpenNav }: { sessionId: str
     } else {
       setAwayFromBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
     }
-  }, [state.items]);
+  }, [state.items, drawn]);
 
   // The changes panel reads git again after each tool and each run end.
   const version = useMemo(() => state.items.filter((i) => (i.kind === "tool" && i.state !== "running") || i.kind === "run-end" || i.kind === "workspace" || i.kind === "branch").length, [state.items]);

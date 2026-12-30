@@ -1302,6 +1302,13 @@ function PartActions({ a, c, go, onInspectRun }: { a: AssignmentView; c: ReturnT
 
 // ---- the plan: hierarchical interactive TreeView -----------------------------------------------------------------
 
+// A part's brief begins with its title, which stands above it here: said once.
+function goalBelowTitle(a: AssignmentView): string {
+  const [goal, title] = [a.brief.goal.trim(), a.title.trim()];
+  if (goal === title) return "";
+  return goal.startsWith(`${title}\n`) ? goal.slice(title.length).trim() : goal;
+}
+
 function AssignmentTreeItem({
   node,
   depth,
@@ -1346,8 +1353,8 @@ function AssignmentTreeItem({
   const friendlyDeps = a.brief.dependsOn.map((k) => titleByUnitKey.get(k) ?? k);
   const needsOwnerCallout = a.waitingOn !== null && a.waitingOn !== "team" && a.state !== "WAITING_FOR_SUBORDINATES";
   const showReasonLine = isAttention || (a.reason !== null && a.state !== "WAITING_FOR_SUBORDINATES" && a.state !== "COMPLETED");
-  const trimmedGoal = a.brief.goal.trim();
-  const showPartGoal = part && trimmedGoal !== "" && trimmedGoal !== a.title.trim();
+  const trimmedGoal = goalBelowTitle(a);
+  const showPartGoal = part && trimmedGoal !== "";
   const progressPct = progress !== null && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
   return (
     <li

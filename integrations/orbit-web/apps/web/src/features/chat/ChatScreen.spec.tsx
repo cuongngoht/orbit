@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { SessionDetail, ShareInfo, WorkBranches } from "@orbit-web/contracts";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { fakeApi, withStatus, type FakeApi } from "../../testing/fakeApi";
 import { sessionStream } from "../../testing/events";
 import { SESSION_ID, inventory, sessionDetail, sessionSummary } from "../../testing/fixtures";
@@ -168,6 +168,39 @@ describe("an open chat: the conversation, and the composer always at the bottom"
     expect(screen.getByText(/Whether the change is verified is Orbit's to say/)).toBeInTheDocument();
     expect(screen.getByText(/Permission denied: Bash/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+  });
+
+  test("a tool speaks of a subagent only where one worked: its own steps sit under the call that ran it", async () => {
+    const { push } = open();
+    await screen.findByText("Fix sum");
+    push("session.status", { status: "running", reason: null });
+    push("tool.started", { toolUseId: "t1", name: "Read", title: "Read src/sum.mjs", input: '{"file_path":"src/sum.mjs"}', inputTruncated: false, parentToolUseId: null, agent: null });
+    push("tool.completed", { toolUseId: "t1", output: "export const sum", truncated: false, isError: false, interrupted: false, parentToolUseId: null });
+    expect(await screen.findByText("Read src/sum.mjs")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /subagent activity/ })).not.toBeInTheDocument();
+    push("tool.started", { toolUseId: "a1", name: "Agent", title: "Agent Explore: look", input: "{}", inputTruncated: false, parentToolUseId: null, agent: { subagentType: "Explore", description: "look" } });
+    expect(screen.queryByRole("button", { name: /subagent activity/ })).not.toBeInTheDocument();
+    push("tool.started", { toolUseId: "t2", name: "Grep", title: "Grep sum", input: "{}", inputTruncated: false, parentToolUseId: "a1", agent: null });
+    await userEvent.click(await screen.findByRole("button", { name: "Hide subagent activity (1)" }));
+    expect(screen.queryByText("Grep sum")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show subagent activity (1)" }));
+    expect(screen.getByText("Grep sum")).toBeInTheDocument();
+  });
+
+  test("a finished chat opens at its end, whichever comes first: what was said, or what the chat is", async () => {
+    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(3000);
+    onTestFinished(() => height.mockRestore());
+    let answer: (detail: SessionDetail) => void = () => undefined;
+    fakeApi().on("GET", PATH, () => new Promise<SessionDetail>((resolve) => (answer = resolve)));
+    renderUi(<ChatScreen sessionId={SESSION_ID} onUpdated={vi.fn()} />);
+    const push = sessionStream(SESSION_ID);
+    push("message.completed", { messageId: "m1", role: "assistant", text: "Both tests pass.", parentToolUseId: null, partial: false, truncated: false });
+    expect(screen.getByText("Opening the chat…")).toBeInTheDocument();
+    answer(sessionDetail());
+    const said = await screen.findByText("Both tests pass.");
+    let scroller: HTMLElement | null = said;
+    while (scroller && scroller.scrollTop === 0) scroller = scroller.parentElement;
+    expect(scroller?.scrollTop).toBe(3000);
   });
 
   test("Stop asks the API to stop the run, and an interrupted run says so", async () => {

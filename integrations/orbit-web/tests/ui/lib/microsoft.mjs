@@ -53,19 +53,19 @@ export async function addAccount(ctx, b, person, again = null) {
 }
 
 // What people wrote to her, all of it before Microsoft says a word of it: it is one reading each.
-function seedWritten(microsoft, { ann, binh, cuong, incidents }) {
+function seedWritten(microsoft, { ann, binh, chi, incidents }) {
   microsoft.atOnce = false;
   const alone = microsoft.chat("oneOnOne", [binh, ann]);
   microsoft.say(alone, ann, "The price list is yours from today.");
   microsoft.say(alone, binh, "Thanks! I will look at it this morning.");
   microsoft.say(alone, binh, "Two of the plans have no price for the year. Do we leave them out?");
   const topic = "December release";
-  const group = microsoft.chat("group", [ann, binh, cuong], { topic });
+  const group = microsoft.chat("group", [ann, binh, chi], { topic });
   microsoft.say(group, ann, "We freeze on Thursday. Anything that is not in by then waits for January.");
-  microsoft.say(group, cuong, "The payment retry is in. The invoice template needs one more look: a long address is still cut on the second page.", { attachments: [{ contentType: "reference", name: "invoice-1042.pdf" }] });
+  microsoft.say(group, chi, "The payment retry is in. The invoice template needs one more look: a long address is still cut on the second page.", { attachments: [{ contentType: "reference", name: "invoice-1042.pdf" }] });
   microsoft.say(group, binh, "I can have the discount fix in by Wednesday evening if somebody reviews it.");
-  microsoft.say(group, cuong, "can you decide by noon whether the invoice goes into this release?", { mentions: [ann] });
-  microsoft.post(incidents, cuong, "the warehouse feed is late again. Who tells the customer?", { subject: "Warehouse feed", mentions: [ann] });
+  microsoft.say(group, chi, "can you decide by noon whether the invoice goes into this release?", { mentions: [ann] });
+  microsoft.post(incidents, chi, "the warehouse feed is late again. Who tells the customer?", { subject: "Warehouse feed", mentions: [ann] });
   microsoft.atOnce = true;
   void microsoft.deliver();
   return { topic, group };
@@ -88,10 +88,10 @@ export async function seedMicrosoft(ctx, { username, org }) {
     const b = await ctx.h.signIn(username);
     const at = (c) => `/api/today/connections/${c.id}`;
     const ann = microsoft.person(theirs, "ann@kite-commerce.example", "Ann Nguyen");
-    const [binh, cuong] = [microsoft.person(theirs, "binh@kite-commerce.example", "Binh Tran"), microsoft.person(theirs, "cuong@kite-commerce.example", "Cuong Le")];
-    const store = microsoft.team(theirs, "Storefront", [ann, binh, cuong]);
-    const withCuong = microsoft.chat("oneOnOne", [ann, cuong]);
-    microsoft.say(withCuong, ann, "Thank you for the retry. I read it this morning.");
+    const [binh, chi] = [microsoft.person(theirs, "binh@kite-commerce.example", "Binh Tran"), microsoft.person(theirs, "chi@kite-commerce.example", "Chi Le")];
+    const store = microsoft.team(theirs, "Storefront", [ann, binh, chi]);
+    const withChi = microsoft.chat("oneOnOne", [ann, chi]);
+    microsoft.say(withChi, ann, "Thank you for the retry. I read it this morning.");
     const [, incidents] = ["General", "Incidents", "Releases"].map((name) => microsoft.channel(store, name));
     const first = await addAccount(ctx, b, ann);
     ok(await b.send("POST", `${at(first)}/orbit-sign-in`, { on: true, password }), "let it sign her in");
@@ -101,13 +101,13 @@ export async function seedMicrosoft(ctx, { username, org }) {
     ok(await b.send("POST", "/api/today/sources", { connectionId: first.id, scopes: [{ kind, organization, project, name, scopeKey }] }), "watch the channel");
     const heard = async () => ok(await b.get("/api/today/connections"), "her connections").teams[0].hearing.state;
     await ctx.eventually(heard, (state) => state === "told", 15_000);
-    const written = seedWritten(microsoft, { ann, binh, cuong, incidents });
+    const written = seedWritten(microsoft, { ann, binh, chi, incidents });
     const board = async () => ok(await b.get("/api/today"), "her day").groups.today.items.filter((i) => i.kind === "conversation");
     const waits = await ctx.eventually(board, (all) => all.length === 3 && all.every((i) => i.talk.messages > 0), 30_000);
     const group = waits.find((i) => i.title === written.topic);
     assert.equal(group.talk.mention, true, "she is named in the group");
     const ask = () => writes(ctx, written.group, binh, "And who tells the shops about the freeze?");
-    const work = await seedConversations(ctx, org, { account: first, group: written.topic, cuong: cuong.name, ask });
+    const work = await seedConversations(ctx, org, { account: first, group: written.topic, chi: chi.name, ask });
     const there = microsoft.person(microsoft.directory("Harbour Logistics"), "ann.nguyen@harbour-logistics.example", "Ann Nguyen");
     const second = await addAccount(ctx, b, there);
     microsoft.revoke(there);

@@ -1,6 +1,9 @@
 # Changelog
 
-## Orbit Web 0.9.0
+## Orbit Web 0.9.0-rc01
+
+**A prerelease.** `0.9.0-rc01` is the first release candidate of Orbit Web 0.9.0: `latest` stays on the release before
+it, and only a compose file that names `0.9.0-rc01` runs it.
 
 Orbit Web **0.9.0** answers one question each morning: what do I do today, and why? It finds your work at GitHub, in Azure
 DevOps and in Microsoft Teams under your own sign-ins, briefs and reminds you, lets your CEO plan the day with you, prepares

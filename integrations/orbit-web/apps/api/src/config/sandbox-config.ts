@@ -11,7 +11,7 @@
 //   ORBIT_WEB_DOCKER_SOCKET               the container runtime's socket (the allocator's alone)
 //   ORBIT_WEB_ALLOCATOR_STATE_DIR         the allocator's own records (its last probe)
 //   ORBIT_WEB_SANDBOX_IMAGE               the unified Orbit Web image used for every sandbox role (default
-//                                         ghcr.io/cuongngoht/orbit-web:0.9.0); optional per-role overrides below:
+//                                         ghcr.io/cuongngoht/orbit-web:0.9.0-rc01); optional per-role overrides below:
 //   ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION   optional override for the tool plane
 //   ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE   optional override for the model plane
 //   ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER optional override for the storage helper
@@ -123,7 +123,7 @@ export const MODEL_PLANE_DEFAULTS: Record<RuntimeKind, Amount> = {
 // The default reserve for the OS and the container runtime: a share of the host, never a sample machine's numbers.
 export const DEFAULT_RESERVE_PERCENT = 10;
 
-export const DEFAULT_IMAGE = "ghcr.io/cuongngoht/orbit-web:0.9.0";
+export const DEFAULT_IMAGE = "ghcr.io/cuongngoht/orbit-web:0.9.0-rc01";
 
 export const DEFAULT_IMAGES = {
   workstation: DEFAULT_IMAGE,

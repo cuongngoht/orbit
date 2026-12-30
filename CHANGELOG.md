@@ -284,6 +284,14 @@ at start and left exactly as it is, with how to back up and start afresh.
 - **A finished chat opens at its end**, also when its address is the first thing a browser opens. It stood at its beginning.
 - **A chat speaks of a subagent only where one worked.** Every tool offered *Hide subagent activity (1)*.
 - **The plan of a mission says a part's title once.** It stood above the part, and again at the head of its goal.
+
+### Documentation
+
+- **[The front page](README.md) introduces Orbit to people who are new to it**: what it is and whom it is for, a trial on
+  your own machine in a few commands and how to remove it again, what it looks like, and good habits for the first weeks.
+- **The manual of Orbit Web begins with where to find what.**
+- **The pictures are of 0.9.0**, taken from Orbit Web itself with made-up people and repositories. Two are still of 0.8.1: the
+  ones of runtime security, which need a sensor in the kernel.
 - **The manual says what a new account allows.** It said that registering a repository grants nobody anything, that a new MCP
   server is off for every employee, and that an employee's write waits for your approval. Since 0.8.2 each of these is open
   until you narrow it. The manual says so now, with where to narrow it.

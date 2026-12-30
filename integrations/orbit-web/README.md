@@ -9,6 +9,8 @@ company of AI employees, its policy and its record.
 
 ![Orbit Today: what needs you, why each thing is there, who waits for it and until when](docs/images/today.png)
 
+*Orbit Today, with made-up data.*
+
 ## Where to find what
 
 | You want to | Read |
@@ -116,9 +118,9 @@ once an administrator exists. It is never stored, so it survives every reset; Or
 While nobody is set up, whoever can open the page can use it: leave it unset wherever that matters, and the one-time
 code above is the only way in again.
 
-**A trial on this machine** skips the code: `docker compose -f compose.yaml -f compose.trial.yaml up -d --build` turns
-trial mode on, with the account `admin` / `123456` made at the first start, a red bar on every page until its password
-is changed, and the port published on 127.0.0.1 alone. Because that password is public, Orbit Web refuses to start in
+**A trial on this machine** skips the code: with the `allocator.secret` made as above, `docker compose -f compose.yaml -f
+compose.trial.yaml up -d --build` turns trial mode on, with the account `admin` / `123456` made at the first start, a red
+bar on every page until its password is changed, and the port published on 127.0.0.1 alone. Because that password is public, Orbit Web refuses to start in
 trial mode unless only this machine can reach it -- loopback host names, no access token, the single deployment, no
 public origin, no Secure cookie setting -- and names the condition that failed. Never use it for anything another
 person can reach.
@@ -529,7 +531,7 @@ governed deployment a run reaches no connector. A connector acts as your account
 
 ## Use it
 
-![A new session: a box for what you want, the repository it starts from, the model and the mode](docs/images/workspace-chat.png)
+![A chat that mended a rounding error in a repository: the files it changed, the tests it ran, and what it says at the end](docs/images/workspace-chat.png)
 
 A chat runs on your account's default Claude Code connection: connect one first ([AI connections](#ai-connections));
 until then the composer says so, with a link. With another connection connected (an **OpenAI Codex** one, say), the new
@@ -780,9 +782,9 @@ files; it is refused while one of its sessions is answering.
 account is usable -- for Chat, for Research, or to run employees; each connection's card says which, and why not -- and
 nothing comes with it (no department, employee, mission or CEO). Losing the connection later only changes what can run.
 
-![Virtual office overview and live company floor](docs/images/office-floor.png)
+![The company's overview: what needs you, who works on what, and who waits for whom](docs/images/office-overview.png)
 
-![Virtual office department rooms and AI employee desks](docs/images/office-departments.png)
+![The floor: departments as rooms, and each employee at a desk with what they are working on](docs/images/office-floor.png)
 
 **Leadership** (Office → Overview): appoint a **CEO** and one **manager** per department (a member of it); replace,
 suspend, reinstate or revoke an appointment -- each numbered, versioned and kept as history. While the company has no
@@ -1014,7 +1016,7 @@ review the mission's result, and every revision stays as it was handed in. An at
 ends at once, by design, so a lead and its part never hold one execution slot together. Taking back what a lead shared
 (*Revoke* on the mission), or moving an employee to another department, stops an attempt that held it.
 
-![Mission overview with multi-team execution plan, live ownership, and deliverables](docs/images/mission-overview.png)
+![A mission's plan: who has which part, what each hands in, and what is done](docs/images/mission-overview.png)
 
 **Recurring work** (*Schedule*): daily, weekly, monthly or quarterly, at a local time in a time zone (a time a clock
 change skips or repeats is resolved by a stated rule), makes one mission per period whoever asks; what happens to the
@@ -1075,7 +1077,7 @@ Governance is the **account's**, and you -- the account's owner, signed in -- go
 sidebar: there is no second sign-in, no operator and no organization to create. It shows what your
 account owns and nothing of another account's.
 
-![Governance overview with active policy revision and verified hash-chained audit record](docs/images/governance-overview.png)
+![Governance: what runs and what waits now, the policy in effect, and the record with its chain](docs/images/governance-overview.png)
 
 - **Employee desks.** **Governance → Employee desks** lists every employee's desk -- of those in the office first,
   then of those who left -- with what its desk and cache commit of the account's storage and what was last measured in
@@ -1405,6 +1407,8 @@ repository that you watch (*Settings → Connections*) and that your company reg
 what you are reminded of. Orbit suggests 08:00 from Monday to Friday. Until you save it, or press *Turn on* on the page,
 no briefing is made.
 
+![A briefing: how many things needed you, what came first and why, and what waits for a decision](docs/images/briefing.png)
+
 - **One for each working day**, made by the server at your hour, with no browser open and no AI. The first says how things
   stand. The later ones say what became yours, what changed and what ended since the one before, what needs your decision,
   what is overdue or due, which reviews wait and what has not moved, and name the three things that came first, with why.
@@ -1573,6 +1577,8 @@ arrived already is only looked up, never sent a second time.
 Teams *as themselves*, and chooses what Orbit watches to find their work. It is not
 [Connectors](#connectors-github-and-azure-devops): that sign-in is the installation's, shared, and is what chats,
 employees and the Software Factory use. Neither ever stands in for the other.
+
+![Settings, Connections: who you are at GitHub, what this sign-in may do, and each repository Orbit watches there](docs/images/connections.png)
 
 GitHub and Azure DevOps first; [Microsoft Teams](#microsoft-teams-one-app-its-certificate-and-your-accounts) has a part of
 its own, because it needs an app registered once for the whole installation.
@@ -2264,6 +2270,8 @@ that says `deny` refuses it. It waits in Needs me and under Governance → Appro
 asked, the files it touches and the change itself; what you approve is that commit on that branch, once. The commit is
 worked out before you are asked, from the very tree that was verified.
 
+![An approval: the pull request that is proposed, why you are asked, and what your yes allows](docs/images/approval.png)
+
 **What can end it before it is sent.** The branch it goes onto moved, or the work has another candidate: the proposal is
 over, you are told why, and the engineer verifies again on the new base before it proposes anew. The engineer may not write
 there any more, or the binding changed: nothing is sent, and it says what is missing. The Factory is suspended: nothing is
@@ -2297,6 +2305,8 @@ you say otherwise. Reading back what may have happened goes on either way, and n
 A result whose target is `PR_VERIFIED` is accepted when its pull request stands at the commit that was verified and every
 check its project asks for passed on exactly that commit. Orbit Web reads this at the provider itself, with the sign-in the
 company's work uses. It only reads: it starts, stops and writes nothing there.
+
+![A delivery that was accepted: verified, approved, opened as a pull request, and each check passed on exactly this commit](docs/images/factory-delivery.png)
 
 **Name the checks (Company settings → Integrations → Project bindings → Checks that have to pass).** Each repository of the
 project lists what it has: the workflows under `.github/workflows` at GitHub, the pipelines of that repository in Azure

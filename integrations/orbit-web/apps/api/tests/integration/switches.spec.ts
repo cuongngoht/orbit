@@ -379,7 +379,11 @@ describe("what goes on by itself, switched off and on again", () => {
       feature: "teams",
       what: "this installation has its Microsoft app",
       comes,
-      off: async () => went(await b.send("DELETE", "/api/microsoft/app", undefined, ifMatch((await kit.app(b)).version))),
+      // (The answer is that the app is gone; each account that stood on it ends after that, in a transaction of its own.)
+      off: async () => {
+        went(await b.send("DELETE", "/api/microsoft/app", undefined, ifMatch((await kit.app(b)).version)));
+        await eventually(async () => ok<TodayConnectionsView>(await b.get("/api/today/connections")).teams.length, (n) => n === 0);
+      },
       on: async () => {
         await kit.setUp(b, contoso);
         account = await kit.teams(b, me);

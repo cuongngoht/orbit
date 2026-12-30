@@ -366,7 +366,8 @@ describe("experience: a note the owner accepted is written into its employee's d
     }
     const [kept] = (await settledAs(id, "active")) as [Note];
     await assertKept("Minh", kept);
-    const done = await jobOf(note.id);
+    // The note is kept a moment before its job is written down as over.
+    const done = await eventually(() => jobOf(note.id), (j) => j?.state === "done");
     assert.deepEqual([done?.state, Number(done?.attempts), done?.last_error], ["done", Number(done?.max_attempts), null], "each try the outage took was given back");
   });
 

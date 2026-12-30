@@ -440,7 +440,7 @@ describe("a fresh installation, operated end to end: set up, staffed, given acce
     // The try that could not read the file stays counted (a record counts the tries that did not publish it); its
     // error does not stay. One job per record, and each ended done.
     assert.ok(finance.every((r) => r.publication.lastError === null && r.publication.attempts >= 1 && r.publication.publishedAt !== null), JSON.stringify(finance.map((r) => r.publication)));
-    const jobs = await h.sql("SELECT state FROM workforce.jobs WHERE account_id = $1 AND kind = 'records.publish' AND payload->>'recordId' = ANY($2)", [accountId, finance.map((r) => r.id)]);
+    const jobs = await eventually(() => h.sql("SELECT state FROM workforce.jobs WHERE account_id = $1 AND kind = 'records.publish' AND payload->>'recordId' = ANY($2)", [accountId, finance.map((r) => r.id)]), (js) => js.every((j) => j.state !== "leased"));
     assert.deepEqual(jobs.map((j) => String(j.state)), ["done", "done"]);
     for (const r of finance) await verifiedDownload(r.id);
 

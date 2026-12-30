@@ -278,6 +278,9 @@ at start and left exactly as it is, with how to back up and start afresh.
   would start by itself where it never can as it is configured. And why the Factory's hand-in waits for you is no longer cut
   in the middle of a word.
 - **On a phone, a link to a section of Settings opens that section** where Settings is open at its list already.
+- **What you do right after an answer is no longer refused.** Deleting a chat, moving its working branch, asking the next
+  research question, or deleting a research session or its workspace the moment an answer had ended could be refused with
+  `run_active`, while the last of that run was still being written down. It is waited for now.
 
 ## 0.7.0
 

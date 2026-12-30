@@ -13,7 +13,7 @@ import { NodeProcessPort } from "../../src/infra/process/node-process.js";
 import { AGY_RESEARCH_AGENT } from "../../src/modules/research/runner/research-runner.service.js";
 import { agyNoTurn, isAgyCheck } from "../../src/testing/fake-agy.js";
 import { FakeProcessPort, program, type Call, type FakeChild } from "../../src/testing/fake-process.js";
-import { signedIn, startHarness, type Harness } from "../../src/testing/harness.js";
+import { eventually, signedIn, startHarness, type Harness } from "../../src/testing/harness.js";
 import { answered, errorCode, newWorkspace, settledSource } from "../../src/testing/research-client.js";
 import { passagesOf } from "../../src/testing/research-fixtures.js";
 
@@ -125,7 +125,7 @@ describe("research on Google Antigravity", () => {
     assert.ok(own.startsWith(join(h.config.data.home, "agy-runs")), own);
     assert.equal(run.call.cwd, join(own, "work"));
     assert.deepEqual(homeHeld.get(run.call.cwd), { login: '{"token":{"access_token":"ya29.test"},"auth_method":"consumer"}', planted: false }, "the sign-in copied in, and nothing a chat planted");
-    assert.equal(existsSync(own), false, "its HOME is removed once it ended");
+    assert.equal(await eventually(() => existsSync(own), (there) => !there), false, "its HOME is removed once it ended");
     const agent = agentText.get(run.call.cwd) ?? "";
     assert.match(agent, /\ntools: \[\]\n/);
     assert.match(agent, /\nexcludeDefaultComponents: true\n/);

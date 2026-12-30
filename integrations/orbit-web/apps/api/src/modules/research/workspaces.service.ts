@@ -83,6 +83,7 @@ export class ResearchWorkspacesService {
     const w = await this.access.workspace(id, viewer, "owner");
     const req = accepted(checkDeleteWorkspace(body));
     if (req.confirmName !== w.name) throw badRequest("confirmName does not match the workspace's name: type it back exactly to delete it.");
+    for (const s of await this.sessions.ofWorkspace(w.id)) await this.runner.endWritten(s.id);
     const sessions = await this.sessions.ofWorkspace(w.id);
     if (sessions.some((s) => this.runner.isRunning(s.id) || s.status === "running")) throw conflict("run_active", "A session of this workspace is still answering: stop it before deleting the workspace.");
     const audience = await this.access.audience(w);

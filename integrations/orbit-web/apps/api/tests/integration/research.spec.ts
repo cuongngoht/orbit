@@ -13,9 +13,12 @@ import { applyDelta, type ResearchFinding, type ResearchNote, type ResearchSessi
 import { Db } from "../../src/infra/db/db.js";
 import { NodeProcessPort } from "../../src/infra/process/node-process.js";
 import { RETRIEVER, type Retriever } from "../../src/modules/research/retrieval/retriever.js";
+import { ResearchRunnerService } from "../../src/modules/research/runner/research-runner.service.js";
+import { ResearchSessionStore } from "../../src/modules/research/store/sessions.js";
 import { SourceStore } from "../../src/modules/research/store/sources.js";
+import { ResearchViews } from "../../src/modules/research/views.js";
 import { FakeProcessPort, program, type Call, type FakeChild } from "../../src/testing/fake-process.js";
-import { eventually, researchRun, signedIn, startHarness, type Harness } from "../../src/testing/harness.js";
+import { eventually, researchRun, signedIn, startHarness, type Harness, type Reply } from "../../src/testing/harness.js";
 import { answered, errorCode, newWorkspace, settledSource, upload, uploaded } from "../../src/testing/research-client.js";
 import { makeDocx, makePdf, passagesOf, researchAnswer } from "../../src/testing/research-fixtures.js";
 
@@ -177,6 +180,44 @@ describe("research, end to end -- with no repository and no GitHub", () => {
     assert.deepEqual(sources.map((s) => [s.id, s.state]), [policy, codenames, leakage].map((s) => [s.id, "ready"]));
     const notes = (await h.get(`/api/research/workspaces/${workspace.id}/notes`)).body as ResearchNote[];
     assert.deepEqual([notes[0]?.id, notes[0]?.sessionId, notes[0]?.citation?.sessionId, notes[0]?.citation?.quote], [note.id, null, null, note.citation?.quote], "the note, and the citation it keeps, outlive the session");
+  });
+
+  // A run's outcome is on the stream a moment before the last of its end is written. Here that moment lasts until the test
+  // lets it pass.
+  test("whoever heard a run's outcome and acts at once is waited with, not refused: the next question, and what is deleted", async () => {
+    const [views, sessions, runner] = [h.app.get(ResearchViews), h.app.get(ResearchSessionStore), h.app.get(ResearchRunnerService)];
+    const notify = views.notifySession.bind(views);
+    const brief = await newWorkspace(h, "Asked and gone");
+    let id = "";
+    const start = async (): Promise<void> => void (id = ((await h.send("POST", `/api/research/workspaces/${brief.id}/sessions`, { model: "haiku" })).body as ResearchSessionDetail).id);
+    const question = (): Promise<Reply> => h.send("POST", `/api/research/sessions/${id}/messages`, { text: "What do the sources say about nothing?" });
+    const acts: [act: () => Promise<Reply>, answer: number][] = [
+      [question, 202],
+      [() => h.send("DELETE", `/api/research/sessions/${id}`), 204],
+      [() => h.send("DELETE", `/api/research/workspaces/${brief.id}`, { confirmName: brief.name }), 204],
+    ];
+    for (const [act, answer] of acts) {
+      await start();
+      let pass = (): void => undefined;
+      const passed = new Promise<void>((r) => (pass = r));
+      views.notifySession = async (of) => {
+        if (runner.isRunning(of) && (await sessions.get(of))?.status === "completed") await passed;
+        await notify(of);
+      };
+      try {
+        assert.equal((await question()).status, 202);
+        await answered(h, id);
+        const asked = act();
+        const early = await Promise.race([asked, new Promise<null>((r) => setTimeout(() => r(null), 150))]);
+        assert.equal(early, null, `answered before the run's end was written: ${early?.status} ${JSON.stringify(early?.body)}`);
+        pass();
+        assert.equal((await asked).status, answer);
+      } finally {
+        views.notifySession = notify;
+        pass();
+      }
+    }
+    assert.equal((await h.get(`/api/research/workspaces/${brief.id}`)).status, 404);
   });
 
   test("research made no policy -- a reviewed finding is never one -- and every run of it was decided under the account's policy", async () => {

@@ -151,7 +151,7 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
 
   // A run whose end is being recorded (its outcome may already be on the stream) is waited for, not refused: a page that
   // heard the outcome and acts at once finds the session as the outcome left it.
-  private async endRecorded(sessionId: string): Promise<void> {
+  async endRecorded(sessionId: string): Promise<void> {
     await this.active.get(sessionId)?.ending;
   }
 

@@ -428,7 +428,8 @@ export async function startHarness(o: HarnessOptions = {}): Promise<Harness> {
       // A server beside another one of the same installation: that one goes on answering for the accounts.
       if (identities.fallback === fallback) identities.fallback = before;
       if (keepData) return;
-      rmSync(dataDir, { recursive: true, force: true });
+      // A program the server started may be writing its last file still.
+      rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
       await database.drop();
     },
   };

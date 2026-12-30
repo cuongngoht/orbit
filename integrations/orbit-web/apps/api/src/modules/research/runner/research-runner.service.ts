@@ -153,6 +153,13 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
     return this.active.has(sessionId) || this.starting.has(sessionId);
   }
 
+  // A run whose end is being written (its outcome may already be on the stream) is waited for, not refused: a page that
+  // heard the outcome and acts at once finds the session as the outcome left it.
+  async endWritten(sessionId: string): Promise<void> {
+    const run = this.active.get(sessionId);
+    if (run?.finalizing === true) await run.done;
+  }
+
   anyRunning(): number {
     return this.active.size + this.starting.size;
   }

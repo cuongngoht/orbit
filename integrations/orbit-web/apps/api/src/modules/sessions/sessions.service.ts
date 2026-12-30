@@ -190,7 +190,7 @@ export class SessionsService {
   // that was deleted, with its audit, approvals and decisions, which a chat's deletion never reaches. The deletion
   // itself is recorded there in the same transaction; if it cannot be, nothing is deleted.
   async delete(id: string, ctx: GovernanceContext): Promise<void> {
-    const s = await this.record(id);
+    const s = await this.recordToChange(id);
     if (s.status === "running" || this.runner.isRunning(id)) throw conflict("run_active", "Stop the run before deleting this chat.");
     if (this.runner.isBusy(id)) throw conflict("workspace_busy", "Wait until the working branch has moved before deleting this chat.");
     if (s.status === "preparing") throw conflict("workspace_preparing", "Wait until the workspace is prepared (or fails) before deleting this chat.");
@@ -208,6 +208,13 @@ export class SessionsService {
     // The control plane's own copy of the repository: its own to remove.
     rmSync(this.mirror.path(id), { recursive: true, force: true });
     this.bus.publishApp("session.removed", { sessionId: id }, audience);
+  }
+
+  // The chat, for what no run may be going on under (its deletion, a move of its working branch): once a run whose end is
+  // being recorded has it recorded, as when the next message is sent.
+  async recordToChange(id: string): Promise<SessionRecord> {
+    await this.runner.endRecorded(id);
+    return this.record(id);
   }
 
   async record(id: string): Promise<SessionRecord> {

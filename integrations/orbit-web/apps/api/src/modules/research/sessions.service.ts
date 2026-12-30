@@ -112,6 +112,7 @@ export class ResearchSessionsService {
 
   // The conversation and its runs go; the workspace's sources, notes and findings stay.
   async delete(id: string, viewer: Owner): Promise<void> {
+    await this.runner.endWritten(id);
     const { session, workspace } = await this.access.session(id, viewer);
     await this.access.mayRemove(workspace, session.createdBy, viewer);
     if (this.runner.isRunning(session.id) || session.status === "running") throw conflict("run_active", "Stop the run before deleting this research session.");
@@ -133,6 +134,7 @@ export class ResearchSessionsService {
   }
 
   async ask(id: string, body: unknown, viewer: Owner): Promise<RunAccepted> {
+    await this.runner.endWritten(id);
     const { session } = await this.access.session(id, viewer);
     return this.runner.ask(session, accepted(checkQuestion(body)).text, viewer);
   }

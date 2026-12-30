@@ -239,7 +239,8 @@ describe("runtime security through Orbit Web: requirement, gate, evidence, incid
     const ok = await b.send("POST", `/api/governance/runtime-security/incidents/${inc.id}/review`, { decision: "authorize_retry", note: "Reviewed the tree: a test fixture." }, { "if-match": `"${detail.version + 1}"` });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     assert.equal((ok.body as IncidentView).blocksRetry, false);
-    const fresh = root(await mission(m));
+    // Its run is over a moment before its work says so.
+    const fresh = await eventually(async () => root(await mission(m)), (x) => x.state !== "RUNNING");
     const again = await b.send("POST", `/api/assignments/${fresh.id}/retry`, {}, { "if-match": `"${fresh.version}"` });
     assert.ok(again.status === 200 || again.status === 202, JSON.stringify(again.body));
     const audit = await h.sql("SELECT event_type FROM governance.audit_events WHERE event_type LIKE 'runtime_security.%' ORDER BY seq");

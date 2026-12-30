@@ -8,7 +8,8 @@ import { after, before, describe, test } from "node:test";
 import type { ChangesReport, FileDiff, OrbitPanel, SessionDetail, SessionSummary } from "@orbit-web/contracts";
 import { FakeProcessPort, program, type Call, type FakeChild } from "../../src/testing/fake-process.js";
 import { NodeProcessPort } from "../../src/infra/process/node-process.js";
-import { AUTO_MODE_DEFAULTS, claudeRun, eventually, REPOSITORY, signedIn, startHarness, type Harness } from "../../src/testing/harness.js";
+import { RunGovernanceService } from "../../src/modules/governance/run-governance.service.js";
+import { AUTO_MODE_DEFAULTS, claudeRun, eventually, REPOSITORY, signedIn, startHarness, type Harness, type Reply } from "../../src/testing/harness.js";
 
 const after1 = (args: string[], flag: string): string | null => (args.includes(flag) ? (args[args.indexOf(flag) + 1] ?? null) : null);
 
@@ -212,7 +213,41 @@ describe("a chat, end to end through the API", () => {
     assert.deepEqual(run?.signals, ["SIGINT"]);
     const { events } = await h.events(`/api/sessions/${session.id}/events`, { lastEventId: detail.lastSeq - 6, until: (es) => es.some((e) => e.type === "session.interrupted"), timeoutMs: 2000 });
     assert.ok(events.some((e) => e.type === "tool.failed" && (e.data as { interrupted: boolean }).interrupted), "the open tool is closed as interrupted");
-    assert.equal((await h.send("POST", `/api/sessions/${session.id}/stop`)).status, 409);
+    // (The last of its end is recorded a moment after its outcome is told: until then a Stop is taken, and stops nothing.)
+    await eventually(() => h.send("POST", `/api/sessions/${session.id}/stop`), (r) => r.status === 409);
+  });
+
+  // A run's outcome is on the stream a moment before the last of its end is recorded. Here that moment lasts until the test
+  // lets it pass.
+  test("whoever heard a run's outcome and acts at once is waited with, not refused: the branch moves, and a chat is deleted", async () => {
+    const governance = h.app.get(RunGovernanceService);
+    const finished = governance.finished.bind(governance);
+    fake.on(claudeRun, { spawn: fixingRun });
+    const brief = (await h.send("POST", "/api/sessions", { repository: { source: "github", id: REPOSITORY }, branch: "main", model: "sonnet" })).body as SessionSummary;
+    const status = async (): Promise<string> => ((await h.get(`/api/sessions/${brief.id}`)).body as SessionDetail).status;
+    await eventually(status, (s) => s === "ready");
+    const acts: [act: () => Promise<Reply>, answer: number][] = [
+      [() => h.send("POST", `/api/sessions/${brief.id}/branch`, { branch: "docs/sum", create: true }), 200],
+      [() => h.send("DELETE", `/api/sessions/${brief.id}`), 204],
+    ];
+    for (const [act, answer] of acts) {
+      let pass = (): void => undefined;
+      const passed = new Promise<void>((r) => (pass = r));
+      governance.finished = (...end) => passed.then(() => finished(...end));
+      try {
+        assert.equal((await h.send("POST", `/api/sessions/${brief.id}/messages`, { text: "Fix the addition." })).status, 202);
+        await eventually(status, (s) => s === "completed");
+        const asked = act();
+        const early = await Promise.race([asked, new Promise<null>((r) => setTimeout(() => r(null), 150))]);
+        assert.equal(early, null, `answered before the run's end was recorded: ${early?.status} ${JSON.stringify(early?.body)}`);
+        pass();
+        assert.equal((await asked).status, answer);
+      } finally {
+        governance.finished = finished;
+        pass();
+      }
+    }
+    assert.equal((await h.get(`/api/sessions/${brief.id}`)).status, 404);
   });
 
   test("delete removes the chat and its workspace", async () => {

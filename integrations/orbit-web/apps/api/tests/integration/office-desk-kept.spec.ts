@@ -70,8 +70,11 @@ describe("accepted work its desk could not take: kept, told, published or let go
   const publishUrl = (assignmentId: string) => `/api/employees/${employee.id}/desk/kept/${assignmentId}/publish`;
   const letGoUrl = (assignmentId: string) => `/api/employees/${employee.id}/desk/kept/${assignmentId}/let-go`;
 
-  // A publish job that failed, tried again now rather than after its pause.
+  // A publish job that failed, tried again now rather than after its pause -- once it has been given one: what a try came to
+  // is told on the publication a moment before its job is put back, and until then there is no pause to cut short.
   async function retryNow(): Promise<void> {
+    const underWay = async (): Promise<number> => Number((await h.sql("SELECT count(*) AS n FROM workforce.jobs WHERE account_id = $1 AND kind = 'desk.publish' AND state = 'leased'", [account()]))[0]?.n);
+    await eventually(underWay, (n) => n === 0, 10_000);
     await h.sql("UPDATE workforce.jobs SET run_at = now() WHERE account_id = $1 AND kind = 'desk.publish' AND state = 'retry_wait'", [account()]);
     h.app.get(JobQueue).kick();
   }

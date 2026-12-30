@@ -37,6 +37,6 @@ test("an effort a model does not take moves to medium when it has it, else its f
   assert.equal(effortFor(dated ?? null, "medium"), null);
   assert.equal(effortFor(null, "xhigh"), "xhigh", "a model the catalog does not know keeps what was asked");
   assert.equal(modelLabel("claude-mythos-5", account), "Mythos 5");
-  assert.equal(modelLabel("opus"), "Opus 5.5");
+  assert.equal(modelLabel("opus"), "Opus 5.6");
   assert.equal(modelLabel("claude-unknown"), "claude-unknown");
 });

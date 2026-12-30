@@ -9,8 +9,11 @@
 // and never replays the journal's history. An event one step deeper than its mission is ignored once a chain of automation
 // is as deep as one may go (`too_deep`): kept so it is seen, evaluated never. Its fields name the work, never a word of it
 // (domain/internal-event.ts).
+//
+// The other event of such a source, ReviewWaiting, is no fact of the journal: it comes due with time (contexts/pull-reviews),
+// and is raised for the one rule it is asked of.
 import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
-import { INTERNAL_EVENT_TYPES, type IntegrationEvent } from "@orbit-web/contracts";
+import type { IntegrationEvent } from "@orbit-web/contracts";
 import { createHash, randomUUID } from "node:crypto";
 import { EventDispatcher } from "../../shared/infrastructure/consumers.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
@@ -32,7 +35,7 @@ export class InternalEvents implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    this.dispatcher.register({ id: INTERNAL_CONSUMER, types: INTERNAL_EVENT_TYPES, handle: (e) => this.take(e) });
+    this.dispatcher.register({ id: INTERNAL_CONSUMER, types: ["MissionCompleted"], handle: (e) => this.take(e) });
   }
 
   // Runs in the transaction that records the fact as handled: every source's event commits with it, or none does.

@@ -18,10 +18,9 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import { Client } from "pg";
-import type { FactoryReadinessView, RuntimeConnection } from "@orbit-web/contracts";
+import type { DatabaseConnectionView, FactoryReadinessView, PgAttestationReport, RuntimeConnection } from "@orbit-web/contracts";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
-import { PgBrokerService, type DatabaseConnectionView } from "../../src/modules/db-intelligence/pg-broker.service.js";
-import type { PgAttestationReport } from "../../src/modules/db-intelligence/pg-attestation.js";
+import { PgBrokerService } from "../../src/modules/db-intelligence/pg-broker.service.js";
 import { FakeSandboxProvider } from "../../src/testing/fake-sandbox.js";
 import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
@@ -80,6 +79,8 @@ describe("F5a + Scenario G — governed PostgreSQL read broker on real isolated 
           valid_from timestamptz NOT NULL,
           valid_to timestamptz NOT NULL
         );
+        CREATE TABLE app_data.lanes (id text PRIMARY KEY, distance_km integer NOT NULL);
+        INSERT INTO app_data.lanes VALUES ('SGN-LAX', 13100);
         CREATE TABLE secret_schema.payroll (
           id integer PRIMARY KEY,
           salary integer NOT NULL
@@ -94,6 +95,7 @@ describe("F5a + Scenario G — governed PostgreSQL read broker on real isolated 
         REVOKE ALL ON SCHEMA secret_schema FROM PUBLIC;
         GRANT USAGE ON SCHEMA app_data TO ${restrictedRole};
         GRANT SELECT ON TABLE app_data.freight_quotes TO ${restrictedRole};
+        GRANT SELECT ON TABLE app_data.lanes TO ${restrictedRole};
       `);
     } finally {
       await fixClient.end();
@@ -185,7 +187,7 @@ describe("F5a + Scenario G — governed PostgreSQL read broker on real isolated 
       user: restrictedRole,
       password: restrictedPass,
       allowedSchemas: ["app_data"],
-      allowedTables: ["freight_quotes"],
+      allowedTables: ["freight_quotes", "lanes"],
       maskedColumns: { contact_email: "hash" },
       tenantFilterColumn: "company_id",
       tenantFilterValue: "co-alpha",
@@ -257,9 +259,49 @@ describe("F5a + Scenario G — governed PostgreSQL read broker on real isolated 
     assert.equal(noExportRes.rows[0]?.id, "[broker-only:string]");
     assert.equal(noExportRes.rows[0]?.rate_usd, "[broker-only:number]");
 
-    // 8. Safe non-executing EXPLAIN succeeds; EXPLAIN ANALYZE is refused!
-    const plan = await broker.safeExplain(orbitId, empId, goodConn.id, "SELECT id FROM app_data.freight_quotes WHERE company_id = $1", ["co-alpha"]);
-    assert.ok(plan.plan !== null);
+    // 7b. The filter and the masks hold where a table is read, whatever a query calls its columns: the row of the other
+    //     company, and the address of anybody, are in no answer to any of these, nor in what a failing one says.
+    const ask = (sql: string, params: unknown[] = []) => broker.boundedReadQuery(orbitId, empId, goodConn.id, sql, params, { forModelProvider: true, projectAllowsRawExport: true });
+    const ours = [["Q-EXPIRED"], ["Q-VALID"]];
+    const rowsOf = async (sql: string, params?: unknown[]) => (await ask(sql, params)).rows.map((r) => Object.values(r));
+    assert.deepEqual(await rowsOf("SELECT id FROM app_data.freight_quotes ORDER BY id"), ours, "a query that does not return the filter's column");
+    assert.deepEqual(await rowsOf("SELECT id FROM freight_quotes q WHERE company_id = $1", ["co-beta"]), []);
+    assert.deepEqual(await rowsOf("SELECT 'co-alpha' AS company_id, id FROM ONLY freight_quotes ORDER BY id"), ours.map(([id]) => ["co-alpha", id]), "a query that says whose they are itself");
+    assert.deepEqual(await rowsOf("SELECT count(*)::int AS n, max(rate_usd) AS dearest FROM freight_quotes"), [[2, 2550]]);
+    assert.deepEqual(await rowsOf("WITH freight_quotes AS (SELECT id FROM freight_quotes) SELECT id FROM freight_quotes ORDER BY id"), ours);
+    assert.deepEqual(await rowsOf("SELECT a.id FROM freight_quotes a, app_data.freight_quotes b WHERE a.id = b.id ORDER BY a.id -- the rest is a comment"), ours);
+    assert.deepEqual((await ask("SELECT id FROM freight_quotes ORDER BY id LIMIT 1")).truncated, false);
+    const digest = /^sha256:[0-9a-f]{12}$/;
+    for (const sql of [
+      "SELECT contact_email AS e FROM freight_quotes",
+      "SELECT e FROM (SELECT lower(contact_email) AS e FROM freight_quotes) x",
+      "SELECT coalesce(NULL, contact_email) FROM freight_quotes",
+    ]) {
+      const shown = (await rowsOf(sql)).map(([v]) => String(v));
+      assert.equal(shown.length, 2, sql);
+      for (const v of shown) assert.match(v, digest, sql);
+    }
+    assert.deepEqual((await rowsOf("SELECT contact_email FROM freight_quotes ORDER BY id")).flat(), (await rowsOf("SELECT contact_email AS e FROM freight_quotes ORDER BY id")).flat(), "masked once, whatever it is called");
+    for (const [sql, column] of [["SELECT q AS whole FROM freight_quotes q", "whole"], ["SELECT string_agg(contact_email, ' ') AS all_of_them FROM freight_quotes", "all_of_them"]] as const) {
+      const text = String((await ask(sql)).rows[0]?.[column]);
+      assert.ok(text.includes("sha256:") && !text.includes("@"), `${sql}: ${text}`);
+    }
+    assert.deepEqual(await rowsOf("SELECT id FROM freight_quotes WHERE contact_email = $1", ["alice@alpha.example"]), [], "nor can one be guessed at");
+    // A table that does not say whose its rows are is not read at all beside a filter, and the refusal says so.
+    await assert.rejects(() => ask("SELECT l.distance_km FROM freight_quotes q JOIN lanes l ON l.id = q.lane"), /only the rows of one company_id are shown, and "lanes" has no such column/);
+    await assert.rejects(() => ask("SELECT id FROM app_data.freight_quotes, secret_schema.payroll"), /Schema "secret_schema" is not permitted/);
+    // The conditions of a query are asked of these rows alone: an error quotes a value of theirs, never of another's.
+    const said: string[] = [];
+    for (const sql of ["SELECT id FROM freight_quotes WHERE CAST(notes AS integer) = 1", "SELECT id FROM freight_quotes WHERE CAST(contact_email AS integer) = 1"]) {
+      await assert.rejects(() => ask(sql), (err: Error) => said.push(err.message) > 0);
+    }
+    assert.ok(said.every((m) => /invalid input syntax for type integer/.test(m)) && !/beta|other tenant|@/.test(said.join(" ")), said.join(" | "));
+    const refusals = await h.sql("SELECT refusal_code FROM db_intelligence.query_receipts WHERE account_id = $1 AND outcome = 'refused' ORDER BY executed_at DESC LIMIT 2", [orbitId]);
+    assert.deepEqual(refusals.map((r) => r.refusal_code), ["sql_schema_not_allowed", "row_filter_not_provable"]);
+
+    // 8. A plan is told of what is shown whole, and never by running it. (database-answers.spec.ts has the rest.)
+    assert.ok((await broker.safeExplain(orbitId, empId, goodConn.id, "SELECT $1::int + 1", [1])).plan !== null);
+    await assert.rejects(() => broker.safeExplain(orbitId, empId, goodConn.id, "SELECT id FROM app_data.freight_quotes WHERE company_id = $1", ["co-alpha"]), /does not show everything of app_data\.freight_quotes/);
     await assert.rejects(
       () => broker.safeExplain(orbitId, empId, goodConn.id, "EXPLAIN ANALYZE SELECT id FROM app_data.freight_quotes"),
       /EXPLAIN ANALYZE is forbidden/i,

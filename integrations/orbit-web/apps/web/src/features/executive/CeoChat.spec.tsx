@@ -1,14 +1,16 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { ExecutiveConversationDetail, ExecutiveIntent, ExecutiveMessage, ExecutiveState, ExecutiveTurn } from "@orbit-web/contracts";
+import type { CeoDayView, ExecutiveConversationDetail, ExecutiveIntent, ExecutiveMessage, ExecutiveState, ExecutiveTurn } from "@orbit-web/contracts";
 import { describe, expect, test, vi } from "vitest";
 import type { Resource } from "../../hooks/useResource";
 import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { FakeEventSource } from "../../testing/fakeEventSource";
 import { pushApp } from "../../testing/events";
+import { factoryReadiness } from "../../testing/factoryFixtures";
 import { renderLive } from "../../testing/render";
+import { CEO_PLAN, ceoDayView, ceoPlanView, DECISION, ITEM_ISSUE, ITEM_REVIEW, itemDetail, orbitItem, talkItem, TODAY_DAY, TODAY_NOW, todayItem } from "../../testing/todayFixtures";
 import { IntentCard, MissionProposalCard } from "./cards";
 import { CeoChatView } from "./CeoChatView";
-import { EMPTY, executiveReducer } from "./executiveReducer";
+import { EMPTY, executiveReducer, spoken } from "./executiveReducer";
 
 const CONV = "c1000000-0000-4000-8000-000000000001";
 const AN = "e1000000-0000-4000-8000-000000000001";
@@ -44,6 +46,7 @@ const message = (over: Partial<ExecutiveMessage>): ExecutiveMessage => ({
   intent: null,
   missionId: null,
   turnId: null,
+  emptied: false,
   createdAt: "2026-11-20T00:00:00.000Z",
   ...over,
 });
@@ -72,6 +75,71 @@ describe("CEO Chat", () => {
     const sent = api.calls.find((c) => c.method === "POST" && c.path === "/api/executive/conversations");
     expect(sent?.body).toEqual({ text: "How are we doing?" });
     expect(Object.keys(sent?.headers ?? {}).map((k) => k.toLowerCase())).toContain("idempotency-key");
+  });
+
+  test("begun about a thing of Orbit Today, the message names it and is the person's to go on with; what was written to them is not in it", async () => {
+    const api = fakeApi()
+      .on("GET", "/api/executive/conversations", () => ({ conversations: [], nextCursor: null }))
+      .on("GET", `/api/today/items/${encodeURIComponent(ITEM_ISSUE)}`, () => itemDetail())
+      .on("POST", "/api/executive/conversations", () => ({ conversationId: CONV, message: message({}), turn: turn({ state: "waiting" }) }));
+    const go = vi.fn();
+    renderLive(<CeoChatView state={resource(available)} conversationId={null} about={ITEM_ISSUE} go={go} />);
+    const box = await screen.findByPlaceholderText("Talk to your CEO, ask about your company, or assign work...");
+    expect(box).toHaveValue("About acme/app #12, “Fix the login”: ");
+    // Nothing is sent by coming here.
+    expect(api.calls.filter((c) => c.method === "POST")).toEqual([]);
+    fireEvent.change(box, { target: { value: "About acme/app #12, “Fix the login”: who should take it?" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(go).toHaveBeenCalledWith(CONV));
+    expect(api.calls.find((c) => c.method === "POST")?.body).toEqual({ text: "About acme/app #12, “Fix the login”: who should take it?" });
+  });
+
+  test("about a conversation it names who and where, never what was written; about one that cannot be read it begins with nothing", async () => {
+    const api = fakeApi().on("GET", "/api/executive/conversations", () => ({ conversations: [], nextCursor: null }));
+    api.on("GET", `/api/today/items/${encodeURIComponent(ITEM_ISSUE)}`, () => itemDetail({ item: talkItem() }));
+    const { unmount } = renderLive(<CeoChatView state={resource(available)} conversationId={null} about={ITEM_ISSUE} go={vi.fn()} />);
+    expect(await screen.findByPlaceholderText(/^Talk to your CEO/)).toHaveValue("About my conversation “Lan” in Microsoft Teams: ");
+    unmount();
+    renderLive(<CeoChatView state={resource(available)} conversationId={null} about="item:00000000-0000-4000-8000-000000000000" go={vi.fn()} />);
+    expect(await screen.findByPlaceholderText(/^Talk to your CEO/)).toHaveValue("");
+  });
+
+  test("begun with a question of the day, it is there to be read, changed and sent; an address nobody was given asks nothing", async () => {
+    const api = fakeApi()
+      .on("GET", "/api/executive/conversations", () => ({ conversations: [], nextCursor: null }))
+      .on("POST", "/api/executive/conversations", () => ({ conversationId: CONV, message: message({}), turn: turn({ state: "waiting" }) }));
+    const go = vi.fn();
+    const { unmount } = renderLive(<CeoChatView state={resource(available)} conversationId={null} ask="afternoon" go={go} />);
+    const box = await screen.findByPlaceholderText(/^Talk to your CEO/);
+    expect(box).toHaveValue("Plan my afternoon");
+    expect(api.calls.filter((c) => c.method === "POST")).toEqual([]);
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(go).toHaveBeenCalledWith(CONV));
+    expect(api.calls.find((c) => c.method === "POST")?.body).toEqual({ text: "Plan my afternoon" });
+    unmount();
+    renderLive(<CeoChatView state={resource(available)} conversationId={null} ask="everything" go={go} />);
+    expect(await screen.findByPlaceholderText(/^Talk to your CEO/)).toHaveValue("");
+  });
+
+  test("the questions of a day are at hand once the CEO is given it; until then, where that is allowed", async () => {
+    let day: CeoDayView = ceoDayView({ chosen: false, readsToday: false, plansDay: false, blocked: { code: "off", message: "An is given nothing." } });
+    fakeApi()
+      .on("GET", "/api/executive/conversations", () => ({ conversations: [], nextCursor: null }))
+      .on("GET", "/api/executive/day", () => day);
+    show(available);
+    expect(await screen.findByText(/^An is given nothing of what waits for you on Orbit Today\./)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Choose what An is given" }).getAttribute("href")).toBe("#/?settings=ceo");
+    expect(screen.queryByRole("group", { name: "Ask about your day" })).toBeNull();
+    day = ceoDayView();
+    pushApp("office.changed", { areas: ["today"], missionId: null, version: 2 });
+    const asks = within(await screen.findByRole("group", { name: "Ask about your day" })).getAllByRole("link");
+    expect(asks.map((x) => [x.textContent, x.getAttribute("href")])).toEqual([
+      ["What should I handle before 10:00?", "#/ceo?ask=before"],
+      ["Who is waiting for me?", "#/ceo?ask=waiting"],
+      ["Which of my work already has a mission?", "#/ceo?ask=missions"],
+      ["Plan my afternoon", "#/ceo?ask=afternoon"],
+    ]);
+    expect(screen.queryByText(/is given nothing/)).toBeNull();
   });
 
   test("a company without a CEO: said so, with the Office's own hire and appoint; Orbit's records still answer", async () => {
@@ -142,6 +210,31 @@ describe("CEO Chat", () => {
     expect(screen.getByText(/From Orbit's records/)).toBeTruthy();
     expect(screen.getByText("Eve · former CEO")).toBeTruthy();
   });
+
+  test("an answer that was written from work which may not be shown any more shows none of its words", async () => {
+    fakeApi().on("GET", `/api/executive/conversations/${CONV}`, () => ({
+      conversation: { id: CONV, title: "My day", messages: 2, createdAt: "2026-11-20T00:00:00.000Z", lastMessageAt: null },
+      messages: [message({ text: "Who is waiting for me?" }), ceoSaid({ text: "", emptied: true })],
+      hasOlder: false,
+      turns: [turn({})],
+      links: [],
+      lastSeq: 2,
+    }));
+    show(available, CONV);
+    expect(await screen.findByText("This answer was written from work that may not be shown now, so it is not shown either.")).toBeTruthy();
+    // What the person asked is theirs, and stays.
+    expect(screen.getByText("Who is waiting for me?", { selector: "p, div, span" })).toBeTruthy();
+  });
+
+  test("what the CEO writes for Orbit is not shown while it is being written", async () => {
+    fakeApi().on("GET", `/api/executive/conversations/${CONV}`, () => ({ conversation: { id: CONV, title: "My day", messages: 1, createdAt: "2026-11-20T00:00:00.000Z", lastMessageAt: null }, messages: [message({ text: "Plan my afternoon" })], hasOlder: false, turns: [], links: [], lastSeq: 1 }));
+    show(available, CONV);
+    await waitFor(() => expect(FakeEventSource.last(`/api/executive/conversations/${CONV}/events`).url).toContain("after=1"));
+    push("executive.response.started", { turn: turn({ id: "t2", state: "running", responseMessageId: null }), messageId: "m4", authorName: "An", model: "claude-sonnet-5-5" });
+    push("executive.response.delta", { messageId: "m4", offset: 0, text: 'The login first.\n\n```orbit-day-plan\n{"summary":"The lo' }, false);
+    expect(await screen.findByText("The login first.")).toBeTruthy();
+    expect(screen.queryByText(/orbit-day-plan|summary/)).toBeNull();
+  });
 });
 
 describe("a proposal the CEO cannot be given yet", () => {
@@ -166,7 +259,7 @@ describe("a proposal the CEO cannot be given yet", () => {
 const RESEARCH = "d1000000-0000-4000-8000-000000000001";
 const LEGAL = "d1000000-0000-4000-8000-000000000002";
 const MIA = "e1000000-0000-4000-8000-000000000009";
-const intentOf = (over: Partial<ExecutiveIntent>): ExecutiveIntent => ({ kind: "DIRECT_ANSWER", records: [], missions: [], departments: [], question: null, action: null, rationale: null, notes: [], problems: [], route: null, ...over });
+const intentOf = (over: Partial<ExecutiveIntent>): ExecutiveIntent => ({ kind: "DIRECT_ANSWER", records: [], missions: [], work: [], dayPlan: null, departments: [], question: null, action: null, rationale: null, notes: [], problems: [], route: null, ...over });
 const single = intentOf({
   kind: "SINGLE_DEPARTMENT_MISSION",
   departments: [{ label: "D1", id: RESEARCH, name: "Research", contribution: "Size the market from the accepted studies.", deliverable: "market.md" }],
@@ -292,12 +385,55 @@ describe("what an answer is", () => {
     expect(screen.getByText("The CEO named D9, which it was not given: left out.")).toBeTruthy();
   });
 
+  test("the work of the owner's day it speaks of, called and due as it is now; one they may not see now is only said to be one", async () => {
+    const asked = new Set<string>();
+    fakeApi().on("GET", "/api/today/named", (_body, url) => {
+      asked.add(url.searchParams.get("keys") ?? "");
+      return { day: TODAY_DAY, timezone: "UTC", items: [todayItem({ title: "Fix the login, again", due: { day: TODAY_DAY, at: null, from: "Milestone v2" } }), orbitItem()], asOf: TODAY_NOW };
+    });
+    renderLive(
+      <IntentCard
+        intent={intentOf({
+          work: [
+            { label: "W1", key: ITEM_ISSUE },
+            { label: "W2", key: DECISION },
+            { label: "W5", key: ITEM_REVIEW },
+          ],
+        })}
+      />,
+    );
+    const list = within(await screen.findByRole("list", { name: "What waits for you that it speaks of" }));
+    expect(list.getByRole("link", { name: "[W1] Fix the login, again" }).getAttribute("href")).toBe(`#/office/today/${encodeURIComponent(ITEM_ISSUE)}`);
+    expect(list.getAllByRole("listitem").map((x) => x.textContent!.replace(/\s+/g, " ").trim())).toEqual(["[W1] Fix the login, again — due today (Milestone v2)", "[W2] Which market comes first?", "[W5] something Orbit may not show now"]);
+    expect([...asked]).toEqual([[ITEM_ISSUE, DECISION, ITEM_REVIEW].join(",")]);
+  });
+
+  test("a plan it wrote stands in the conversation as it is now, and is taken there; one that is not kept says so", async () => {
+    const at = `/api/executive/day/plans/${CEO_PLAN}`;
+    let plan = ceoPlanView({ timezone: "UTC" });
+    const api = fakeApi()
+      .on("GET", at, () => plan)
+      .on("POST", `${at}/apply`, () => (plan = ceoPlanView({ timezone: "UTC", open: false, settled: { how: "applied", at: TODAY_NOW }, version: 2 })));
+    const { unmount } = renderLive(<IntentCard intent={intentOf({ dayPlan: CEO_PLAN })} />);
+    const card = within(await screen.findByRole("region", { name: "An's plan for Friday, November 20" }));
+    expect(card.getAllByRole("listitem").map((x) => x.textContent!.replace(/\s+/g, " ").trim())).toEqual(["10:00 AM–10:30 AM#12 Fix the login", "10:30 AM–11:15 AM#34 Rework the cache"]);
+    fireEvent.click(card.getByRole("button", { name: "Set 2 times aside" }));
+    expect(await card.findByText(/^You took this plan: /)).toBeTruthy();
+    // It is a part of what was said: what it held stays to be read.
+    expect(card.getAllByRole("listitem")).toHaveLength(2);
+    expect(card.queryByRole("button", { name: /aside/ })).toBeNull();
+    expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    unmount();
+    renderLive(<IntentCard intent={intentOf({ dayPlan: "da000000-0000-4000-8000-000000000009" })} />);
+    expect(await screen.findByText("A plan goes with what it was written from, and after 90 days.")).toBeTruthy();
+  });
+
   test("a plain answer shows nothing more", () => {
     const { container } = renderLive(<IntentCard intent={intentOf({})} />);
     expect(container.textContent).toBe("");
   });
 
-  test("Transfer to Software Factory from a conversation forwards cited records and missions from intents", async () => {
+  test("a conversation leads to the Software Factory with what it cites, and with nothing nobody said", async () => {
     const REC_1 = "11111111-1111-4111-8111-111111111111";
     const MIS_1 = "22222222-2222-4222-8222-222222222222";
     const detail: ExecutiveConversationDetail = {
@@ -319,51 +455,33 @@ describe("what an answer is", () => {
     };
     fakeApi()
       .on("GET", `/api/executive/conversations/${CONV}`, () => detail)
-      .on("GET", "/api/factory/readiness", () => ({
-        status: "READY",
-        departmentId: "d-sf",
-        departmentName: "Software Factory",
-        departmentVersion: 1,
-        positionId: "p-1",
-        positions: 1,
-        headcount: 1,
-        employeeId: "e-sf",
-        employeeName: "Software Factory Engineer",
-        employeeVersion: 1,
-        employment: "active",
-        appointmentId: "a-sf",
-        appointmentState: "active",
-        slotRevision: 1,
-        sandboxState: "READY",
-        runtime: "agy",
-        connectionId: "k1",
-        model: "gemini-4-neon",
-        effort: null,
-        resourceStrategy: "MAX_AUTHORIZED",
-        consentGranted: true,
-        suspended: false,
-        suspendedReason: null,
-        activeOrderId: null,
-        queuedOrders: 0,
-        supportedTargets: ["LOCAL_VERIFIED", "PR_VERIFIED"],
-        blockers: [],
-        asOf: "2026-12-18T00:00:00.000Z",
-      }))
+      .on("GET", "/api/factory/readiness", () => factoryReadiness())
       .on("GET", "/api/factory/bindings", () => []);
     show(available, CONV);
-    const btn = await screen.findByRole("button", { name: "Transfer to Software Factory…" });
-    fireEvent.click(btn);
-    const dialog = await screen.findByRole("dialog");
-    const linkCheckbox = (await within(dialog).findByRole("checkbox", {
-      name: /Link 1 cited accepted record\(s\) from this conversation \(staged read-only in \/input\/\): cuong\.docx/i,
-    })) as HTMLInputElement;
-    expect(linkCheckbox.checked).toBe(true);
-    const objectiveBox = within(dialog).getByPlaceholderText(/Describe the approved software requirement/i) as HTMLTextAreaElement;
-    expect(objectiveBox.value).toContain("cuong.docx");
+    fireEvent.click(await screen.findByRole("button", { name: "Give it to the Software Factory…" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("checkbox", { name: "Give it the accepted record this conversation cites, to read: cuong.docx" })).toBeChecked();
+    expect(dialog.getByRole("textbox", { name: /^What should be done/ })).toHaveValue("Make what the record “cuong.docx” calls for.");
+    expect(dialog.getByRole("textbox", { name: /^What makes it good enough/ })).toHaveValue("");
   });
 });
 
 describe("a conversation, folded", () => {
+  test("of an answer on its way, what is written for Orbit is left out: whole, half written, or only begun", () => {
+    const cases: [string, string][] = [
+      ["Hello there.", "Hello there."],
+      ["Before.\n\n```orbit-intent\n{}\n```\nAfter.", "Before.\n\n\nAfter."],
+      ['Before.\n\n```orbit-mission\n{"title":"x', "Before."],
+      ["Before.\n\n```orb", "Before."],
+      ["Before.\n\n```", "Before."],
+      // Code for the person to read is theirs, also while it is written.
+      ["Run this:\n```ts\nconst a = 1;", "Run this:\n```ts\nconst a = 1;"],
+      ["Run this:\n```sh\nls\n```\nThen ```orbit-day-plan\n{", "Run this:\n```sh\nls\n```\nThen"],
+      ["```orbit-intent\r\n{}\r\n```", ""],
+    ];
+    for (const [written, said] of cases) expect(spoken(written)).toBe(said);
+  });
+
   test("a durable event applies once (by its number); a delta grows the answer; the completed answer replaces it", () => {
     const loaded = executiveReducer(EMPTY, { type: "loaded", detail: { conversation: { id: CONV, title: "x", messages: 0, createdAt: "", lastMessageAt: null }, messages: [], hasOlder: false, turns: [], links: [], lastSeq: 5 } });
     const ev = (type: string, data: unknown, seq: number | null) => ({ type: "event" as const, event: { id: `x${seq}`, type, stream: "executive", sessionId: CONV, seq, runId: "t1", at: "", data } as never });

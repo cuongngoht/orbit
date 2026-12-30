@@ -53,6 +53,9 @@ const dark: Theme = {
   ...createDarkTheme(ORBIT_BRAND),
   colorBrandForeground1: ORBIT_BRAND[120],
   colorBrandForegroundLink: ORBIT_BRAND[130],
+  // Under the pointer a link stays readable too (Fluent's own step there, 110, is 4.2:1 on a card).
+  colorBrandForegroundLinkHover: ORBIT_BRAND[140],
+  colorBrandForegroundLinkPressed: ORBIT_BRAND[120],
   colorNeutralBackground1: "#1c1b19",
   colorNeutralBackground2: "#23221f",
   colorNeutralBackground3: "#2c2b27",

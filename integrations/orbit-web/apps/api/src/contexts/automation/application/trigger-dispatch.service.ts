@@ -16,17 +16,21 @@
 //                                                               refused  automation_grant_revoked · automation_grant_expired
 //   its template active; its missions going to a department; the grant covering the source, the template, the department
 //                                                               refused  template_retired · department_not_granted · grant_scope
-//   an email source's work going to one employee by name, let read the folder the source watches
-//                                                               refused  email_target_not_employee · mailbox_not_granted
+//   an email source's work going to one employee by name, let read the folder the source watches; a Teams source's (0.9.0)
+//   to somebody let read its conversation                       refused  email_target_not_employee · mailbox_not_granted ·
+//                                                                        teams_target_ceo · teams_target_gone · conversation_not_granted
 //   the event no deeper than automation may go, its fields kept refused  too_deep · event_cleared
 //   the rule's cooldown past since it last started work         skipped  cooldown
 //   the grant's limits not reached                              skipped  grant_limit
 //   the event's fields making an input the revision takes       refused  input_invalid (naming fields, never a value)
+//   the review it is about still to be prepared, by who may read its repository (0.9.0)
+//                                                               refused  (PULL_REVIEWS says as what)
 //   the account's policy (automation.execute -- as the automation, under its grant's department):
 //     deny → refused policy_denied · require_approval → AWAITING_APPROVAL, its input kept and the approval its own (its id
 //     is part of what is approved) · allow → STARTED: the mission made through the one command every template's mission is
 //     made by, as the automation, its input as data -- or refused with what the office said (no manager in office, a
-//     security incident holding the employee...).
+//     security incident holding the employee...). A review's work is a second question (review.prepare), asked before
+//     anybody is asked to approve: whatever that does not allow is refused.
 //
 // An approved execution's mission is made when the owner grants it, in the transaction that spends the approval, once its
 // rule, its source, its grant and the policy in effect still let it (else the approval stays unspent: action_not_current).
@@ -57,11 +61,13 @@ import { AutomationGrantRepository } from "../infrastructure/grants.repository.j
 import { AutomationOfficeReader } from "../infrastructure/office.reader.js";
 import { TriggerRuleRepository } from "../infrastructure/rules.repository.js";
 import { EventSourceRepository } from "../infrastructure/sources.repository.js";
-import { EMAIL_SOURCES, mailboxGap, type EmailSources } from "./email-sources.port.js";
 import { EVALUATE_JOB } from "./event-keeper.js";
+import { PULL_REVIEWS, type PullReviews, type ReviewWork } from "./pull-reviews.port.js";
+import { ReadingRights } from "./reading-rights.js";
 
 export const DISPATCH_JOB = "trigger.dispatch";
 const ACTION = "automation.execute";
+const REVIEW_ACTION = "review.prepare";
 const ENVIRONMENT = "local";
 // Both jobs read and write a few rows; a minute is long.
 const DEADLINE_MS = 60_000;
@@ -87,6 +93,8 @@ const problems = (errors: readonly string[]): string =>
 
 // A sentence said inside another: its first letter small, its full stop dropped.
 const clause = (sentence: string): string => `${sentence.charAt(0).toLowerCase()}${sentence.slice(1)}`.replace(/\.$/, "");
+// A clause said by itself.
+const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;
 
 const ended = (state: "skipped" | "refused", reasonCode: string, reason: string, more: Omit<ExecutionEnd, "state" | "reasonCode" | "reason"> = {}): ExecutionEnd => ({ state, reasonCode, reason, ...more });
 
@@ -110,7 +118,8 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
     @Inject(EventSourceRepository) private readonly sources: EventSourceRepository,
     @Inject(MissionTemplatesService) private readonly templates: MissionTemplatesService,
     @Inject(AutomationOfficeReader) private readonly office: AutomationOfficeReader,
-    @Inject(EMAIL_SOURCES) private readonly mail: EmailSources,
+    @Inject(ReadingRights) private readonly rights: ReadingRights,
+    @Inject(PULL_REVIEWS) private readonly reviews: PullReviews,
   ) {}
 
   onModuleInit(): void {
@@ -139,7 +148,10 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
     await this.db.tx(async () => {
       const e = await this.events.forRules(orbitId, eventId, true);
       if (e === null || e.state !== "received") return;
-      const matching = (await this.rules.forEvent(orbitId, e.sourceId, e.eventType, e.receivedAt)).filter((r) => evaluateConditions(r.document.conditions, e.projection ?? {}).holds);
+      // A review that waits is one rule's to prepare, and its event names that rule: no other of its source takes it.
+      const matching = (await this.rules.forEvent(orbitId, e.sourceId, e.eventType, e.receivedAt))
+        .filter((r) => r.document.review === null || e.projection?.rule === r.id)
+        .filter((r) => evaluateConditions(r.document.conditions, e.projection ?? {}).holds);
       const at = new Date().toISOString();
       let taken = 0;
       for (const r of matching) {
@@ -186,19 +198,31 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
     if (limit !== null) return ended("skipped", "grant_limit", `Nothing more starts under this grant now: ${limitWords(limit, grant.scope.limits)}.`, at);
     const input = this.inputOf(revision, rule, e);
     if (!input.ok) return ended("refused", "input_invalid", `The event's fields do not make an input the template revision takes: ${problems(input.errors)}`, at);
+    const review = rule.document.review === null ? null : await this.reviews.asked(orbitId, x.eventId, false);
+    if (review !== null && "code" in review) return ended("refused", review.code, sentence(review.words), at);
     const actor = automationActor(orbitId, grant.id, departmentId, correlationOf(e), x.id);
     const decision = await this.policy.decide(actor.governance, { action: ACTION, resource: x.id, environment: ENVIRONMENT, scope: "ACCOUNT", params: paramsOf({ ...x, departmentId }), grantDepartmentId: departmentId });
     const decided = { departmentId, decisionId: decision.decisionId };
     if (decision.verdict === "deny") return ended("refused", "policy_denied", `The account's policy does not let automation start this work (${decision.reasonCodes.join(", ")}).`, decided);
+    const barred = review === null ? null : await this.mayPrepare(actor, x, review, departmentId);
+    if (barred !== null) return ended("refused", "policy_denied", barred.words, { departmentId, decisionId: barred.decisionId });
     if (decision.verdict === "require_approval") {
       const template = await this.templates.get(orbitId, x.templateId);
       const summary = `The trigger rule "${rule.name}" matched a ${e.eventType} event: automation under the grant "${grant.name}" would start a mission from the template "${template.name}" (revision ${x.templateRevision}).`;
       const approval = await this.approvals.request(actor.governance, { action: ACTION, environment: ENVIRONMENT, fingerprint: decision.fingerprint as string, params: paramsOf({ ...x, departmentId }), summary, decisionId: decision.decisionId, workspaceId: null, agentId: null, runId: null, change: null });
       return { state: "awaiting_approval", ...decided, input: input.value, approvalId: approval.id };
     }
-    const made = await this.make(actor, x, input.value);
+    const made = await this.make(actor, x, input.value, review !== null);
     if ("missionId" in made) return { state: "started", ...decided, missionId: made.missionId };
     return ended("refused", made.code, made.message, { departmentId, decisionId: made.decisionId ?? decision.decisionId });
+  }
+
+  // Why the account's policy does not let this review be prepared (null: it does). It has nothing that waits for an
+  // approval of its own: a rule that asks for one refuses it.
+  private async mayPrepare(actor: Actor, x: ExecutionRow, review: ReviewWork, departmentId: string): Promise<{ words: string; decisionId: string } | null> {
+    const d = await this.policy.decide(actor.governance, { action: REVIEW_ACTION, resource: review.resource, environment: ENVIRONMENT, scope: "ACCOUNT", params: { grant: x.grantId, rule: x.ruleId, ...review.params }, grantDepartmentId: departmentId });
+    if (d.verdict === "allow") return null;
+    return { words: `The account's policy does not let the draft of a review be prepared by itself (${d.reasonCodes.join(", ")}).`, decisionId: d.decisionId };
   }
 
   // What its rule, source, grant and template say of an execution now (`purpose`: a dispatch, or an approval being
@@ -222,8 +246,8 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
     if (purpose === "approval" && departmentId !== x.departmentId) return { end: ended("refused", "department_changed", "Its template revision's missions now go to another department than the one approved.") };
     const gaps = grantGaps(grant.scope, { sourceId: rule.document.sourceId, templateId: x.templateId, departmentId });
     if (gaps.length > 0) return { end: ended("refused", "grant_scope", `Its automation grant no longer covers ${gapWords(gaps)}.`, { departmentId }) };
-    const mailbox = source.kind === "email" ? await mailboxGap(this.mail, orbitId, rule.document.sourceId, revision.document.target) : null;
-    if (mailbox !== null) return { end: ended("refused", mailbox.code, `Its mail may not start this work: ${mailbox.words}.`, { departmentId }) };
+    const unread = await this.rights.gap(orbitId, { id: rule.document.sourceId, kind: source.kind }, revision.document.target);
+    if (unread !== null) return { end: ended("refused", unread.code, `Its ${unread.what} may not start this work: ${unread.words}.`, { departmentId }) };
     return { ok: { rule, grant, revision, departmentId } };
   }
 
@@ -237,13 +261,20 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
 
   // The mission, made through the one command every template's mission is made by -- as the automation under its grant,
   // from the revision the rule pinned, its input as data. What the office refuses is said by its code and its words (its
-  // own records of the refusal stay: the command keeps them in a savepoint of its own).
-  private async make(actor: Actor, x: ExecutionRow, input: TemplateInput): Promise<{ missionId: string } | { code: string; message: string; decisionId: string | null }> {
+  // own records of the refusal stay: the command keeps them in a savepoint of its own). A review's is made for that review,
+  // held from here on: confined to what was laid out of it, and named by what Orbit Web itself knows of it.
+  private async make(actor: Actor, x: ExecutionRow, input: TemplateInput, reviewed: boolean): Promise<{ missionId: string } | { code: string; message: string; decisionId: string | null }> {
+    const orbitId = actor.command.orbitId;
     const origin = { kind: "trigger" as const, ruleId: x.ruleId, executionId: x.id, eventId: x.eventId, grantId: x.grantId, causalDepth: x.causalDepth };
+    const review = reviewed ? await this.reviews.asked(orbitId, x.eventId, true) : null;
+    if (review !== null && "code" in review) return { code: review.code, message: sentence(review.words), decisionId: null };
     try {
-      const answer = await this.templates.createMission(actor, { id: x.templateId, revision: x.templateRevision }, input, `trigger:${x.ruleId}:${x.eventId}`, origin);
+      const answer = await this.templates.createMission(actor, { id: x.templateId, revision: x.templateRevision }, input, `trigger:${x.ruleId}:${x.eventId}`, origin, review === null ? {} : { title: review.title, confined: review.confined });
       const body = answer.body as { missionId?: unknown; error?: { code?: unknown; message?: unknown } };
-      if (typeof body.missionId === "string") return { missionId: body.missionId };
+      if (typeof body.missionId === "string") {
+        if (review !== null) await this.reviews.began(orbitId, review.reviewId, body.missionId);
+        return { missionId: body.missionId };
+      }
       return { code: typeof body.error?.code === "string" ? body.error.code : "not_made", message: typeof body.error?.message === "string" ? body.error.message : "The office did not make the mission.", decisionId: null };
     } catch (err) {
       if (!(err instanceof DomainError)) throw err;
@@ -272,7 +303,10 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
     const e = await this.events.forRules(orbitId, x.eventId);
     const actor = automationActor(orbitId, x.grantId, x.departmentId, e === null ? `approval:${approval.id}` : correlationOf(e), x.id);
     const d = await this.policy.decide(actor.governance, { action: ACTION, resource: x.id, environment: ENVIRONMENT, scope: "ACCOUNT", params: paramsOf(x), grantDepartmentId: x.departmentId });
-    return d.verdict === "deny" ? `the account's policy in effect denies it now (decision ${d.decisionId})` : null;
+    if (d.verdict === "deny") return `the account's policy in effect denies it now (decision ${d.decisionId})`;
+    const review = standing.ok.rule.document.review === null ? null : await this.reviews.asked(orbitId, x.eventId, false);
+    if (review === null) return null;
+    return "code" in review ? review.words : clause((await this.mayPrepare(actor, x, review, x.departmentId))?.words ?? "") || null;
   }
 
   // Inside the transaction that spends the approval: the mission made, as the automation -- or the execution ends failed,
@@ -283,7 +317,7 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
     if (x === null || x.state !== "awaiting_approval" || x.input === null || x.departmentId === null) return { ok: false, outcome: "the execution no longer waits for this approval" };
     const e = await this.events.forRules(orbitId, x.eventId);
     const actor = automationActor(orbitId, x.grantId, x.departmentId, e === null ? `approval:${approval.id}` : correlationOf(e), x.id);
-    const made = await this.make(actor, x, x.input);
+    const made = await this.make(actor, x, x.input, ((await this.rules.get(orbitId, x.ruleId))?.document.review ?? null) !== null);
     const at = new Date().toISOString();
     if (!("missionId" in made)) {
       await this.executions.settle(orbitId, x.id, { state: "failed", reasonCode: made.code, reason: made.message, decisionId: made.decisionId }, at);

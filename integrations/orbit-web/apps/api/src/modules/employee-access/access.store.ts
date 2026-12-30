@@ -1,8 +1,8 @@
 // WHAT THE COMPANY'S EMPLOYEES MAY USE, AS IT IS KEPT (0.8.2): the repositories the company registered
 // (workforce.repository_catalog), the rules each scope set (workforce.access_rules), the repositories a mission's work may
-// clone (workforce.mission_repositories) -- and, read only, what the resolver needs of the email context's mailboxes (its
-// connections and the department and employee grants on them). Nothing here decides who holds what: the one resolver
-// (contexts/workforce/domain/access.ts) does, from what this reads.
+// clone (workforce.mission_repositories) -- and, read only, what the resolver needs of the email context's mailboxes and of
+// the Teams accounts a person connected (each connection, and the department and employee grants on it). Nothing here
+// decides who holds what: the one resolver (contexts/workforce/domain/access.ts) does, from what this reads.
 import { randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import type { AccessMode, AccessResourceKind, AccessRule, AccessScope, GrantedMode, RepositoryCatalogEntry, RepositorySource } from "@orbit-web/contracts";
@@ -34,6 +34,14 @@ export interface MailboxResource {
   usable: boolean;
 }
 
+// A Teams account a person connected, likewise (whether its sign-in works now is the reading's to say).
+export interface TeamsAccountResource {
+  id: string;
+  account: string;
+  state: string;
+  usable: boolean;
+}
+
 export interface DatabaseResource {
   id: string;
   name: string;
@@ -52,6 +60,17 @@ export interface MailboxGrantLayerRow {
   mayReply: boolean;
   maySend: boolean;
   folderIds: string[];
+}
+
+// A live grant on a Teams account's conversations, and whose it is.
+export interface ConversationGrantLayerRow {
+  id: string;
+  connectionId: string;
+  employeeId: string | null;
+  departmentId: string | null;
+  mayPropose: boolean;
+  // By their keys.
+  conversations: string[];
 }
 
 function entryOf(r: Row): RepositoryCatalogEntry {
@@ -218,11 +237,16 @@ export class AccessStore {
     return rows.map((r) => ({ entry: entryOf(r), branch: maybe(r.mission_branch) }));
   }
 
-  // ---- what the resolver reads of the mailboxes ---------------------------------------------------------------------
+  // ---- what the resolver reads of the mailboxes and the Teams accounts --------------------------------------------------
 
   async mailboxes(orbitId: string): Promise<MailboxResource[]> {
     const rows = await this.db.query("SELECT id, mailbox, provider, state FROM email.connections WHERE account_id = $1 ORDER BY mailbox, id", [orbitId]);
     return rows.map((r) => ({ id: s(r.id), mailbox: s(r.mailbox), provider: s(r.provider), state: s(r.state), usable: r.state !== "disconnected" }));
+  }
+
+  async teamsAccounts(orbitId: string): Promise<TeamsAccountResource[]> {
+    const rows = await this.db.query("SELECT id, login, state FROM today.connections WHERE account_id = $1 AND provider = 'microsoft_teams' AND state <> 'ended' ORDER BY login, id", [orbitId]);
+    return rows.map((r) => ({ id: s(r.id), account: s(r.login), state: s(r.state), usable: true }));
   }
 
   async databases(orbitId: string): Promise<DatabaseResource[]> {
@@ -249,5 +273,15 @@ export class AccessStore {
       [orbitId, [...departmentIds], [...employeeIds]],
     );
     return rows.map((r) => ({ id: s(r.id), connectionId: s(r.connection_id), employeeId: maybe(r.employee_id), departmentId: maybe(r.department_id), mayReply: r.may_reply === true, maySend: r.may_send === true, folderIds: strings(r.folder_ids) }));
+  }
+
+  async conversationGrants(orbitId: string, departmentIds: readonly string[], employeeIds: readonly string[]): Promise<ConversationGrantLayerRow[]> {
+    const rows = await this.db.query(
+      `SELECT id, connection_id, employee_id, department_id, may_propose, ARRAY(SELECT c ->> 'key' FROM jsonb_array_elements(conversations) c) AS keys FROM teams.grants
+        WHERE account_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
+          AND (department_id = ANY ($2::uuid[]) OR employee_id = ANY ($3::uuid[]))`,
+      [orbitId, [...departmentIds], [...employeeIds]],
+    );
+    return rows.map((r) => ({ id: s(r.id), connectionId: s(r.connection_id), employeeId: maybe(r.employee_id), departmentId: maybe(r.department_id), mayPropose: r.may_propose === true, conversations: strings(r.keys) }));
   }
 }

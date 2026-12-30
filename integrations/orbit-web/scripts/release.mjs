@@ -132,12 +132,22 @@ const PRERELEASE_NOTE = [
   "",
 ];
 
-export function releaseNotes({ section, version, registry, repository, commit, digests, latest, plugin }) {
+export function releaseNotes({ section, version, registry, repository, commit, digests, latest, plugin, pluginAsset = null, pluginSha256 = null }) {
   const compose = `https://raw.githubusercontent.com/${repository}/${commit}/integrations/orbit-web/docker/compose.published.yaml`;
+  const pluginBlock = pluginAsset
+    ? [
+        "## Orbit Plugin",
+        "",
+        `- Archive: \`${pluginAsset}\`${pluginSha256 ? ` (SHA-256: \`${pluginSha256}\`)` : ""}`,
+        `- Built from commit \`${commit}\` via \`git archive\` (Orbit ${plugin ?? version}).`,
+        "",
+      ]
+    : [];
   return [
     section,
     "",
     ...(versionKind(version) === "prerelease" ? PRERELEASE_NOTE : []),
+    ...pluginBlock,
     "## Image",
     "",
     "One unified image for every role: Orbit Web itself, the allocator, session sandboxes, and the AI employees' planes and storage helper.",
@@ -172,7 +182,7 @@ function notes() {
   }
   const section = changelogSection(readFileSync(join(REPO, "CHANGELOG.md"), "utf8"), version) ?? "";
   const plugin = json(join(REPO, ".claude-plugin", "plugin.json")).version;
-  process.stdout.write(`${releaseNotes({ section, version, registry: opt("registry"), repository: opt("repository"), commit: opt("commit"), digests: parsed.digests, latest: opt("latest") === "true", plugin })}\n`);
+  process.stdout.write(`${releaseNotes({ section, version, registry: opt("registry"), repository: opt("repository"), commit: opt("commit"), digests: parsed.digests, latest: opt("latest") === "true", plugin, pluginAsset: opt("plugin-asset"), pluginSha256: opt("plugin-sha256") })}\n`);
 }
 
 function kind(version) {

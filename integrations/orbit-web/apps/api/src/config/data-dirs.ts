@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { accessSync, chmodSync, constants, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DataDirs } from "./config.js";
+import { PROFILES_ROOM } from "../infra/providers/profiles.js";
 
 export const PRIVATE_DIRS: (keyof DataDirs)[] = ["app", "connections", "github", "azure", "orbit", "sessions", "workspaces", "home", "repos", "control", "research"];
 
@@ -21,6 +22,8 @@ export function ensureDataDirs(data: DataDirs): void {
   // each, 0600: never in a connection's home, never mounted where an agent runs).
   mkdirSync(join(data.control, "home"), { recursive: true, mode: 0o700 });
   mkdirSync(join(data.control, "credentials"), { recursive: true, mode: 0o700 });
+  // (0.9.0) Each person's own sign-in at GitHub or Azure DevOps, a directory each (infra/providers/profiles.ts).
+  mkdirSync(join(data.control, PROFILES_ROOM), { recursive: true, mode: 0o700 });
 }
 
 // Whether every directory exists and can be written: a probe file is written and removed in each. The probe's name is

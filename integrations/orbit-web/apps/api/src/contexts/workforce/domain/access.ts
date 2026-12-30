@@ -1,6 +1,6 @@
 // WHAT AN EMPLOYEE HOLDS OF ONE RESOURCE (0.8.2): the ONE resolver every reader of access asks -- the Access page, a
-// mission's repositories, an attempt's clone, the connector and MCP tools, the mailbox tools, the access watch, an
-// experience's dependencies, the CEO's context. Pure: the layers are read by the caller, live, every time; nothing a
+// mission's repositories, an attempt's clone, the connector and MCP tools, the mailbox and the Teams tools, the access
+// watch, an experience's dependencies, the CEO's context. Pure: the layers are read by the caller, live, every time; nothing a
 // layer says is ever copied into the layer below it.
 //
 // The order (packages/contracts/src/access.ts says it in words):
@@ -9,7 +9,7 @@
 //   3. the company's default                                        (no company rule: nothing)
 //   4. the department's mode replaces it (INHERIT: it does not)
 //   5. the employee's own mode replaces that -- a restriction or an authorized exception
-//   6. a restriction (a mailbox rule; a temporary assistant's own rule) only ever lowers
+//   6. a restriction (a rule about a mailbox or a Teams account; a temporary assistant's own rule) only ever lowers
 //   7. the company's ceiling caps whatever came out                  ("company_ceiling")
 //   8. a temporary assistant holds at most what its lead holds       ("lead")
 // Branches only ever narrow: each layer's list is one more a branch must match, and the company's are the branches
@@ -33,13 +33,14 @@ export interface CompanyRule {
 export interface AccessLayers {
   kind: AccessResourceKind;
   // The employee employed now (probation or active, an assistant's engagement not over) and the resource usable now
-  // (registered and not archived, still among the account's MCP servers, a mailbox still connected).
+  // (registered and not archived, still among the account's MCP servers, a mailbox or a Teams account not disconnected).
   usable: boolean;
   company: CompanyRule | null;
   department: LayerRule | null;
   // The employee's own rule: it replaces what its department says (a restriction, or an exception up to the ceiling).
   employee: LayerRule | null;
-  // A rule that only ever lowers (a mailbox rule; a temporary assistant's own rule: an assistant has no exceptions).
+  // A rule that only ever lowers (one about what is granted; a temporary assistant's own rule: an assistant has no
+  // exceptions).
   restriction: LayerRule | null;
 }
 
@@ -107,38 +108,40 @@ export function ruleLayers(a: { kind: AccessResourceKind; usable: boolean; compa
 }
 
 // What a mailbox grant lets: reading its folders, and -- when it may reply or send -- writing.
-export function grantModeOf(g: { mayReply: boolean; maySend: boolean }): GrantedMode {
-  return g.mayReply || g.maySend ? "READ_WRITE" : "READ_ONLY";
-}
+export const mailboxModeOf = (g: { mayReply: boolean; maySend: boolean }): GrantedMode => (g.mayReply || g.maySend ? "READ_WRITE" : "READ_ONLY");
 
-// The layers of one mailbox for one employee: its department's grant (what its members read), its own grant (which
-// takes the department's place), and its own mailbox rule (a restriction). A temporary assistant reads a mailbox only
-// through the very grant its lead reads it through -- its department's, when it is its lead's too -- and never through
-// a grant of its own: what it reads is never more than its lead reads, folder for folder.
-export interface MailboxGrantLayer {
+// What a grant of a Teams account's conversations lets: reading them, and -- when it may propose messages -- writing.
+export const conversationModeOf = (g: { mayPropose: boolean }): GrantedMode => (g.mayPropose ? "READ_WRITE" : "READ_ONLY");
+
+// The layers of what is granted in parts -- a mailbox by its folders, a Teams account by its conversations -- for one
+// employee: its department's grant (what its members read), its own grant (which takes the department's place), and its own
+// rule (a restriction). A temporary assistant reads only through the very grant its lead reads through -- its department's,
+// when it is its lead's too -- and never through a grant of its own: what it reads is never more than its lead reads, part
+// for part.
+export interface GrantLayer {
   id: string;
-  mayReply: boolean;
-  maySend: boolean;
+  mode: GrantedMode;
 }
 
-export function mailboxLayers(a: {
+export function grantLayers(a: {
+  kind: "mailbox" | "teams_account";
   usable: boolean;
   company: CompanyRule | null;
-  departmentGrant: MailboxGrantLayer | null;
-  ownGrant: MailboxGrantLayer | null;
+  departmentGrant: GrantLayer | null;
+  ownGrant: GrantLayer | null;
   rule: LayerRule | null;
-  // An assistant: the grant its lead reads the mailbox through (null: none, or not an assistant).
+  // An assistant: the grant its lead reads through (null: none, or not an assistant).
   assistantOfGrant?: string | null;
-}): { layers: AccessLayers; grant: MailboxGrantLayer | null } {
+}): { layers: AccessLayers; grant: GrantLayer | null } {
   const assistant = a.assistantOfGrant !== undefined;
   const departmentGrant = assistant && a.departmentGrant?.id !== a.assistantOfGrant ? null : a.departmentGrant;
   const ownGrant = assistant ? null : a.ownGrant;
   const layers: AccessLayers = {
-    kind: "mailbox",
+    kind: a.kind,
     usable: a.usable,
     company: a.company === null ? null : { mode: "NO_ACCESS", ceiling: a.company.ceiling, branches: [] },
-    department: departmentGrant === null ? null : { mode: grantModeOf(departmentGrant), branches: [] },
-    employee: ownGrant === null ? null : { mode: grantModeOf(ownGrant), branches: [] },
+    department: departmentGrant === null ? null : { mode: departmentGrant.mode, branches: [] },
+    employee: ownGrant === null ? null : { mode: ownGrant.mode, branches: [] },
     restriction: a.rule,
   };
   return { layers, grant: ownGrant ?? departmentGrant };

@@ -80,7 +80,7 @@ describe("a new session: the composer always at the bottom, and the draft in its
     // Back to Claude Code: its models again, and the chat names no connection (the default one).
     await userEvent.click(screen.getByRole("button", { name: "AI OpenAI Codex" }));
     await userEvent.click(await screen.findByRole("menuitemradio", { name: "Claude Code — Claude subscription" }));
-    expect(await screen.findByRole("button", { name: "Model Sonnet 5.5, effort Medium" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Model Sonnet 5.6, effort Medium" })).toBeInTheDocument();
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Hi{Enter}");
     await waitFor(() => expect(created(a)).toEqual({ repository: null, branch: null, model: "sonnet", effort: "medium", mode: "autonomous", prompt: "Hi" }));
   });
@@ -145,7 +145,7 @@ describe("a new session: the composer always at the bottom, and the draft in its
   test("Settings' defaults are what a new chat starts with", async () => {
     const a = api();
     show({ settings: settings({ defaultModel: "opus", defaultEffort: "high", defaultMode: "plan" }) });
-    expect(screen.getByRole("button", { name: "Model Opus 5.5, effort High" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Model Opus 5.6, effort High" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Mode Plan" })).toBeInTheDocument();
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Plan the migration{Enter}");
     await waitFor(() => expect(created(a)).toMatchObject({ model: "opus", effort: "high", mode: "plan" }));
@@ -154,19 +154,19 @@ describe("a new session: the composer always at the bottom, and the draft in its
   test("the model · effort menu lists every model and effort, the effort with its note and Medium recommended", async () => {
     const a = api();
     show();
-    await userEvent.click(screen.getByRole("button", { name: "Model Sonnet 5.5, effort Medium" }));
+    await userEvent.click(screen.getByRole("button", { name: "Model Sonnet 5.6, effort Medium" }));
     expect(await screen.findByText("Model · this session")).toBeInTheDocument();
     const models = screen.getAllByRole("menuitemradio").map((m) => m.textContent ?? "");
-    expect(models.map((m) => m.replace(/\d$/, ""))).toEqual(["Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5"]);
-    await userEvent.click(screen.getByRole("menuitemradio", { name: /Opus 5\.5/ }));
-    expect(await screen.findByRole("button", { name: "Model Opus 5.5, effort Medium" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Model Opus 5.5, effort Medium" }));
+    expect(models.map((m) => m.replace(/\d$/, ""))).toEqual(["Opus 5.6", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5"]);
+    await userEvent.click(screen.getByRole("menuitemradio", { name: /Opus 5\.6/ }));
+    expect(await screen.findByRole("button", { name: "Model Opus 5.6, effort Medium" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Model Opus 5.6, effort Medium" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /Effort/ }));
     expect(await screen.findByText(/Higher effort means more thorough responses/)).toBeInTheDocument();
     const efforts = (await screen.findAllByRole("menuitemradio")).filter((m) => m.getAttribute("name") === "effort" || /^(Low|Medium|High|Extra|Max)/.test(m.textContent ?? ""));
     expect(efforts.map((m) => m.textContent)).toEqual(["Low", "MediumRecommended", "High", "Extra", "Max"]);
     await userEvent.click(screen.getByRole("menuitemradio", { name: "Max" }));
-    expect(await screen.findByRole("button", { name: "Model Opus 5.5, effort Max" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Model Opus 5.6, effort Max" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Mode Autonomous" }));
     await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Plan/ }));
     expect(await screen.findByRole("button", { name: "Mode Plan" })).toBeInTheDocument();

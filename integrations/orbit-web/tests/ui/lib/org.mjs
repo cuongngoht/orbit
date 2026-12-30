@@ -12,6 +12,9 @@ export function ok(r, what) {
   return r.body;
 }
 
+// What was read, to be sent back changed: without what the server alone says beside it.
+export const without = (read, ...names) => Object.fromEntries(Object.entries(read).filter(([k]) => !names.includes(k)));
+
 // Every employee's CLI, of every account the harness holds: ONE scripted router per sandbox provider, whose first
 // handler matching the prompt runs. A run no handler matches ends having done nothing (the engine then blocks its
 // work, which a scenario never wants -- so every mission's goal names its handler).
@@ -97,9 +100,9 @@ export class Org {
   }
 
   // A mission to a department (its manager), an employee, or the CEO; the goal carries the handler's marker.
-  async mission(title, goal, target, deliverable = "report.md") {
+  async mission(title, goal, target, deliverable = "report.md", deadline = null) {
     const t = target.kind === "department" ? { kind: "department", departmentId: this.dept[target.name] } : target.kind === "employee" ? { kind: "employee", employeeId: this.ids[target.name] } : { kind: "ceo" };
-    const m = ok(await this.b.send("POST", "/api/missions", { title, goal, target: t, whenBusy: "enqueue", deliverables: [{ name: deliverable, required: true }], acceptanceCriteria: ["Answers the goal"] }, key("mission")), `mission ${title}`);
+    const m = ok(await this.b.send("POST", "/api/missions", { title, goal, target: t, whenBusy: "enqueue", deliverables: [{ name: deliverable, required: true }], acceptanceCriteria: ["Answers the goal"], ...(deadline === null ? {} : { deadline }) }, key("mission")), `mission ${title}`);
     return m.missionId;
   }
 

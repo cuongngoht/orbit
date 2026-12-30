@@ -1,7 +1,7 @@
 // A SCRIPTED WAY OUT FOR TESTS (0.8.2): the HttpPort a mailbox provider's adapter is built with, answering each request
 // with the next answer the test scripted -- an answer, an error to throw (as the pinned egress client throws one), or a
 // function of the request -- and keeping every request it was asked.
-import type { HttpAnswer, HttpPort, HttpRequest } from "../contexts/email/infrastructure/http.js";
+import type { HttpAnswer, HttpPort, HttpRequest } from "../infra/egress/https.js";
 
 export type Scripted = HttpAnswer | Error | ((r: HttpRequest) => HttpAnswer);
 

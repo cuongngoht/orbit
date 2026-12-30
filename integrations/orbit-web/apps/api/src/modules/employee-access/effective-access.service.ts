@@ -1,15 +1,15 @@
 // WHAT AN EMPLOYEE (OR A DEPARTMENT'S EMPLOYEES) HOLDS NOW (0.8.2): every reader of access asks here -- the Access pages,
-// a mission's repositories, an attempt's clone, the connector and MCP tools, the mailbox tools, the access watch, an
-// experience's dependencies, the CEO's context -- and here asks the ONE resolver (contexts/workforce/domain/access.ts),
-// with every layer read live: the company's rules, the employee's department's, the employee's own, the grants on the
-// mailboxes, and -- a temporary assistant's -- its lead's. Nothing is cached and nothing is copied: a department's change
+// a mission's repositories, an attempt's clone, the connector and MCP tools, the mailbox and the Teams tools, the access
+// watch, an experience's dependencies, the CEO's context -- and here asks the ONE resolver
+// (contexts/workforce/domain/access.ts), with every layer read live: the company's rules, the employee's department's, the
+// employee's own, the grants on the mailboxes and on the Teams accounts, and -- a temporary assistant's -- its lead's. Nothing is cached and nothing is copied: a department's change
 // is what each of its employees holds at the next ask, a transferred employee holds its new department's at once.
 import { Inject, Injectable } from "@nestjs/common";
 import { MODE_RANK, type AccessResourceKind, type EffectiveAccessView, type RepositoryCatalogEntry, type RepositorySource } from "@orbit-web/contracts";
-import { mailboxLayers, resolveAccess, ruleLayers, type CompanyRule, type LayerRule, type Resolved } from "../../contexts/workforce/domain/access.js";
+import { conversationModeOf, grantLayers, mailboxModeOf, resolveAccess, ruleLayers, type CompanyRule, type LayerRule, type Resolved } from "../../contexts/workforce/domain/access.js";
 import { Db } from "../../infra/db/db.js";
 import { McpRegistry, type StoredServer } from "../mcp-servers/mcp-registry.js";
-import { AccessStore, type DatabaseResource, type MailboxGrantLayerRow, type MailboxResource, type StoredRule } from "./access.store.js";
+import { AccessStore, type ConversationGrantLayerRow, type DatabaseResource, type MailboxGrantLayerRow, type MailboxResource, type StoredRule, type TeamsAccountResource } from "./access.store.js";
 
 // The employee whose access is resolved: employed now (probation or active, a temporary assistant's engagement not over)
 // or not, its department, and -- an assistant -- the lead that engaged it.
@@ -39,6 +39,13 @@ export interface MailboxAccessEntry {
   grant: MailboxGrantLayerRow | null;
 }
 
+export interface TeamsAccountAccessEntry {
+  connection: TeamsAccountResource;
+  access: Resolved;
+  // The grant it reads the account's conversations through, likewise.
+  grant: ConversationGrantLayerRow | null;
+}
+
 export interface DatabaseAccessEntry {
   database: DatabaseResource;
   access: Resolved;
@@ -48,6 +55,7 @@ export interface AccessMap {
   repositories: RepositoryAccess[];
   mcpServers: McpServerAccess[];
   mailboxes: MailboxAccessEntry[];
+  teams: TeamsAccountAccessEntry[];
   databases?: DatabaseAccessEntry[];
 }
 
@@ -77,6 +85,7 @@ export function viewsOf(map: AccessMap): EffectiveAccessView[] {
     ...map.repositories.map((r) => viewOf("repository", r.entry.id, r.entry.fullName, r.access)),
     ...map.mcpServers.map((m) => viewOf("mcp_server", m.server.id, m.server.name, m.access)),
     ...map.mailboxes.map((m) => viewOf("mailbox", m.connection.id, m.connection.mailbox, m.access)),
+    ...map.teams.map((t) => viewOf("teams_account", t.connection.id, t.connection.account, t.access)),
     ...(map.databases ?? []).map((d) => viewOf("database", d.database.id, d.database.name, d.access)),
   ];
 }
@@ -112,6 +121,44 @@ interface Inputs {
   mailboxes: MailboxResource[];
   databases: DatabaseResource[];
   grants: MailboxGrantLayerRow[];
+  teams: TeamsAccountResource[];
+  conversationGrants: ConversationGrantLayerRow[];
+}
+
+// What is granted in parts, and what each grant of it lets.
+interface Granted {
+  id: string;
+  connectionId: string;
+  employeeId: string | null;
+  departmentId: string | null;
+}
+
+// What somebody holds of each thing that is granted in parts, and the grant it holds it through: one employee (`who.id`),
+// or a department's employees through it (`who.id` null).
+function grantedMap<C extends { id: string; usable: boolean }, G extends Granted>(
+  kind: "mailbox" | "teams_account",
+  connections: readonly C[],
+  grants: readonly G[],
+  modeOf: (g: G) => Resolved["mode"],
+  who: { id: string | null; departmentId: string | null; assistant: boolean; active: boolean },
+  lead: readonly { connection: C; access: Resolved; grant: G | null }[] | undefined,
+  rules: RuleIndex,
+): { connection: C; access: Resolved; grant: G | null }[] {
+  const layer = (g: G | undefined) => (g === undefined ? null : { id: g.id, mode: modeOf(g) });
+  return connections.map((connection) => {
+    const of = grants.filter((g) => g.connectionId === connection.id);
+    const leadEntry = who.assistant ? lead?.find((m) => m.connection.id === connection.id) : undefined;
+    const m = grantLayers({
+      kind,
+      usable: who.active && connection.usable,
+      company: rules.company(kind, connection.id),
+      departmentGrant: layer(of.find((g) => g.departmentId !== null && g.departmentId === who.departmentId)),
+      ownGrant: layer(of.find((g) => g.employeeId !== null && g.employeeId === who.id)),
+      rule: rules.layer("employee", who.id, kind, connection.id),
+      ...(who.assistant ? { assistantOfGrant: leadEntry?.grant?.id ?? null } : {}),
+    });
+    return { connection, access: resolveAccess(m.layers, leadEntry?.access ?? null), grant: of.find((g) => g.id === m.grant?.id) ?? null };
+  });
 }
 
 // One employee's access to every resource (`lead`: the map of the lead that engaged a temporary assistant).
@@ -121,22 +168,12 @@ function employeeMap(h: AccessHolder, x: Inputs, lead: AccessMap | null): Access
   const leadOf = <T extends { access: Resolved }>(list: readonly T[] | undefined, pick: (t: T) => boolean): Resolved | null => (h.assistant ? (list?.find(pick)?.access ?? null) : null);
   // An assistant whose lead is not resolved (gone) holds nothing: its lead bounds it.
   const unbounded = h.assistant && lead === null;
+  const who = { ...h, active: h.active && !unbounded };
   return {
     repositories: x.catalog.map((entry) => ({ entry, access: ofKind("repository", entry.id, h.active && !unbounded, leadOf(lead?.repositories, (r) => r.entry.id === entry.id)) })),
     mcpServers: x.servers.map((server) => ({ server, access: ofKind("mcp_server", server.id, h.active && !unbounded, leadOf(lead?.mcpServers, (m) => m.server.id === server.id)) })),
-    mailboxes: x.mailboxes.map((connection) => {
-      const leadEntry = h.assistant ? lead?.mailboxes.find((m) => m.connection.id === connection.id) : undefined;
-      const m = mailboxLayers({
-        usable: h.active && !unbounded && connection.usable,
-        company: x.rules.company("mailbox", connection.id),
-        departmentGrant: x.grants.find((g) => g.connectionId === connection.id && g.departmentId !== null && g.departmentId === h.departmentId) ?? null,
-        ownGrant: x.grants.find((g) => g.connectionId === connection.id && g.employeeId === h.id) ?? null,
-        rule: x.rules.layer("employee", h.id, "mailbox", connection.id),
-        ...(h.assistant ? { assistantOfGrant: leadEntry?.grant?.id ?? null } : {}),
-      });
-      const grant = m.grant === null ? null : (x.grants.find((g) => g.id === m.grant?.id) ?? null);
-      return { connection, access: resolveAccess(m.layers, h.assistant ? (leadEntry?.access ?? null) : null), grant };
-    }),
+    mailboxes: grantedMap("mailbox", x.mailboxes, x.grants, mailboxModeOf, who, lead?.mailboxes, x.rules),
+    teams: grantedMap("teams_account", x.teams, x.conversationGrants, conversationModeOf, who, lead?.teams, x.rules),
     databases: x.databases.map((database) => ({
       database,
       access: ofKind("database", database.id, h.active && !unbounded && database.usable, leadOf(lead?.databases, (d) => d.database.id === database.id)),
@@ -146,16 +183,14 @@ function employeeMap(h: AccessHolder, x: Inputs, lead: AccessMap | null): Access
 
 // What a department's employees hold through it: the company's layers and the department's (no employee's own rule).
 function departmentMap(departmentId: string, usable: boolean, x: Inputs): AccessMap {
+  const members = { id: null, departmentId, assistant: false, active: usable };
   const ofKind = (kind: AccessResourceKind, id: string, live: boolean): Resolved =>
     resolveAccess({ kind, usable: live, company: x.rules.company(kind, id), department: x.rules.layer("department", departmentId, kind, id), employee: null, restriction: null });
   return {
     repositories: x.catalog.map((entry) => ({ entry, access: ofKind("repository", entry.id, usable) })),
     mcpServers: x.servers.map((server) => ({ server, access: ofKind("mcp_server", server.id, usable) })),
-    mailboxes: x.mailboxes.map((connection) => {
-      const grant = x.grants.find((g) => g.connectionId === connection.id && g.departmentId === departmentId) ?? null;
-      const m = mailboxLayers({ usable: usable && connection.usable, company: x.rules.company("mailbox", connection.id), departmentGrant: grant, ownGrant: null, rule: null });
-      return { connection, access: resolveAccess(m.layers), grant };
-    }),
+    mailboxes: grantedMap("mailbox", x.mailboxes, x.grants, mailboxModeOf, members, undefined, x.rules),
+    teams: grantedMap("teams_account", x.teams, x.conversationGrants, conversationModeOf, members, undefined, x.rules),
     databases: x.databases.map((database) => ({
       database,
       access: ofKind("database", database.id, usable && database.usable),
@@ -213,6 +248,11 @@ export class EffectiveAccessService {
     return (await this.ofEmployee(orbitId, employeeId))?.map.mailboxes ?? [];
   }
 
+  // The same of one Teams account (what the Teams tools read with).
+  async teamsOf(orbitId: string, employeeId: string): Promise<TeamsAccountAccessEntry[]> {
+    return (await this.ofEmployee(orbitId, employeeId))?.map.teams ?? [];
+  }
+
   async databasesOf(orbitId: string, employeeId: string): Promise<DatabaseAccessEntry[]> {
     return (await this.ofEmployee(orbitId, employeeId))?.map.databases ?? [];
   }
@@ -234,15 +274,17 @@ export class EffectiveAccessService {
   private async inputs(orbitId: string, departments: readonly (string | null)[], employees: readonly (string | null)[]): Promise<Inputs> {
     const d = [...new Set(departments.filter((x): x is string => x !== null))];
     const e = [...new Set(employees.filter((x): x is string => x !== null))];
-    const [rules, catalog, servers, mailboxes, databases, grants] = await Promise.all([
+    const [rules, catalog, servers, mailboxes, databases, grants, teams, conversationGrants] = await Promise.all([
       this.store.rulesFor(orbitId, d, e),
       this.store.catalog(orbitId),
       this.registry.servers(orbitId),
       this.store.mailboxes(orbitId),
       this.store.databases(orbitId),
       this.store.mailboxGrants(orbitId, d, e),
+      this.store.teamsAccounts(orbitId),
+      this.store.conversationGrants(orbitId, d, e),
     ]);
-    return { rules: new RuleIndex(rules), catalog, servers, mailboxes, databases, grants };
+    return { rules: new RuleIndex(rules), catalog, servers, mailboxes, databases, grants, teams, conversationGrants };
   }
 }
 

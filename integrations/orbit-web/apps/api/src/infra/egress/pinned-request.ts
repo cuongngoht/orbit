@@ -120,6 +120,7 @@ export interface Outgoing {
   headers: Record<string, string>;
   body?: Buffer;
   deadline: number;
+  signal?: AbortSignal;
 }
 
 // The answer's head, by the deadline. `sent` turns true once the connection (with TLS, its handshake) is made: from
@@ -139,6 +140,7 @@ export function openRequest(url: URL, to: Target, o: Outgoing): Promise<Incoming
         method: o.method,
         agent: false,
         lookup: pinned(to.address, to.family),
+        signal: o.signal,
         headers: { ...o.headers, "accept-encoding": "identity", ...(o.body !== undefined ? { "content-length": String(o.body.length) } : {}) },
       },
       (res) => {
@@ -190,6 +192,8 @@ export interface PinnedRequest extends Reach {
   body?: Buffer | string;
   timeoutMs: number;
   maxBytes: number;
+  // Closes the connection when whoever asked gives up: the request then fails like one that was cut off.
+  signal?: AbortSignal;
 }
 
 export interface PinnedResponse {
@@ -204,6 +208,6 @@ export async function pinnedRequest(raw: string | URL, r: PinnedRequest): Promis
   const url = new URL(raw);
   const to = await targetOf(url, r, deadline);
   const body = r.body === undefined ? undefined : Buffer.isBuffer(r.body) ? r.body : Buffer.from(r.body, "utf8");
-  const res = await openRequest(url, to, { method: r.method, headers: { "user-agent": `OrbitWeb/${ORBIT_WEB_VERSION}`, ...r.headers }, body, deadline });
+  const res = await openRequest(url, to, { method: r.method, headers: { "user-agent": `OrbitWeb/${ORBIT_WEB_VERSION}`, ...r.headers }, body, deadline, signal: r.signal });
   return { status: res.statusCode ?? 0, headers: res.headers, body: await readBody(res, to, r.maxBytes, deadline) };
 }

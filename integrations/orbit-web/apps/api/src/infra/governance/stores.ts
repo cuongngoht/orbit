@@ -122,6 +122,8 @@ export interface AuditPageQuery {
   before?: number;
   limit: number;
   types?: readonly string[];
+  // Those recorded under one correlation (0.9.0).
+  correlationId?: string;
   workspaceId?: string;
   outcome?: string;
 }
@@ -223,7 +225,7 @@ export class AuditStore {
     return Number((await this.db.one("SELECT head_seq FROM audit_chains WHERE id = $1", [chainOf(accountId)]))?.head_seq ?? 0);
   }
 
-  // Newest first, below `before` (a seq), at most `limit`, of the given types / workspace / outcome when named.
+  // Newest first, below `before` (a seq), at most `limit`, of the given types / correlation / workspace / outcome when named.
   async page(accountId: string | null, q: AuditPageQuery): Promise<AuditEvent[]> {
     const where = ["chain_id = $1"];
     const args: (string | number | readonly string[])[] = [chainOf(accountId)];
@@ -233,10 +235,17 @@ export class AuditStore {
     };
     if (q.before !== undefined) add("seq < ?", q.before);
     if (q.types !== undefined && q.types.length > 0) add("event_type = ANY(?::text[])", q.types);
+    if (q.correlationId !== undefined) add("correlation_id = ?", q.correlationId);
     if (q.workspaceId !== undefined) add("workspace_id = ?", q.workspaceId);
     if (q.outcome !== undefined) add("outcome = ?", q.outcome);
     args.push(q.limit);
     return (await this.db.query(`SELECT ${AUDIT_COLUMNS} FROM audit_events WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT $${args.length}`, args)).map(eventOf);
+  }
+
+  // Which of these correlations anything was recorded under (0.9.0).
+  async recordedUnder(accountId: string | null, correlationIds: readonly string[]): Promise<Set<string>> {
+    const rows = await this.db.query("SELECT c.id FROM unnest($2::text[]) AS c (id) WHERE EXISTS (SELECT 1 FROM audit_events WHERE chain_id = $1 AND correlation_id = c.id)", [chainOf(accountId), correlationIds]);
+    return new Set(rows.map((r) => str(r.id)));
   }
 
   // Every record of a chain, in the order it was recorded: what a check of the chain reads.
@@ -531,6 +540,9 @@ export interface RunBinding {
   missionId?: string | null;
   departmentId?: string | null;
   departmentRevision?: string | null;
+  // An employee's attempt at work about something nobody here has approved (0.9.0): what runs in its sandbox reaches nothing
+  // outside it, whatever the policy allows.
+  confined?: boolean;
   createdAt: string;
   expiresAt: string;
   endedAt: string | null;
@@ -551,6 +563,7 @@ const bindingOf = (r: Row): RunBinding => ({
   missionId: strOrNull(r.mission_id),
   departmentId: strOrNull(r.department_id),
   departmentRevision: strOrNull(r.department_revision),
+  confined: r.confined === true,
   createdAt: str(r.created_at),
   expiresAt: str(r.expires_at),
   endedAt: strOrNull(r.ended_at),
@@ -561,8 +574,8 @@ export class RunBindingStore {
 
   async insert(b: RunBinding & { tokenHash: string }): Promise<void> {
     await this.db.query(
-      "INSERT INTO run_bindings (run_id, token_hash, account_id, kind, resource_kind, resource_id, research_session_id, agent_id, policy_revision, started_by, work_branch, created_at, expires_at, ended_at, assignment_id, mission_id, department_id, department_revision) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, $14, $15, $16, $17)",
-      [b.runId, b.tokenHash, b.accountId, b.kind, b.resourceKind, b.resourceId, b.researchSessionId, b.agentId, b.policyRevision, b.startedBy, b.workBranch, b.createdAt, b.expiresAt, b.assignmentId ?? null, b.missionId ?? null, b.departmentId ?? null, b.departmentRevision ?? null],
+      "INSERT INTO run_bindings (run_id, token_hash, account_id, kind, resource_kind, resource_id, research_session_id, agent_id, policy_revision, started_by, work_branch, created_at, expires_at, ended_at, assignment_id, mission_id, department_id, department_revision, confined) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, $14, $15, $16, $17, $18)",
+      [b.runId, b.tokenHash, b.accountId, b.kind, b.resourceKind, b.resourceId, b.researchSessionId, b.agentId, b.policyRevision, b.startedBy, b.workBranch, b.createdAt, b.expiresAt, b.assignmentId ?? null, b.missionId ?? null, b.departmentId ?? null, b.departmentRevision ?? null, b.confined === true],
     );
   }
 
@@ -700,10 +713,11 @@ export class ApprovalStore {
 
   // Moves an approval from `from` to `to` only if it is still `from`: true when this call moved it. Two callers racing
   // for one approval cannot both move it. A decision is a person's (`decidedByType` is held to "human" by the database).
-  async transition(accountId: string, id: string, from: ApprovalRecord["state"], to: ApprovalRecord["state"], fields: { decidedBy?: string; decidedByType?: "human"; decidedAt?: string; consumedAt?: string }): Promise<boolean> {
+  // `outcome`: why it ended, of one that is taken back (0.9.0).
+  async transition(accountId: string, id: string, from: ApprovalRecord["state"], to: ApprovalRecord["state"], fields: { decidedBy?: string; decidedByType?: "human"; decidedAt?: string; consumedAt?: string; outcome?: string }): Promise<boolean> {
     const n = await this.db.run(
-      "UPDATE approvals SET state = $3, decided_by = COALESCE($4, decided_by), decided_by_type = COALESCE($5, decided_by_type), decided_at = COALESCE($6, decided_at), consumed_at = COALESCE($7, consumed_at) WHERE account_id = $1 AND id = $2 AND state = $8",
-      [accountId, id, to, fields.decidedBy ?? null, fields.decidedByType ?? null, fields.decidedAt ?? null, fields.consumedAt ?? null, from],
+      "UPDATE approvals SET state = $3, decided_by = COALESCE($4, decided_by), decided_by_type = COALESCE($5, decided_by_type), decided_at = COALESCE($6, decided_at), consumed_at = COALESCE($7, consumed_at), outcome = COALESCE($9, outcome) WHERE account_id = $1 AND id = $2 AND state = $8",
+      [accountId, id, to, fields.decidedBy ?? null, fields.decidedByType ?? null, fields.decidedAt ?? null, fields.consumedAt ?? null, from, fields.outcome ?? null],
     );
     return n > 0;
   }
@@ -724,6 +738,15 @@ export class ApprovalStore {
       [accountId, q.now, q.state, q.before?.at ?? null, q.before?.id ?? null, q.limit + 1],
     );
     return rows.map((r) => ({ record: approvalOf(r), cursor: `${str(r.cursor_at)}|${str(r.id)}` }));
+  }
+
+  // Those that were decided, or ran out of time, since then: the last first (0.9.0).
+  async settledSince(accountId: string, now: string, since: string, limit: number): Promise<ApprovalRecord[]> {
+    const rows = await this.db.query(
+      `SELECT * FROM approvals WHERE account_id = $1 AND ${STATE_AT} <> 'pending' AND coalesce(decided_at, expires_at) >= $3 ORDER BY coalesce(decided_at, expires_at) DESC, id LIMIT $4`,
+      [accountId, now, since, limit],
+    );
+    return rows.map(approvalOf);
   }
 
   // How many of an account's approvals stand in each state at `now`.

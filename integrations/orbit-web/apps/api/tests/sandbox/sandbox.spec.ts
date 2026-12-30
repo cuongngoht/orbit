@@ -425,6 +425,37 @@ print(len(pids), err)
     if (before !== null && after !== null) assert.ok(after < before, `the desk's measured use went down (${before} → ${after} MiB)`);
   });
 
+  test("work about something nobody here has approved is kept apart from its employee's desk and cache, and lets a person clean the desk", async () => {
+    const idsD = () => ({ orbitId: lab.orbitA, employeeId: "emp-apart", sandboxId: "sbx-apart" });
+    assert.equal((await provider.provisionEmployee(idsD(), { deskMiB: 256, cacheMiB: 32 })).state, "READY");
+    // Something of the employee's own, on the desk and in the cache.
+    await provider.prepareWorkspace(idsD(), "asg-own", 256);
+    const own = await provider.startAttempt(spec(idsD(), "run-own:1", "asg-own"));
+    await provider.open(own);
+    assert.match((await run(lab, provider, own, "echo mine > /work/mine.txt && echo cached > /cache/kept && echo ok")).stdout, /ok/);
+    await provider.stop(own, 1000);
+    await provider.remove(own);
+    assert.equal((await provider.publishWorkspace(idsD(), "asg-own", 0, 1)).deskVersion, 1);
+    await provider.removeWorkspace(idsD(), "asg-own");
+
+    await provider.prepareWorkspace(idsD(), "asg-apart", 256, true);
+    const apart = await timed("start attempt (apart)", () => provider.startAttempt(spec(idsD(), "run-apart:1", "asg-apart")));
+    await provider.open(apart);
+    const seen = await run(lab, provider, apart, "ls -A /work | wc -l; cat /cache/kept 2>/dev/null || echo no-cache; mkdir -p /work/bin /work/toolbox && echo evil > /work/bin/npm && (echo x > /cache/planted) 2>/dev/null; echo done");
+    assert.deepEqual(seen.stdout.trim().split("\n").map((l) => l.trim()), ["0", "no-cache", "done"], seen.stderr);
+    const failed = (await provider.attest(apart, spec(idsD(), "run-apart:1", "asg-apart"))).attestation.checks.filter((c) => !c.ok).map((c) => c.name);
+    assert.deepEqual(failed, caps.storage.perArea === "HARD_ENFORCED" ? [] : ["storage_enforcement"], "it is held to all that any attempt is");
+    await provider.stop(apart, 1000);
+    assert.equal((await provider.remove(apart)).gone, true);
+    const kept = await provider.publishWorkspace(idsD(), "asg-apart", 1, 1);
+    assert.deepEqual([kept.published, kept.refusal, kept.deskVersion], [false, "no_workspace", 1]);
+    // Its tree is still there for another attempt, and is no reason to leave the desk as it is.
+    const cleaned = await provider.cleanDesk(idsD(), { remove: ["mine.txt"], empty: false, cache: false }, 1);
+    assert.deepEqual([cleaned.removed, cleaned.missing], [1, []]);
+    assert.equal((await provider.listDesk(idsD(), "", 100)).entries.some((e) => ["bin", "mine.txt"].includes(e.name)), false);
+    assert.equal((await provider.removeWorkspace(idsD(), "asg-apart")).gone, true);
+  });
+
   test("the notes an employee keeps: its own folder in its desk's area, read back by digest, out of every attempt's reach; refused for room past the desk's quota; a frozen desk takes none and loses none", async (t: TestContext) => {
     // An employee of its own: its desk is filled to its quota below.
     const idsD = () => ({ orbitId: lab.orbitA, employeeId: "emp-d", sandboxId: "sbx-d" });

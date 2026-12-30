@@ -159,6 +159,24 @@ describe("the process provider (development only)", () => {
     assert.equal(existsSync(join(data, "connections", O)), true, "a link's target is never touched");
   });
 
+  test("work kept apart from the desk: its tree starts empty, reaches the desk by no claim, and keeps nobody from cleaning it", async () => {
+    await provider.prepareWorkspace(ids, "asg-apart", 256, true);
+    const apart = await provider.startAttempt(spec({ runId: "run-apart", dispatchKey: "run-apart:1", assignmentId: "asg-apart" }));
+    assert.deepEqual(await provider.list(apart, "/work", 10), []);
+    await provider.writeFile(apart, "/work/planted.sh", Buffer.from("echo"));
+    // What it is stays what it was made as.
+    await provider.prepareWorkspace(ids, "asg-apart", 256, true);
+    assert.equal((await provider.readFile(apart, "planted.sh", 100))?.toString(), "echo", "another attempt goes on with its tree");
+    await assert.rejects(provider.prepareWorkspace(ids, "asg-apart", 256), (e: unknown) => e instanceof AllocatorError && e.code === "conflict" && /kept apart/.test(e.message));
+    const { deskVersion } = await provider.listDesk(ids, "", 100);
+    const r = await provider.publishWorkspace(ids, "asg-apart", deskVersion, 1);
+    assert.deepEqual([r.published, r.refusal, r.deskVersion], [false, "no_workspace", deskVersion]);
+    await provider.remove(apart);
+    assert.deepEqual((await provider.cleanDesk(ids, { remove: ["not-there"], empty: false, cache: false }, deskVersion)).missing, ["not-there"]);
+    assert.equal((await provider.listDesk(ids, "", 100)).entries.some((e) => e.name === "planted.sh"), false);
+    assert.equal((await provider.removeWorkspace(ids, "asg-apart")).gone, true);
+  });
+
   test("a publish of a big work tree keeps the desk's record small, so the employee's next work tree is still made", async () => {
     await provider.prepareWorkspace(ids, "asg-4", 64);
     const work = join(data, "workforce/accounts", O, "employees/emp-1/assignments/asg-4/scratch/work");

@@ -58,7 +58,8 @@ export function ToolCard({ tool, children }: { tool: ToolItem; children?: ReactN
   const s = useStyles();
   const [open, setOpen] = useState(false);
   const [childrenOpen, setChildrenOpen] = useState(true);
-  const childCount = Children.count(children);
+  // What is drawn, not what was handed in: `Children.count` counts a `false` as one.
+  const childCount = Children.toArray(children).length;
   // A call always has an input; none at all is a shared chat's tool, said by its title only: nothing to show.
   const detailed = tool.input !== "";
   return (

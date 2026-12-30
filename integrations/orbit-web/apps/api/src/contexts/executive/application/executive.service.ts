@@ -32,6 +32,7 @@ import {
   type StaffingView,
   isIdempotencyKey,
   isWorkforceId,
+  type AnyExecutiveEvent,
   type ExecutiveCapability,
   type ExecutiveConversationDetail,
   type ExecutiveConversationList,
@@ -43,7 +44,7 @@ import {
   type Employment,
   type ExecutiveIntent,
   type ExecutiveMissionFields,
-  type ExpectedAssignee,
+  type ExecutiveMissionRequest,
   type MissionAccepted,
   type MissionDelegation,
   type MissionTarget,
@@ -61,7 +62,8 @@ import { accepted } from "../../../common/errors.js";
 import { conflictWith, DomainError, invalid, missing, unprocessable } from "../../shared/domain.js";
 import { Idempotency, type IdempotencyScope, type StoredAnswer } from "../../shared/infrastructure/idempotency.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
-import { MissionsService } from "../../work/application/missions.service.js";
+import type { ConnectorRefusals } from "../../work/application/mission-repositories.port.js";
+import { MissionsService, NOTHING_AGAINST } from "../../work/application/missions.service.js";
 import { OrgReader } from "../../work/infrastructure/org.reader.js";
 import { AssignmentRepository, MissionRepository } from "../../work/infrastructure/repositories.js";
 import { EmployeeEligibility } from "../../workforce/application/eligibility.js";
@@ -73,14 +75,18 @@ import { StaffingRepository, staffingView } from "../infrastructure/staffing.rep
 import { DraftRepository, draftView } from "../infrastructure/drafts.repository.js";
 import { titleOf } from "../domain/conversation.js";
 import { routeOf } from "../domain/intent.js";
-import { ExecutiveRepository, messageView, summaryOf, turnView, type ConversationRecord } from "../infrastructure/executive.repository.js";
+import { ExecutiveRepository, messageView, summaryOf, turnView, withoutWords, type ConversationRecord } from "../infrastructure/executive.repository.js";
 import { ExecutiveStream } from "../infrastructure/executive-stream.js";
+import { CeoRuns } from "./ceo-runs.js";
+import { DayReading } from "./day-reading.js";
 import { ExecutivePlans } from "./executive-plans.js";
 import { ExecutiveReports } from "./executive-reports.js";
-import { TurnRunner } from "./turn-runner.js";
 import { ExecutiveTurns, NO_CEO, type CeoForTurn } from "./turns.js";
 
 export const NO_COMPANY = "This account has no company yet: create one in the Office first. CEO Chat belongs to a company.";
+
+// The message an event of a conversation carries (null: none).
+const messageOf = (e: AnyExecutiveEvent): ExecutiveMessage | null => (e.data as { message?: ExecutiveMessage | null }).message ?? null;
 
 const OK: ExecutiveCapability = { ok: true, code: null, reason: null };
 const refusal = (code: string, reason: string): ExecutiveCapability => ({ ok: false, code, reason });
@@ -93,7 +99,7 @@ export class ExecutiveService {
     @Inject(ExecutiveStream) private readonly stream: ExecutiveStream,
     @Inject(ExecutiveTurns) private readonly turns: ExecutiveTurns,
     @Inject(ExecutiveReports) private readonly reports: ExecutiveReports,
-    @Inject(TurnRunner) private readonly runner: TurnRunner,
+    @Inject(CeoRuns) private readonly ceo: CeoRuns,
     @Inject(OfficeRepository) private readonly offices: OfficeRepository,
     @Inject(OrgReader) private readonly org: OrgReader,
     @Inject(EmployeeEligibility) private readonly eligibility: EmployeeEligibility,
@@ -113,6 +119,7 @@ export class ExecutiveService {
     @Inject(ResourcesService) private readonly resources: ResourcesService,
     @Inject(DraftRepository) private readonly drafts: DraftRepository,
     @Inject(ExecutivePlans) private readonly plans: ExecutivePlans,
+    @Inject(DayReading) private readonly reading: DayReading,
   ) {}
 
   // ---- what CEO Chat is now -------------------------------------------------------------------------------------------
@@ -188,7 +195,7 @@ export class ExecutiveService {
       const page = await this.repo.page(orbitId, c.id, null, EXECUTIVE_LIMITS.pageSize);
       return {
         conversation: summaryOf(c),
-        messages: page.rows.map((r) => messageView(r, current)),
+        messages: await this.shown(orbitId, page.rows.map((r) => messageView(r, current))),
         hasOlder: page.hasOlder,
         turns: (await this.repo.recentTurns(orbitId, c.id)).map(turnView),
         links: await this.repo.links(orbitId, c.id),
@@ -204,7 +211,7 @@ export class ExecutiveService {
     if (at === null) throw invalid("bad_cursor", "before must be a message's position.");
     const page = await this.repo.page(orbitId, c.id, at, EXECUTIVE_LIMITS.pageSize);
     const current = await this.currentAppointment(orbitId);
-    return { messages: page.rows.map((r) => messageView(r, current)), hasOlder: page.hasOlder };
+    return { messages: await this.shown(orbitId, page.rows.map((r) => messageView(r, current))), hasOlder: page.hasOlder };
   }
 
   // A new conversation: its first message (answered by the CEO), a report of Orbit's records (there may be no CEO to
@@ -215,6 +222,7 @@ export class ExecutiveService {
     const work = report === null && has("mission") ? accepted(checkExecutiveMission({ ...(body as object), proposalMessageId: null })) : null;
     const text = report === null && work === null ? accepted(checkExecutiveText(body)) : null;
     const scope = this.scopeOf(actor, "executive.conversation", key);
+    const against = work === null ? NOTHING_AGAINST : await this.missions.connectorRefusals(scope, work.mission.repositories);
     return this.governance.command(actor, "executive.conversation", "new", async () => {
       const prior = await this.idempotency.begin(scope, body);
       if (prior !== null) return prior;
@@ -226,7 +234,7 @@ export class ExecutiveService {
       let answer: StoredAnswer;
       if (text !== null && ceo !== null) answer = { status: 201, body: { conversationId: c.id, ...(await this.ask(c, owner, text.text, ceo, at)) } };
       else if (work !== null) {
-        const given = await this.giveIn(actor, owner, c, null, work.mission, work.expectedAssignee, key as string);
+        const given = await this.giveIn(actor, owner, c, work, key as string, against);
         if (given.status !== 201 && given.status !== 202) return given;
         answer = { status: 201, body: { conversationId: c.id, mission: given.body } };
       } else answer = { status: 201, body: { conversationId: c.id, message: await this.addReport(c, (report as { kind: ExecutiveReportKind }).kind), turn: null } };
@@ -278,7 +286,7 @@ export class ExecutiveService {
       await this.conversationRuns.requestStop(orbitId, t.runId, "stopped");
       return { turn: t, next: false };
     });
-    if (out.turn.runId !== null) this.runner.stopLocal(out.turn.runId);
+    if (out.turn.runId !== null) this.ceo.stopLocal(out.turn.runId);
     if (out.next) await this.turns.next(orbitId, conversationId);
     return { turn: turnView(out.turn) };
   }
@@ -420,27 +428,32 @@ export class ExecutiveService {
     if (!isIdempotencyKey(key)) throw invalid("idempotency_key_required", "Send an Idempotency-Key header (8-128 letters, digits, dots, dashes, colons or underscores) with every new mission.");
     const orbitId = actor.command.orbitId;
     const scope: IdempotencyScope = { orbitId, actor: actor.command.actor, operation: `executive.mission:${conversationId}`, key };
+    const against = await this.missions.connectorRefusals(scope, req.mission.repositories);
     return this.governance.command(actor, "executive.mission", conversationId, async () => {
+      // The chain first: whoever holds it and then empties an answer here (what it was written from is gone) and this
+      // command wait for one another in turn.
+      await this.governance.holdChain(actor);
       const prior = await this.idempotency.begin(scope, req);
       if (prior !== null) return prior;
       await this.requireOffice(orbitId);
       const c = await this.conversationOf(orbitId, conversationId, true);
-      const answer = await this.giveIn(actor, owner, c, req.proposalMessageId, req.mission, req.expectedAssignee, key, req.confirmDuplicate, req.selectedDepartmentIds);
+      const answer = await this.giveIn(actor, owner, c, req, key, against);
       if (answer.status === 201 || answer.status === 202) await this.idempotency.complete(scope, req, answer);
       return answer;
     });
   }
 
   // Inside the command's transaction: the proposal checked (or the owner's own words kept), the mission made where it
-  // goes, linked.
-  private async giveIn(actor: Actor, owner: Owner, c: ConversationRecord, proposalMessageId: string | null, fields: ExecutiveMissionFields, expectedAssignee: ExpectedAssignee, key: string, confirmDuplicate = false, selectedDepartmentIds?: string[]): Promise<StoredAnswer> {
+  // goes, linked. `against`: what the connectors said of its repositories, asked before the transaction opened.
+  private async giveIn(actor: Actor, owner: Owner, c: ConversationRecord, req: ExecutiveMissionRequest, key: string, against: ConnectorRefusals): Promise<StoredAnswer> {
     const orbitId = c.orbitId;
+    const { proposalMessageId, mission: fields, expectedAssignee } = req;
     const proposal = proposalMessageId === null ? null : await this.repo.message(orbitId, proposalMessageId, true);
     if (proposalMessageId !== null && (proposal === null || String(proposal.conversation_id) !== c.id || proposal.proposal === null)) throw missing("The proposal");
     if (proposal !== null && proposal.proposal_state === "dismissed") throw conflictWith("proposal_dismissed", "That proposal was set aside: ask the CEO again, or give the work in your own words.");
     if (proposal !== null && proposal.proposal_state === "given") throw conflictWith("proposal_given", "That proposal was given already: follow its mission, or ask the CEO for new work.", { missionId: proposal.mission_id === null ? null : String(proposal.mission_id) });
-    const routed = await this.routed(orbitId, proposal === null ? null : ((proposal.intent as ExecutiveIntent | null) ?? null), fields, confirmDuplicate, actor.command.actor, selectedDepartmentIds);
-    const answer = await this.missions.create(actor, { ...fields, target: routed.target, expectedAssignee, whenBusy: "enqueue" }, key, { kind: "ceo_chat", conversationId: c.id }, null, routed.delegation);
+    const routed = await this.routed(orbitId, proposal === null ? null : ((proposal.intent as ExecutiveIntent | null) ?? null), fields, req.confirmDuplicate === true, actor.command.actor, req.selectedDepartmentIds);
+    const answer = await this.missions.create(actor, { ...fields, target: routed.target, expectedAssignee, whenBusy: "enqueue" }, key, { kind: "ceo_chat", conversationId: c.id }, null, routed.delegation, against);
     if (answer.status !== 201 && answer.status !== 202) return answer;
     const missionId = (answer.body as MissionAccepted).missionId;
     const at = new Date().toISOString();
@@ -508,7 +521,31 @@ export class ExecutiveService {
   async events(owner: Owner, conversationId: string, req: Request, res: Response): Promise<void> {
     await this.requireOffice(owner.accountId);
     const c = await this.conversationOf(owner.accountId, conversationId);
-    await this.stream.serve(c.id, { accountId: owner.accountId, email: owner.email, sessionId: owner.sessionId }, req, res);
+    await this.stream.serve(c.id, { accountId: owner.accountId, email: owner.email, sessionId: owner.sessionId }, req, res, (events) => this.toldAgain(owner.accountId, events));
+  }
+
+  // ---- answers about the owner's day (0.9.0, ADR 0067 F6) ----------------------------------------------------------------
+
+  // An answer that was written from what waits for the owner is shown for as long as all of that may be: while the right to
+  // see one of those things is not proven, it says nothing.
+  private async shown(orbitId: string, messages: ExecutiveMessage[]): Promise<ExecutiveMessage[]> {
+    const silent = await this.silent(orbitId, messages);
+    return messages.map((m) => (silent.has(m.id) ? withoutWords(m) : m));
+  }
+
+  private async silent(orbitId: string, messages: readonly ExecutiveMessage[]): Promise<Set<string>> {
+    const given = await this.repo.givenTo(orbitId, messages.flatMap((m) => (m.role === "ceo" ? [m.id] : [])));
+    const withheld = await this.reading.withheld(orbitId, [...new Set([...given.values()].flat())]);
+    return new Set([...given].filter(([, items]) => items.some((id) => withheld.has(id))).map(([id]) => id));
+  }
+
+  // The same of what a conversation's journal tells a page that comes back.
+  private async toldAgain(orbitId: string, events: AnyExecutiveEvent[]): Promise<AnyExecutiveEvent[]> {
+    const silent = await this.silent(orbitId, events.flatMap((e) => messageOf(e) ?? []));
+    return events.map((e) => {
+      const m = messageOf(e);
+      return m === null || !silent.has(m.id) ? e : ({ ...e, data: { ...e.data, message: withoutWords(m) } } as AnyExecutiveEvent);
+    });
   }
 
   // ---- inside ----------------------------------------------------------------------------------------------------------

@@ -86,7 +86,7 @@ describe("draft with AI: the CEO drafts a profile, which only fills the form", (
     expect(posted?.headers["idempotency-key"]).toMatch(/.{8,}/);
     expect(await within(group).findByText("Ana is drafting…")).toBeInTheDocument();
     ready();
-    expect(await within(group).findByText("Drafted by Ana: read it before you go on.", undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await within(group).findByText("Drafted by Ana: read it before you go on.")).toBeInTheDocument();
     expect(within(dialog).getByRole("textbox", { name: /Duties/ })).toHaveValue("Finds and screens applicants.");
     expect(within(dialog).getByRole("textbox", { name: /Role title/ })).toHaveValue("Recruiter");
     expect(within(dialog).getByRole("textbox", { name: /Skills/ })).toHaveValue("interviewing, screening");
@@ -103,7 +103,7 @@ describe("draft with AI: the CEO drafts a profile, which only fills the form", (
     await userEvent.click(within(group).getByRole("button", { name: "Draft with AI" }));
     await userEvent.click(within(group).getByRole("button", { name: "Generate" }));
     ready();
-    expect(await within(group).findByText("Ana's draft is in. Replace what you wrote?", undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await within(group).findByText("Ana's draft is in. Replace what you wrote?")).toBeInTheDocument();
     expect(within(dialog).getByRole("textbox", { name: /Duties/ })).toHaveValue("My own duties.");
     await userEvent.click(within(group).getByRole("button", { name: "Fill empty fields only" }));
     expect(within(dialog).getByRole("textbox", { name: /Duties/ })).toHaveValue("My own duties.");
@@ -129,7 +129,7 @@ describe("draft with AI: the CEO drafts a profile, which only fills the form", (
     await userEvent.type(within(group).getByRole("textbox", { name: /Describe the job/ }), "A recruiter.");
     await userEvent.click(within(group).getByRole("button", { name: "Generate" }));
     ready();
-    expect(await within(group).findByText(/Replace what you wrote\?|Drafted by Ana/, undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await within(group).findByText(/Replace what you wrote\?|Drafted by Ana/)).toBeInTheDocument();
     const replace = within(group).queryByRole("button", { name: "Replace" });
     if (replace !== null) await userEvent.click(replace);
     expect(screen.getByRole("textbox", { name: /Handoff standard/ })).toHaveValue("A shortlist with notes.");

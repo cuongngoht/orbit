@@ -225,7 +225,7 @@ describe("roles: the CEO plans, a manager with a team delegates and decides, a m
     const managerTools = (said["manager:tools"]?.[0] ?? "").split(",");
     assert.ok(!managerTools.includes("ask_question") && !managerTools.includes("escalate_question"), managerTools.join(","));
     assert.ok(managerTools.includes("shell") && managerTools.includes("crm_lookup") && managerTools.includes("delegate"), managerTools.join(","));
-    assert.match(said["manager:prompt"]?.[0] ?? "", /You manage your department\. Give the work to your team with delegate/);
+    assert.match(said["manager:prompt"]?.[0] ?? "", /You manage your department\. Delegate ONLY to the teammate\(s\) directly needed for this work using delegate/);
     for (const k of ["manager:ask", "manager:escalate"]) answered(said[k]?.[0], true, /You decide: questions do not leave your department/);
     answered(said["manager:crm"]?.[0], false);
     answered(said["manager:handin"]?.[0], true, /give the work to your team first/);

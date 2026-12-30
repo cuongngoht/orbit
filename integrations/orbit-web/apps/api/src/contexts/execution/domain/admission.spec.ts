@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SchedulingClass } from "@orbit-web/contracts";
-import { agedPriority, decideAdmissions, fitted, heldForReviews, neverAdmitted, resolveMaxAuthorized, roomFor, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "./admission.js";
+import { agedPriority, decideAdmissions, fitted, heldForReviews, neverAdmitted, resolveMaxAuthorized, roomFor, within, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "./admission.js";
 
 const NOW = Date.parse("2026-11-21T12:00:00Z");
 const ago = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
@@ -53,6 +53,14 @@ test("a profile Orbit chose is fitted to the room: lowered, never raised, never 
   assert.deepEqual(fitted(light, { cpuMillis: 64_000, memoryMiB: 256 * 1024 }), light, "never raised");
   // What still cannot start then is refused by neverAdmitted, in admission's words -- never fitted below the bounds.
   assert.deepEqual(fitted(light, { cpuMillis: 0, memoryMiB: 100 }), { ...light, cpuMillis: 250, memoryMiB: 512 });
+});
+
+test("an attempt has its employee's own resources, and never more than its work allows", () => {
+  const own = { presetId: "developer", cpuMillis: 2000, memoryMiB: 4096, deskStorageMiB: 400, scratchStorageMiB: 500, cacheStorageMiB: 100, pidsLimit: 256, timeoutMinutes: 240 };
+  assert.equal(within(own, null), own, "work that says nothing of it changes nothing");
+  assert.deepEqual(within(own, { cpuMillis: 1000, memoryMiB: 2048, timeoutMinutes: 30 }), { ...own, cpuMillis: 1000, memoryMiB: 2048, timeoutMinutes: 30 });
+  assert.deepEqual(within(own, { cpuMillis: 64_000, memoryMiB: 262_144, timeoutMinutes: 480 }), own, "it gives nobody more than they have");
+  assert.deepEqual(within(own, { cpuMillis: 64_000, memoryMiB: 1024, timeoutMinutes: 480 }), { ...own, memoryMiB: 1024 }, "each by itself");
 });
 
 test("an attempt that fits as configured but not now waits, with the reason -- nothing fails", () => {

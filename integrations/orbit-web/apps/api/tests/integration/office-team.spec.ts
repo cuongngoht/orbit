@@ -367,7 +367,8 @@ describe("a team: a manager delegates, reviews and integrates", () => {
     const id = (made.body as MissionAccepted).missionId;
     const blocked = await eventually(() => mission(id), (x) => byKey(x, null)?.state === "BLOCKED", 30_000);
     const root = byKey(blocked, null);
-    assert.match(root.reason ?? "", /rate_limit_exceeded/);
+    // The failure as Orbit classified it (a quota reached) with what to do about it, not the CLI's raw words.
+    assert.match(root.reason ?? "", /^The attempt failed: AI model quota reached\. Switch this employee's model or AI connection/);
     assert.doesNotMatch(root.reason ?? "", /without deciding/);
     assert.equal(root.lastRun?.state, "failed");
     assert.equal(root.lastRun?.observed.exit?.code, 1);

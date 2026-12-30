@@ -1,5 +1,6 @@
 // COMPANY SETTINGS (0.8.2): what every employee may use, set once -- each resource's default and ceiling (No access closes
-// it to everybody), a repository's protected branches, a mailbox's ceiling alone -- each saved against the version read;
+// it to everybody), a repository's protected branches, a mailbox's or a Teams account's ceiling alone -- each saved against
+// the version read;
 // and the repositories the company registered: one registered from what a connector lists now (granting nobody
 // anything), one archived only after a confirmation.
 import { screen, waitFor, within } from "@testing-library/react";
@@ -18,11 +19,13 @@ afterEach(() => rememberSession(null));
 const REPO = "7c000000-0000-4000-8000-000000000001";
 const KB = "0b5e2a7c-4d1f-4b8e-9c3a-6f7d8e9a0b1c";
 const MAILBOX = "6d000000-0000-4000-8000-000000000001";
+const TEAMS = "c0000000-0000-4000-8000-000000000003";
 
 const resources: AccessResource[] = [
   { kind: "repository", id: REPO, name: "octo/app", detail: "GitHub", available: true },
   { kind: "mcp_server", id: KB, name: "Team KB", detail: "https://kb.example/mcp", available: true },
   { kind: "mailbox", id: MAILBOX, name: "support@contoso.example", detail: "Microsoft", available: true },
+  { kind: "teams_account", id: TEAMS, name: "ann@contoso.example", detail: "Microsoft Teams · connected", available: true },
 ];
 const repoRule: AccessRule = { kind: "repository", resourceId: REPO, mode: "READ_ONLY", ceiling: "READ_WRITE", branches: ["main"], setBy: "owner:x", setAt: "2026-11-22T00:00:00.000Z", version: 2 };
 const entry = (over: Partial<RepositoryCatalogEntry> = {}): RepositoryCatalogEntry => ({
@@ -73,7 +76,7 @@ describe("the company's access", () => {
     await waitFor(() => expect(api.calls.filter((c) => c.method === "GET" && c.path === "/api/company/access")).toHaveLength(2));
   });
 
-  test("an MCP server is used or not; a mailbox has a ceiling alone -- and No access closes it to everybody", async () => {
+  test("an MCP server is used or not; a mailbox and a Teams account have a ceiling alone -- and No access closes it to everybody", async () => {
     const api = fakeApi()
       .on("GET", "/api/company/access", () => company)
       .on("PUT", "/api/company/access", () => company);
@@ -88,6 +91,14 @@ describe("the company's access", () => {
     await userEvent.selectOptions(within(mailbox).getByRole("combobox", { name: /A mailbox grant may let at most/ }), "NO_ACCESS");
     await userEvent.click(within(mailbox).getByRole("button", { name: "Save the access to support@contoso.example" }));
     await waitFor(() => expect(api.calls.find((c) => c.method === "PUT")?.body).toEqual({ rules: [{ kind: "mailbox", resourceId: MAILBOX, mode: "NO_ACCESS", ceiling: "NO_ACCESS", version: 0 }] }));
+    // What is let of a Teams account is let conversation by conversation: here only the most of it, to read or to propose.
+    const account = within(within(card).getByRole("region", { name: "Teams account limits" })).getByRole("group", { name: "ann@contoso.example" });
+    expect(within(account).queryByRole("combobox", { name: "Everybody holds (default)" })).toBeNull();
+    const most = within(account).getByRole("combobox", { name: /What is let of this account may be at most/ });
+    expect(optionsOf(most)).toEqual(["No access — closed to everybody", "Read only", "Read & write"]);
+    await userEvent.selectOptions(most, "READ_ONLY");
+    await userEvent.click(within(account).getByRole("button", { name: "Save the access to ann@contoso.example" }));
+    await waitFor(() => expect(api.calls.filter((c) => c.method === "PUT")[1]?.body).toEqual({ rules: [{ kind: "teams_account", resourceId: TEAMS, mode: "NO_ACCESS", ceiling: "READ_ONLY", version: 0 }] }));
   });
 
   test("a policy that refuses the change is said as the API said it", async () => {

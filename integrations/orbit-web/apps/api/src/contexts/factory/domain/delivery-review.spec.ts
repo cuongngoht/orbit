@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { FactoryCheckpointView, FactoryEvidenceRecordView, FactoryVerificationReceiptView } from "@orbit-web/contracts";
+import type { CheckRun } from "./checks.js";
 import {
+  acceptedAs,
   buildFactoryDeliveryReview,
   enrichFactoryHandoffSummary,
-  extractPrNumber,
   FACTORY_HANDOFF_EVIDENCE_HEADING,
   formatFactoryDecisionReason,
-  isValidPullRequestUrl,
   parseSandboxVerificationChecks,
+  type DeliveryReviewInput,
+  type FollowedDelivery,
 } from "./delivery-review.js";
+import type { ProposedPullRequest } from "./pull-request-standing.js";
 
 function checkpoint(over: Partial<FactoryCheckpointView> = {}): FactoryCheckpointView {
   return {
@@ -91,16 +94,44 @@ function evidence(over: Partial<FactoryEvidenceRecordView> = {}): FactoryEvidenc
   };
 }
 
-describe("Software Factory delivery review projection & handoff enrichment", () => {
-  test("validates real GitHub/Azure PR URLs and rejects bogus .git repository URLs", () => {
-    assert.equal(isValidPullRequestUrl("https://github.com/acme/app/pull/42"), true);
-    assert.equal(isValidPullRequestUrl("https://dev.azure.com/org/proj/_git/repo/pullrequest/9"), true);
-    assert.equal(isValidPullRequestUrl("https://github.com/acme/app.git"), false);
-    assert.equal(isValidPullRequestUrl("https://github.com/acme/app"), false);
-    assert.equal(extractPrNumber("https://github.com/acme/app/pull/42"), 42);
-    assert.equal(extractPrNumber("https://dev.azure.com/org/proj/_git/repo/pullrequest/9"), 9);
+const TREE = "3".repeat(40);
+
+const proposed = (o: { proposal?: Partial<ProposedPullRequest["proposal"]>; intent?: Partial<NonNullable<ProposedPullRequest["intent"]>>; pull?: ProposedPullRequest["pull"]; tree?: string } = {}): ProposedPullRequest => ({
+  proposal: { id: "p1", providerTarget: "acme/app", state: "approval_requested", approvalKey: "apr-9", automatic: false, endedReason: null, cancelledAt: null, ...o.proposal },
+  title: "Phase 0 M01 Foundation",
+  headBranch: "feat/m01-foundation",
+  headCommit: "6".repeat(40),
+  baseBranch: "main",
+  baseCommit: "1".repeat(40),
+  tree: o.tree ?? TREE,
+  draft: false,
+  intent: o.intent === undefined ? null : { id: "i1", state: "pending", branchAt: null, dueAt: null, errorDetail: null, ...o.intent },
+  pull: o.pull ?? null,
+});
+
+const reviewed = (o: Partial<DeliveryReviewInput> = {}) =>
+  buildFactoryDeliveryReview({
+    id: "ord-1",
+    deliveryTarget: "PR_VERIFIED",
+    stage: "PR_AND_CI",
+    state: "EXECUTING",
+    checkpoints: [checkpoint()],
+    verificationReceipts: [receipt()],
+    evidence: [],
+    active: true,
+    proposed: [],
+    followed: [],
+    required: [],
+    releases: [],
+    handedIn: false,
+    accepted: null,
+    publication: null,
+    ...o,
   });
 
+const said = (o: Partial<DeliveryReviewInput>): string => enrichFactoryHandoffSummary("Done.", reviewed(o));
+
+describe("Software Factory delivery review projection & handoff enrichment", () => {
   test("parses both rich check summaries (with command, exit, ms, cwd) and legacy summaries", () => {
     const rich = parseSandboxVerificationChecks(evidence().summary);
     assert.deepEqual(rich, [
@@ -152,203 +183,128 @@ describe("Software Factory delivery review projection & handoff enrichment", () 
     ]);
   });
 
-  test("builds complete test evidence + opened PR review and enriches handoff summary idempotently", () => {
-    const review = buildFactoryDeliveryReview({
-      id: "ord-1",
-      deliveryTarget: "PR_VERIFIED",
-      stage: "PR_AND_CI",
-      state: "EXECUTING",
-      checkpoints: [
-        checkpoint({
-          id: "cp-2",
-          stage: "PR_AND_CI",
-          completedStep: "Pull request opened: https://github.com/acme/app/pull/42 (feat/m01-foundation -> main) on acme/app",
-          externalOpRef: "https://github.com/acme/app/pull/42",
-        }),
-        checkpoint({ id: "cp-1", stage: "CANDIDATE" }),
-      ],
-      verificationReceipts: [receipt({ criterionKey: "AC-1" }), receipt({ id: "vr-2", criterionKey: "AC-2" })],
-      evidence: [
-        evidence({
-          id: "ev-pr",
-          classification: "OBSERVED",
-          sourceKind: "factory.pull_request",
-          redactedRef: "https://github.com/acme/app/pull/42",
-          summary: "Opened PR: https://github.com/acme/app/pull/42 (feat/m01-foundation -> main) on acme/app — Phase 0 M01 Foundation",
-        }),
-        evidence(),
-      ],
-      actions: [],
-    });
+  test("what was run is told by what the independent verifier recorded of that very tree, and by nobody's note that calls itself so", () => {
+    const ran = (o: Partial<Parameters<typeof reviewed>[0]>): (number | null)[] => reviewed({ verificationReceipts: [receipt()], ...o })?.testEvidence.checks.map((c) => c.durationMs);
+    const note = evidence({ id: "ev-9", recordedBy: "system:factory-workflow-tools", summary: evidence().summary.replaceAll("ms=850", "ms=1").replaceAll("ms=1240", "ms=2") });
+    assert.deepEqual(ran({ evidence: [note, evidence()] }), [850, 1240]);
+    assert.deepEqual(ran({ evidence: [note] }), [null, null], "then only what its receipts name is told");
+    const other = evidence({ summary: evidence().summary.replace("333333333333", "eeeeeeeeeeee") });
+    assert.deepEqual(ran({ evidence: [other] }), [null, null], "what it ran on another tree is not what it ran on this one");
+  });
 
+  test("the evidence and the pull request that is out there reach the hand-in, once", () => {
+    const review = reviewed({
+      verificationReceipts: [receipt({ criterionKey: "AC-1" }), receipt({ id: "vr-2", criterionKey: "AC-2" })],
+      evidence: [evidence()],
+      proposed: [proposed({ proposal: { state: "completed" }, intent: { state: "completed" }, pull: { number: 42, url: "https://github.com/acme/app/pull/42", state: "open", draft: false } })],
+    });
     assert.equal(review.testEvidence.verdict, "PASS");
     assert.equal(review.testEvidence.passedCount, 42);
     assert.deepEqual(review.testEvidence.criteriaCovered, ["AC-1", "AC-2"]);
     assert.equal(review.testEvidence.checks.length, 2);
-    assert.equal(review.pullRequest.status, "opened");
-    assert.equal(review.pullRequest.url, "https://github.com/acme/app/pull/42");
-    assert.equal(review.pullRequest.number, 42);
-    assert.equal(review.pullRequest.headBranch, "feat/m01-foundation");
-    assert.equal(review.pullRequest.baseBranch, "main");
-    assert.equal(review.pullRequest.target, "acme/app");
-    assert.equal(review.pullRequest.title, "Phase 0 M01 Foundation");
+    const { pullRequest: pr } = review;
+    assert.deepEqual([pr.status, pr.url, pr.number, pr.headBranch, pr.baseBranch, pr.target, pr.title], ["opened", "https://github.com/acme/app/pull/42", 42, "feat/m01-foundation", "main", "acme/app", "Phase 0 M01 Foundation"]);
 
     const enriched = enrichFactoryHandoffSummary("Implemented Phase 0 M01 foundation.", review);
-    assert.ok(enriched.includes(FACTORY_HANDOFF_EVIDENCE_HEADING));
-    assert.ok(enriched.includes("[PR #42](https://github.com/acme/app/pull/42)"));
-    assert.ok(enriched.includes("`feat/m01-foundation` → `main`"));
-    assert.ok(enriched.includes("PASS — 42 passed / 0 failed / 0 skipped"));
-    assert.ok(enriched.includes("AC-1, AC-2"));
-    assert.ok(enriched.includes("`npm run build`"));
-    assert.ok(enriched.includes("`npm test`"));
-    // Calling enrich a second time is strictly idempotent.
-    assert.equal(enrichFactoryHandoffSummary(enriched, review), enriched);
-
+    for (const part of [FACTORY_HANDOFF_EVIDENCE_HEADING, "[PR #42](https://github.com/acme/app/pull/42)", "`feat/m01-foundation` → `main`", "PASS — 42 passed / 0 failed / 0 skipped", "AC-1, AC-2", "`npm run build`", "`npm test`"]) assert.ok(enriched.includes(part), part);
+    assert.equal(enrichFactoryHandoffSummary(enriched, review), enriched, "said a second time, it is what it was");
     const reason = formatFactoryDecisionReason(review, []);
     assert.match(reason, /Verified PASS \(42 pass \/ 0 fail \/ 0 skip\)/);
-    assert.match(reason, /PR #42 ready for review: https:\/\/github\.com\/acme\/app\/pull\/42/);
+    assert.match(reason, /PR #42 is open: https:\/\/github\.com\/acme\/app\/pull\/42/);
   });
 
-  test("distinguishes pending_approval, failed, not_applicable (LOCAL_VERIFIED), and not_opened PR states", () => {
-    const pending = buildFactoryDeliveryReview({
-      id: "ord-2",
-      deliveryTarget: "PR_VERIFIED",
-      stage: "PR_AND_CI",
-      state: "BLOCKED",
-      checkpoints: [
-        checkpoint({
-          stage: "PR_AND_CI",
-          completedStep: "PR approval requested (feat/x -> main, approval apr-9)",
-          waitingReason: "Awaiting owner approval (apr-9) to push feat/x and open pull request on acme/app",
-          pendingDecisionKey: "apr-9",
-        }),
-      ],
-      verificationReceipts: [receipt()],
-      evidence: [],
-      actions: [],
-    });
-    assert.equal(pending.pullRequest.status, "pending_approval");
-    assert.equal(pending.pullRequest.approvalId, "apr-9");
-    assert.equal(pending.pullRequest.headBranch, "feat/x");
-    assert.equal(pending.pullRequest.baseBranch, "main");
+  test("a pull request of Azure DevOps is said by the number it has there", () => {
+    const url = "https://dev.azure.com/org/proj/_git/repo/pullrequest/9";
+    const draft = { proposed: [proposed({ proposal: { state: "completed" }, intent: { state: "completed" }, pull: { number: 9, url, state: "open", draft: true } })] };
+    assert.ok(said(draft).includes(`[PR !9](${url})`));
+    assert.ok(formatFactoryDecisionReason(reviewed(draft), []).includes(`PR !9 is open as a draft: ${url}`));
+  });
+
+  test("where a pull request stands is said as what it is, whatever its checkpoints were worded like", () => {
+    const pending = reviewed({ state: "BLOCKED", checkpoints: [checkpoint({ stage: "PR_AND_CI", completedStep: "Pull request execution failed: https://github.com/acme/app/pull/1", waitingReason: "failed" })], proposed: [proposed()] });
+    assert.deepEqual([pending.pullRequest.status, pending.pullRequest.approvalId, pending.pullRequest.url], ["pending_approval", "apr-9", null], "nothing is read out of a sentence");
     assert.equal(pending.testEvidence.checks.length, 2, "falls back to executedTests from verification receipt");
+    assert.match(formatFactoryDecisionReason(pending, []), / · PR waits for your approval$/);
 
-    const failed = buildFactoryDeliveryReview({
-      id: "ord-3",
-      deliveryTarget: "PR_VERIFIED",
-      stage: "PR_AND_CI",
-      state: "BLOCKED",
-      checkpoints: [
-        checkpoint({
-          stage: "PR_AND_CI",
-          completedStep: "Pull request execution failed: missing workflow scope",
-          waitingReason: "PR execution failed: missing workflow scope",
-          externalOpRef: "https://github.com/acme/app.git",
-        }),
-      ],
-      verificationReceipts: [receipt()],
-      evidence: [],
-      actions: [],
-    });
-    assert.equal(failed.pullRequest.status, "failed");
-    assert.equal(failed.pullRequest.url, null, "bogus .git URL is never treated as a PR link");
-    assert.match(failed.pullRequest.error ?? "", /missing workflow scope/);
+    const rows: [Parameters<typeof proposed>[0], RegExp, RegExp][] = [
+      [{ proposal: { state: "dispatched" }, intent: { state: "in_flight" } }, /Orbit Web is opening it/, /Orbit Web is opening it/],
+      [{ proposal: { state: "reconciling" }, intent: { state: "unknown", errorDetail: "no answer came" } }, /being read back.* — no answer came/, /not known yet/],
+      [{ proposal: { state: "reconciling" }, intent: { state: "needs_human_reconciliation", errorDetail: "two of them" } }, /Waits for the owner's word/, /waits for your word: two of them/],
+      [{ proposal: { state: "failed", endedReason: "the App has no workflows permission" }, intent: { state: "failed" } }, /Not opened.* — the App has no workflows permission/, /not opened: the App has no workflows permission/],
+      [{ tree: "e".repeat(40) }, /Of an earlier candidate/, /of an earlier candidate/],
+    ];
+    for (const [p, inFull, inShort] of rows) {
+      assert.match(said({ proposed: [proposed(p)] }), inFull);
+      assert.match(formatFactoryDecisionReason(reviewed({ proposed: [proposed(p)] }), []), inShort);
+    }
+  });
 
-    const local = buildFactoryDeliveryReview({
-      id: "ord-4",
-      deliveryTarget: "LOCAL_VERIFIED",
-      stage: "CANDIDATE",
-      state: "EXECUTING",
-      checkpoints: [checkpoint()],
-      verificationReceipts: [receipt()],
-      evidence: [],
-      actions: [],
-    });
+  test("why it waits for a person is told whole, and what is longer than its line says that it goes on", () => {
+    const told = (errorDetail: string): string => formatFactoryDecisionReason(reviewed({ proposed: [proposed({ proposal: { state: "reconciling" }, intent: { state: "needs_human_reconciliation", errorDetail } })] }), []);
+    const nothingThere = "Nothing of it is on Fabrikam/Fiber/Web: no branch orbit/title. It was sent, and nobody said what came of it. Orbit Web does not send it again by itself.";
+    assert.ok(told(nothingThere).endsWith(`PR waits for your word: ${nothingThere}`), told(nothingThere));
+    const long = told(`GitHub said: ${"word ".repeat(200)}`);
+    assert.match(long, /waits for your word: GitHub said: .*word…$/, "cut between two words, and it says so");
+    assert.ok(long.length <= 500, String(long.length));
+  });
+
+  test("one that is asked for and was not proposed is told from one nobody asks for", () => {
+    const local = reviewed({ deliveryTarget: "LOCAL_VERIFIED", stage: "CANDIDATE" });
     assert.equal(local.pullRequest.status, "not_applicable");
     assert.match(formatFactoryDecisionReason(local, []), /LOCAL_VERIFIED/);
-
-    const missingPr = buildFactoryDeliveryReview({
-      id: "ord-5",
-      deliveryTarget: "PR_VERIFIED",
-      stage: "CANDIDATE",
-      state: "EXECUTING",
-      checkpoints: [checkpoint()],
-      verificationReceipts: [receipt()],
-      evidence: [],
-      actions: [],
-    });
-    assert.equal(missingPr.pullRequest.status, "not_opened");
+    assert.equal(reviewed({ stage: "CANDIDATE" }).pullRequest.status, "not_opened");
   });
 
-  test("preserves commands with shell pipes and surfaces newer revision PR failures over stale older PR links", () => {
+  test("the last one proposed is the one that is told of, and what it took the place of is kept", () => {
+    const review = reviewed({
+      checkpoints: [checkpoint({ candidateTree: "e".repeat(40) }), checkpoint()],
+      verificationReceipts: [receipt({ candidateTree: "e".repeat(40) })],
+      proposed: [proposed({ tree: "e".repeat(40) }), proposed({ proposal: { state: "completed" }, intent: { state: "completed" }, pull: { number: 10, url: "https://github.com/acme/app/pull/10", state: "open", draft: false } })],
+    });
+    assert.deepEqual([review.pullRequest.status, review.pullRequest.earlier.map((e) => e.number)], ["pending_approval", [10]]);
+  });
+
+  test("the checks of the pull request that stands for the work are told with it, and once it was accepted they stay what they were", () => {
+    const HEAD = "6".repeat(40);
+    const opened = proposed({ proposal: { state: "completed" }, intent: { state: "completed" }, pull: { number: 42, url: "https://github.com/acme/app/pull/42", state: "open", draft: false } });
+    const ran = (over: Partial<CheckRun> = {}): CheckRun => ({ workflowId: "7", runKey: "r1", runNumber: 12, attempt: 1, startedBy: "push", said: "success", outcome: "succeeded", headCommit: HEAD, tested: "head", testedCommit: HEAD, baseCommit: null, why: null, revision: null, url: "https://github.com/acme/app/actions/runs/1", startedAt: "2026-12-18T08:02:00.000Z", changedAt: "2026-12-18T08:03:00.000Z", ...over });
+    const followed = (runs: CheckRun[], over: Partial<FollowedDelivery> = {}): FollowedDelivery => ({ proposalId: "p1", repositoryId: "r1", state: "open", head: HEAD, openedAt: "2026-12-18T08:01:00.000Z", baseBranch: "main", seenHead: HEAD, goesOnto: "main", mergedAs: null, checkedAt: "2026-12-18T08:04:00.000Z", askedFor: ["7"], dueAt: "2026-12-18T08:05:00.000Z", problem: null, runs, ...over });
+    const ci = { provider: "github_actions" as const, repositoryId: "r1", workflowId: "7", name: "ci", path: ".github/workflows/ci.yml", revision: null };
+    const elsewhere = { ...ci, repositoryId: "r2", workflowId: "9", name: "another repository's" };
+    const out = { proposed: [opened], required: [ci, elsewhere], handedIn: true };
+
+    const waiting = reviewed({ ...out, followed: [followed([])] });
+    assert.deepEqual([waiting.checks.status, waiting.checks.required.map((r) => r.name), waiting.next, waiting.short], ["waiting", ["ci"], { whose: "provider", move: "checks" }, ["waiting for ci (no run yet)"]]);
+    assert.match(formatFactoryDecisionReason(waiting, []), /PR #42 is open: .* · Checks: waiting for ci \(no run yet\)$/);
+    const red = reviewed({ ...out, followed: [followed([ran(), ran({ attempt: 2, outcome: "failed", said: "failure" })], { problem: { why: "GitHub does not answer", passes: true } })] });
+    assert.match(formatFactoryDecisionReason(red, []), /Checks: ci \(run 12, try 2: failure\) did not pass \(not read again since: GitHub does not answer\)/);
+    const green = reviewed({ ...out, followed: [followed([ran()])] });
+    assert.deepEqual([green.checks.status, green.short, green.next], ["passed", [], { whose: "you", move: "accept" }]);
+    // (What the hand-in lacked of them then is no news now; what else it lacked, it lacks.)
+    assert.match(formatFactoryDecisionReason(green, ["pull_request", "required_checks"]), /^Verified PASS .* · PR #42 is open: .* · Checks: ci passed on 666666666666$/);
+    assert.match(formatFactoryDecisionReason(green, ["required_checks", "independent_verification"]), /^Missing required independent_verification · /);
+    assert.match(enrichFactoryHandoffSummary("Done.", green), /\*\*Required Checks on `666666666666`\*\* \(as they stood when it was handed in\): ci passed on 666666666666/);
+
+    // Of an earlier candidate's pull request nothing is told: the one that is verified now has none.
+    const later = reviewed({ ...out, checkpoints: [checkpoint({ candidateTree: "e".repeat(40) })], followed: [followed([ran()])] });
+    assert.deepEqual([later.pullRequest.status, later.checks.status], ["outdated", "not_opened"]);
+
+    const accepted = acceptedAs(green, { at: "2026-12-18T09:00:00.000Z", bindingRevision: 3 });
+    assert.equal(accepted.release, "not_needed");
+    const since = { ...out, state: "ACCEPTED", active: false, handedIn: false, accepted, required: [ci, { ...ci, workflowId: "8", name: "asked for since" }], followed: [followed([ran({ attempt: 2, outcome: "failed", said: "failure" })], { state: "closed", seenHead: "c".repeat(40) })] };
+    const history = reviewed(since);
+    assert.deepEqual([history.checks, history.pullRequest.state, history.next.move], [{ ...green.checks, nextAt: null }, "open", "over"]);
+    // (The company's record of it is made a moment after the acceptance.)
+    const recordOf = (over: Partial<DeliveryReviewInput>): string | undefined => reviewed({ ...since, ...over }).steps.find((s) => s.step === "record")?.state;
+    assert.deepEqual([recordOf({}), recordOf({ publication: "published" }), recordOf({ state: "CANCELLED", accepted: null })], ["under_way", "done", "not_needed"]);
+  });
+
+  test("preserves commands with shell pipes", () => {
     const piped = parseSandboxVerificationChecks(
       "PASS on feat/pipe (tree 333333333333): pipe-test (unit_test): PASS [pass=3, fail=0, skip=0, exit=0, ms=200, cmd=`npm test | head -n 50`, digest=123456789abc] | build (build): PASS [pass=1, fail=0, skip=0, exit=0, ms=100, cmd=`npm run build`, digest=fedcba987654]",
     );
     assert.equal(piped.length, 2);
     assert.equal(piped[0]?.command, "npm test | head -n 50");
     assert.equal(piped[1]?.command, "npm run build");
-
-    const retried = buildFactoryDeliveryReview({
-      id: "ord-6",
-      deliveryTarget: "PR_VERIFIED",
-      stage: "PR_AND_CI",
-      state: "BLOCKED",
-      checkpoints: [
-        checkpoint({
-          id: "cp-new-fail",
-          stage: "PR_AND_CI",
-          completedStep: "Pull request execution failed: branch conflict",
-          waitingReason: "PR execution failed: branch conflict",
-          externalOpRef: null,
-          createdAt: "2026-12-18T09:00:00.000Z",
-        }),
-      ],
-      verificationReceipts: [receipt()],
-      evidence: [
-        evidence({
-          id: "ev-old-pr",
-          classification: "OBSERVED",
-          sourceKind: "factory.pull_request",
-          observedAt: "2026-12-18T08:00:00.000Z",
-          redactedRef: "https://github.com/acme/app/pull/10",
-          summary: "Opened PR: https://github.com/acme/app/pull/10 (feat/old -> main) on acme/app",
-        }),
-      ],
-      actions: [],
-    });
-    assert.equal(retried.pullRequest.status, "failed");
-    assert.equal(retried.pullRequest.url, null);
-    assert.match(retried.pullRequest.error ?? "", /branch conflict/);
-
-    // An older failed PR_AND_CI checkpoint (different candidate tree, earlier timestamp) is superseded once a newer
-    // verified CANDIDATE checkpoint exists — never misleadingly re-surfaced as the current PR failure.
-    const superseded = buildFactoryDeliveryReview({
-      id: "ord-7",
-      deliveryTarget: "PR_VERIFIED",
-      stage: "CANDIDATE",
-      state: "EXECUTING",
-      checkpoints: [
-        checkpoint({
-          id: "cp-new-cand",
-          stage: "CANDIDATE",
-          candidateTree: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-          createdAt: "2026-12-18T13:08:36.000Z",
-        }),
-        checkpoint({
-          id: "cp-old-pr-fail",
-          stage: "PR_AND_CI",
-          candidateTree: "56c3e343eee457ee5f7270abae7dde2d2624a06e",
-          completedStep: "Pull request execution failed: without `workflow` scope",
-          waitingReason: "PR execution failed: without `workflow` scope",
-          externalOpRef: null,
-          createdAt: "2026-12-18T05:59:04.000Z",
-        }),
-      ],
-      verificationReceipts: [receipt({ candidateTree: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" })],
-      evidence: [],
-      actions: [],
-    });
-    assert.equal(superseded.pullRequest.status, "not_opened");
-    assert.equal(superseded.pullRequest.error, null);
   });
 });

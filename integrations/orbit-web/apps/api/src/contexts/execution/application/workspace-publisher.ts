@@ -25,6 +25,9 @@
 // way), or lets it go (inside the owner's command); a tree let go never reaches the desk, and its workspace goes. Only a
 // refusal keeps a tree, so letting one go never drops what reached the desk -- but for a frozen desk, whose refusal says
 // when part of the tree may be on it. A desk that is deleted lets every tree kept, claimed or still to publish for it go.
+//
+// THE TREE OF CONFINED WORK (0.9.0) was never made from the desk and never reaches it: accepted, it is let go by Orbit Web
+// itself -- what its owner accepted is the hand-in -- and the employee's next work waits for nothing of it.
 import { Inject, Injectable, Optional, type OnModuleInit } from "@nestjs/common";
 import { isWorkforceId, type DeskKeptResult, type IntegrationEvent } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
@@ -89,9 +92,10 @@ interface Claim {
 // What one step of an employee's publishing found: a claim to ask, or why there is none. done: nothing left (or no desk
 // to publish to); kept: a tree waits for the owner; not_ready: the sandbox cannot take a tree now (its SandboxReady asks
 // again); ending: an attempt of the next tree is still ending. A frozen desk (its employee archived) is asked too: it
-// answers every claim -- published, if the tree reached it before it froze; else refused, kept for the owner.
-type Next = { kind: "claim"; claim: Claim } | { kind: "done" } | { kind: "kept" } | { kind: "not_ready"; why: string } | { kind: "ending" };
-type Ended = Exclude<Next, { kind: "claim" }> | { kind: "more" };
+// answers every claim -- published, if the tree reached it before it froze; else refused, kept for the owner. apart: the next
+// tree was of confined work, and was let go.
+type Next = { kind: "claim"; claim: Claim } | { kind: "done" } | { kind: "kept" } | { kind: "not_ready"; why: string } | { kind: "ending" } | { kind: "apart" };
+type Ended = Exclude<Next, { kind: "claim" } | { kind: "apart" }> | { kind: "more" };
 
 @Injectable()
 export class WorkspacePublisher implements OnModuleInit {
@@ -272,6 +276,7 @@ export class WorkspacePublisher implements OnModuleInit {
   private async publishAll(orbitId: string, employeeId: string, limit: number): Promise<Ended> {
     for (let n = 0; n < limit; n++) {
       const next = await this.claimNext(orbitId, employeeId);
+      if (next.kind === "apart") continue;
       if (next.kind !== "claim") return next;
       await this.settle(next.claim, await this.ask(next.claim));
     }
@@ -297,9 +302,10 @@ export class WorkspacePublisher implements OnModuleInit {
       );
       if (held !== null) return held.state === "publishing" ? claim(String(held.assignment_id), String(held.mission_id), Number(held.version)) : { kind: "kept" };
       const next = await this.db.one(
-        `SELECT a.id, a.mission_id,
+        `SELECT a.id, a.mission_id, m.confined IS NOT NULL AS apart,
                 EXISTS (SELECT 1 FROM workforce.runs r WHERE r.account_id = a.account_id AND r.assignment_id = a.id AND r.state IN ('starting', 'running', 'unknown')) AS ending
            FROM workforce.assignments a
+           JOIN workforce.missions m ON m.account_id = a.account_id AND m.id = a.mission_id
           WHERE a.account_id = $1 AND a.employee_id = $2 AND a.state = 'COMPLETED'
             AND NOT EXISTS (SELECT 1 FROM workforce.desk_publications p WHERE p.account_id = a.account_id AND p.assignment_id = a.id)
           ORDER BY a.finished_at, a.id LIMIT 1`,
@@ -307,6 +313,10 @@ export class WorkspacePublisher implements OnModuleInit {
       );
       if (next === null) return { kind: "done" };
       if (next.ending === true) return { kind: "ending" };
+      if (next.apart === true) {
+        await this.letGo(systemActor(orbitId, "desk-publisher", deskItem(String(next.id))), employeeId, s, { assignment_id: next.id, mission_id: next.mission_id, refusal: null }, "withdrawn", "kept apart from the desk");
+        return { kind: "apart" };
+      }
       const made = await this.db.one(
         "INSERT INTO workforce.desk_publications (account_id, assignment_id, employee_id, state, desk_version, changed, changed_total, at) VALUES ($1, $2, $3, 'publishing', $4, '[]'::jsonb, 0, $5) RETURNING version",
         [orbitId, String(next.id), employeeId, Number(s.desk_version), new Date().toISOString()],

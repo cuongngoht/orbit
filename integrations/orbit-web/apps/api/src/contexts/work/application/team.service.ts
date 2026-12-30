@@ -507,7 +507,8 @@ export class TeamService implements OnModuleInit {
       if (criteria.trim().length === 0) throw invalid("criteria_required", "Say what has to change.");
       const fence = part.requestRevision(criteria, actor.command.actor, at);
       await this.handoffs.review(orbitId, part.id, h.revision, "revision_requested", { by: actor.command.actor, at, note: criteria });
-      events.push(await this.requestRun(part, fence, "revision", "its lead asked for a revision"));
+      // A part keeps its employee until its lead has decided: it always has a new attempt to run.
+      if (fence !== null) events.push(await this.requestRun(part, fence, "revision", "its lead asked for a revision"));
       text = `Asked "${unitKey}" for a revision: its employee works on it again.`;
     }
     await this.assignments.save(part);

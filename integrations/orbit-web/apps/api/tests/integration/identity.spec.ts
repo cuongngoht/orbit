@@ -47,7 +47,7 @@ describe("the first administrator: one code, two browsers, one account", () => {
     const status = (await h.anonymous.get("/api/auth/status")).body as AuthStatus;
     assert.deepEqual([status.state, status.session, status.user, status.trial.enabled], ["setup_required", null, null, false]);
     assert.equal(status.setupCode, null, "no standing code unless the operator set one: the setup needs a printed code");
-    const open = new Set(["GET /api/health", "POST /api/access", "GET /api/auth/status", "POST /api/auth/login", "POST /api/auth/setup", "GET /api/shared/:token"]);
+    const open = new Set(["GET /api/health", "POST /api/access", "GET /api/auth/status", "POST /api/auth/login", "POST /api/auth/setup", "POST /api/auth/microsoft/start", "POST /api/auth/microsoft/finish", "GET /api/shared/:token"]);
     const routes = routesOf(h);
     assert.deepEqual(routes.filter((r) => r.open).map((r) => `${r.method} ${r.path}`).sort(), [...open].sort(), "nothing else is public");
     for (const r of routes.filter((x) => !x.open && !x.agent)) {
@@ -55,7 +55,8 @@ describe("the first administrator: one code, two browsers, one account", () => {
       const reply = r.method === "GET" ? await h.anonymous.get(path) : await h.anonymous.send(r.method, path, {});
       // The Enterprise API's routes (0.8.2) answer a service account's key, never a sign-in; a source's webhook (0.8.2) its
       // signature, never either -- and before there is an account, no source takes events at any address.
-      const expected = r.hook ? [404, "source_unknown"] : [401, r.external ? "api_key_required" : SIGN_IN_REQUIRED];
+      // Neither does Microsoft at one of its own (0.9.0).
+      const expected = r.hook ? [404, r.path.includes("/microsoft-graph/") ? "hook_unknown" : "source_unknown"] : [401, r.external ? "api_key_required" : SIGN_IN_REQUIRED];
       assert.deepEqual([reply.status, code(reply)], expected, `${r.method} ${r.path}`);
     }
   });

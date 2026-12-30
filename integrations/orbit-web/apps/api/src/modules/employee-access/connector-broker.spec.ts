@@ -49,6 +49,7 @@ function accessOf(held: readonly Held[]): EffectiveAccessService {
     repositories: held.map((h) => ({ entry: entryOf(h), access: { mode: h.mode, decidedBy: "department", branches: h.branches === undefined ? [] : [h.branches], protectedBranches: h.protectedBranches ?? [] } })),
     mcpServers: [],
     mailboxes: [],
+    teams: [],
   };
   return { ofEmployee: async () => ({ holder: { id: "emp", name: "Lan", assistant: false, departmentId: "dep", engagedBy: null, active: true }, lead: null, map }) } as unknown as EffectiveAccessService;
 }

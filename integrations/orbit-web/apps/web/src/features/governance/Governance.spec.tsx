@@ -1,5 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AccountPolicy, Impact, Rule } from "@orbit-web/governance-core";
 import type { RevisionView } from "@orbit-web/contracts";
@@ -395,5 +396,43 @@ describe("the account's governance", () => {
     await userEvent.click(within(runItem).getByRole("button", { name: "Everything it says" }));
     expect(within(runItem).getByText("Employee")).toBeInTheDocument();
     expect(within(runItem).getByText("Alex Chen")).toBeInTheDocument();
+
+    // What is chosen to be shown is in the control's name as well: whoever says what they see reaches it.
+    await userEvent.click(screen.getByRole("button", { name: "Record type: Every record" }));
+    const [, first] = await screen.findAllByRole("option");
+    const chosen = first?.querySelector("span")?.textContent ?? "";
+    await userEvent.click(first as HTMLElement);
+    expect(await screen.findByRole("button", { name: `Record type: ${chosen}` })).toHaveTextContent(chosen);
+  });
+
+  // 0.9.0: Settings › Activity leads to everything one piece of work left in the record, and only to that.
+  test("the audit record shows what was recorded together, by the name all of it carries, and every record again when that is asked for", async () => {
+    const asked: string[] = [];
+    const api = fakeApi().on("GET", "/api/governance/audit", (_, url) => {
+      asked.push(url.search);
+      const together = url.searchParams.get("correlation");
+      if (together === "event:nothing") return { events: [], next: null };
+      return { events: [auditEvent({ eventId: "evt-1", eventType: together === null ? "run.started" : "office.command", correlationId: together ?? "another", seq: 9 })], next: null };
+    });
+    // (The address changes under a page that stays open.)
+    let named: (item: string | null) => void = () => undefined;
+    function Named() {
+      const [item, setItem] = useState<string | null>("together:event:e-1");
+      named = setItem;
+      return <GovernanceView page="audit" item={item} go={vi.fn()} account={ACCOUNT} />;
+    }
+    renderLive(<Named />);
+    expect(within(await screen.findByRole("list", { name: "Audit records" })).getByRole("listitem", { name: "office.command" })).toBeInTheDocument();
+    expect(asked).toEqual(["?limit=50&correlation=event%3Ae-1"]);
+    expect(screen.getByText(/^Everything that was recorded together as/)).toHaveTextContent("Everything that was recorded together as event:e-1");
+    expect(screen.getByRole("link", { name: "Show every record" })).toHaveAttribute("href", "#/governance/audit");
+    // (It is no record of its own: none is read by that name.)
+    expect(api.calls.some((c) => c.path.startsWith("/api/governance/audit/"))).toBe(false);
+    act(() => named("together:event:nothing"));
+    expect(await screen.findByText("Nothing was recorded under this name.")).toBeInTheDocument();
+    act(() => named(null));
+    expect(within(await screen.findByRole("list", { name: "Audit records" })).getByRole("listitem", { name: "run.started" })).toBeInTheDocument();
+    expect(screen.queryByText(/^Everything that was recorded together as/)).toBeNull();
+    expect(asked.at(-1)).toBe("?limit=50");
   });
 });

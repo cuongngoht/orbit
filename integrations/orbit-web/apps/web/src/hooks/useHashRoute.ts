@@ -1,12 +1,14 @@
 // The page's place, kept in the URL hash so a reload or a bookmark comes back to it and the server needs no route but
 // `/`: `#/` is a new session, `#/chat/<id>` an open chat, `#/research/<id>` an open research session,
 // `#/governance/<page>[/<item>]` the Governance console, `#/office[/<page>[/<item>[/<tab>]]]` the virtual office,
-// `#/ceo[/<conversationId>]` CEO Chat (a company's: the page sends a person with no company back to `#/`),
+// `#/ceo[/<conversationId>]` CEO Chat (a company's: the page sends a person with no company back to `#/`; a new conversation
+// may begin about one thing of Orbit Today, `#/ceo?about=<key>`, or with a question about the day, `#/ceo?ask=<name>`,
+// 0.9.0),
 // `#/ceo/desk[/<page>[/<id>]]` the CEO Desk (the company's records and what it decided; a company's too), and
 // `?settings=<section>` opens Settings over any of them.
 import { useCallback, useEffect, useState } from "react";
 
-export const SETTINGS_SECTIONS = ["account", "appearance", "code", "ai-connections", "compute", "connectors", "mcp-servers", "claude-connectors", "skills", "plugins", "api-access", "system"] as const;
+export const SETTINGS_SECTIONS = ["account", "appearance", "code", "today", "ceo", "ai-connections", "compute", "connections", "connectors", "mcp-servers", "claude-connectors", "skills", "plugins", "api-access", "activity", "system"] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
@@ -18,14 +20,17 @@ export const GOVERNANCE_PAGES = ["overview", "policy", "departments", "workspace
 
 export type GovernancePage = (typeof GOVERNANCE_PAGES)[number];
 
-// The pages of the office: the overview (`#/office`), the workforce (its employees on the floor or in a list, filtered
+// The pages of the office: Orbit Today (0.9.0: what waits for the person, `#/office/today`, filtered by
+// `?origin=&source=&kind=&state=`; one thing of it is `#/office/today/<key>`, the briefing of a day
+// `#/office/today/briefing:<day>`, a plan of the CEO's `#/office/today/plan:<id>`; it opens with no company too), the overview
+// (`#/office`), the workforce (its employees on the floor or in a list, filtered
 // by `?department=&status=&waitingFor=&view=`), the work (`#/office/work[/<section>]`), what needs the owner
 // (`?category=`), automation
 // (`#/office/automation/<page>[/<id>]`, its execution history filtered by `?rule=&event=&state=`; `#/office/schedule` is
 // kept as the address of its schedules), Company settings (`#/office/company[/<section>]`, 0.8.2) -- and one employee, one
 // department or one mission, each its own screen (`#/office/employee/<id>`, `#/office/department/<id>`,
 // `#/office/mission/<id>`, with an optional tab).
-export const OFFICE_PAGES = ["overview", "workforce", "work", "inbox", "performance", "automation", "company", "employee", "department", "mission"] as const;
+export const OFFICE_PAGES = ["today", "overview", "workforce", "work", "inbox", "performance", "automation", "company", "employee", "department", "mission"] as const;
 
 export type OfficePage = (typeof OFFICE_PAGES)[number];
 
@@ -39,14 +44,16 @@ export type AutomationPage = (typeof AUTOMATION_PAGES)[number];
 // The pages of Automation whose records each have an address of their own (#/office/automation/<page>/<id>).
 const AUTOMATION_RECORDS: readonly AutomationPage[] = ["sources", "rules", "grants", "templates", "destinations", "history"];
 
-// The filters a link may open a page of the office with: the workforce's, which of Needs me's categories, and which
-// executions of Automation's history (one rule's, one event's, in one state).
+// The filters a link may open a page of the office with: Today's (where a thing is kept, in which repository or project,
+// of what kind, in what state), the workforce's, which of Needs me's categories, and which executions of Automation's
+// history (one rule's, one event's, in one state).
+export const TODAY_PARAMS = ["origin", "source", "kind", "state"] as const;
 export const WORKFORCE_PARAMS = ["department", "status", "waitingFor", "view"] as const;
 export const INBOX_PARAMS = ["category"] as const;
 export const HISTORY_PARAMS = ["rule", "event", "state"] as const;
-const PAGE_PARAMS: Partial<Record<OfficePage, readonly OfficeParam[]>> = { workforce: WORKFORCE_PARAMS, inbox: INBOX_PARAMS };
+const PAGE_PARAMS: Partial<Record<OfficePage, readonly OfficeParam[]>> = { today: TODAY_PARAMS, workforce: WORKFORCE_PARAMS, inbox: INBOX_PARAMS };
 
-export type OfficeParam = (typeof WORKFORCE_PARAMS)[number] | (typeof INBOX_PARAMS)[number] | (typeof HISTORY_PARAMS)[number];
+export type OfficeParam = (typeof TODAY_PARAMS)[number] | (typeof WORKFORCE_PARAMS)[number] | (typeof INBOX_PARAMS)[number] | (typeof HISTORY_PARAMS)[number];
 export type OfficeParams = Partial<Record<OfficeParam, string>>;
 
 // How a page of the office moves to another place of it (the workforce with its filters).
@@ -65,6 +72,10 @@ export const officeParamsKey = (params: OfficeParams | null | undefined): string
 
 // The pages that show one record and need its id.
 const OFFICE_DETAIL: readonly OfficePage[] = ["employee", "department", "mission"];
+
+// Whether a place of the office is one record's own screen, with a way back: a detail page, or one thing or one briefing of
+// Today.
+export const isOfficeDetail = (page: OfficePage, item: string | null | undefined): boolean => OFFICE_DETAIL.includes(page) || (page === "today" && typeof item === "string");
 
 // The sections of Company settings (0.8.2), each its own address (#/office/company/<section>): what every employee may use
 // of the company's resources, the repositories it registered, its integrations, its execution defaults, its resources and
@@ -99,7 +110,8 @@ export type View =
   | { view: "governance"; page: GovernancePage; item: string | null }
   | { view: "office"; page: OfficePage; item: string | null; tab: string | null; params?: OfficeParams | null }
   | { view: "objectives"; item: string | null }
-  | { view: "ceo"; conversationId: string | null }
+  // What a new conversation begins with, if anything: a thing of Orbit Today, or a question about the day.
+  | { view: "ceo"; conversationId: string | null; about?: string | null; ask?: string | null }
   | { view: "desk"; page: DeskPage; item: string | null };
 
 const isGovernancePage = (v: string | undefined): v is GovernancePage => v !== undefined && (GOVERNANCE_PAGES as readonly string[]).includes(v);
@@ -128,6 +140,7 @@ function officeOf(parts: string[], query: URLSearchParams): View {
   }
   if (page === "company") return { view: "office", page, item: isCompanySection(parts[2]) ? parts[2] : null, tab: null };
   if (page === "work") return { view: "office", page, item: isWorkSection(parts[2]) && parts[2] !== "open" ? parts[2] : null, tab: null };
+  if (page === "today" && parts[2]) return { view: "office", page, item: decodeURIComponent(parts[2]), tab: null };
   const keys = PAGE_PARAMS[page];
   if (keys !== undefined) return { view: "office", page, item: null, tab: null, params: paramsOf(query, keys) };
   const item = parts[2] ? decodeURIComponent(parts[2]) : null;
@@ -142,6 +155,18 @@ function deskOf(parts: string[]): View {
   return { view: "desk", page, item: page === "records" && parts[3] ? decodeURIComponent(parts[3]) : null };
 }
 
+// What a conversation is about is said as it begins: an open one says it itself.
+function ceoOf(id: string | undefined, about: string | null, ask: string | null): View {
+  if (id) return { view: "ceo", conversationId: decodeURIComponent(id) };
+  return { view: "ceo", conversationId: null, ...(about ? { about } : ask ? { ask } : {}) };
+}
+
+function ceoPath({ conversationId, about, ask }: Extract<View, { view: "ceo" }>): string {
+  if (conversationId !== null) return `#/ceo/${encodeURIComponent(conversationId)}`;
+  if (about) return `#/ceo?about=${encodeURIComponent(about)}`;
+  return ask ? `#/ceo?ask=${encodeURIComponent(ask)}` : "#/ceo";
+}
+
 function viewOf(parts: string[], query: URLSearchParams): View {
   if (parts[0] === "chat" && parts[1]) return { view: "chat", sessionId: decodeURIComponent(parts[1]) };
   if (parts[0] === "research" && parts[1]) return { view: "research", sessionId: decodeURIComponent(parts[1]) };
@@ -149,7 +174,7 @@ function viewOf(parts: string[], query: URLSearchParams): View {
   if (parts[0] === "office") return officeOf(parts, query);
   if (parts[0] === "objectives") return { view: "objectives", item: parts[1] ? decodeURIComponent(parts[1]) : null };
   if (parts[0] === "ceo" && parts[1] === "desk") return deskOf(parts);
-  if (parts[0] === "ceo") return { view: "ceo", conversationId: parts[1] ? decodeURIComponent(parts[1]) : null };
+  if (parts[0] === "ceo") return ceoOf(parts[1], query.get("about"), query.get("ask"));
   return { view: "new" };
 }
 
@@ -165,6 +190,7 @@ function officePath(v: Extract<View, { view: "office" }>): string {
   }
   if (v.page === "company") return isCompanySection(v.item) ? `#/office/company/${v.item}` : "#/office/company";
   if (v.page === "work") return isWorkSection(v.item) && v.item !== "open" ? `#/office/work/${v.item}` : "#/office/work";
+  if (v.page === "today" && v.item !== null) return `#/office/today/${encodeURIComponent(v.item)}`;
   const keys = PAGE_PARAMS[v.page];
   if (keys !== undefined) {
     const q = new URLSearchParams();
@@ -182,7 +208,7 @@ function pathOf(v: View): string {
   if (v.view === "governance") return `#/governance/${v.page}${v.item ? `/${encodeURIComponent(v.item)}` : ""}`;
   if (v.view === "office") return officePath(v);
   if (v.view === "objectives") return v.item === null ? "#/objectives" : `#/objectives/${encodeURIComponent(v.item)}`;
-  if (v.view === "ceo") return v.conversationId === null ? "#/ceo" : `#/ceo/${encodeURIComponent(v.conversationId)}`;
+  if (v.view === "ceo") return ceoPath(v);
   if (v.view === "desk") return v.page !== "records" ? `#/ceo/desk/${v.page}` : v.item === null ? "#/ceo/desk" : `#/ceo/desk/records/${encodeURIComponent(v.item)}`;
   return "#/";
 }

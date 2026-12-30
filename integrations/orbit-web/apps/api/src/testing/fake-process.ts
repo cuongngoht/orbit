@@ -12,7 +12,8 @@ export interface Call {
   input: string | undefined;
 }
 
-export type Matcher = (file: string, args: string[]) => boolean;
+// By the program and its arguments, and, where one program answers differently for two sign-ins, by the environment.
+export type Matcher = (file: string, args: string[], env: Record<string, string>) => boolean;
 
 export type RunAnswer = Partial<RunResult> | ((call: Call) => Partial<RunResult> | Promise<Partial<RunResult>>);
 
@@ -110,8 +111,21 @@ export class FakeProcessPort implements ProcessPort {
   readonly calls: Call[] = [];
   readonly children: { call: Call; child: FakeChild }[] = [];
   private scripts: Script[] = [];
+  private readonly watchers = new Set<(call: Call) => void>();
 
   constructor(private readonly real: ProcessPort | null = null) {}
+
+  // Tells of every program as it is started, in the context of whoever starts it, until it is told to stop.
+  watch(watcher: (call: Call) => void): () => void {
+    this.watchers.add(watcher);
+    return () => void this.watchers.delete(watcher);
+  }
+
+  private started(call: Call): Call {
+    this.calls.push(call);
+    for (const w of this.watchers) w(call);
+    return call;
+  }
 
   // Later scripts take precedence over earlier ones, so a test can override a default.
   on(match: Matcher, answer: { run?: RunAnswer; spawn?: SpawnScript }): this {
@@ -124,29 +138,35 @@ export class FakeProcessPort implements ProcessPort {
   }
 
   callsOf(match: Matcher): Call[] {
-    return this.calls.filter((c) => match(c.file, c.args));
+    return this.calls.filter((c) => match(c.file, c.args, c.env));
   }
 
   async run(file: string, args: readonly string[], options: RunOptions): Promise<RunResult> {
-    const call: Call = { file, args: [...args], cwd: options.cwd, env: options.env, input: options.input };
-    this.calls.push(call);
-    const script = this.scripts.find((s) => s.run !== undefined && s.match(file, call.args));
-    if (script?.run !== undefined) return result(typeof script.run === "function" ? await script.run(call) : script.run);
+    const call = this.started({ file, args: [...args], cwd: options.cwd, env: options.env, input: options.input });
+    const script = this.scripts.find((s) => s.run !== undefined && s.match(file, call.args, call.env));
+    if (script?.run !== undefined) return this.unlessStopped(options.signal, (async () => result(typeof script.run === "function" ? await script.run(call) : (script.run as Partial<RunResult>)))());
     if (this.real !== null) return this.real.run(file, args, options);
     return result({ code: null, spawnError: "ENOENT" });
   }
 
+  // A scripted program that is asked to stop ends as the real one does: by the signal, whatever it was about to say.
+  private unlessStopped(signal: AbortSignal | undefined, answer: Promise<RunResult>): Promise<RunResult> {
+    if (signal === undefined) return answer;
+    const stopped = result({ code: null, signal: "SIGTERM" });
+    if (signal.aborted) return Promise.resolve(stopped);
+    return Promise.race([answer, new Promise<RunResult>((resolve) => signal.addEventListener("abort", () => resolve(stopped), { once: true }))]);
+  }
+
   // Bytes out (a git bundle): always the real program when there is one -- recorded like any other call.
   async runBinary(file: string, args: readonly string[], options: RunOptions): Promise<BinaryResult> {
-    this.calls.push({ file, args: [...args], cwd: options.cwd, env: options.env, input: options.input });
+    this.started({ file, args: [...args], cwd: options.cwd, env: options.env, input: options.input });
     if (this.real !== null) return this.real.runBinary(file, args, options);
     return { code: null, signal: null, spawnError: "ENOENT", stdout: Buffer.alloc(0), stderr: "", timedOut: false, truncated: false };
   }
 
   spawn(file: string, args: readonly string[], options: SpawnOptions): ProcessHandle {
-    const call: Call = { file, args: [...args], cwd: options.cwd, env: options.env, input: undefined };
-    this.calls.push(call);
-    const script = this.scripts.find((s) => s.spawn !== undefined && s.match(file, call.args));
+    const call = this.started({ file, args: [...args], cwd: options.cwd, env: options.env, input: undefined });
+    const script = this.scripts.find((s) => s.spawn !== undefined && s.match(file, call.args, call.env));
     if (script?.spawn === undefined && this.real !== null) return this.real.spawn(file, args, options);
     const child = new FakeChild();
     this.children.push({ call, child });
@@ -158,4 +178,4 @@ export class FakeProcessPort implements ProcessPort {
   }
 }
 
-export const program = (name: string, ...prefix: string[]): Matcher => (file, args) => (file === name || file.endsWith(`/${name}`)) && prefix.every((p, i) => args[i] === p);
+export const program = (name: string, ...prefix: string[]): ((file: string, args: string[]) => boolean) => (file, args) => (file === name || file.endsWith(`/${name}`)) && prefix.every((p, i) => args[i] === p);

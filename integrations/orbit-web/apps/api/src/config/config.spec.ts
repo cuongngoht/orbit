@@ -218,3 +218,14 @@ test("a delivery reaches inside the installation's network only where an operato
     assert.throws(() => loadConfig({ ORBIT_WEB_DELIVERY_PRIVATE_ALLOW: bad }), (err: Error) => err instanceof ConfigError && /ORBIT_WEB_DELIVERY_PRIVATE_ALLOW must be IPv4 CIDR ranges/.test(err.message), bad);
   }
 });
+
+test("the Factory opens no pull request by itself unless the operator turned that on: a setting nobody made is no permission", () => {
+  assert.deepEqual(loadConfig({}).factory, { autoApproveShippedPlugin: true, fullOrbitPluginAccess: true, automaticPullRequests: false });
+  assert.equal(loadConfig({ ORBIT_WEB_FACTORY_AUTO_PR: "" }).factory.automaticPullRequests, false, "what a compose file passes on where nothing was written");
+  assert.equal(loadConfig({ ORBIT_WEB_FACTORY_AUTO_PR: "1" }).factory.automaticPullRequests, true);
+  assert.equal(loadConfig({ ORBIT_WEB_FACTORY_AUTO_PR: "true" }).factory.automaticPullRequests, true);
+  assert.equal(loadConfig({ ORBIT_WEB_FACTORY_AUTO_PR: "0" }).factory.automaticPullRequests, false);
+  assert.throws(() => loadConfig({ ORBIT_WEB_FACTORY_AUTO_PR: "yes" }), /ORBIT_WEB_FACTORY_AUTO_PR must be 1 \(on\) or 0 \(off, the default\)/);
+  assert.throws(() => loadConfig({ ORBIT_WEB_FACTORY_FULL_PLUGIN: "yes" }), /ORBIT_WEB_FACTORY_FULL_PLUGIN must be 1 \(on, the default\) or 0/);
+  assert.equal(loadConfig({ ORBIT_WEB_FACTORY_FULL_PLUGIN: "0" }).factory.fullOrbitPluginAccess, false);
+});

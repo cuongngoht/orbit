@@ -5,16 +5,8 @@
 // and marks; zero-width and invisible characters; Unicode tags, which spell out words nobody sees) -- and each is cut to
 // a length. The answers made here are fenced as data by whoever hands them on (untrusted()).
 import { EMAIL_LIMITS, type EmailProviderKind } from "@orbit-web/contracts";
+import { cutText, headerLine, plainText } from "../../../common/plain-text.js";
 import type { MailAddress, MailAttachmentInfo, MailMessage, MailSummary } from "./email-provider.port.js";
-
-// What a reader does not see, or what reorders what they read: C0 and C1 controls (but a tab, a line feed and a carriage
-// return, which plainText() keeps or makes line breaks) and DEL; the soft hyphen; the Arabic letter mark; the Hangul and
-// Khmer fillers; Mongolian variation selectors and vowel separator; zero-width spaces and joiners and the directional
-// marks; line and paragraph separators; directional embeddings, overrides and isolates; invisible operators; variation
-// selectors; the byte order mark; the halfwidth filler; interlinear annotation; Unicode tags and their variation
-// selectors.
-// eslint-disable-next-line no-control-regex -- control characters are what is removed; the marks that show nothing are a class of their own
-const UNSEEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]|[\u17b4\u17b5\u180b-\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu;
 
 export const PROVIDER_NAMES: Record<EmailProviderKind, string> = { microsoft: "Microsoft 365", google: "Gmail" };
 
@@ -26,29 +18,6 @@ const PREVIEW = 200;
 const FILE_NAME = 200;
 // Addresses a header lists (the rest are counted).
 const ADDRESSES = 10;
-
-// The first `max` UTF-16 units of a text, never half of a character outside the basic plane.
-export function cutText(s: string, max: number): string {
-  if (s.length <= max) return s;
-  const end = max > 0 && /[\uD800-\uDBFF]/.test(s.charAt(max - 1)) ? max - 1 : max;
-  return s.slice(0, end);
-}
-
-// A header as one line of plain text, at most `max` characters.
-export function headerLine(v: string, max: number): string {
-  return cutText(v.replace(/[\t\n\r\u0085\u2028\u2029]+/g, " ").replace(UNSEEN, "").replace(/\s+/gu, " ").trim(), max);
-}
-
-// A text as plain lines: its line breaks and tabs kept, every other character a reader does not see removed, no space at
-// a line's end and no more than one empty line in a row.
-export function plainText(v: string): string {
-  return v
-    .replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n")
-    .replace(UNSEEN, "")
-    .replace(/[ \t\u00a0]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
 
 // A text an employee reads -- a message's, an attachment's: plain, and cut at EMAIL_LIMITS.bodyChars.
 export function readableText(v: string): { text: string; cut: boolean } {

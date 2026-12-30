@@ -119,6 +119,7 @@ export const OPERATIONAL_ACTION_PAGES: Readonly<Record<OperationalActionKind, { 
 export const INTENT_LIMITS = {
   records: 10,
   missions: 10,
+  work: 20,
   // A plan's departments: a mission that needs more is given to the CEO in parts.
   departments: 8,
   contributionLength: 400,
@@ -150,6 +151,9 @@ export interface ExecutiveIntent {
   records: { label: string; id: string; title: string; acceptedAt: string; href: string }[];
   // The missions it follows up or points to (M#), as they stood when it answered.
   missions: { label: string; id: string; title: string; state: string; href: string }[];
+  // (0.9.0) What waits for the owner on Orbit Today that it stands on (W#), by its key there: what each is called is read
+  // as the page shows it, with the owner's right to see it as it is then.
+  work: { label: string; key: string }[];
   // A mission plan's departments (D#), each with the distinct contribution and deliverable it is chosen for.
   departments: { label: string; id: string; name: string; contribution: string; deliverable: string }[];
   // CLARIFICATION_REQUIRED: what the owner is asked.
@@ -165,6 +169,8 @@ export interface ExecutiveIntent {
   // Where giving the proposal sends it: one department -- that department (its manager); several -- the CEO, held to
   // them; null: no plan (nothing to give).
   route: MissionTarget | null;
+  // (0.9.0) The plan of the owner's day this answer wrote (CeoPlanView), for them to take or put away; null: none.
+  dayPlan: string | null;
 }
 
 // The plan a mission given from CEO Chat carries (MULTI_DEPARTMENT_MISSION): the departments the owner confirmed, each
@@ -203,6 +209,9 @@ export interface ExecutiveMessage {
   text: string;
   // An answer cut off (stopped, failed, restarted).
   partial: boolean;
+  // (0.9.0) The CEO wrote it from work the owner may not see any more -- its connection ended, or its source was taken
+  // away: what it said went with that, and only that it answered stays.
+  emptied: boolean;
   model: string | null;
   report: ExecutiveReport | null;
   proposal: MissionProposal | null;

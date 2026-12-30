@@ -3,12 +3,15 @@
 // own words. A conversation shows what was said -- the owner's, the CEO's (a former CEO's stays theirs), Orbit's records
 // and notices -- the answer as it is written, where an answer stands (queued, waiting and why, answering, cut off, not
 // answered) with Stop and Ask again, and the missions given from it, followed live.
-import { Avatar, Button, MessageBar, MessageBarBody, Spinner, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
+//
+// (0.9.0) Of their own day an owner may ask too, once they allowed their CEO to be given it: the home has the questions at
+// hand, and says where it is allowed until it is.
+import { Avatar, Button, Link, MessageBar, MessageBarBody, Spinner, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { ArrowClockwise16Regular, ArrowDown16Regular } from "@fluentui/react-icons";
-import type { ExecutiveConversationList, ExecutiveMessage, ExecutiveReportKind, ExecutiveState, ExecutiveTurn, FactoryReadinessView } from "@orbit-web/contracts";
+import type { CeoDayView, ExecutiveConversationList, ExecutiveMessage, ExecutiveReportKind, ExecutiveState, ExecutiveTurn, TodayItemDetail } from "@orbit-web/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../../components/Markdown";
-import { officeHref } from "../../hooks/useHashRoute";
+import { settingsHref } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n } from "../../i18n";
@@ -19,11 +22,14 @@ import { Callout } from "../office/parts";
 import { executive } from "./api";
 import { IntentCard, MissionLinkCard, MissionProposalCard, SystemReportCard } from "./cards";
 import { AssignWorkCard, QuickActions } from "./CeoParts";
-import { FactoryTransferDialog } from "./FactoryTransferDialog";
-import { extractTransferDraftFromConversation } from "./transfer-draft";
-import { factoryApi } from "../office/factoryApi";
+import { GiveToFactory } from "./GiveToFactory";
 import { RecruitFromChat } from "../office/RecruitDialog";
-import { openTurns } from "./executiveReducer";
+import { ceoDay } from "../today/ceoApi";
+import { useTodayRead } from "../today/reads";
+import { today } from "../today/todayApi";
+import { originName } from "../today/words";
+import { openTurns, spoken } from "./executiveReducer";
+import { askHref, DAY_QUESTIONS, QUESTION_TEXT, questionIn } from "./questions";
 import { useConversation } from "./useConversation";
 
 const useStyles = makeStyles({
@@ -31,6 +37,7 @@ const useStyles = makeStyles({
   homeInner: { width: "100%", maxWidth: "760px", display: "flex", flexDirection: "column", gap: "16px" },
   heading: { textAlign: "center", fontSize: tokens.fontSizeHero700, fontWeight: tokens.fontWeightSemibold, lineHeight: tokens.lineHeightHero700 },
   recent: { display: "flex", flexDirection: "column", gap: "4px" },
+  questions: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" },
   recentItem: { justifyContent: "flex-start", width: "100%" },
   muted: { color: tokens.colorNeutralForeground3 },
   timelineWrap: { position: "relative", flexGrow: 1, minHeight: 0, display: "flex", flexDirection: "column" },
@@ -53,20 +60,52 @@ function composerState(t: ReturnType<typeof useI18n>["t"], state: ExecutiveState
   return { canSend: false, notice: `${t("executive.unavailable.title")}: ${state.converse.reason ?? ""} ${t("executive.unavailable.records")}`.trim() };
 }
 
-export function CeoHome({ state, go }: { state: ExecutiveState; go: (conversationId: string | null) => void }) {
+// (0.9.0) How a conversation about a thing of Orbit Today begins: in the person's own message, which names the thing. They
+// read it, go on from it, and send it -- or something else.
+function beginningAbout({ item: i }: TodayItemDetail, t: ReturnType<typeof useI18n>["t"]): string {
+  if (i.talk !== null) return t("executive.home.aboutTalk", { title: i.title, provider: originName(i.origin, t) });
+  const what = [i.place, i.label].filter((x) => x !== null).join(" ");
+  return t("executive.home.about", { what: what === "" ? t("executive.home.aboutIt") : what, title: i.title });
+}
+
+// What an owner asks of their day, ready to be sent -- once their CEO is given it; until then, where that is allowed.
+function DayQuestions({ name }: { name: string }) {
   const { t } = useI18n();
   const s = useStyles();
+  const day = useTodayRead<CeoDayView>((signal) => ceoDay.day(signal), []).data;
+  if (day === null) return null;
+  if (!day.readsToday)
+    return (
+      <Text size={200} className={s.muted}>
+        {t("executive.ask.notGiven", { name })} <Link href={settingsHref("ceo")}>{t("today.ceo.offerChoose", { name })}</Link>
+      </Text>
+    );
+  return (
+    <div className={s.questions} role="group" aria-label={t("executive.ask.title")}>
+      {DAY_QUESTIONS.map((q) => (
+        <Button key={q} as="a" size="small" shape="circular" href={askHref(q)}>
+          {t(QUESTION_TEXT[q])}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+export function CeoHome({ state, about = null, ask = null, go }: { state: ExecutiveState; about?: string | null; ask?: string | null; go: (conversationId: string | null) => void }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  // One that cannot be read now begins nothing: the conversation is begun with nothing.
+  const thing = useResource<TodayItemDetail>(about === null ? null : (signal) => today.item(about, signal), [about]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [assigning, setAssigning] = useState(false);
-  const [transferOpen, setTransferOpen] = useState(false);
   const [recruiting, setRecruiting] = useState(false);
   const [changed, setChanged] = useState(0);
   useAppEvent("executive.conversation.created", () => setChanged((n) => n + 1));
   const list = useResource<ExecutiveConversationList>(() => executive.conversations(), [], { refreshKey: changed });
-  const factoryReadiness = useResource<FactoryReadinessView | null>((signal) => factoryApi.readinessOptional(signal), []);
-  const factoryEnabled = typeof factoryReadiness.data?.status === "string" && factoryReadiness.data.status !== "UNPROVISIONED";
   const c = composerState(t, state);
+  const question = questionIn(ask);
+  const beginning = thing.data !== null ? beginningAbout(thing.data, t) : question === null ? undefined : t(QUESTION_TEXT[question]);
   const run = async (work: () => Promise<{ conversationId: string }>): Promise<boolean> => {
     setBusy(true);
     setProblem(null);
@@ -94,26 +133,14 @@ export function CeoHome({ state, go }: { state: ExecutiveState; go: (conversatio
         )}
         {assigning ? (
           <AssignWorkCard onCancel={() => setAssigning(false)} onGive={async (body, key) => { await run(() => executive.startWithMission(body, key)); }} />
+        ) : about !== null && thing.data === null && thing.error === null ? (
+          <Spinner size="tiny" label={t("executive.page.loading")} />
         ) : (
-          <Composer placeholder={t("executive.home.placeholder")} canSend={c.canSend && !busy} running={false} busy={busy} autoFocus onSend={(text) => run(() => executive.start(text, newIdempotencyKey()))} above={problem !== null ? <MessageBar intent="error"><MessageBarBody>{problem}</MessageBarBody></MessageBar> : undefined} />
+          <Composer defaultValue={beginning} placeholder={t("executive.home.placeholder")} canSend={c.canSend && !busy} running={false} busy={busy} autoFocus onSend={(text) => run(() => executive.start(text, newIdempotencyKey()))} above={problem !== null ? <MessageBar intent="error"><MessageBarBody>{problem}</MessageBarBody></MessageBar> : undefined} />
         )}
         <QuickActions onReport={(kind: ExecutiveReportKind) => void run(() => executive.startWithReport(kind, newIdempotencyKey()))} onAssign={() => setAssigning(true)} canAssign={state.assign.ok} busy={busy} onRecruit={() => setRecruiting(true)} canRecruit={state.recruit.ok} />
-        {factoryEnabled && (
-          <div>
-            <Button size="small" appearance="outline" disabled={busy} onClick={() => setTransferOpen(true)}>
-              Transfer to Software Factory…
-            </Button>
-          </div>
-        )}
-        {factoryEnabled && transferOpen && (
-          <FactoryTransferDialog
-            open={transferOpen}
-            onClose={() => setTransferOpen(false)}
-            onTransferred={(res) => {
-              window.location.hash = officeHref("mission", res.missionId);
-            }}
-          />
-        )}
+        {state.ceo !== null && <DayQuestions name={state.ceo.name} />}
+        <GiveToFactory busy={busy} />
         {recruiting && (
           <RecruitFromChat
             ceoName={state.ceo?.name ?? null}
@@ -197,7 +224,7 @@ function OneMessage({ m, conversationId, canAssign, links }: { m: ExecutiveMessa
             </Text>
           )}
         </div>
-        <Markdown text={m.text} />
+        {m.emptied ? <Text className={s.muted}>{t("executive.message.emptied")}</Text> : <Markdown text={m.text} />}
         {m.intent !== null && <IntentCard intent={m.intent} />}
         {m.proposalNote !== null && <Callout tone="info">{m.proposalNote}</Callout>}
         {m.proposal !== null && <MissionProposalCard conversationId={conversationId} message={m} canAssign={canAssign} />}
@@ -217,9 +244,6 @@ export function CeoConversation({ conversationId, state, onRecords }: { conversa
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [assigning, setAssigning] = useState(false);
-  const [transferOpenConv, setTransferOpenConv] = useState(false);
-  const factoryReadiness = useResource<FactoryReadinessView | null>((signal) => factoryApi.readinessOptional(signal), []);
-  const factoryEnabled = typeof factoryReadiness.data?.status === "string" && factoryReadiness.data.status !== "UNPROVISIONED";
   const [away, setAway] = useState(false);
   const stickToBottom = useRef(true);
   const bottom = useRef<HTMLDivElement>(null);
@@ -227,7 +251,6 @@ export function CeoConversation({ conversationId, state, onRecords }: { conversa
   const running = open.find((x) => x.state === "running") ?? null;
   const lastEnded = useMemo(() => [...view.turns].reverse().find((x) => ["failed", "interrupted", "cancelled"].includes(x.state)) ?? null, [view.turns]);
   const lastCompleted = useMemo(() => [...view.turns].reverse().find((x) => x.records.length > 0) ?? null, [view.turns]);
-  const transferDraft = useMemo(() => extractTransferDraftFromConversation(view), [view]);
   const c = composerState(t, state);
   useEffect(() => {
     onRecords(lastCompleted?.records ?? []);
@@ -292,7 +315,8 @@ export function CeoConversation({ conversationId, state, onRecords }: { conversa
                 <Avatar name={view.live.authorName} color="colorful" size={28} />
                 <div className={s.ceoBody}>
                   <Text weight="semibold">{t("executive.message.ceo", { name: view.live.authorName })}</Text>
-                  {view.live.text === "" ? <Spinner size="tiny" /> : <Markdown text={view.live.text} />}
+                  {spoken(view.live.text) !== "" && <Markdown text={spoken(view.live.text)} />}
+                  {spoken(view.live.text) !== view.live.text.trimEnd() || view.live.text === "" ? <Spinner size="tiny" /> : null}
                 </div>
               </div>
             )}
@@ -357,29 +381,8 @@ export function CeoConversation({ conversationId, state, onRecords }: { conversa
           />
         )}
         <QuickActions onReport={(kind) => void act(() => executive.report(conversationId, kind))} onAssign={() => setAssigning(true)} canAssign={state.assign.ok} busy={busy} />
-        {factoryEnabled && (
-          <div>
-            <Button size="small" appearance="outline" disabled={busy} onClick={() => setTransferOpenConv(true)}>
-              Transfer to Software Factory…
-            </Button>
-          </div>
-        )}
+        <GiveToFactory said={{ id: conversationId, view }} busy={busy} />
       </div>
-      {factoryEnabled && transferOpenConv && (
-        <FactoryTransferDialog
-          open={transferOpenConv}
-          onClose={() => setTransferOpenConv(false)}
-          conversationId={conversationId}
-          initialObjective={transferDraft.initialObjective}
-          initialCriteria={transferDraft.initialCriteria}
-          sourceMissionIds={transferDraft.missionIds}
-          sourceRecordIds={transferDraft.recordIds}
-          sourceRecordTitles={transferDraft.recordTitles}
-          onTransferred={(res) => {
-            window.location.hash = officeHref("mission", res.missionId);
-          }}
-        />
-      )}
     </>
   );
 }

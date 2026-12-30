@@ -273,6 +273,20 @@ describe("the work and one mission", () => {
     const memory = within(resources).getAllByRole("row").find((r) => r.textContent?.startsWith("Memory")) as HTMLElement;
     expect(within(memory).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Memory", "2 GiB", "2 GiB", "not reported"]);
   });
+
+  test.each([
+    ["waiting_for_resources", "The host's employee CPU is in use (1.60 vCPU of 3.60 vCPU).", "Waiting for resources", /It starts by itself once that is over/, /memory/],
+    ["unschedulable", "It needs 8 vCPU; the account's budget is 4 vCPU.", "Cannot start as configured", /It does not start by itself/, /memory|once that is over/],
+  ] as const)("what its page says of a run that is %s is true of what it waits for", async (state, waitingReason, called, then, never) => {
+    const run = runView({ state, waitingReason, usage: { modelPlane: null, toolPlane: null } });
+    fakeApi().on("GET", `/api/missions/${MISSION_ID}`, () => missionDetail({ assignments: [assignmentView({ lastRun: run, state: "ASSIGNED" })] }));
+    renderLive(<OfficeView page="mission" item={MISSION_ID} tab={null} go={vi.fn()} account={authAccount()} />);
+    const inspect = await screen.findByRole("button", { name: "Inspect Last run" });
+    const callout = inspect.parentElement as HTMLElement;
+    expect(callout).toHaveTextContent(`${called}: ${waitingReason}`);
+    expect(callout).toHaveTextContent(then);
+    expect(callout).not.toHaveTextContent(never);
+  });
 });
 
 describe("a mission with repositories", () => {

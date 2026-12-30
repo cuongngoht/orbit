@@ -134,15 +134,21 @@ async function runOver(handle: ProcessHandle, options: RunOptions, takeStdout: (
   handle.onStderr((c) => err.add(c));
   if (options.input !== undefined) handle.write(options.input);
   handle.closeInput();
+  const stop = (): void => {
+    handle.kill("SIGTERM");
+    setTimeout(() => handle.kill("SIGKILL"), 2_000).unref();
+  };
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
-    handle.kill("SIGTERM");
-    setTimeout(() => handle.kill("SIGKILL"), 2_000).unref();
+    stop();
   }, options.timeoutMs);
   timer.unref();
+  options.signal?.addEventListener("abort", stop, { once: true });
+  if (options.signal?.aborted === true) stop();
   const exit = await handle.exited;
   clearTimeout(timer);
+  options.signal?.removeEventListener("abort", stop);
   return { ...exit, stderr: err.text(), timedOut, errTruncated: err.truncated };
 }
 

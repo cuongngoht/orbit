@@ -97,11 +97,12 @@ export function readClaudeStatus(cli: ClaudeCliStatus, method: AuthMethod, apiKe
   return reading("connected", null, cli.orgName !== null ? `${email} (${cli.orgName})` : email, `claude.ai:${email}|${cli.orgId ?? ""}`);
 }
 
-const MASKED_KEY = /Logged in using an API key\s*-\s*(\S+)/i;
+// What it says of an API key it holds: in the words of 0.169.0, which the image has, and in those of the versions before it.
+const MASKED_KEY = /(?:API key configured|Logged in using an API key)\s*-\s*(\S+)/i;
 const EMAIL = /[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/i;
 
-// `codex login status`: "Logged in using ChatGPT", "Logged in using an API key - sk-…", or "Not logged in" (the CLI
-// prints it on standard error).
+// `codex login status`: "Logged in using ChatGPT", "API key configured - sk-…", or "Not logged in" (the CLI prints it on
+// standard error).
 export function readCodexStatus(r: RunResult, method: AuthMethod, apiKey: string | null): StatusReading {
   const said = `${r.stdout}\n${r.stderr}`;
   if (/not logged in/i.test(said)) return reading(method === "api_key" ? "auth_required" : "disconnected", method === "api_key" ? "Codex did not take this API key: enter the key again." : "Nobody is signed in in this connection's home: sign it in (Sign in on its card, or the command shown, in a terminal of the server).");

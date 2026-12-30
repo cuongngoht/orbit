@@ -4,7 +4,7 @@
 import type { MailFolderKind } from "@orbit-web/contracts";
 import { EgressError } from "../../../infra/egress/pinned-request.js";
 import { EmailProviderError, isMailHeaderName, MAIL_HEADER_CHARS, type MailAddress, type MailFolder, type MailHeaders } from "../application/email-provider.port.js";
-import { problemOf } from "./oauth.js";
+import { problemOf } from "./sign-in-protocol.js";
 
 export const MAIL_BOUNDS = {
   id: 1024,

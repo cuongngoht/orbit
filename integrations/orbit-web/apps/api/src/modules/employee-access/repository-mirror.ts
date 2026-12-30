@@ -21,18 +21,11 @@ import { controlEnv, gitEnv } from "../../infra/process/env.js";
 import { succeeded, type ProcessPort, type RunResult } from "../../infra/process/process.port.js";
 import { redactSecrets } from "../../infra/security/redact.js";
 import { GitGateway } from "../changes/git.gateway.js";
+import { FETCH_ONLY_NAMED, GIT_HARDENING, gitSaid, SAFE_FETCH, transportOf } from "../sources/safe-fetch.js";
 import { SourcesService } from "../sources/sources.module.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
-// Never a fetch of tags, submodules or anything but the ref named, every object checked as it arrives, and over https
-// alone -- but from a source the operator named as a directory (ORBIT_WEB_GITHUB_URL=file:///…), fetched as one.
-const SAFE_FETCH = ["-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"];
-const transportOf = (url: string): string[] => (url.startsWith("file:///") ? ["-c", "protocol.file.allow=always"] : []);
-const HARDENING = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
-
-const said = (r: RunResult): string => redactSecrets((r.stderr || r.stdout).trim().split("\n").slice(-2).join(" ")).slice(0, 300) || `git exited ${String(r.code)}`;
-
 // How much deeper, at most, a mirror is fetched so a copy's base is in its branch's history again: twice the depth, then
 // four times, ... this many times (with the default depth of 50, at most 12,800 commits deep) -- never further.
 const REACH_STEPS = 8;
@@ -108,7 +101,7 @@ export class RepositoryMirror {
     if (!existsSync(dir)) {
       mkdirSync(join(dir, ".."), { recursive: true, mode: 0o700 });
       const made = await this.git.controlGit(join(dir, ".."), ["init", "--bare", "--quiet", "--template=", `${entry.id}.git`], this.plainEnv());
-      if (!succeeded(made)) return { ok: false, reason: `its mirror could not be made (${said(made)})` };
+      if (!succeeded(made)) return { ok: false, reason: `its mirror could not be made (${gitSaid(made)})` };
     }
     let remote: Remote;
     try {
@@ -117,7 +110,7 @@ export class RepositoryMirror {
       return { ok: false, reason: `its source no longer lists it (${redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 300)})` };
     }
     const r = await this.fetchAt(dir, remote, branch, depth);
-    if (!succeeded(r)) return { ok: false, reason: `it could not be fetched (${said(r)})` };
+    if (!succeeded(r)) return { ok: false, reason: `it could not be fetched (${gitSaid(r)})` };
     const tip = await this.git.controlGit(dir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], this.plainEnv(), this.config.limits.commandTimeoutMs);
     const sha = tip.stdout.trim();
     if (!succeeded(tip) || !SHA.test(sha)) return { ok: false, reason: `its branch ${branch} named no commit after the fetch` };
@@ -127,7 +120,7 @@ export class RepositoryMirror {
 
   // The branch's last `depth` commits, fetched: only what the mirror lacks of them crosses.
   private fetchAt(dir: string, remote: Remote, branch: string, depth: number): Promise<RunResult> {
-    return this.git.controlGit(dir, [...remote.helper, ...SAFE_FETCH, ...transportOf(remote.url), "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", `--depth=${depth}`, "--", remote.url, `+refs/heads/${branch}:refs/heads/${branch}`], remote.env);
+    return this.git.controlGit(dir, [...remote.helper, ...SAFE_FETCH, ...transportOf(remote.url), "fetch", ...FETCH_ONLY_NAMED, `--depth=${depth}`, "--", remote.url, `+refs/heads/${branch}:refs/heads/${branch}`], remote.env);
   }
 
   // Deeper until `tip`'s history and `reach` share a commit again: twice the depth, then four times, ... Stopped once
@@ -160,11 +153,11 @@ export class RepositoryMirror {
     const env = this.plainEnv();
     const known = have !== null && succeeded(await this.git.controlGit(dir, ["cat-file", "-e", `${have}^{commit}`], env, this.config.limits.commandTimeoutMs));
     const revs = `${tip}\n${known ? `^${have}\n` : ""}`;
-    const packed = await this.process.runBinary(this.config.binaries.git, [...HARDENING, "pack-objects", "--revs", "--stdout", "--quiet"], { cwd: dir, env, input: revs, timeoutMs: this.config.limits.cloneTimeoutMs, maxOutputBytes: maxBytes + 1 });
+    const packed = await this.process.runBinary(this.config.binaries.git, [...GIT_HARDENING, "pack-objects", "--revs", "--stdout", "--quiet"], { cwd: dir, env, input: revs, timeoutMs: this.config.limits.cloneTimeoutMs, maxOutputBytes: maxBytes + 1 });
     if (packed.truncated || packed.stdout.length > maxBytes) return { ok: false, reason: `what it lacks is more than one sync may carry (${Math.round(maxBytes / 1048576)} MiB)`, tooLarge: true };
     if (packed.code !== 0 || packed.spawnError !== null || packed.timedOut) return { ok: false, reason: `its pack could not be made (${redactSecrets(packed.stderr.trim()).slice(-300)})`, tooLarge: false };
-    const listed = await this.process.run(this.config.binaries.git, [...HARDENING, "rev-list", "--stdin"], { cwd: dir, env, input: revs, timeoutMs: this.config.limits.commandTimeoutMs, maxOutputBytes: 8 * 1024 * 1024 });
-    if (!succeeded(listed)) return { ok: false, reason: `its commits could not be listed (${said(listed)})`, tooLarge: false };
+    const listed = await this.process.run(this.config.binaries.git, [...GIT_HARDENING, "rev-list", "--stdin"], { cwd: dir, env, input: revs, timeoutMs: this.config.limits.commandTimeoutMs, maxOutputBytes: 8 * 1024 * 1024 });
+    if (!succeeded(listed)) return { ok: false, reason: `its commits could not be listed (${gitSaid(listed)})`, tooLarge: false };
     const commits = new Set(listed.stdout.split("\n").filter((l) => SHA.test(l)));
     return { ok: true, transfer: { tip, shallow: this.shallowOf(dir).filter((c) => commits.has(c)), pack: packed.stdout }, commits: commits.size };
   }

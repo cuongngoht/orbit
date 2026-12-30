@@ -37,6 +37,9 @@ export interface OpenDecision {
   dedupKey: string;
 }
 
+// The one open review of an assignment's result.
+export const acceptanceKey = (assignmentId: string): string => `acceptance:${assignmentId}`;
+
 // Open items by kind, as counts by category: a notice is never a decision, so it is never in `total`.
 export function countsOf(rows: readonly Row[]): InboxCounts {
   const c: InboxCounts = { total: 0, reviews: 0, clarifications: 0, other: 0, notices: 0 };
@@ -62,6 +65,12 @@ export class DecisionRepository {
        ON CONFLICT (account_id, dedup_key) WHERE state = 'open' DO UPDATE SET reason = excluded.reason, pin = excluded.pin, title = excluded.title, version = workforce.decisions.version + 1`,
       [randomUUID(), d.orbitId, d.kind, d.missionId, d.assignmentId, d.runId ?? null, d.title.slice(0, 200), d.reason.slice(0, 1000), d.waiting, d.deadline, jsonParam(d.pin), d.dedupKey, new Date().toISOString()],
     );
+  }
+
+  // What an open item is about stands otherwise now, and what it asks for is the same. (The answer: whether it is open, and
+  // said another thing.)
+  async reword(orbitId: string, dedupKey: string, reason: string): Promise<boolean> {
+    return (await this.db.run("UPDATE workforce.decisions SET reason = $3, version = version + 1 WHERE account_id = $1 AND dedup_key = $2 AND state = 'open' AND reason <> $3", [orbitId, dedupKey, reason.slice(0, 1000)])) === 1;
   }
 
   // Closes the open item of a subject (resolved by a person's command, or withdrawn because it no longer applies).
@@ -90,6 +99,11 @@ export class DecisionRepository {
       open && category !== "reviews" && category !== "clarifications" ? [orbitId, cursor, limit, [...NOTICE_KINDS]] : [orbitId, cursor, limit],
     );
     return rows.map(decisionOf);
+  }
+
+  // What ended since then, whoever ended it, the last first -- notices too (0.9.0, for Orbit Today).
+  async settledSince(orbitId: string, since: string, limit: number): Promise<InboxItem[]> {
+    return (await this.db.query("SELECT * FROM workforce.decisions WHERE account_id = $1 AND state <> 'open' AND resolved_at >= $2 ORDER BY resolved_at DESC, id LIMIT $3", [orbitId, since, limit])).map(decisionOf);
   }
 
   // A notice read by the person it was delivered to: resolved as read. Null: no such open notice of this account.

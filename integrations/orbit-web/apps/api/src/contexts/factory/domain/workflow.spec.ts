@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { FactoryEvidenceRecordView, FactoryVerificationReceiptView } from "@orbit-web/contracts";
-import { evaluateVerificationGate, validateStageTransition } from "./workflow.js";
+import { evaluateVerificationGate, mayRecordAs, validateStageTransition, VERIFICATION_EVIDENCE } from "./workflow.js";
 
 const REQ_DIGEST = "a".repeat(64);
 const TR_DIGEST = "b".repeat(64);
@@ -126,6 +126,12 @@ describe("factory workflow transitions & independent verification gate", () => {
       evidence: [verifierBlocked, agentResolved],
     });
     assert.equal(cannotBypass.ok, false);
+  });
+
+  test("what the control plane itself saw goes by names nobody else may give what they record", () => {
+    const [verifier, engineer, owner] = ["system:factory-verifier", "system:factory-workflow-tools", "owner:1"];
+    for (const by of [engineer, owner]) for (const kind of [VERIFICATION_EVIDENCE, "Control_Plane.anything"]) assert.equal(mayRecordAs(kind, by), false, `${by} ${kind}`);
+    assert.deepEqual([mayRecordAs(VERIFICATION_EVIDENCE, verifier), mayRecordAs("repo.architecture", engineer), mayRecordAs("control_plane", owner)], [true, true, true]);
   });
 
   test("accepts valid signed PASS receipt and rejects fabricated signature, skips, missing tests, stale tree, and stale evidence", () => {

@@ -36,6 +36,12 @@ export interface IdempotencyScope {
 export class Idempotency {
   constructor(@Inject(Db) private readonly db: Db) {}
 
+  // Whether the key has an answer already. For whoever asks somebody else BEFORE the command's transaction opens: a request
+  // that is answered from what was kept asks nobody. What the key answers is `begin`'s to say, under its lock.
+  async answered(scope: IdempotencyScope): Promise<boolean> {
+    return (await this.db.one("SELECT 1 FROM workforce.idempotency_keys WHERE account_id = $1 AND actor = $2 AND operation = $3 AND key = $4 AND expires_at > now()", [scope.orbitId, scope.actor, scope.operation, scope.key])) !== null;
+  }
+
   // Inside the command's transaction: the stored answer of an earlier request with this key (same request), or null
   // when this one is the first. A different request under the same key is refused.
   async begin(scope: IdempotencyScope, request: unknown): Promise<StoredAnswer | null> {

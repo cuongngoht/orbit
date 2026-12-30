@@ -8,8 +8,8 @@ import { AllocatorError } from "../contexts/execution/infrastructure/sandbox/all
 import { SandboxInputError } from "../contexts/execution/infrastructure/sandbox/ids.js";
 import { ApiExceptionFilter } from "./errors.js";
 
-function answer(exception: unknown): { status: number; body: { error: { code: string; message: string } } } {
-  const out = { status: 0, body: { error: { code: "", message: "" } } };
+function answer(exception: unknown, params: Record<string, string> = {}): { status: number; body: { error: { code: string; message: string } }; logged: string[] } {
+  const out = { status: 0, body: { error: { code: "", message: "" } }, logged: [] as string[] };
   const res = {
     headersSent: false,
     status(code: number) {
@@ -21,9 +21,9 @@ function answer(exception: unknown): { status: number; body: { error: { code: st
       return this;
     },
   };
-  const host = { switchToHttp: () => ({ getResponse: () => res }) } as unknown as ArgumentsHost;
+  const host = { switchToHttp: () => ({ getResponse: () => res, getRequest: () => ({ params, method: "GET", route: { path: "/api/things/:id" } }) }) } as unknown as ArgumentsHost;
   const filter = new ApiExceptionFilter();
-  (filter as unknown as { logger: { error: () => void } }).logger = { error: () => undefined };
+  (filter as unknown as { logger: { error: () => void; warn: (line: string) => void } }).logger = { error: () => undefined, warn: (line) => out.logged.push(line) };
   filter.catch(exception, host);
   return out;
 }
@@ -41,6 +41,17 @@ test("an error that only carries a status is never called invalid JSON", () => {
   const a = answer(Object.assign(new Error("something else entirely"), { status: 400 }));
   assert.equal(a.status, 500);
   assert.doesNotMatch(a.body.error.message, /JSON/);
+});
+
+test("an id in an address that is none names nothing; the same words about anything else are Orbit Web's own trouble", () => {
+  const refusedBy = (text: string) => Object.assign(new Error(`invalid input syntax for type uuid: "${text}"`), { code: "22P02" });
+  const none = answer(refusedBy("7"), { id: "7" });
+  assert.deepEqual([none.status, none.body.error.code], [404, "not_found"]);
+  assert.match(none.logged.join(), /^GET \/api\/things\/:id: /, "and the log says where, but not what was written there");
+  assert.equal(answer(refusedBy("a\ufffdb"), { id: "a\u0000b" }).status, 404, "what no text of PostgreSQL's holds was sent there as something else");
+  assert.equal(answer(refusedBy("7"), { id: "17" }).status, 500);
+  assert.equal(answer(refusedBy("7")).status, 500);
+  assert.equal(answer(new Error('invalid input syntax for type uuid: "7"'), { id: "7" }).status, 500);
 });
 
 test("what the sandbox refused on purpose keeps its status and its own words; what failed inside it does not leak", () => {

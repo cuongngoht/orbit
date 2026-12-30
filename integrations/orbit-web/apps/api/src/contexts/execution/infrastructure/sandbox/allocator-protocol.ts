@@ -114,6 +114,7 @@ export interface PublishResult {
 }
 
 // The words of a refusal for a tree made from an older desk, the same from every provider.
+export const KEPT_APART = "this work was kept apart from the desk: nothing of its work tree goes there";
 export const movedSince = (seeded: number, now: number): string => `this work tree was made from the desk at version ${seeded}, and the desk is at version ${now} now: published, it would put back what later accepted work changed`;
 
 // The words of a refusal for a tree that holds what its employee cannot read, the same from every provider: `denied`
@@ -207,7 +208,7 @@ export interface AllocatorApi {
   archiveEmployee(ids: SandboxIds): Promise<void>;
   deleteEmployee(ids: SandboxIds): Promise<{ gone: boolean; detail: string }>;
   measure(ids: SandboxIds): Promise<AreaState[]>;
-  prepareWorkspace(ids: SandboxIds, assignmentId: string, scratchMiB: number): Promise<AreaState>;
+  prepareWorkspace(ids: SandboxIds, assignmentId: string, scratchMiB: number, apart?: boolean): Promise<AreaState>;
   publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number, claim: number): Promise<PublishResult>;
   removeWorkspace(ids: SandboxIds, assignmentId: string): Promise<{ gone: boolean; detail: string }>;
   listDesk(ids: SandboxIds, dir: string, maxEntries: number): Promise<DeskListing>;

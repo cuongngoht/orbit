@@ -8,7 +8,10 @@
 //
 // (0.8.2) A mission given from a CEO's plan of several departments keeps the plan the owner confirmed (`delegation`): its
 // root gives parts only to those departments (domain/authority.ts). It is fixed when the mission is made.
-import type { AcceptanceMode, Deliverable, MissionDelegation, MissionState } from "@orbit-web/contracts";
+//
+// (0.9.0) One about something nobody here has approved is `confined`: what its work may have is less, for every employee who
+// has part in it, whatever their own standing gives them. That is fixed when it is made, too.
+import type { AcceptanceMode, Confinement, Deliverable, MissionDelegation, MissionState } from "@orbit-web/contracts";
 import { AccountOwned, conflictWith, type OrbitId, type RaisedEvent } from "../../shared/domain.js";
 import type { OriginRecord } from "./origin.js";
 
@@ -38,6 +41,7 @@ export interface MissionData {
   planRevision: number;
   origin: OriginRecord;
   delegation: MissionDelegation | null;
+  confined: Confinement | null;
   createdAt: string;
   updatedAt: string;
   version: number;
@@ -54,8 +58,8 @@ export class Mission extends AccountOwned {
     return new Mission({ ...d });
   }
 
-  static create(o: Omit<MissionData, "state" | "planRevision" | "updatedAt" | "version" | "delegation"> & { delegation?: MissionDelegation | null }): Mission {
-    const m = new Mission({ ...o, delegation: o.delegation ?? null, state: "open", planRevision: 1, updatedAt: o.createdAt, version: 0 });
+  static create(o: Omit<MissionData, "state" | "planRevision" | "updatedAt" | "version" | "delegation" | "confined"> & { delegation?: MissionDelegation | null; confined?: Confinement | null }): Mission {
+    const m = new Mission({ ...o, delegation: o.delegation ?? null, confined: o.confined ?? null, state: "open", planRevision: 1, updatedAt: o.createdAt, version: 0 });
     m.raise("MissionCreated", { title: o.title, deadline: o.deadline, scheduleId: o.origin.scheduleId, occurrenceId: o.origin.occurrenceId, originKind: o.origin.kind, templateId: o.origin.template?.id ?? null, templateRevision: o.origin.template?.revision ?? null });
     return m;
   }

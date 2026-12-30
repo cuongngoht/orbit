@@ -29,6 +29,7 @@ import {
   type PluginGrantView,
   type PluginUseCase,
   type RuntimeConnection,
+  type RuntimeInstallation,
   type RuntimeKind,
 } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
@@ -172,6 +173,16 @@ export class ConnectionsService {
     c = (await this.own(owner, id)) as ConnectionRecord;
     if (c.runtime === "codex") await this.probe.codexKeyLogin(c, req.apiKey);
     return this.viewOf(await this.checked(c, "updated"));
+  }
+
+  // Background catalog refresh of a connected connection (ConnectionCatalogKeeper): updates stored catalog/capabilities
+  // without downgrading an established account catalog on transient probe failures, and pushes live updates when changed.
+  async refreshCatalog(c: ConnectionRecord, installation?: RuntimeInstallation, at?: string): Promise<boolean> {
+    const { record: after, changed } = await this.probe.refreshCatalog(c, installation, at);
+    if (!changed) return false;
+    if (after.runtime === "claude" && after.isDefault) await this.models.changed(after.accountId);
+    await this.announce(after, "checked");
+    return true;
   }
 
   // POST …/check: its CLI asked now.

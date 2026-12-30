@@ -3,7 +3,7 @@
 // where codex's sandbox does not run: a skip here is reported as a skip, never as a pass.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -14,7 +14,8 @@ import { codexChatArgs } from "../../src/modules/claude-runner/codex-chat.js";
 const base = { model: "gpt-6.1-sol", effort: "medium", mode: "autonomous" as const, webTools: true, execute: true, note: null, threadId: null, images: [], confine: null };
 
 // On the codex installed here, where its sandbox runs (skipped elsewhere, the CI among them): a model asking a chat's
-// codex to read another account's sign-in gets "Operation not permitted"; its own room it reads and writes.
+// codex to read another account's sign-in is refused it ("Operation not permitted", on macOS) or finds no such file (on
+// Linux, whose sandbox leaves it out of what the command sees); its own room it reads and writes.
 const sandboxRuns = ((): boolean => {
   const r = spawnSync("codex", ["sandbox", "--", "true"], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: tmpdir(), CODEX_HOME: mkdtempSync(join(tmpdir(), "codex-sb-")) } });
   return r.status === 0;
@@ -55,13 +56,15 @@ test("on the installed codex, a chat's confined commands read nothing of another
     mkdirSync(join(data, "connections", "b", "codex"), { recursive: true });
     mkdirSync(join(data, "connections", "a", "codex"), { recursive: true });
     mkdirSync(join(data, "workspaces", "s1", "repository"), { recursive: true });
-    writeFileSync(join(data, "connections", "b", "codex", "auth.json"), "ANOTHER-ACCOUNT-SIGN-IN");
+    const secret = join(data, "connections", "b", "codex", "auth.json");
+    writeFileSync(secret, "ANOTHER-ACCOUNT-SIGN-IN");
     writeFileSync(join(data, "workspaces", "s1", "repository", "hello.txt"), "hello from the room");
     const room = join(data, "workspaces", "s1");
     const home = join(data, "connections", "a", "codex");
-    const other = await askedToRun(`cat ${join(data, "connections", "b", "codex", "auth.json")}`, data, room, home);
-    assert.match(other, /Operation not permitted|Permission denied/);
+    const other = await askedToRun(`cat ${secret}`, data, room, home);
+    assert.match(other, /Operation not permitted|Permission denied|No such file or directory/);
     assert.doesNotMatch(other, /ANOTHER-ACCOUNT-SIGN-IN/);
+    assert.equal(readFileSync(secret, "utf8"), "ANOTHER-ACCOUNT-SIGN-IN", "it is there, for whoever is not confined");
     const own = await askedToRun(`cat ${join(room, "repository", "hello.txt")}`, data, room, home);
     assert.match(own, /hello from the room/);
   } finally {

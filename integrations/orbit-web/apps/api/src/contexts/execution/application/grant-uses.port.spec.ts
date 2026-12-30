@@ -8,10 +8,11 @@ import { GRANT_USE } from "./grant-uses.port.js";
 
 const ID = "0f8f5a7e-3b1c-4c2d-9e8f-1a2b3c4d5e6f";
 
+// As the table stands once every migration ran: the last of them that says what a scope is.
 const checkOfTable = (): RegExp => {
   const sql = MIGRATIONS.map((m) => m.sql).join("\n");
-  const table = /CREATE TABLE intelligence\.grant_uses \(([\s\S]*?)\n\);/.exec(sql)?.[1] ?? "";
-  const pattern = /scope text NOT NULL CHECK \(scope ~ '([^']+)'\)/.exec(table)?.[1];
+  const said = [...sql.matchAll(/(?:CREATE|ALTER) TABLE intelligence\.grant_uses\b([\s\S]*?);\n/g)].flatMap((m) => [...(m[1] ?? "").matchAll(/CHECK \(scope ~ '([^']+)'\)/g)].map((c) => c[1] ?? ""));
+  const pattern = said.at(-1);
   assert.ok(pattern !== undefined, "intelligence.grant_uses holds its scopes to a pattern");
   return new RegExp(pattern);
 };
@@ -23,6 +24,7 @@ describe("what an attempt used under a grant", () => {
     `repository:${ID}`,
     `knowledge:${ID}`,
     `mailbox:${ID}`,
+    `teams:${ID}`,
     `share:${ID}`,
     "connector:gitlab",
     "repository:octo/app",

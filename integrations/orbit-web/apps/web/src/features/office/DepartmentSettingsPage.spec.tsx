@@ -27,6 +27,7 @@ const access = (over: Partial<DepartmentAccess> = {}): DepartmentAccess => ({
   rules: [],
   effective: [holds({ kind: "repository", resourceId: REPO, name: "octo/app", mode: "READ_ONLY", decidedBy: "company_default", protectedBranches: ["main"] }), holds({ kind: "mcp_server", resourceId: KB, name: "Team KB" })],
   mailboxes: [],
+  conversations: [],
   ...over,
 });
 const accounting = department({ manager: appointmentSummary({ employeeId: EMP_ANA, name: "Ana" }), responsibilities: "Books and reconciles.", version: 4 });

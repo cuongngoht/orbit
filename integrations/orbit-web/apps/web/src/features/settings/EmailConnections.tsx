@@ -1,6 +1,7 @@
 // SETTINGS › CONNECTORS › MAILBOXES (0.8.2): the account's mailboxes, each connected by a person's own sign-in at
 // Microsoft or Google -- started here, and finished here once the provider sends the person back through Orbit Web's own
-// page (the answer waits for this tab under EMAIL_SIGN_IN_ANSWER_KEY, and is taken, and finished, once). Connecting a
+// page (the answer waits for this tab under EMAIL_SIGN_IN_ANSWER_KEY, and is taken, and finished, once). An Outlook mailbox
+// goes through the installation's Microsoft app (0.9.0), set up in Settings › Connections. Connecting a
 // mailbox lets no employee read it: a person lets each employee read chosen folders, on the employee's Access page. Each
 // connection says what its sign-in may do (read; send too), whether it works, and offers a check, a sign-in again and a
 // disconnect (against the version read). Below, the mail employees proposed: a person cancels what was not handed over,
@@ -13,6 +14,7 @@ import {
   EMAIL_OUTBOUND_CANCELLABLE,
   EMAIL_OUTBOUND_RECONCILABLE,
   EMAIL_OUTBOUND_STATES,
+  EMAIL_SIGN_IN_ANSWER_KEY,
   type EmailConnectionView,
   type EmailOutboundPage,
   type EmailOutboundState,
@@ -21,14 +23,16 @@ import {
   type EmailReconcileOutcome,
   type EmailSetupView,
 } from "@orbit-web/contracts";
-import { useEffect, useRef, useState } from "react";
-import { hrefOf, officeHref } from "../../hooks/useHashRoute";
+import { useState } from "react";
+import { CopyButton } from "../../components/CopyButton";
+import { hrefOf, officeHref, settingsHref } from "../../hooks/useHashRoute";
+import { useKeptSignIn, type KeptSignIn } from "../../hooks/useKeptSignIn";
 import { useResource } from "../../hooks/useResource";
 import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, isStale } from "../../services/api";
 import { useOfficeRead } from "../office/api";
 import { usePagedList } from "../office/pagedList";
-import { email, takeSignInAnswer, type SignInAnswer } from "./emailApi";
+import { email } from "./emailApi";
 import { CONNECTION_STATE, OUTBOUND_STATE, PROVIDER_NAME } from "./emailWords";
 
 const useStyles = makeStyles({
@@ -91,33 +95,7 @@ function ErrorText({ text }: { text: string | null }) {
 
 // ---- finishing a sign-in the provider sent back --------------------------------------------------------------------------
 
-type Finish = { kind: "finishing" } | { kind: "done"; connection: EmailConnectionView } | { kind: "failed"; text: string } | { kind: "unusable" };
-
-// The answer waiting for this tab -- the provider sends the person back to Settings › Connectors -- taken (and so
-// removed) when the section is first drawn, and finished once.
-function useFinishSignIn(onFinished: () => void): Finish | null {
-  const [answer] = useState<SignInAnswer>(takeSignInAnswer);
-  const [finish, setFinish] = useState<Finish | null>(() => (answer === null ? null : answer.kind === "unusable" ? { kind: "unusable" } : { kind: "finishing" }));
-  const sent = useRef(false);
-  const finished = useRef(onFinished);
-  useEffect(() => {
-    finished.current = onFinished;
-  });
-  useEffect(() => {
-    if (answer === null || answer.kind === "unusable" || sent.current) return;
-    sent.current = true;
-    email.finishSignIn(answer.request).then(
-      (connection) => {
-        setFinish({ kind: "done", connection });
-        finished.current();
-      },
-      (err: unknown) => setFinish({ kind: "failed", text: errorText(err) }),
-    );
-  }, [answer]);
-  return finish;
-}
-
-function FinishSaid({ finish }: { finish: Finish | null }) {
+function FinishSaid({ finish }: { finish: KeptSignIn<EmailConnectionView> | null }) {
   const { t } = useI18n();
   if (finish === null) return null;
   if (finish.kind === "finishing") return <Spinner size="tiny" label={t("settings.email.finishing")} />;
@@ -135,12 +113,29 @@ function FinishSaid({ finish }: { finish: Finish | null }) {
     );
   return (
     <MessageBar intent="success">
-      <MessageBarBody>{t(finish.connection.canSend ? "settings.email.finishedSends" : "settings.email.finishedReads", { mailbox: finish.connection.mailbox })}</MessageBarBody>
+      <MessageBarBody>{t(finish.value.canSend ? "settings.email.finishedSends" : "settings.email.finishedReads", { mailbox: finish.value.mailbox })}</MessageBarBody>
     </MessageBar>
   );
 }
 
 // ---- connecting a mailbox --------------------------------------------------------------------------------------------------
+
+// What a provider whose mailboxes cannot be connected here waits for.
+function Missing({ setup }: { setup: EmailSetupView }) {
+  const { t } = useI18n();
+  const missing = (p: EmailProviderKind): boolean => setup.providers.some((x) => x.provider === p && !x.available);
+  if (setup.redirectUri === null) return t("settings.email.noAddress");
+  return (
+    <>
+      {missing("microsoft") && (
+        <>
+          {t("settings.email.needsApp")} <Link href={settingsHref("connections")}>{t("settings.email.openApp")}</Link>{" "}
+        </>
+      )}
+      {missing("google") && t("settings.email.needsGoogle", { uri: setup.redirectUri })}
+    </>
+  );
+}
 
 function ConnectMailbox({ setup, go }: { setup: EmailSetupView; go: (url: string) => void }) {
   const { t } = useI18n();
@@ -151,14 +146,14 @@ function ConnectMailbox({ setup, go }: { setup: EmailSetupView; go: (url: string
   const { busy, error, act } = useAct();
   if (available.length === 0)
     return (
-      <MessageBar intent="info">
+      <MessageBar intent="info" layout="multiline">
         <MessageBarBody>
-          {t("settings.email.unavailable")}
-          {setup.redirectUri !== null && ` ${t("settings.email.redirectUri", { uri: setup.redirectUri })}`}
+          {t("settings.email.unavailable")} <Missing setup={setup} />
         </MessageBarBody>
       </MessageBar>
     );
   const chosen = provider !== null && available.includes(provider) ? provider : available[0];
+  const approval = setup.providers.find((p) => p.provider === chosen)?.approval ?? null;
   const start = () => void act(() => email.startSignIn(chosen, alsoSend, null), (started) => go(started.authorizationUrl));
   return (
     <section className={s.card} aria-label={t("settings.email.connectTitle")}>
@@ -179,6 +174,19 @@ function ConnectMailbox({ setup, go }: { setup: EmailSetupView; go: (url: string
       <Text size={200} className={s.muted}>
         {t("settings.email.signInNote")}
       </Text>
+      {approval !== null && (
+        <div className={s.buttons}>
+          <Text size={200} className={s.muted}>
+            {t("settings.email.approval")}
+          </Text>
+          <CopyButton text={alsoSend ? approval.send : approval.read} say={t("settings.email.approvalCopy")} className={s.touch} />
+        </div>
+      )}
+      {setup.providers.some((p) => p.provider === "microsoft" && !p.available) && (
+        <Text size={200} className={s.muted}>
+          {t("settings.email.needsApp")} <Link href={settingsHref("connections")}>{t("settings.email.openApp")}</Link>
+        </Text>
+      )}
       <ErrorText text={error} />
     </section>
   );
@@ -537,7 +545,7 @@ export function EmailConnections({ go = goTo }: { go?: (url: string) => void }) 
   const s = useStyles();
   const setup = useResource<EmailSetupView>((signal) => email.setup(signal), []);
   const list = useOfficeRead<EmailConnectionView[]>((signal) => email.connections(signal), [], ["email"]);
-  const finish = useFinishSignIn(() => void list.reload());
+  const finish = useKeptSignIn(EMAIL_SIGN_IN_ANSWER_KEY, email.finishSignIn, () => void list.reload());
   const connections = list.data ?? [];
   const replace = (c: EmailConnectionView) => list.set(connections.some((x) => x.id === c.id) ? connections.map((x) => (x.id === c.id ? c : x)) : [...connections, c]);
   return (

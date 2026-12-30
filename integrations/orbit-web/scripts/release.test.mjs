@@ -1,8 +1,10 @@
 // THE RELEASE'S OWN QUESTIONS (scripts/release.mjs): which image tags a file names that are not the version released
 // (a compose file left on a release candidate would pull it), whether the unified image has its digest, and the notes
 // that name it by digest and say how to run it. Fixtures only: the tree itself is asked by `verify`, when a release
-// runs.
+// runs -- but for the files a person runs, which are read as they are: a setting the pages or the README tell them to
+// write in `.env` does nothing unless the file that runs Orbit Web passes it on.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { IMAGES, bridgeVersion, changelogSection, digestsOf, internalPins, lockProblems, otherTags, releaseNotes, versionKind, versionProblems, webVersionArg } from "./release.mjs";
 
@@ -108,3 +110,29 @@ test("the notes of a prerelease say it is one, and that latest and the release b
   assert.ok(beta.includes("`ghcr.io/acme/orbit-web:0.8.1-beta1`"), beta);
   assert.ok(!releaseNotes({ ...base, version: "0.8.1" }).includes("prerelease"));
 });
+
+// What gives an installation its public address, and its registration at a provider that has no page of its own here.
+const FROM_ENV = [
+  "ORBIT_WEB_ALLOWED_HOSTS",
+  "ORBIT_WEB_PUBLIC_ORIGIN",
+  "ORBIT_WEB_COOKIE_SECURE",
+  "ORBIT_WEB_ENTERPRISE_API",
+  "ORBIT_WEB_MAX_BUDGET_USD",
+  "ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID",
+  "ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET",
+  "ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID",
+  "ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET",
+  "ORBIT_WEB_EMAIL_MICROSOFT_TENANT",
+  "ORBIT_WEB_FACTORY_AUTO_PR",
+  "ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN",
+  "ORBIT_WEB_FACTORY_FULL_PLUGIN",
+];
+
+for (const file of ["compose.yaml", "compose.published.yaml", "compose.governed.yaml"]) {
+  test(`${file} passes on what a person writes in .env, and nothing where they wrote nothing`, () => {
+    const text = readFileSync(new URL(`../docker/${file}`, import.meta.url), "utf8");
+    const service = text.slice(text.indexOf("\n  orbit-web:\n"));
+    const own = service.slice(0, service.search(/\n {2}(?!orbit-web:)[a-z]/));
+    for (const name of FROM_ENV) assert.ok(own.includes(`      ${name}: \${${name}:-}\n`), `${name} is not passed on to Orbit Web`);
+  });
+}

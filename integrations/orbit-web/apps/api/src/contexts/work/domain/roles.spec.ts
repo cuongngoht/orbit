@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { AuthorityFacts } from "./authority.js";
-import { handInRefusal, roleFrom, roleOf, rulesOf, toolRefusal } from "./roles.js";
+import { confinedRules, handInRefusal, roleFrom, roleOf, rulesOf, toolRefusal } from "./roles.js";
 
 describe("roles in the AI workforce: the CEO plans, managers run their departments", () => {
   test("the role comes from the appointment in force and the department's working members, never a title", () => {
@@ -56,5 +56,15 @@ describe("roles in the AI workforce: the CEO plans, managers run their departmen
     for (const name of ["shell", "ask_question", "escalate_question"]) assert.equal(toolRefusal(e, name, false), null, name);
     assert.equal(toolRefusal(e, "github_search", true), null);
     assert.equal(e.escalates, true);
+  });
+
+  test("work about something nobody here has approved: whoever does it reaches no system and leaves nothing behind, and is held to its role as before", () => {
+    for (const role of ["ceo", "manager_with_team", "manager_alone", "employee"] as const) {
+      const [own, held] = [rulesOf(role, true), confinedRules(rulesOf(role, true))];
+      assert.notEqual(toolRefusal(held, "github_file", true), null, `${role}: no connector, whatever it was let use`);
+      for (const name of ["propose_policy", "experience_validate"]) assert.match(toolRefusal(held, name, false) ?? "", /leaves nothing behind/, `${role}: ${name}`);
+      for (const name of ["read_file", "write_file", "delegate", "review_unit", "submit_handoff", "shell", "ask_question"]) assert.equal(toolRefusal(held, name, false), toolRefusal(own, name, false), `${role}: ${name}`);
+      assert.deepEqual([held.delegatesFirst, held.escalates], [own.delegatesFirst, own.escalates]);
+    }
   });
 });

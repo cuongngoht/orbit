@@ -194,7 +194,7 @@ function sentenceOf(type: string, p: Record<string, unknown>): string {
     case "InformationProvided":
       return "The question was answered.";
     case "ReservationReleased":
-      return `The employee was released (${str("outcome")}).`;
+      return p.outcome === "handed_in" ? "The employee is free for other work while this waits for your review." : `The employee was released (${str("outcome")}).`;
     case "ResourcesReleased":
       return "The attempt's resources were released.";
     case "DeskPublished":
@@ -485,6 +485,7 @@ export class MissionQueries {
       sourceRevisionIds: m.source_revision_ids as string[],
       repositories: ((await this.repositories?.of(orbitId, missionId)) ?? []).map((r) => ({ source: r.source, fullName: r.fullName, branch: r.branch })),
       planRevision: Number(m.plan_revision),
+      confined: (m.confined as MissionDetail["confined"] | undefined) ?? null,
       assignments,
       handoffs,
       timeline: await this.timeline(orbitId, missionId),

@@ -25,6 +25,7 @@ import { ObjectivesRepository } from "../../objectives/infrastructure/objectives
 import { PerformanceService } from "../../performance/application/performance.service.js";
 import { RecordsRepository } from "../../records/infrastructure/records.repository.js";
 import { MissionQueries } from "../../work/application/mission.queries.js";
+import { PendingReviewsQueries } from "../../work/application/pending-reviews.queries.js";
 import { OfficeService } from "../../workforce/application/office.service.js";
 import { ConnectionsReader, employeeUse } from "../../workforce/infrastructure/connections.reader.js";
 import { CONTEXT_LIMITS, contextOf, searchWords, tsQueryOf, type CapacityFact, type CeoContext, type ContextFacts, type DepartmentFact, type MissionFact, type RepositoryFact } from "../domain/context.js";
@@ -47,6 +48,7 @@ export class ExecutiveContext {
     @Inject(Db) private readonly db: Db,
     @Inject(OfficeService) private readonly office: OfficeService,
     @Inject(MissionQueries) private readonly missions: MissionQueries,
+    @Inject(PendingReviewsQueries) private readonly reviews: PendingReviewsQueries,
     @Inject(ResourcesService) private readonly resources: ResourcesService,
     @Inject(RecordsRepository) private readonly records: RecordsRepository,
     @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService,
@@ -71,7 +73,7 @@ export class ExecutiveContext {
     const departments = businessDepartments.slice(0, CONTEXT_LIMITS.departments);
     const maps = new Map((await this.access.ofBusinessDepartments(orbitId)).map((d) => [d.departmentId, d.map]));
     const catalog = (await this.store.catalog(orbitId)).slice(0, CONTEXT_LIMITS.repositories);
-    const reviews = await this.reviewsOwed(orbitId);
+    const reviews = await this.reviews.owedByDepartment(orbitId);
     return {
       records: await this.recordFacts(orbitId, asked),
       missions: await this.missionFacts(orbitId),
@@ -166,18 +168,5 @@ export class ExecutiveContext {
       [orbitId],
     );
     return new Map(rows.map((r) => [String(r.id), typeof r.duties === "string" ? r.duties : ""]));
-  }
-
-  // The parts handed in and waiting for their lead's decision, by the lead's department (null: a lead in none, the CEO).
-  private async reviewsOwed(orbitId: string): Promise<Map<string | null, number>> {
-    const rows = await this.db.query(
-      `SELECT le.department_id, count(*)::int AS n FROM workforce.assignments p
-         JOIN workforce.assignments l ON l.account_id = p.account_id AND l.id = p.parent_id
-         JOIN workforce.employees le ON le.account_id = l.account_id AND le.id = l.employee_id
-        WHERE p.account_id = $1 AND p.state = 'AWAITING_ACCEPTANCE'
-        GROUP BY le.department_id`,
-      [orbitId],
-    );
-    return new Map(rows.map((r) => [r.department_id === null ? null : String(r.department_id), Number(r.n)]));
   }
 }

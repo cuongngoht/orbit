@@ -22,6 +22,7 @@ import { CONNECTOR_TOOLS, type ConnectorTools } from "../../src/contexts/executi
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { ExperienceBroker } from "../../src/contexts/intelligence/application/experience-broker.js";
 import { ExperienceGrants } from "../../src/contexts/intelligence/application/experience-grants.js";
+import { ExperienceLifecycle } from "../../src/contexts/intelligence/application/experience-lifecycle.js";
 import { ExperiencePublisher } from "../../src/contexts/intelligence/application/experience-publisher.js";
 import { FILE_DIFFERS, FILE_MISSING } from "../../src/contexts/intelligence/domain/publication.js";
 import { ExperienceRepository } from "../../src/contexts/intelligence/infrastructure/experiences.repository.js";
@@ -167,10 +168,14 @@ describe("experience: a note the owner accepted is written into its employee's d
     h = await startHarness({ overrides: [[SANDBOX_PROVIDER, sandbox], [MCP_ADDRESS_POLICY, local]], env: FAST });
     // What waits for a desk -- one that cannot take a note now, or gives no answer -- is asked again soon.
     h.app.get(ExperiencePublisher).notReadyMs = 200;
+    // The sweep that comes each five minutes is not to come in between.
+    await h.app.get(ExperienceLifecycle).onModuleDestroy();
     sandbox.readInput = (p) => h.app.get(AttemptInputs).read(p);
     b = h.owner as Browser;
     assert.equal((await b.send("POST", "/api/office/setup", { name: "Kept notes office" })).status, 200);
     server = ok<McpServerView>(await b.send("POST", "/api/mcp-servers", { name: "Team KB", url: kb.url, auth: { kind: "none" } }));
+    // Adding a server opens it to the whole company: closed here, so that what an employee holds is its own rule's.
+    ok(await b.send("PUT", "/api/company/access", { rules: [{ kind: "mcp_server", resourceId: server.id, mode: "NO_ACCESS" }] }));
     const connection = ((await b.get("/api/connections")).body as { connections: RuntimeConnection[] }).connections.find((c) => c.runtime === "claude" && c.auth === "connected") as RuntimeConnection;
     const model = connection.catalog.models[0] as { id: string; efforts: string[] };
     sandbox.cli.on(program("claude"), {
@@ -364,7 +369,8 @@ describe("experience: a note the owner accepted is written into its employee's d
     }
     const [kept] = (await settledAs(id, "active")) as [Note];
     await assertKept("Minh", kept);
-    const done = await jobOf(note.id);
+    // The note is kept a moment before its job is written down as over.
+    const done = await eventually(() => jobOf(note.id), (j) => j?.state === "done");
     assert.deepEqual([done?.state, Number(done?.attempts), done?.last_error], ["done", Number(done?.max_attempts), null], "each try the outage took was given back");
   });
 

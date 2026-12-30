@@ -37,8 +37,9 @@ const viewOf = (now: string) => (r: Row): EventSourceView => ({
   revision: Number(r.revision),
   settings: settingsOf(r.settings),
   hookPath: isWebhookKind(s(r.kind) as EventSourceKind) ? `${HOOK_PATH_PREFIX}${s(r.id)}` : null,
-  // An email source's is the email context's to say (EventSourcesService reads it there).
+  // An email source's is the email context's to say, a Teams source's the Teams context's (EventSourcesService reads it there).
   mailbox: null,
+  conversation: null,
   secretSetAt: maybe(r.secret_set_at),
   previousSecretUntil: stillAccepted(maybe(r.previous_secret_until), now),
   lastEventAt: maybe(r.last_event_at),
@@ -70,8 +71,9 @@ export interface InternalSource {
   settings: EventSourceSettings;
 }
 
-// An account's email source that takes a mail: active, or paused (its event is kept ignored).
-export interface MailSource {
+// An account's source that takes what Orbit Web itself found for it -- a mail, a message in Teams: active, or paused (its
+// event is kept ignored).
+export interface TakingSource {
   id: string;
   revision: number;
   state: EventSourceState;
@@ -196,7 +198,7 @@ export class EventSourceRepository {
 
   // Of these email sources -- those that watch the folder a mail arrived in -- the ones still taking mail of one event
   // type (not retired), of those made by the time the mail was received. Held and read as internal() holds and reads.
-  async mail(orbitId: string, ids: readonly string[], eventType: string, receivedAt: string): Promise<MailSource[]> {
+  async mail(orbitId: string, ids: readonly string[], eventType: string, receivedAt: string): Promise<TakingSource[]> {
     if (ids.length === 0) return [];
     await this.db.query("SELECT id FROM automation.event_sources WHERE account_id = $1 AND id = ANY($2::uuid[]) AND kind = 'email' AND state <> 'retired' ORDER BY id FOR SHARE", [orbitId, [...ids]]);
     const rows = await this.db.query(
@@ -207,6 +209,13 @@ export class EventSourceRepository {
       [orbitId, [...ids], eventType, receivedAt],
     );
     return rows.map((r) => ({ id: s(r.id), revision: Number(r.revision), state: s(r.state) as EventSourceState }));
+  }
+
+  // One source of the kind that still takes what is found for it (null: it is retired, or is none), held as internal()
+  // holds.
+  async taking(orbitId: string, id: string, kind: EventSourceKind): Promise<TakingSource | null> {
+    const r = await this.db.one("SELECT id, revision, state FROM automation.event_sources WHERE account_id = $1 AND id = $2 AND kind = $3 AND state <> 'retired' FOR SHARE", [orbitId, id, kind]);
+    return r === null ? null : { id: s(r.id), revision: Number(r.revision), state: s(r.state) as EventSourceState };
   }
 
   // A source's state (and its kind) as it stands, held (FOR SHARE) until the caller's transaction ends: an owner's change

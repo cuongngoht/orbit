@@ -1,9 +1,9 @@
-// SETTINGS, over whatever page is open: on the left a search and the sections -- Account, Appearance, Code, AI
-// Connections, Compute & storage, Connectors, Claude connectors, Skills, Plugins, System -- and on the right the one chosen. Which one is open is the URL's (`?settings=<section>`), so
+// SETTINGS, over whatever page is open: on the left a search and the sections -- Account, Appearance, Code, Today, AI
+// Connections, Compute & storage, Connections, Connectors, Claude connectors, Skills, Plugins, Activity, System -- and on the right the one chosen. Which one is open is the URL's (`?settings=<section>`), so
 // a reload or a link comes back to it. The connectors' status is read here, and again whenever the app stream says a
 // connector changed (or reopens, since it replays nothing).
 import { Button, Dialog, DialogSurface, DialogTitle, SearchBox, Spinner, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
-import { Apps20Regular, ArrowLeft20Regular, BookDatabase20Regular, BrainCircuit20Regular, ChevronRight16Regular, Code20Regular, DataUsage20Regular, Dismiss20Regular, Key20Regular, Lightbulb20Regular, PaintBrush20Regular, Person20Regular, PlugConnected20Regular, PuzzlePiece20Regular, Server20Regular } from "@fluentui/react-icons";
+import { Apps20Regular, ArrowLeft20Regular, BookDatabase20Regular, BrainCircuit20Regular, CalendarCheckmark20Regular, ChevronRight16Regular, Code20Regular, DataUsage20Regular, Dismiss20Regular, Key20Regular, Lightbulb20Regular, PaintBrush20Regular, PeopleLink20Regular, Person20Regular, PersonStar20Regular, PlugConnected20Regular, Pulse20Regular, PuzzlePiece20Regular, Server20Regular } from "@fluentui/react-icons";
 import type { AuthStatus, AuthUser, ConnectorName, SetupStatus, Settings } from "@orbit-web/contracts";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import type { SettingsSection } from "../../hooks/useHashRoute";
@@ -12,9 +12,13 @@ import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey } from "../../i18n";
 import { get } from "../../services/api";
 import { useAppEvent, useAppStream } from "../../services/events/AppEvents";
+import { ActivitySection } from "../activity/ActivitySection";
 import type { SignOut } from "../auth/useSignOut";
 import { AiConnectionsSection } from "../connections/AiConnectionsSection";
 import { ComputeStorageSection } from "../resources/ComputeStorageSection";
+import { ConnectionsSection } from "../today/ConnectionsSection";
+import { CeoSection } from "../today/CeoSection";
+import { DaySection } from "../today/DaySection";
 import { AccessLinkCard } from "./AccessLinkCard";
 import { ApiAccessSection } from "./ApiAccessSection";
 import { AccountSection } from "./AccountSection";
@@ -24,6 +28,9 @@ import { McpServersSection } from "./McpServersSection";
 import { PluginsSection, SkillsSection } from "./CustomizeSections";
 import { AppearanceSection, CodeSection } from "./PreferenceSections";
 import { SystemCard } from "./SystemCard";
+
+// The section that is open is in sight in the list of them, wherever it was opened from.
+const inSight = (el: HTMLButtonElement | null) => el?.scrollIntoView?.({ block: "nearest" });
 
 const useStyles = makeStyles({
   surface: { width: "min(1040px, 96vw)", maxWidth: "min(1040px, 96vw)", height: "min(760px, 92dvh)", borderRadius: "16px", backgroundColor: "var(--orbit-card-bg)", paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0, display: "flex", overflow: "hidden" },
@@ -60,6 +67,9 @@ const useStyles = makeStyles({
     paddingRight: "10px",
     paddingBottom: "18px",
     paddingLeft: "10px",
+    // More sections than a low window holds: they are scrolled to.
+    minHeight: 0,
+    overflowY: "auto",
     backgroundColor: tokens.colorNeutralBackground2,
     borderRight: `1px solid ${tokens.colorNeutralStroke2}`,
   },
@@ -198,14 +208,18 @@ const SECTIONS: Section[] = [
   { id: "account", group: "workspace", labelKey: "settings.dialog.section.account.label", icon: <Person20Regular />, aboutKey: "settings.dialog.section.account.about", wordsKey: "settings.dialog.section.account.words" },
   { id: "appearance", group: "workspace", labelKey: "settings.dialog.section.appearance.label", icon: <PaintBrush20Regular />, aboutKey: "settings.dialog.section.appearance.about", wordsKey: "settings.dialog.section.appearance.words" },
   { id: "code", group: "workspace", labelKey: "settings.dialog.section.code.label", icon: <Code20Regular />, aboutKey: "settings.dialog.section.code.about", wordsKey: "settings.dialog.section.code.words" },
+  { id: "today", group: "workspace", labelKey: "settings.dialog.section.today.label", icon: <CalendarCheckmark20Regular />, aboutKey: "settings.dialog.section.today.about", wordsKey: "settings.dialog.section.today.words" },
+  { id: "ceo", group: "workspace", labelKey: "settings.dialog.section.ceo.label", icon: <PersonStar20Regular />, aboutKey: "settings.dialog.section.ceo.about", wordsKey: "settings.dialog.section.ceo.words" },
   { id: "ai-connections", group: "integrations", labelKey: "settings.dialog.section.aiConnections.label", icon: <BrainCircuit20Regular />, aboutKey: "settings.dialog.section.aiConnections.about", wordsKey: "settings.dialog.section.aiConnections.words" },
   { id: "compute", group: "integrations", labelKey: "settings.dialog.section.compute.label", icon: <DataUsage20Regular />, aboutKey: "settings.dialog.section.compute.about", wordsKey: "settings.dialog.section.compute.words" },
+  { id: "connections", group: "integrations", labelKey: "settings.dialog.section.connections.label", icon: <PeopleLink20Regular />, aboutKey: "settings.dialog.section.connections.about", wordsKey: "settings.dialog.section.connections.words" },
   { id: "connectors", group: "integrations", labelKey: "settings.dialog.section.connectors.label", icon: <PlugConnected20Regular />, aboutKey: "settings.dialog.section.connectors.about", wordsKey: "settings.dialog.section.connectors.words" },
   { id: "mcp-servers", group: "integrations", labelKey: "settings.dialog.section.mcpServers.label", icon: <BookDatabase20Regular />, aboutKey: "settings.dialog.section.mcpServers.about", wordsKey: "settings.dialog.section.mcpServers.words" },
   { id: "claude-connectors", group: "integrations", labelKey: "settings.dialog.section.claudeConnectors.label", icon: <Apps20Regular />, aboutKey: "settings.dialog.section.claudeConnectors.about", wordsKey: "settings.dialog.section.claudeConnectors.words" },
   { id: "skills", group: "extensions", labelKey: "settings.dialog.section.skills.label", icon: <Lightbulb20Regular />, aboutKey: "settings.dialog.section.skills.about", wordsKey: "settings.dialog.section.skills.words" },
   { id: "plugins", group: "extensions", labelKey: "settings.dialog.section.plugins.label", icon: <PuzzlePiece20Regular />, aboutKey: "settings.dialog.section.plugins.about", wordsKey: "settings.dialog.section.plugins.words" },
   { id: "api-access", group: "admin", labelKey: "settings.dialog.section.apiAccess.label", icon: <Key20Regular />, aboutKey: "settings.dialog.section.apiAccess.about", wordsKey: "settings.dialog.section.apiAccess.words" },
+  { id: "activity", group: "admin", labelKey: "settings.dialog.section.activity.label", icon: <Pulse20Regular />, aboutKey: "settings.dialog.section.activity.about", wordsKey: "settings.dialog.section.activity.words" },
   { id: "system", group: "admin", labelKey: "settings.dialog.section.system.label", icon: <Server20Regular />, aboutKey: "settings.dialog.section.system.about", wordsKey: "settings.dialog.section.system.words" },
 ];
 
@@ -245,26 +259,47 @@ function Body({ p, status, reloadStatus }: { p: SettingsDialogProps; status: Set
         <AccessLinkCard />
       </>
     );
+  if (p.section === "today") return <DaySection />;
+  if (p.section === "ceo") return <CeoSection />;
   if (p.section === "ai-connections") return <AiConnectionsSection />;
   if (p.section === "compute") return <ComputeStorageSection />;
+  if (p.section === "connections") return <ConnectionsSection />;
   if (p.section === "connectors") return <ConnectorsSection status={status} onChanged={reloadStatus} initial={p.connector ?? null} />;
   if (p.section === "mcp-servers") return <McpServersSection />;
   if (p.section === "claude-connectors") return <ClaudeConnectorsSection />;
   if (p.section === "skills") return <SkillsSection />;
   if (p.section === "plugins") return <PluginsSection onOpenCode={() => p.onSection("code")} />;
   if (p.section === "api-access") return <ApiAccessSection />;
+  if (p.section === "activity") return <ActivitySection />;
   if (p.section === "system") return <SystemCard status={status} />;
   if (p.settings === null) return <Spinner size="tiny" label={t("settings.dialog.loading")} />;
   if (p.section === "appearance") return <AppearanceSection settings={p.settings} onSettings={p.onSettings} />;
   return <CodeSection settings={p.settings} onSettings={p.onSettings} />;
 }
 
+// What an address shows on a phone: the section it names. Account is also where Settings opens, and that is the list.
+const stepOf = (section: SettingsSection, connector: ConnectorName | null): "index" | "detail" => (connector !== null || section !== "account" ? "detail" : "index");
+
 export function SettingsDialog(p: SettingsDialogProps) {
   const { t } = useI18n();
   const s = useStyles();
   const { isMobile } = useViewport();
   const [query, setQuery] = useState("");
-  const [mobileStep, setMobileStep] = useState<"index" | "detail">(() => (p.connector !== null || p.section !== "account" ? "detail" : "index"));
+  const connector = p.connector ?? null;
+  const [mobileStep, setMobileStep] = useState<"index" | "detail">(() => stepOf(p.section, connector));
+  // The same address shows the same thing while Settings is open -- Back, Forward, a link --, but for what was chosen on the
+  // list: that is open already.
+  const decidedFor = useRef(p.section);
+  useEffect(() => {
+    if (decidedFor.current === p.section) return;
+    decidedFor.current = p.section;
+    setMobileStep(stepOf(p.section, connector));
+  }, [p.section, connector]);
+  const choose = (section: SettingsSection) => {
+    decidedFor.current = section;
+    p.onSection(section);
+    setMobileStep("detail");
+  };
   const mobileSurfaceRef = useRef<HTMLDivElement>(null);
   const mobileBackRef = useRef<HTMLButtonElement>(null);
   const prevMobileStep = useRef<"index" | "detail">(mobileStep);
@@ -304,14 +339,7 @@ export function SettingsDialog(p: SettingsDialogProps) {
                           <Text weight="semibold">{t(GROUP_KEYS[x.group])}</Text>
                         </div>
                       )}
-                      <button
-                        type="button"
-                        className={s.mobileRow}
-                        onClick={() => {
-                          p.onSection(x.id);
-                          setMobileStep("detail");
-                        }}
-                      >
+                      <button type="button" className={s.mobileRow} onClick={() => choose(x.id)}>
                         <span className={s.mobileRowIcon} aria-hidden>
                           {x.icon}
                         </span>
@@ -368,7 +396,7 @@ export function SettingsDialog(p: SettingsDialogProps) {
                     <Text weight="semibold">{t(GROUP_KEYS[x.group])}</Text>
                   </div>
                 )}
-                <Button className={mergeClasses(s.item, x.id === p.section && s.itemSelected)} appearance="subtle" icon={x.icon} aria-current={x.id === p.section ? "page" : undefined} onClick={() => p.onSection(x.id)}>
+                <Button ref={x.id === p.section ? inSight : undefined} className={mergeClasses(s.item, x.id === p.section && s.itemSelected)} appearance="subtle" icon={x.icon} aria-current={x.id === p.section ? "page" : undefined} onClick={() => p.onSection(x.id)}>
                   {t(x.labelKey)}
                 </Button>
               </div>

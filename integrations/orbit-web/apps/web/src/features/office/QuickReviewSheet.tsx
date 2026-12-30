@@ -2,7 +2,7 @@
 // or retry/cancel blocked work directly from the Virtual Workplace floor without leaving context -- and, below the
 // owner's own decisions, the reviews the team's leads decide (0.8.2), each saying why it has not happened yet, with the
 // new work held back for them.
-import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Spinner, Text, Textarea, makeStyles, shorthands, tokens } from "@fluentui/react-components";
+import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Spinner, Text, Textarea, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { INBOX_KIND_TEXT, type Inbox, type InboxItem } from "@orbit-web/contracts";
 import { useState } from "react";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
@@ -61,7 +61,7 @@ function QuickInboxCard({
   };
 
   return (
-    <li className={`${s.card} ${focused ? s.cardFocused : ""}`} aria-label={item.title}>
+    <li className={mergeClasses(s.card, focused && s.cardFocused)} aria-label={item.title}>
       <div className={o.between}>
         <div className={o.row} style={{ gap: "6px" }}>
           <Badge

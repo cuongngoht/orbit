@@ -1,9 +1,11 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
+import { pushApp } from "../../testing/events";
 import { fakeApi, withStatus } from "../../testing/fakeApi";
-import { authAccount, authSession } from "../../testing/fixtures";
+import { FakeEventSource } from "../../testing/fakeEventSource";
+import { approval, authAccount, authSession } from "../../testing/fixtures";
 import { ASSIGNMENT_ID, EMP_ANA, MISSION_ID, PART_ID, SCHEDULE_ID, assignmentView, clarificationView, inbox, inboxItem, missionDetail, occurrence, partView, roster, scheduleView } from "../../testing/officeFixtures";
 import { renderLive } from "../../testing/render";
 import { OfficeView } from "./OfficeView";
@@ -12,6 +14,12 @@ beforeEach(() => rememberSession(authSession()));
 afterEach(() => rememberSession(null));
 
 const done = { assignmentId: ASSIGNMENT_ID, state: "CANCELLED", version: 10, resourceVersion: 13, correlationId: "c" };
+
+// The app stream is open and every component following it has subscribed.
+async function streamOpen() {
+  await waitFor(() => expect(FakeEventSource.instances.some((s) => s.url === "/api/events" && !s.closed)).toBe(true));
+  await act(async () => undefined);
+}
 
 describe("Needs me", () => {
   test("work that can never start as configured: the numbers, the ways out -- the employee's resources, the operator's authorization, cancelling it", async () => {
@@ -56,6 +64,35 @@ describe("Needs me", () => {
     await userEvent.type(within(question).getByRole("textbox", { name: /Your answer/ }), "The 2026 ledger");
     await userEvent.click(within(question).getByRole("button", { name: "Send the answer" }));
     await waitFor(() => expect(api.calls.find((c) => c.path.endsWith("/answer"))?.body).toEqual({ answer: "The 2026 ledger" }));
+  });
+
+  test("what was sent outside and nobody can tell the fate of leads to its mission, where what is known of it stands", async () => {
+    fakeApi().on("GET", "/api/inbox", () => inbox([inboxItem({ kind: "reconciliation", title: "Say what becomes of a pull request: orbit/totals on acme/tools", reason: "Nobody said what came of it.", waiting: null })]));
+    const go = vi.fn();
+    renderLive(<OfficeView page="inbox" item={null} tab={null} go={go} account={authAccount()} />);
+    const item = await screen.findByRole("listitem", { name: "Say what becomes of a pull request: orbit/totals on acme/tools" });
+    expect(item).toHaveTextContent("Nobody said what came of it.");
+    expect(item).not.toHaveTextContent("Waiting:");
+    await userEvent.click(within(item).getByRole("button", { name: "Say what becomes of it" }));
+    expect(go).toHaveBeenCalledWith("mission", MISSION_ID);
+  });
+
+  test("the approvals that wait are here as they stand: one asked for appears, one taken back goes, and a read that failed is said", async () => {
+    let waiting = [approval()];
+    let fails = false;
+    fakeApi()
+      .on("GET", "/api/inbox", () => inbox([]))
+      .on("GET", "/api/governance/approvals", () => (fails ? withStatus(503, { error: { code: "unavailable", message: "The database is restarting." } }) : { approvals: waiting, nextCursor: null, counts: { pending: waiting.length, granted: 0, consumed: 0, rejected: 0, expired: 0, all: waiting.length } }));
+    renderLive(<OfficeView page="inbox" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    expect(await screen.findByRole("heading", { name: "Approvals that wait for you" })).toBeInTheDocument();
+    expect(screen.getByText(/orbit-web\/0b6c2f5e of octo\/sum-fixture/)).toBeInTheDocument();
+    await streamOpen();
+    waiting = [];
+    pushApp("approval.changed", { approvalId: "apr-1", state: "expired" });
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Approvals that wait for you" })).toBeNull());
+    fails = true;
+    pushApp("approval.changed", { approvalId: "apr-2", state: "pending" });
+    expect(await screen.findByText(/The approvals that wait for you could not be read: .*The database is restarting/)).toBeInTheDocument();
   });
 
   test("accepted work its desk could not take is answered on the employee's desk: Needs me opens it, and offers nothing else", async () => {

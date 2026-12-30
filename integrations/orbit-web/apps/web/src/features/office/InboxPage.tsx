@@ -6,7 +6,8 @@
 // A question says who asked it -- read from its mission -- and, when it came from a part of a team, that its lead moved
 // it up: what reaches the person from below is only what is theirs to decide. Its words are the server's, plain text.
 //
-// ACCEPTED WORK ITS DESK COULD NOT TAKE (0.8.2) opens the employee's desk, where it is published or let go.
+// ACCEPTED WORK ITS DESK COULD NOT TAKE (0.8.2) opens the employee's desk, where it is published or let go. What was sent
+// outside and nobody can tell the fate of (0.9.0) leads to its mission, where what is known of it stands.
 //
 // NOTICES (0.8.2) are apart from the decisions: a report delivered to the owner is read and marked as read, never
 // decided, and never counted among what waits for a decision. A live re-read keeps the pages loaded and the place in the
@@ -25,6 +26,7 @@ import { hrefOf, type OfficeGo, type OfficeKeep, type OfficeParams } from "../..
 import { useResource } from "../../hooks/useResource";
 import { useI18n } from "../../i18n";
 import { get } from "../../services/api";
+import { useAppEvent, useAppStream } from "../../services/events/AppEvents";
 import { ApprovalCard } from "../governance/ApprovalCard";
 import { office, useOfficeRead } from "./api";
 import { usePagedList } from "./pagedList";
@@ -204,6 +206,11 @@ function Item({ item, go, onDone }: { item: InboxItem; go: Go; onDone: () => voi
               {t("office.inbox.openDesk")}
             </Button>
           )}
+          {open && item.kind === "reconciliation" && (
+            <Button className={o.touch} appearance="primary" onClick={() => go("mission", item.missionId)}>
+              {t("office.inbox.settle")}
+            </Button>
+          )}
           {open && item.kind === "blocked" && (
             <Button className={o.touch} appearance="primary" disabled={act.busy || !canCommand} onClick={() => command("retry")}>
               {t("office.mission.action.retry")}
@@ -293,30 +300,34 @@ function Items({ first, state, category, go, onDone }: { first: Inbox; state: "o
   );
 }
 
+// Read again as one is asked for, decided or taken back: what is approved here is what waits now.
 function PendingApprovalsPanel({ onDecided }: { onDecided: () => void }) {
+  const { t } = useI18n();
   const o = useOfficeStyles();
-  const pending = useResource<ApprovalView[]>(
-    (signal) =>
-      get<ApprovalList>("/api/governance/approvals?state=pending", signal)
-        .then((res) => (Array.isArray(res?.approvals) ? res.approvals : []))
-        .catch(() => []),
-    [],
-  );
+  const { generation } = useAppStream();
+  const pending = useResource<ApprovalView[]>((signal) => get<ApprovalList>("/api/governance/approvals?state=pending", signal).then((r) => r.approvals), [], { refreshKey: generation });
+  useAppEvent("approval.changed", () => void pending.reload());
   const items = pending.data ?? [];
+  if (pending.error !== null)
+    return (
+      <MessageBar intent="warning">
+        <MessageBarBody>{t("office.inbox.approvals.unread", { error: pending.error })}</MessageBarBody>
+      </MessageBar>
+    );
   if (items.length === 0) return null;
   return (
     <section aria-labelledby="inbox-pending-approvals-heading" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div className={o.between}>
         <div className={o.row}>
           <Text as="h2" id="inbox-pending-approvals-heading" size={400} weight="semibold" className={o.headingReset}>
-            Pending protected action approvals
+            {t("office.inbox.approvals.title")}
           </Text>
           <Badge appearance="tint" color="warning">
             {items.length}
           </Badge>
         </div>
         <Link href={hrefOf({ view: { view: "governance", page: "approvals", item: null }, settings: null })}>
-          Open Governance → Approvals
+          {t("office.inbox.approvals.all")}
         </Link>
       </div>
       {items.map((a) => (

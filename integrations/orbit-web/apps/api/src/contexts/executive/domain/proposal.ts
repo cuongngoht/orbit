@@ -15,8 +15,13 @@
 // (0.8.2) The answer's INTENT (intent.ts) decides whether a mission is kept at all: only with a plan of departments that
 // reads as written (SINGLE_DEPARTMENT_MISSION or MULTI_DEPARTMENT_MISSION) -- a question, a record already accepted or a
 // mission already given makes no new mission. The repositories a mission brings are named by the G# labels the turn gave.
-import { checkMissionFields, isMissionIntent, type ExecutiveIntent, type MissionProposal, type MissionRepositoryRequest } from "@orbit-web/contracts";
+//
+// (0.9.0) A plan of the owner's day (day-plan.ts) is taken out of the text shown as the others are. And no mission is kept
+// from an answer about what waits for the owner on Orbit Today: work found there is handed over from there, where they see
+// what goes along with it, and where it is given once however often it is asked for.
+import { checkMissionFields, INTENT_LIMITS, isMissionIntent, type ExecutiveIntent, type MissionProposal, type MissionRepositoryRequest } from "@orbit-web/contracts";
 import { labelOf, NO_LABELS, type ContextLabels } from "./context.js";
+import { dayPlanBlocks } from "./day-plan.js";
 import { intentBlocks, planShapeProblem, readIntent, routeOf } from "./intent.js";
 import { profileBlocks } from "./profile-draft.js";
 import { staffingBlocks } from "./staffing.js";
@@ -30,10 +35,24 @@ export interface ReadAnswer {
   note: string | null;
   // What the answer is (its plan's route set when its mission was kept; its problems are found where the company is).
   intent: ExecutiveIntent;
-  // The last staffing plan and profile draft the answer held, as written (null: none).
+  // The last staffing plan, profile draft and plan of the day the answer held, as written (null: none).
   staffing: string | null;
   profile: string | null;
+  dayPlan: string | null;
 }
+
+// Every thing of the owner's day the answer speaks of, those it did not list among them: a page can then say what each
+// label in its text is.
+function withCited(work: ExecutiveIntent["work"], text: string, labels: ContextLabels): ExecutiveIntent["work"] {
+  const cited = [...text.matchAll(/\[([^\]\n]{1,80})\]/g)].flatMap((m) => (m[1] as string).match(/\bW\d{1,3}\b/g) ?? []);
+  const more = [...new Set(cited)].flatMap((label) => {
+    const w = labels.work[label];
+    return w === undefined || work.some((x) => x.label === label) ? [] : [{ label, key: w.key }];
+  });
+  return [...work, ...more].slice(0, INTENT_LIMITS.work);
+}
+
+const FROM_TODAY = "This is about work that waits for you on Orbit Today, so the mission the CEO wrote was not kept: hand the work over from there, where you see what goes along with it.";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -67,15 +86,17 @@ function fieldsOf(v: Record<string, unknown>, repositories: MissionRepositoryReq
 export function readAnswer(written: string, labels: ContextLabels = NO_LABELS): ReadAnswer {
   const staffed = staffingBlocks(written);
   const drafted = profileBlocks(staffed.text);
-  const decided = intentBlocks(drafted.text);
+  const day = dayPlanBlocks(drafted.text);
+  const decided = intentBlocks(day.text);
   const intent = readIntent(decided.last, labels);
-  const mission = readMission(decided.text, labels, intent.notes);
-  return { ...kept(intent, mission), staffing: staffed.last, profile: drafted.last };
+  const read = kept(intent, readMission(decided.text, labels, intent.notes));
+  return { ...read, intent: { ...read.intent, work: withCited(read.intent.work, read.text, labels) }, staffing: staffed.last, profile: drafted.last, dayPlan: day.last };
 }
 
 // A mission is kept only with a plan of departments that reads as written; the plan's route is said with it.
-function kept(intent: ExecutiveIntent, m: { text: string; proposal: MissionProposal | null; note: string | null; written: boolean }): Omit<ReadAnswer, "staffing" | "profile"> {
+function kept(intent: ExecutiveIntent, m: { text: string; proposal: MissionProposal | null; note: string | null; written: boolean }): Omit<ReadAnswer, "staffing" | "profile" | "dayPlan"> {
   const planned = isMissionIntent(intent.kind);
+  if (m.written && intent.work.length > 0) return { text: m.text, proposal: null, note: FROM_TODAY, intent };
   if (!planned) return { text: m.text, proposal: null, note: m.written ? "The CEO wrote a mission without deciding which departments it needs, so it was not kept: ask it again." : null, intent };
   if (!m.written) return { text: m.text, proposal: null, note: "The CEO planned work for departments but wrote no mission: ask it again.", intent };
   const shape = planShapeProblem(intent);

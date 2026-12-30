@@ -1,16 +1,16 @@
 # syntax=docker/dockerfile:1.7
 #
-# Orbit Web 0.8.2: ONE unified image for every Orbit Web role -- the NestJS API and React web app, the allocator,
+# Orbit Web 0.9.0-rc01: ONE unified image for every Orbit Web role -- the NestJS API and React web app, the allocator,
 # session sandboxes, an AI employee's tool plane (non-root `employee`, uid 20001), an AI employee's model plane
 # (non-root `orbit`, uid 10001), and the allocator's storage helper (`xfsprogs`, `btrfs-progs`, `util-linux`,
 # `e2fsprogs` -- run privileged with no network by the allocator alone, never by an employee).
 # Built from the REPOSITORY ROOT:
 #
-#   docker build -f integrations/orbit-web/docker/Dockerfile -t orbit-web:0.8.2 .
+#   docker build -f integrations/orbit-web/docker/Dockerfile -t orbit-web:0.9.0-rc01 .
 #
 # Behind a TLS-inspecting proxy, hand its CA to the build steps that download (never kept in a layer):
 #
-#   docker build --secret id=ca,src=/path/to/ca.pem -f integrations/orbit-web/docker/Dockerfile -t orbit-web:0.8.2 .
+#   docker build --secret id=ca,src=/path/to/ca.pem -f integrations/orbit-web/docker/Dockerfile -t orbit-web:0.9.0-rc01 .
 #
 # Every input is pinned: the base image by digest, npm packages by package-lock.json and exact versions, the GitHub
 # CLI, jq, tini and CPython release files by SHA-256 per architecture, the Antigravity CLI's release archive by SHA-512
@@ -82,7 +82,7 @@ RUN node /tmp/build-engine-subset.mjs \
 # --- the official CLIs, pinned ---------------------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS tools
 ARG TARGETARCH
-ARG CLAUDE_CODE_VERSION=2.1.328
+ARG CLAUDE_CODE_VERSION=2.1.358
 ARG GH_VERSION=2.89.0
 ARG GH_SHA256_AMD64=d0422caade520530e76c1c558da47daebaa8e1203d6b7ff10ad7d6faba3490d8
 ARG GH_SHA256_ARM64=9e64a623dfc242990aa5d9b3f507111149c4282f66b68eaad1dc79eeb13b9ce5
@@ -217,7 +217,7 @@ RUN --mount=type=secret,id=ca,required=false \
 # containers, non-root UIDs, read-only rootfs, dropped capabilities, strict mount lists, isolated internal networks,
 # plane-specific PATH/ENV, no /etc/claude-code, and no pre-created /connection mountpoint).
 FROM ${NODE_IMAGE}
-ARG WEB_VERSION=0.8.2
+ARG WEB_VERSION=0.9.0-rc01
 LABEL org.opencontainers.image.title="Orbit Web" \
       org.opencontainers.image.description="Self-hosted, governed Orbit Web with unified sandbox runtime and Orbit plugin." \
       org.opencontainers.image.version="${WEB_VERSION}" \

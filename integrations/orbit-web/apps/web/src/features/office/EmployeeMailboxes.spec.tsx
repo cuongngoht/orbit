@@ -19,7 +19,7 @@ beforeEach(() => rememberSession(authSession()));
 afterEach(() => rememberSession(null));
 
 const ACCESS_PATH = `/api/employees/${EMP_ANA}/access`;
-const accessWith = (mailboxes: MailboxGrantView[]): EmployeeAccess => ({ employeeId: EMP_ANA, departmentId: null, assistantOf: null, rules: [], effective: [], mailboxes });
+const accessWith = (mailboxes: MailboxGrantView[]): EmployeeAccess => ({ employeeId: EMP_ANA, departmentId: null, assistantOf: null, rules: [], effective: [], mailboxes, conversations: [] });
 
 function office(mailboxes: MailboxGrantView[], saved?: (body: unknown) => MailboxGrantView) {
   return fakeApi()

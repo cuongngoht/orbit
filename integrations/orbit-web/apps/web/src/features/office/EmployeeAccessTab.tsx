@@ -1,10 +1,11 @@
-// ONE EMPLOYEE'S ACCESS (0.8.2): what it holds of the company's repositories, MCP servers and mailboxes -- and which layer
-// decided each (the company's default or ceiling, its department, its own setting, or the lead that engaged it) -- with
+// ONE EMPLOYEE'S ACCESS (0.8.2): what it holds of the company's repositories, MCP servers, mailboxes and Teams accounts --
+// and which layer decided each (the company's default or ceiling, its department, its own setting, or the lead that engaged it) -- with
 // its OWN settings beside them: a restriction below what its department gives, or an exception a person authorizes, up to
 // the company's ceiling and never past a mandatory restriction. A temporary assistant holds at most what its lead holds
 // and is offered restrictions only. What the company and the department set is changed on their own pages, and read
 // here live: nothing of it is copied into the employee. Orbit Web uses each connector's and mailbox's sign-in on the
-// employee's behalf; it never enters its sandbox. Then its own mailbox grants, and whom it may give work to.
+// employee's behalf; it never enters its sandbox. Then its own grants on mailboxes and on Teams conversations, and whom it
+// may give work to.
 import { Badge, Button, Field, Input, Link, MessageBar, MessageBarBody, Radio, RadioGroup, Select, Spinner, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { Add16Regular, PeopleSwap16Regular, ShieldLock16Regular } from "@fluentui/react-icons";
 import { type DelegationGrantView, type EmployeeAccess, type EmployeeDetail, type Roster } from "@orbit-web/contracts";
@@ -14,6 +15,7 @@ import { officeHref } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n } from "../../i18n";
 import { get } from "../../services/api";
+import { ConversationGrants } from "../teams/ConversationGrants";
 import { AccessRules, resourcesOf } from "./AccessRules";
 import { office, wholeRoster } from "./api";
 import { EmployeeMailboxes } from "./EmployeeMailboxes";
@@ -247,11 +249,19 @@ export function AccessTab({ e, onChanged }: { e: EmployeeDetail; onChanged: () =
         <AccessRules scope="employee" path={`/api/employees/${e.id}/access`} resources={resourcesOf(a.effective)} rules={a.rules} effective={a.effective} assistant={a.assistantOf !== null} onSaved={access.reload} />
       </section>
       {a.assistantOf === null ? (
-        <EmployeeMailboxes employee={e} start={a.mailboxes} />
+        <>
+          <EmployeeMailboxes employee={e} start={a.mailboxes} />
+          <ConversationGrants holder={{ kind: "employee", id: e.id, name: e.name }} start={a.conversations} />
+        </>
       ) : (
-        <Text size={200} className={o.muted}>
-          {t("office.access.assistantMailboxes", { name: e.name, lead: a.assistantOf.name })}
-        </Text>
+        <>
+          <Text size={200} className={o.muted}>
+            {t("office.access.assistantMailboxes", { name: e.name, lead: a.assistantOf.name })}
+          </Text>
+          <Text size={200} className={o.muted}>
+            {t("teams.grants.assistant", { name: e.name, lead: a.assistantOf.name })}
+          </Text>
+        </>
       )}
       <DelegationCard employee={e} onChanged={onChanged} />
     </div>

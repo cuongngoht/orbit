@@ -22,6 +22,7 @@ import { DESK_PUBLISH_JOB, OWNER_WAIT_MS, WorkspacePublisher } from "../../src/c
 import { cutShort, failedPublish, frozenDesk, movedSince, unreadableTree } from "../../src/contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
 import { DomainError } from "../../src/contexts/shared/domain.js";
+import { EventDispatcher } from "../../src/contexts/shared/infrastructure/consumers.js";
 import { JobQueue } from "../../src/contexts/shared/infrastructure/jobs.js";
 import { DeskService } from "../../src/contexts/workforce/application/desk.service.js";
 import { EventBus } from "../../src/core/events/event-bus.js";
@@ -69,14 +70,20 @@ describe("accepted work its desk could not take: kept, told, published or let go
   const publishUrl = (assignmentId: string) => `/api/employees/${employee.id}/desk/kept/${assignmentId}/publish`;
   const letGoUrl = (assignmentId: string) => `/api/employees/${employee.id}/desk/kept/${assignmentId}/let-go`;
 
-  // A publish job that failed, tried again now rather than after its pause.
+  // A publish job that failed, tried again now rather than after its pause -- once it has been given one: what a try came to
+  // is told on the publication a moment before its job is put back, and until then there is no pause to cut short.
   async function retryNow(): Promise<void> {
+    const underWay = async (): Promise<number> => Number((await h.sql("SELECT count(*) AS n FROM workforce.jobs WHERE account_id = $1 AND kind = 'desk.publish' AND state = 'leased'", [account()]))[0]?.n);
+    await eventually(underWay, (n) => n === 0, 10_000);
     await h.sql("UPDATE workforce.jobs SET run_at = now() WHERE account_id = $1 AND kind = 'desk.publish' AND state = 'retry_wait'", [account()]);
     h.app.get(JobQueue).kick();
   }
 
-  // Every publish job of the account still to come, run now and finished: what a test then counts is its own doing.
+  // What happened told to whoever waits for it, and every publish job of the account still to come run now and finished: what
+  // a test then counts is its own doing. (An acceptance asks the desk through the event of it: until that is delivered, there
+  // is no job of it to see.)
   async function quiet(): Promise<void> {
+    await h.app.get(EventDispatcher).drained();
     await eventually(
       async () => {
         await h.sql("UPDATE workforce.jobs SET run_at = now() WHERE account_id = $1 AND kind = 'desk.publish' AND state IN ('ready', 'retry_wait')", [account()]);
@@ -103,12 +110,17 @@ describe("accepted work its desk could not take: kept, told, published or let go
     return root.id;
   }
 
-  // Accepted once its attempt is over (no run of it live): only the acceptance asks the desk -- accepted while the attempt
-  // is still ending, the attempt's end would ask it too, a second asker of the same claim.
+  // Accepted once its attempt is over, and its worker has let go of it: only the acceptance asks the desk -- accepted while
+  // the attempt is still ending, the attempt's end would ask it too, a second asker of the same claim. (Its run is recorded
+  // as ended a moment before its worker asks the desk for it; letting go of the run is the last thing it does.) And told to
+  // whoever waits for it: the job that asks is there.
   async function acceptEnded(id: string): Promise<string> {
     const root = rootOf(await handedIn(id));
-    await eventually(() => runOf(root.id), (r) => r !== undefined && !["starting", "running", "unknown"].includes(String(r.state)), 15_000);
-    return accept(id);
+    const live = async (): Promise<number> => (await h.sql("SELECT 1 FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND (state IN ('starting', 'running', 'unknown') OR lease_owner IS NOT NULL)", [account(), root.id])).length;
+    await eventually(live, (n) => n === 0, 15_000);
+    await accept(id);
+    await h.app.get(EventDispatcher).drained();
+    return root.id;
   }
 
   // A mission's tree the desk's quota cannot hold, accepted and kept: its assignment.
@@ -543,9 +555,8 @@ describe("accepted work its desk could not take: kept, told, published or let go
       assert.deepEqual([kept?.refusal, kept?.version], ["quota", 2]);
       assert.deepEqual((await keptRead(assignmentId)).asked, { assignmentId, state: "kept", deskVersion: before_, reason: String(kept?.reason) });
 
-      // The owner gives the desk room and publishes it (claim 3); the desk's answer to that is held back too. Every other
-      // job asking on for the employee has ended first (the worker's, should acceptance have come as the run ended): only
-      // the one waiting on the first answer is left, so the person's ask is the first of claim 3.
+      // The owner gives the desk room and publishes it (claim 3); the desk's answer to that is held back too. Only the job
+      // the acceptance made is left, waiting on the first answer, so the person's ask is the first of claim 3.
       await eventually(async () => (await h.sql("SELECT state FROM workforce.jobs WHERE account_id = $1 AND kind = 'desk.publish' AND state IN ('ready', 'retry_wait', 'leased')", [account()])).map((j) => String(j.state)), (left) => left.length === 1 && left[0] === "leased", 10_000);
       quota(64);
       sandbox.publishHolds.set(`${assignmentId}#3`, new Promise<void>((resolve) => (answerNew = resolve)));

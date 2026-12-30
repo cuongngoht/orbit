@@ -1,6 +1,7 @@
-// THE INPUT A TEMPLATE'S MISSION WAS GIVEN (0.8.2): kept beside the mission, in the transaction that made it, with the
-// SHA-256 of its canonical JSON. It is data its root attempts read as /input/request.json -- never words of the
-// mission's title, goal or brief -- and it is never changed: a mission keeps the input it was made for.
+// THE INPUT A MISSION WAS GIVEN (0.8.2: a template's; 0.9.0: also one a person gave from what waits for them): kept beside
+// the mission, in the transaction that made it, with the SHA-256 of its canonical JSON. It is data its root attempts read as
+// /input/request.json -- never words of the mission's title, goal or brief -- and it is never changed: a mission keeps the
+// input it was made for.
 import { Inject, Injectable } from "@nestjs/common";
 import type { TemplateInput } from "@orbit-web/contracts";
 import { Db, jsonParam } from "../../../infra/db/db.js";

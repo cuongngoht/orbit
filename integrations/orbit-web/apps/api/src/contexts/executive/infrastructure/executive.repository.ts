@@ -42,6 +42,9 @@ export interface NewMessage {
   missionId?: string | null;
   turnId?: string | null;
   noticeKey?: string | null;
+  // (0.9.0) Of a CEO's answer, the things of Orbit Today at a provider it was written from (null: nothing of Orbit Today
+  // was given; none: only what waited inside Orbit).
+  givenItems?: readonly string[] | null;
   at: string;
 }
 
@@ -64,6 +67,8 @@ export interface TurnRecord {
   records: string[];
   // (0.8.2) What each label the turn gave the CEO names (read back when its answer is kept).
   labels: ContextLabels;
+  // (0.9.0) The things of Orbit Today at a provider it gave the CEO (null: nothing of Orbit Today).
+  given: string[] | null;
   createdAt: string;
   startedAt: string | null;
   endedAt: string | null;
@@ -83,6 +88,11 @@ const conversationOf = (r: Row): ConversationRecord => ({
 
 export const summaryOf = (c: ConversationRecord): ExecutiveConversationSummary => ({ id: c.id, title: c.title, messages: c.messages, createdAt: c.createdAt, lastMessageAt: c.lastMessageAt });
 
+const givenOf = (context: unknown): string[] | null => {
+  const given = (context as { given?: unknown } | null)?.given;
+  return Array.isArray(given) ? given.map(String) : null;
+};
+
 export const turnOf = (r: Row): TurnRecord => ({
   id: String(r.id),
   orbitId: String(r.account_id),
@@ -101,6 +111,7 @@ export const turnOf = (r: Row): TurnRecord => ({
   detail: strOrNull(r.detail),
   records: Array.isArray((r.context as { records?: unknown } | null)?.records) ? ((r.context as { records: unknown[] }).records.map(String)) : [],
   labels: labelsOf((r.context as { labels?: unknown } | null)?.labels),
+  given: givenOf(r.context),
   createdAt: iso(r.created_at) as string,
   startedAt: iso(r.started_at),
   endedAt: iso(r.ended_at),
@@ -127,6 +138,10 @@ export const turnView = (t: TurnRecord): ExecutiveTurn => ({
   endedAt: t.endedAt,
 });
 
+// What a CEO's answer says once it may not be shown any more: nothing.
+const NO_WORDS = { text: "", intent: null, proposal: null, proposalState: null, proposalNote: null, emptied: true } as const;
+export const withoutWords = (m: ExecutiveMessage): ExecutiveMessage => ({ ...m, ...NO_WORDS });
+
 // A message as a page shows it: `author.current` says whether the CEO who wrote it is still the CEO in office.
 export function messageView(r: Row, currentAppointmentId: string | null): ExecutiveMessage {
   const appointmentId = strOrNull(r.appointment_id);
@@ -145,6 +160,7 @@ export function messageView(r: Row, currentAppointmentId: string | null): Execut
     },
     text: String(r.text),
     partial: r.partial === true,
+    emptied: r.emptied_at !== null && r.emptied_at !== undefined,
     model: strOrNull(r.model),
     report: (r.report as ExecutiveReport | null) ?? null,
     proposal: (r.proposal as MissionProposal | null) ?? null,
@@ -202,8 +218,8 @@ export class ExecutiveRepository {
     );
     if (place === null) throw new Error(`no conversation ${m.conversationId}`);
     return this.db.one(
-      `INSERT INTO executive.messages (id, account_id, conversation_id, position, role, author_name, user_id, employee_id, appointment_id, appointment_revision, text, partial, model, effort, report, proposal, proposal_state, proposal_note, mission_id, turn_id, notice_key, created_at, intent)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb, $17, $18, $19, $20, $21, $22, $23::jsonb) RETURNING *`,
+      `INSERT INTO executive.messages (id, account_id, conversation_id, position, role, author_name, user_id, employee_id, appointment_id, appointment_revision, text, partial, model, effort, report, proposal, proposal_state, proposal_note, mission_id, turn_id, notice_key, created_at, intent, given_items)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb, $17, $18, $19, $20, $21, $22, $23::jsonb, $24) RETURNING *`,
       [
         m.id,
         m.orbitId,
@@ -228,6 +244,7 @@ export class ExecutiveRepository {
         m.noticeKey ?? null,
         m.at,
         m.intent === undefined || m.intent === null ? null : jsonParam(m.intent),
+        m.givenItems ?? null,
       ],
     );
   }
@@ -252,6 +269,37 @@ export class ExecutiveRepository {
 
   async setProposal(orbitId: string, messageId: string, state: ProposalState, missionId: string | null): Promise<Row | null> {
     return this.db.one("UPDATE executive.messages SET proposal_state = $3, mission_id = COALESCE($4, mission_id), version = version + 1 WHERE account_id = $1 AND id = $2 AND proposal IS NOT NULL RETURNING *", [orbitId, messageId, state, missionId]);
+  }
+
+  // The words of every CEO's answer that was written from one of these things of Orbit Today go -- and with them what the
+  // conversations' journals say of those answers. That it was answered, by whom and when stays.
+  async emptied(orbitId: string, itemIds: readonly string[], at: string): Promise<Row[]> {
+    const rows = await this.db.query(
+      `UPDATE executive.messages SET text = '', intent = NULL, proposal = NULL, proposal_state = NULL, proposal_note = NULL, emptied_at = $3, version = version + 1
+        WHERE account_id = $1 AND emptied_at IS NULL AND given_items && $2::uuid[] RETURNING *`,
+      [orbitId, itemIds, at],
+    );
+    if (rows.length === 0) return [];
+    await this.db.run("UPDATE executive.events SET data = jsonb_set(data, '{message}', (data->'message') || $4::jsonb) WHERE account_id = $1 AND conversation_id = ANY($2::uuid[]) AND data->'message'->>'id' = ANY($3::text[])", [
+      orbitId,
+      [...new Set(rows.map((r) => String(r.conversation_id)))],
+      rows.map((r) => String(r.id)),
+      jsonParam(NO_WORDS),
+    ]);
+    return rows;
+  }
+
+  // Of these messages, the things of Orbit Today at a provider each was written from.
+  async givenTo(orbitId: string, messageIds: readonly string[]): Promise<Map<string, string[]>> {
+    if (messageIds.length === 0) return new Map();
+    const rows = await this.db.query("SELECT id, given_items FROM executive.messages WHERE account_id = $1 AND id = ANY($2::uuid[]) AND emptied_at IS NULL AND cardinality(given_items) > 0", [orbitId, messageIds]);
+    return new Map(rows.map((r) => [String(r.id), r.given_items as string[]]));
+  }
+
+  // The runs of the answers on their way that were given one of these things.
+  async runsWith(orbitId: string, itemIds: readonly string[]): Promise<string[]> {
+    const rows = await this.db.query("SELECT run_id FROM executive.turns WHERE account_id = $1 AND state IN ('waiting', 'running') AND run_id IS NOT NULL AND context->'given' ?| $2::text[]", [orbitId, itemIds]);
+    return rows.map((r) => String(r.run_id));
   }
 
   // ---- turns --------------------------------------------------------------------------------------------------------
@@ -292,7 +340,7 @@ export class ExecutiveRepository {
     return row === null ? null : turnOf(row);
   }
 
-  async updateTurn(orbitId: string, id: string, from: readonly ExecutiveTurnState[], set: { state?: ExecutiveTurnState; requestMessageId?: string; responseMessageId?: string; runId?: string; waitingReason?: string | null; code?: string | null; detail?: string | null; context?: { records: string[]; labels: ContextLabels }; startedAt?: string; endedAt?: string }): Promise<TurnRecord | null> {
+  async updateTurn(orbitId: string, id: string, from: readonly ExecutiveTurnState[], set: { state?: ExecutiveTurnState; requestMessageId?: string; responseMessageId?: string; runId?: string; waitingReason?: string | null; code?: string | null; detail?: string | null; context?: Pick<TurnRecord, "records" | "labels" | "given">; startedAt?: string; endedAt?: string }): Promise<TurnRecord | null> {
     const sets = ["updated_at = now()", "version = version + 1"];
     const params: unknown[] = [orbitId, id, [...from]];
     const add = (sql: string, v: unknown) => {

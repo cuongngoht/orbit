@@ -1,7 +1,8 @@
 // EVENT SOURCES (0.8.2, Automation › Event sources): where the events automation reads come from -- a webhook an outside
 // system signs with a secret Orbit Web made (a system of its own, a GitHub repository, an Azure DevOps project), or
 // Orbit Web's own facts (a mission completed), or the mail arriving in one folder of a mailbox the account connected (an
-// email source, fixed to that folder when it is made). A source says what it takes; a change of that is a new revision. Its secret
+// email source, fixed to that folder when it is made), or what others write in one conversation of a person's Teams account
+// (0.9.0, fixed to it in the same way). A source says what it takes; a change of that is a new revision. Its secret
 // is shown once, when it is made, and a new one may let the one it replaces verify a while longer, so the sender can be
 // changed without losing an event. A source is paused (its events are kept, ignored) or retired for ever, never deleted.
 // One source has a page of its own (#/office/automation/sources/<id>) with the events it sent, newest first: what each
@@ -55,6 +56,8 @@ import { useResource } from "../../hooks/useResource";
 import { useStillAhead } from "../../hooks/useStillAhead";
 import { useI18n, type MessageKey } from "../../i18n";
 import { isStale } from "../../services/api";
+import { ConversationPicker } from "../teams/Choices";
+import { Listens, ListeningFacts } from "../teams/Listening";
 import { useOfficeRead } from "./api";
 import { automation } from "./automationApi";
 import { PROVIDER_NAME } from "../settings/emailWords";
@@ -69,6 +72,7 @@ export const KIND_KEYS: Record<EventSourceKind, MessageKey> = {
   azure_devops: "office.source.kind.azure_devops",
   internal: "office.source.kind.internal",
   email: "office.source.kind.email",
+  microsoft_teams: "office.source.kind.microsoft_teams",
 };
 
 const STATE_KEYS: Record<EventSourceState, MessageKey> = { active: "office.source.state.active", paused: "office.source.state.paused", retired: "office.source.state.retired" };
@@ -84,8 +88,13 @@ export const IGNORED_KEYS: Record<IgnoredReason, MessageKey> = {
   own_mail: "office.event.ignored.own_mail",
   auto_reply: "office.event.ignored.auto_reply",
 };
-// The event types an internal or an email source takes, as a person reads them.
-const OWN_TYPE_KEYS: Readonly<Record<string, MessageKey>> = { MissionCompleted: "office.source.internal.MissionCompleted", MailReceived: "office.source.email.MailReceived" };
+// The event types a source takes that no outside system sends, as a person reads them.
+const OWN_TYPE_KEYS: Readonly<Record<string, MessageKey>> = {
+  MissionCompleted: "office.source.internal.MissionCompleted",
+  ReviewWaiting: "office.source.internal.ReviewWaiting",
+  MailReceived: "office.source.email.MailReceived",
+  TeamsMessageReceived: "office.source.teams.TeamsMessageReceived",
+};
 const ownTypeKey = (type: string): MessageKey => OWN_TYPE_KEYS[type] ?? "office.source.internal.other";
 
 const useStyles = makeStyles({
@@ -104,19 +113,21 @@ const kb = (bytes: number): string => String(Math.round(bytes / 1024));
 
 // ---- how a sender is set up -------------------------------------------------------------------------------------------
 
+const HOW: Record<Exclude<EventSourceKind, "internal" | "email" | "microsoft_teams">, MessageKey> = { generic_webhook: "office.source.how.generic_webhook", github: "office.source.how.github", azure_devops: "office.source.how.azure_devops" };
+
 function HowToSend({ source }: { source: EventSourceView }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
   if (source.kind === "email") return <Text size={200}>{source.mailbox === null ? t("office.source.how.emailNone") : t("office.source.how.email", { folder: source.mailbox.folderName, mailbox: source.mailbox.mailbox })}</Text>;
-  if (source.hookPath === null) return <Text size={200}>{t("office.source.how.internal")}</Text>;
-  const how: Record<Exclude<EventSourceKind, "internal" | "email">, MessageKey> = { generic_webhook: "office.source.how.generic_webhook", github: "office.source.how.github", azure_devops: "office.source.how.azure_devops" };
+  if (source.kind === "microsoft_teams") return <Listens c={source.conversation} />;
+  if (source.kind === "internal" || source.hookPath === null) return <Text size={200}>{t("office.source.how.internal")}</Text>;
   return (
     <div className={o.stack}>
       <Text size={200} className={s.address}>
         {hookAddress(source.hookPath)}
       </Text>
-      <Text size={200}>{t(how[source.kind as Exclude<EventSourceKind, "internal" | "email">], { tolerance: source.settings.toleranceSeconds })}</Text>
+      <Text size={200}>{t(HOW[source.kind], { tolerance: source.settings.toleranceSeconds })}</Text>
       <Text size={200} className={o.muted}>
         {t("office.source.how.reach", { path: source.hookPath })}
       </Text>
@@ -236,6 +247,7 @@ function SourceFacts({ source }: { source: EventSourceView }) {
           : t("office.source.takesInternal", { types: st.eventTypes.map((x) => t(ownTypeKey(x))).join(", "), matches: st.matchesPerEvent })}
       </dd>
       {source.mailbox !== null && <MailboxFacts m={source.mailbox} />}
+      {source.conversation !== null && <ListeningFacts c={source.conversation} />}
       {webhook && (
         <>
           <dt className={o.dt}>{t("office.source.facts.secret")}</dt>
@@ -398,10 +410,11 @@ interface SourceDraft {
   tolerance: string;
   matches: string;
   eventTypes: string[];
-  // An email source's: the mailbox connection and the folder (Microsoft) or label (Gmail) it watches -- chosen when it is
-  // made, fixed afterwards.
+  // An email source's: the mailbox connection and the folder (Microsoft) or label (Gmail) it watches; a Teams source's: the
+  // account's connection and the conversation it listens to -- chosen when it is made, fixed afterwards.
   connectionId: string;
   folderId: string;
+  conversation: string;
 }
 
 function draftOf(s: EventSourceView | null): SourceDraft {
@@ -416,12 +429,19 @@ function draftOf(s: EventSourceView | null): SourceDraft {
     tolerance: String(st.toleranceSeconds),
     matches: String(st.matchesPerEvent),
     eventTypes: [...st.eventTypes],
-    connectionId: s?.mailbox?.connectionId ?? "",
+    connectionId: s?.mailbox?.connectionId ?? s?.conversation?.connectionId ?? "",
     folderId: s?.mailbox?.folderId ?? "",
+    conversation: s?.conversation?.key ?? "",
   };
 }
 
 const intOf = (v: string): number => (v.trim() === "" ? Number.NaN : Number(v.trim()));
+
+// What a new source reads, where a person chooses that.
+function readsOf(d: SourceDraft): Record<string, unknown> {
+  if (d.kind === "email") return { mailbox: { connectionId: d.connectionId, folderId: d.folderId } };
+  return d.kind === "microsoft_teams" ? { conversation: { connectionId: d.connectionId, key: d.conversation } } : {};
+}
 
 function settingsOf(d: SourceDraft): Record<string, unknown> {
   const maxBodyBytes = d.maxKb.trim() === kb(d.bytes) ? d.bytes : intOf(d.maxKb) * 1024;
@@ -441,8 +461,7 @@ function SourceForm({ initial, onSaved, onCancel }: { initial: EventSourceView |
   const set = (patch: Partial<SourceDraft>) => setD((now) => ({ ...now, ...patch }));
   const L = AUTOMATION_LIMITS;
   const save = async () => {
-    const mailbox = d.kind === "email" ? { mailbox: { connectionId: d.connectionId, folderId: d.folderId } } : {};
-    const body = base === null ? { name: d.name.trim(), description: d.description.trim(), kind: d.kind, settings: settingsOf(d), ...mailbox } : { name: d.name.trim(), description: d.description.trim(), settings: settingsOf(d) };
+    const body = base === null ? { name: d.name.trim(), description: d.description.trim(), kind: d.kind, settings: settingsOf(d), ...readsOf(d) } : { name: d.name.trim(), description: d.description.trim(), settings: settingsOf(d) };
     // Held to the rules the API holds it to before it is sent.
     const checked = base === null ? checkCreateEventSource(body) : checkUpdateEventSource(body, base.kind);
     setProblems(checked.ok ? [] : checked.errors);
@@ -469,8 +488,8 @@ function SourceForm({ initial, onSaved, onCancel }: { initial: EventSourceView |
   };
   const title = base === null ? t("office.source.form.createTitle") : t("office.source.form.editTitle", { name: base.name });
   const webhook = isWebhookKind(d.kind);
-  // A new email source is made only once its folder is chosen.
-  const folderMissing = base === null && d.kind === "email" && (d.connectionId === "" || d.folderId === "");
+  // A new source that reads for the account is made only once it is chosen what.
+  const unchosen = base === null && ((d.kind === "email" && d.folderId === "") || (d.kind === "microsoft_teams" && d.conversation === ""));
   return (
     <section className={o.item} aria-label={title}>
       <Text weight="semibold">{title}</Text>
@@ -509,6 +528,14 @@ function SourceForm({ initial, onSaved, onCancel }: { initial: EventSourceView |
           ) : (
             <Text size={200} className={o.muted}>
               {base.mailbox === null ? t("office.source.how.emailNone") : t("office.source.mailbox.fixed", { folder: base.mailbox.folderName, mailbox: base.mailbox.mailbox })}
+            </Text>
+          ))}
+        {d.kind === "microsoft_teams" &&
+          (base === null ? (
+            <ConversationPicker connectionId={d.connectionId} chosen={d.conversation} onChange={(connectionId, conversation) => set({ connectionId, conversation })} />
+          ) : (
+            <Text size={200} className={o.muted}>
+              {base.conversation === null ? t("teams.source.nothing") : t("teams.source.fixed", { name: base.conversation.name, account: base.conversation.account })}
             </Text>
           ))}
         <div className={o.formGrid}>
@@ -565,7 +592,7 @@ function SourceForm({ initial, onSaved, onCancel }: { initial: EventSourceView |
         )}
         <ProblemBar problem={problem} />
         <div className={o.row}>
-          <Button type="submit" appearance="primary" className={o.touch} icon={busy ? <Spinner size="extra-tiny" /> : undefined} disabled={busy || d.name.trim() === "" || folderMissing}>
+          <Button type="submit" appearance="primary" className={o.touch} icon={busy ? <Spinner size="extra-tiny" /> : undefined} disabled={busy || d.name.trim() === "" || unchosen}>
             {base === null ? t("office.source.form.create") : t("office.automation.save")}
           </Button>
           <Button className={o.touch} disabled={busy} onClick={onCancel}>

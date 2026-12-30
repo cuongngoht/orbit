@@ -25,12 +25,14 @@ import {
   isWorkforceId,
   type EmailConnectionView,
   type EmailProviderKind,
+  type EmailProviderStatus,
   type EmailSetupView,
   type StartedEmailSignIn,
 } from "@orbit-web/contracts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import type { Owner } from "../../../modules/auth/principal.js";
+import { pkce } from "../../../infra/oauth/oauth.js";
 import { SecretBox, SecretBoxError } from "../../../infra/security/secret-box.js";
 import { AccessHooks } from "../../../modules/governance/access-hooks.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
@@ -40,11 +42,10 @@ import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { EmailConnectionRepository, type EmailConnectionRecord, type SignedIn } from "../infrastructure/connections.repository.js";
 import { MailboxGrantRepository } from "../infrastructure/mailbox-grants.repository.js";
 import { OutboundRepository } from "../infrastructure/outbound.repository.js";
-import { pkce } from "../infrastructure/oauth.js";
 import { refreshTokenBinding, verifierBinding } from "../infrastructure/sealing.js";
 import { EmailSignInRepository } from "../infrastructure/sign-ins.repository.js";
 import { EmailAccess, notConnected } from "./email-access.js";
-import { EMAIL_PROVIDERS, EmailProviderError, type EmailProvider, type EmailProviderRegistry, type EmailTokens } from "./email-provider.port.js";
+import { EMAIL_PROVIDERS, EmailProviderError, type EmailProvider, type EmailProviderRegistry, type EmailTokens, type RegisteredProvider } from "./email-provider.port.js";
 
 const CONNECTION = "Mailbox connection";
 const NAMES: Record<EmailProviderKind, string> = { microsoft: "Microsoft", google: "Google" };
@@ -89,9 +90,14 @@ export class EmailConnectionsService {
   // ---- reading ------------------------------------------------------------------------------------------------------
 
   // Which providers a mailbox can be connected at here, and where they send a person back.
-  setup(): EmailSetupView {
-    const redirectUri = this.providers.redirectUri;
-    return { providers: EMAIL_PROVIDER_KINDS.map((provider) => ({ provider, available: redirectUri !== null && this.providers.get(provider) !== null })), redirectUri };
+  async setup(): Promise<EmailSetupView> {
+    const { redirectUri } = this.providers;
+    const statusOf = async (provider: EmailProviderKind): Promise<EmailProviderStatus> => {
+      const registered = redirectUri === null ? null : await this.working(provider);
+      const url = registered?.approvalUrl ?? null;
+      return { provider, available: registered !== null, approval: url === null ? null : { read: url(false), send: url(true) } };
+    };
+    return { providers: await Promise.all(EMAIL_PROVIDER_KINDS.map(statusOf)), redirectUri };
   }
 
   list(orbitId: string): Promise<EmailConnectionView[]> {
@@ -110,9 +116,9 @@ export class EmailConnectionsService {
     const req = accepted(checkStartEmailSignIn(body));
     const owner = this.person(actor);
     const orbitId = actor.command.orbitId;
-    const { provider, redirectUri } = this.registered(req.provider);
+    const { provider, redirectUri, errand } = await this.registered(req.provider);
     const id = randomUUID();
-    const state = randomBytes(32).toString("base64url");
+    const state = `${errand}${randomBytes(32).toString("base64url")}`;
     const { verifier, challenge } = await pkce();
     const createdAt = now();
     const expiresAt = new Date(Date.parse(createdAt) + EMAIL_LIMITS.signInMinutes * 60_000).toISOString();
@@ -143,7 +149,7 @@ export class EmailConnectionsService {
     if (req.error !== null) {
       throw conflictWith("sign_in_declined", `${NAMES[signIn.provider]} did not finish the sign-in (${req.error})${req.error === "access_denied" ? ": it was declined, or the organization does not allow Orbit Web" : ""}. Nothing was connected.`, { providerError: req.error });
     }
-    const { provider, redirectUri } = this.registered(signIn.provider);
+    const { provider, redirectUri } = await this.registered(signIn.provider);
     let verifier: string;
     try {
       verifier = this.box.open(signIn.verifierSealed, verifierBinding(orbitId, signIn.id));
@@ -229,7 +235,7 @@ export class EmailConnectionsService {
     this.access.forget(orbitId, id);
     for (const employeeId of revoked.employees) this.hooks.changed(orbitId, { employeeId, cause: "a mailbox the employee could read was disconnected" });
     for (const departmentId of revoked.departments) this.hooks.changed(orbitId, { departmentId, cause: "a mailbox the department's employees could read was disconnected" });
-    const provider = this.providers.get(ended.view.provider);
+    const provider = (await this.working(ended.view.provider))?.provider ?? null;
     const sealed = ended.refreshSealed;
     if (provider !== null && sealed !== null) await this.endSignIn(provider, ended.subject, id, () => this.box.open(sealed, refreshTokenBinding(orbitId, id)), "a disconnected mailbox's sign-in");
     return this.get(orbitId, id);
@@ -243,12 +249,23 @@ export class EmailConnectionsService {
     return actor.owner;
   }
 
-  private registered(kind: EmailProviderKind): { provider: EmailProvider; redirectUri: string } {
-    const redirectUri = this.providers.redirectUri;
-    if (redirectUri === null) throw new DomainError("unavailable", "email_unavailable", "This installation has no public origin (ORBIT_WEB_PUBLIC_ORIGIN): a mailbox's provider would have nowhere to send a person back. Its operator sets one.");
-    const provider = this.providers.get(kind);
-    if (provider === null) throw new DomainError("unavailable", "email_provider_unavailable", `This installation has not registered Orbit Web with ${NAMES[kind]}: its operator sets ORBIT_WEB_EMAIL_${kind.toUpperCase()}_CLIENT_ID and ORBIT_WEB_EMAIL_${kind.toUpperCase()}_CLIENT_SECRET.`);
-    return { provider, redirectUri };
+  // A provider as it is registered here, or what stands in the way, for the person who is about to sign in there.
+  private async registered(kind: EmailProviderKind): Promise<RegisteredProvider> {
+    if (this.providers.redirectUri === null) throw new DomainError("unavailable", "email_unavailable", "This installation has no public origin (ORBIT_WEB_PUBLIC_ORIGIN): a mailbox's provider would have nowhere to send a person back. Its operator sets one.");
+    const found = await this.providers.get(kind).catch((err: unknown) => {
+      throw signInRefusal(err);
+    });
+    if (found !== null) return found;
+    if (kind === "microsoft") throw new DomainError("unavailable", "email_provider_unavailable", "This installation has no working Microsoft app yet: whoever set Orbit Web up enters one in Settings › Connections › Microsoft Teams.");
+    throw new DomainError("unavailable", "email_provider_unavailable", `This installation has not registered Orbit Web with ${NAMES[kind]}: its operator sets ORBIT_WEB_EMAIL_${kind.toUpperCase()}_CLIENT_ID and ORBIT_WEB_EMAIL_${kind.toUpperCase()}_CLIENT_SECRET.`);
+  }
+
+  // The same, where having none that works is no failure.
+  private async working(kind: EmailProviderKind): Promise<RegisteredProvider | null> {
+    return this.providers.get(kind).catch((err: unknown) => {
+      if (err instanceof EmailProviderError) return null;
+      throw err;
+    });
   }
 
   private async record(orbitId: string, id: string, lock?: "update"): Promise<EmailConnectionRecord> {
@@ -276,7 +293,7 @@ export class EmailConnectionsService {
   // The code exchanged for the sign-in's tokens, and whose mailbox they reach: what a connection keeps of it (its refresh
   // token sealed for the connection it will be). A sign-in that gives no lasting access, or does not allow reading mail,
   // is refused before its mailbox is asked for (reading whose mailbox it is may need reading mail), and nothing of it is
-  // kept.
+  // kept. A connection sends only when its person asked for that HERE: a provider may name all they ever allowed the app.
   private async signedInAt(provider: EmailProvider, o: { code: string; state: string; verifier: string; redirectUri: string }, send: boolean, orbitId: string, id: string): Promise<{ signedIn: SignedIn; tokens: EmailTokens; refreshToken: string }> {
     try {
       const tokens = await provider.exchangeCode(o);
@@ -287,7 +304,7 @@ export class EmailConnectionsService {
       if (!canRead) throw conflictWith("sign_in_without_reading", "The sign-in did not allow reading mail, which is what Orbit Web connects a mailbox for. Nothing was connected: start again and allow it.");
       const who = await provider.identity(tokens.accessToken);
       const refreshSealed = this.box.seal(refreshToken, refreshTokenBinding(orbitId, id));
-      const signedIn: SignedIn = { subject: who.subject, mailbox: who.mailbox, displayName: who.displayName, scopes, canRead, canSend: provider.canSend(scopes), refreshSealed };
+      const signedIn: SignedIn = { subject: who.subject, mailbox: who.mailbox, displayName: who.displayName, scopes, canRead, canSend: send && provider.canSend(scopes), refreshSealed };
       return { signedIn, tokens, refreshToken };
     } catch (err) {
       throw signInRefusal(err);

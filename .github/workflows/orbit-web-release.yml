@@ -1,20 +1,35 @@
-# Orbit Web release -- a SCOPED exception to "no GitHub workflow" (ADR 0060). It publishes Orbit Web's single unified
-# image to GHCR (serving Orbit Web, the allocator, session sandboxes, and AI employee planes & storage helper) only
-# when a person starts it by hand, from main, with the version that integrations/orbit-web/package.json holds (and
-# every compose file names), and only after a reviewer of the `orbit-web-release` environment approves it (configure
-# that environment's required reviewers in the repository's settings before the first release). It moves `latest` only
-# when asked to, and never for a prerelease (x.y.z-beta1), which GitHub then shows as a prerelease, leaving the release
-# before it the latest. It records the image's immutable digest and writes the release notes from CHANGELOG.md. It
-# never pushes to a branch.
+# Orbit unified release (Orbit Engine plugin + Orbit Web) -- a SCOPED workflow that builds, verifies, publishes and
+# deploys BOTH:
+#   1. Orbit Engine plugin archive (`orbit-<version>.zip` + `.sha256`, via `git archive`, verified by `ship.mjs --ci`)
+#   2. Orbit Web unified multi-arch Docker image (`ghcr.io/<owner>/orbit-web:<version>` for amd64 + arm64, smoke-tested)
+#   3. Azure VM auto-deployment via Azure Managed Identity OIDC + `az vm run-command invoke` (no SSH, no static secrets)
+#
+# Automatic versioning:
+#   - Push to a release branch (`0.9.0`, `release-*`, `release/*`, `Release-*`): auto-increments `0.9.0-rc01` ->
+#     `0.9.0-rc02` -> `0.9.0-rc03` ..., creates GitHub Pre-release `v<version>`, pushes GHCR image, deploys to Azure VM.
+#   - Push / merge to `main`: drops `-rcXX` -> ships final release `v<base>` (e.g. `v0.9.0`, moves `:latest`, non-prerelease).
+#     Skips cleanly once `v<base>` is already published until `package.json` moves to the next release.
+#   - Manual `workflow_dispatch`: supports explicit `version` (optional), `deploy_only: true`, and opt-in `reset_db: true`.
 name: Orbit Web release
 
 on:
+  push:
+    branches:
+      - main
+      - "[0-9]*.[0-9]*.[0-9]*"
+      - "release-*"
+      - "release/*"
+      - "Release-*"
+    tags:
+      - "v*"
+      - "orbit-web-v*"
   workflow_dispatch:
     inputs:
       version:
-        description: "The Orbit Web version to publish (must equal integrations/orbit-web/package.json)"
-        required: true
+        description: "Optional explicit version (leave blank to auto-compute next rcXX on release branches or final x.y.z on main)"
+        required: false
         type: string
+        default: ""
       latest:
         description: "Also point the orbit-web latest tag at this release (refused for a prerelease)"
         required: false
@@ -25,6 +40,26 @@ on:
         required: false
         type: boolean
         default: true
+      deploy_azure:
+        description: "Deploy the published image to the Azure VM configured in the orbit-web-azure environment"
+        required: false
+        type: boolean
+        default: true
+      deploy_only:
+        description: "Skip checks/build/publish and deploy the already-published GHCR image for this version to Azure"
+        required: false
+        type: boolean
+        default: false
+      reset_db:
+        description: "DESTRUCTIVE (opt-in): back up PostgreSQL, destroy workforce storage and reset Orbit DB/data volumes (keeps Caddy TLS certs)"
+        required: false
+        type: boolean
+        default: false
+      reset_confirm:
+        description: "Required when reset_db=true: type the VM's ORBIT_WEB_NAME (e.g. orbit-web) to confirm"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -35,47 +70,117 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io/${{ github.repository_owner }}
-  VERSION: ${{ inputs.version }}
 
 jobs:
   verify:
-    name: Verify the version and every check
-    if: github.ref == 'refs/heads/main'
+    name: Resolve version, verify plugin and Orbit Web
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     outputs:
+      skip: ${{ steps.resolve.outputs.skip }}
+      version: ${{ steps.resolve.outputs.version }}
+      kind: ${{ steps.resolve.outputs.kind }}
+      latest: ${{ steps.resolve.outputs.latest }}
+      deploy_azure: ${{ steps.resolve.outputs.deploy_azure }}
+      deploy_only: ${{ steps.resolve.outputs.deploy_only }}
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
-      - name: The version asked is the version in the tree and of every image it names, and the changelog has it
+      - id: resolve
+        name: Resolve version, release kind, and branch policy
         env:
-          LATEST: ${{ inputs.latest }}
-        run: node integrations/orbit-web/scripts/release.mjs verify --version="$VERSION" --latest="$LATEST"
-      - name: Orbit Web checks
-        run: node integrations/orbit-web/scripts/ci.mjs
-      - name: Orbit's own suite and lint
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_LATEST: ${{ inputs.latest }}
+          INPUT_DEPLOY_AZURE: ${{ inputs.deploy_azure }}
+          INPUT_DEPLOY_ONLY: ${{ inputs.deploy_only }}
         run: |
-          node --test
-          node cli/check-five-lines.mjs src cli skills --strict
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_VERSION" ]; then
+            info="$(node integrations/orbit-web/scripts/set-version.mjs next --ref="$REF" --version="$INPUT_VERSION")"
+          else
+            info="$(node integrations/orbit-web/scripts/set-version.mjs next --ref="$REF")"
+          fi
+          SKIP="$(printf '%s' "$info" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0,"utf8")).skip)')"
+          REASON="$(printf '%s' "$info" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0,"utf8")).reason ?? "")')"
+          VERSION="$(printf '%s' "$info" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0,"utf8")).version ?? "")')"
+          KIND="$(printf '%s' "$info" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0,"utf8")).kind ?? "")')"
+          AUTO_LATEST="$(printf '%s' "$info" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0,"utf8")).latest)')"
+          if [ "$SKIP" = "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Release skipped: $REASON" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            DEPLOY_ONLY="${INPUT_DEPLOY_ONLY:-false}"
+            DEPLOY_AZURE="${INPUT_DEPLOY_AZURE:-true}"
+            LATEST="${INPUT_LATEST:-false}"
+            if [ "$KIND" = "release" ] && [ "$REF" != "refs/heads/main" ]; then
+              echo "Final releases ($VERSION) must be dispatched from main, not $REF" >&2
+              exit 1
+            fi
+          else
+            DEPLOY_ONLY="false"
+            DEPLOY_AZURE="true"
+            LATEST="$AUTO_LATEST"
+            if [ "$KIND" = "release" ] && [[ "$REF" == refs/tags/* ]]; then
+              git rev-parse --verify origin/main >/dev/null 2>&1 || git fetch --no-tags origin main
+              if ! git merge-base --is-ancestor HEAD origin/main; then
+                echo "Final release tag $REF must point to a commit on main" >&2
+                exit 1
+              fi
+            fi
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "kind=$KIND" >> "$GITHUB_OUTPUT"
+          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "deploy_azure=$DEPLOY_AZURE" >> "$GITHUB_OUTPUT"
+          echo "deploy_only=$DEPLOY_ONLY" >> "$GITHUB_OUTPUT"
+          echo "Orbit \`$VERSION\` ($KIND) · latest=\`$LATEST\` · deploy_azure=\`$DEPLOY_AZURE\` · deploy_only=\`$DEPLOY_ONLY\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Stamp unified version (plugin + Orbit Web) and verify release contract
+        if: steps.resolve.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          LATEST: ${{ steps.resolve.outputs.latest }}
+        run: |
+          node integrations/orbit-web/scripts/set-version.mjs set "$VERSION"
+          node integrations/orbit-web/scripts/release.mjs verify --version="$VERSION" --latest="$LATEST"
+      - name: Orbit Web checks
+        if: steps.resolve.outputs.skip != 'true' && steps.resolve.outputs.deploy_only != 'true'
+        run: node integrations/orbit-web/scripts/ci.mjs
+      - name: Orbit Engine plugin fast-tier gates (suite, Five Lines, schemas, archive rules, versions)
+        if: steps.resolve.outputs.skip != 'true' && steps.resolve.outputs.deploy_only != 'true'
+        run: |
+          node skills/orbit-release/ship.mjs --ci
+          if git archive --format=tar HEAD | tar -t | grep -E '^(integrations|\.github)(/|$)'; then
+            echo "integrations/ or .github/ reached the plugin archive" >&2
+            exit 1
+          fi
       - id: matrix
         name: Which architectures
+        if: steps.resolve.outputs.skip != 'true'
         env:
+          EVENT_NAME: ${{ github.event_name }}
           ARM64: ${{ inputs.arm64 }}
         run: |
-          if [ "$ARM64" = "true" ]; then
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$ARM64" = "true" ]; then
             echo 'matrix={"include":[{"arch":"amd64","runner":"ubuntu-24.04"},{"arch":"arm64","runner":"ubuntu-24.04-arm"}]}' >> "$GITHUB_OUTPUT"
           else
             echo 'matrix={"include":[{"arch":"amd64","runner":"ubuntu-24.04"}]}' >> "$GITHUB_OUTPUT"
           fi
 
   build:
-    name: Build, smoke test and push the unified image (${{ matrix.arch }})
+    name: Build, smoke test and push Orbit Web (${{ matrix.arch }})
     needs: verify
+    if: needs.verify.outputs.skip != 'true' && needs.verify.outputs.deploy_only != 'true'
     strategy:
       matrix: ${{ fromJSON(needs.verify.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
@@ -89,6 +194,7 @@ jobs:
       arm64: ${{ steps.push.outputs.arm64 }}
     env:
       ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -96,6 +202,19 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
+      - name: Stamp unified version into build commit (so bundled plugin and web match)
+        run: |
+          node integrations/orbit-web/scripts/set-version.mjs set "$VERSION"
+          if ! git diff --quiet; then
+            STAMP="$(git show -s --format=%cI HEAD)"
+            GIT_AUTHOR_NAME="github-actions[bot]" \
+            GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" \
+            GIT_AUTHOR_DATE="$STAMP" \
+            GIT_COMMITTER_NAME="github-actions[bot]" \
+            GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" \
+            GIT_COMMITTER_DATE="$STAMP" \
+            git commit -am "release: Orbit $VERSION"
+          fi
       - name: Room for the build (the runner's preinstalled toolchains are not used here)
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -117,28 +236,63 @@ jobs:
           echo "$ARCH=orbit-web=$ref" >> "$GITHUB_OUTPUT"
 
   publish:
-    name: Tag orbit-web and write the release's notes
-    needs: build
+    name: Publish plugin archive, multi-arch image, and GitHub Release
+    needs: [verify, build]
+    if: needs.verify.outputs.skip != 'true' && needs.verify.outputs.deploy_only != 'true'
     runs-on: ubuntu-24.04
     environment: orbit-web-release
     timeout-minutes: 15
     permissions:
       contents: write
       packages: write
+    outputs:
+      digest: ${{ steps.manifest.outputs.digest }}
+      release_commit: ${{ steps.plugin.outputs.commit }}
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      LATEST: ${{ needs.verify.outputs.latest }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          persist-credentials: false
+          persist-credentials: true
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
+      - id: plugin
+        name: Stamp version, tag v<version>, and build Orbit Engine plugin zip
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          node integrations/orbit-web/scripts/set-version.mjs set "$VERSION"
+          if ! git diff --quiet; then
+            STAMP="$(git show -s --format=%cI HEAD)"
+            GIT_AUTHOR_DATE="$STAMP" \
+            GIT_COMMITTER_DATE="$STAMP" \
+            git commit -am "release: Orbit $VERSION"
+          fi
+          COMMIT="$(git rev-parse HEAD)"
+          TAG="v$VERSION"
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git tag -a "$TAG" -m "Orbit $VERSION" "$COMMIT"
+            git push origin "refs/tags/$TAG"
+          fi
+          ASSET="orbit-$VERSION.zip"
+          git archive --format=zip -o "$ASSET" HEAD
+          unzip -l "$ASSET" | grep -q ' \.claude-plugin/plugin\.json$'
+          sha256sum "$ASSET" > "$ASSET.sha256"
+          SHA="$(awk '{print $1}' "$ASSET.sha256")"
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Plugin archive \`$ASSET\` (SHA-256: \`$SHA\`)" >> "$GITHUB_STEP_SUMMARY"
       - name: One multi-arch manifest for orbit-web
         id: manifest
         env:
           GH_TOKEN: ${{ github.token }}
           AMD64: ${{ needs.build.outputs.amd64 }}
           ARM64: ${{ needs.build.outputs.arm64 }}
-          LATEST: ${{ inputs.latest }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           sources=()
@@ -151,14 +305,127 @@ jobs:
           docker buildx imagetools create "${tags[@]}" "${sources[@]}"
           digest=$(docker buildx imagetools inspect "$REGISTRY/orbit-web:$VERSION" --format '{{json .Manifest.Digest}}' | tr -d '"')
           echo "Published \`$REGISTRY/orbit-web:$VERSION@$digest\`$([ "$LATEST" = "true" ] && echo ' (also latest)')" >> "$GITHUB_STEP_SUMMARY"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "digests=orbit-web=$digest" >> "$GITHUB_OUTPUT"
-      - name: Release notes and the release
+      - name: Create or update unified GitHub Release with plugin zip
         env:
           GH_TOKEN: ${{ github.token }}
           DIGESTS: ${{ steps.manifest.outputs.digests }}
-          LATEST: ${{ inputs.latest }}
+          TAG: ${{ steps.plugin.outputs.tag }}
+          COMMIT: ${{ steps.plugin.outputs.commit }}
+          ASSET: ${{ steps.plugin.outputs.asset }}
+          ASSET_SHA: ${{ steps.plugin.outputs.sha256 }}
         run: |
-          node integrations/orbit-web/scripts/release.mjs notes --version="$VERSION" --registry="$REGISTRY" --repository="$GITHUB_REPOSITORY" --commit="$GITHUB_SHA" --digests="$DIGESTS" --latest="$LATEST" > notes.md
+          node integrations/orbit-web/scripts/release.mjs notes \
+            --version="$VERSION" \
+            --registry="$REGISTRY" \
+            --repository="$GITHUB_REPOSITORY" \
+            --commit="$COMMIT" \
+            --digests="$DIGESTS" \
+            --latest="$LATEST" \
+            --plugin-asset="$ASSET" \
+            --plugin-sha256="$ASSET_SHA" > notes.md
           flags=()
           if [ "$(node integrations/orbit-web/scripts/release.mjs kind --version="$VERSION")" = "prerelease" ]; then flags+=(--prerelease); fi
-          gh release create "orbit-web-v$VERSION" --target "$GITHUB_SHA" --title "Orbit Web $VERSION" --notes-file notes.md "${flags[@]}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Orbit $VERSION" --notes-file notes.md "${flags[@]}"
+            gh release upload "$TAG" "$ASSET" "$ASSET.sha256" --clobber
+          else
+            gh release create "$TAG" "$ASSET" "$ASSET.sha256" --title "Orbit $VERSION" --notes-file notes.md "${flags[@]}"
+          fi
+
+  deploy-azure:
+    name: Deploy Orbit Web to Azure VM (OIDC)
+    needs: [verify, publish]
+    if: >-
+      always() &&
+      needs.verify.result == 'success' &&
+      needs.verify.outputs.skip != 'true' &&
+      needs.verify.outputs.deploy_azure == 'true' &&
+      (needs.verify.outputs.deploy_only == 'true' || needs.publish.result == 'success')
+    runs-on: ubuntu-24.04
+    environment: orbit-web-azure
+    timeout-minutes: 25
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      DIGEST: ${{ needs.publish.outputs.digest }}
+      RELEASE_COMMIT: ${{ needs.publish.outputs.release_commit }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          ref: ${{ needs.publish.outputs.release_commit || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+      - id: config
+        name: Check orbit-web-azure environment configuration
+        env:
+          CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          VM_NAME: ${{ vars.AZURE_VM_NAME }}
+        run: |
+          present=0
+          missing=()
+          for pair in \
+            "secrets.AZURE_CLIENT_ID=$CLIENT_ID" \
+            "secrets.AZURE_TENANT_ID=$TENANT_ID" \
+            "secrets.AZURE_SUBSCRIPTION_ID=$SUBSCRIPTION_ID" \
+            "vars.AZURE_RESOURCE_GROUP=$RESOURCE_GROUP" \
+            "vars.AZURE_VM_NAME=$VM_NAME"; do
+            name="${pair%%=*}"
+            val="${pair#*=}"
+            if [ -n "$val" ]; then present=$((present + 1)); else missing+=("$name"); fi
+          done
+          if [ "$present" -eq 0 ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Azure VM deploy skipped: configure the \`orbit-web-azure\` environment (see \`integrations/orbit-web/docs/azure-cicd.md\`)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "orbit-web-azure environment is partially configured; missing: ${missing[*]}" >&2
+            exit 1
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+      - name: Sign in to Azure with OIDC
+        if: steps.config.outputs.configured == 'true'
+        uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2.3.2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy published image on Azure VM via Run Command
+        if: steps.config.outputs.configured == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          VM_NAME: ${{ vars.AZURE_VM_NAME }}
+          DEPLOY_DIR: ${{ vars.AZURE_VM_DEPLOY_DIR }}
+          RUNTIME_SECURITY: ${{ vars.AZURE_VM_RUNTIME_SECURITY }}
+          RESET_DB: ${{ inputs.reset_db }}
+          RESET_CONFIRM: ${{ inputs.reset_confirm }}
+        run: |
+          COMMIT="${RELEASE_COMMIT:-$GITHUB_SHA}"
+          args=(
+            "--resource-group=$RESOURCE_GROUP"
+            "--vm-name=$VM_NAME"
+            "--version=$VERSION"
+            "--registry=$REGISTRY"
+            "--repository=$GITHUB_REPOSITORY"
+            "--commit=$COMMIT"
+            "--deploy-dir=${DEPLOY_DIR:-/opt/orbit-web}"
+            "--runtime-security=${RUNTIME_SECURITY:-false}"
+          )
+          if [ -n "$DIGEST" ]; then
+            args+=("--digest=$DIGEST")
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$RESET_DB" = "true" ]; then
+            args+=("--reset-db=true" "--reset-confirm=$RESET_CONFIRM")
+          fi
+          node integrations/orbit-web/scripts/deploy-azure-vm.mjs "${args[@]}"
+          echo "Deployed \`$REGISTRY/orbit-web:$VERSION\` to Azure VM \`$VM_NAME\` (\`$RESOURCE_GROUP\`)." >> "$GITHUB_STEP_SUMMARY"

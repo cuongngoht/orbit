@@ -56,6 +56,14 @@ const CEO_DECIDES = "The CEO decides: answer your team's questions yourself.";
 const CEO_ASKS_NOBODY = "The CEO decides: it asks nobody but the person who gave it the work.";
 const MANAGER_DECIDES = "You decide: questions do not leave your department. Settle it with your team (/team), or decide with your best judgment and say what you assumed.";
 
+// WORK ON SOMETHING NOBODY HERE HAS APPROVED (0.9.0): whoever wrote it could tell its reader to do things. Whatever the role,
+// such work reaches nothing but its own files, and leaves nothing behind but its hand-in.
+const CONFINED = "This work is about something nobody here has approved: it is done with the files of /input alone.";
+export function confinedRules(r: RoleRules): RoleRules {
+  const why = "This work is about something nobody here has approved: it leaves nothing behind but what it hands in.";
+  return { ...r, denied: [...r.denied, { name: "propose_policy", why }, { name: "experience_validate", why }], connectorsDenied: r.connectorsDenied ?? CONFINED };
+}
+
 // `isRoot`: the work was given to it by a person (it has no lead in this mission).
 export function rulesOf(role: WorkRole, isRoot: boolean): RoleRules {
   if (role === "ceo")

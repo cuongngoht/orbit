@@ -16,6 +16,7 @@
 //   an OUTBOUND   one mail an employee proposed: the account's policy decides it (`email.send`) -- by default the owner
 //                 approves each one -- and Orbit Web sends it with the mailbox's sign-in, on its own side, once, checked
 //                 again just before. What a provider accepted is never called delivered.
+import { checkSignInAnswer, SIGN_IN_ANSWER_LIMITS, type SignInAnswer } from "./sign-in-answer.js";
 import type { Checked } from "./validate.js";
 import { isWorkforceId } from "./workforce.js";
 
@@ -42,9 +43,9 @@ export const EMAIL_LIMITS = {
   openSignIns: 5,
   signInMinutes: 10,
   // What the provider's answer may be, as Orbit Web's page hands it on.
-  stateLength: 200,
-  codeLength: 4096,
-  errorLength: 100,
+  stateLength: SIGN_IN_ANSWER_LIMITS.state,
+  codeLength: SIGN_IN_ANSWER_LIMITS.code,
+  errorLength: SIGN_IN_ANSWER_LIMITS.error,
   // Folders a mailbox lists for a person to choose from (a mailbox with more says so).
   folders: 200,
   // Folders (Microsoft) or labels (Gmail) one grant names, and how long a provider's id for one may be.
@@ -80,14 +81,19 @@ export const EMAIL_SIGN_IN_ANSWER_KEY = "orbit-web.email-sign-in";
 
 export interface EmailProviderStatus {
   provider: EmailProviderKind;
-  // Whether a mailbox of this provider can be connected here: the installation registered Orbit Web with it and gave Orbit
-  // Web a public origin to be sent back to.
+  // Whether a mailbox of this provider can be connected here: Orbit Web is registered with it -- by the installation's
+  // operator or, Microsoft, through the one app a person set up in Settings › Connections (0.9.0) -- and has a public origin
+  // to be sent back to.
   available: boolean;
+  // Where an administrator of an organization allows, once and for everybody in it, what connecting a mailbox asks for:
+  // reading alone, or sending too. Anybody's to pass on. Null: this provider has no such address here.
+  approval: { read: string; send: string } | null;
 }
 
 export interface EmailSetupView {
   providers: EmailProviderStatus[];
-  // The address a provider sends a person back to -- what the installation registers with it. Null: no public origin.
+  // The address a provider sends a person back to -- what the installation's operator registers with it. Null: no public
+  // origin.
   redirectUri: string | null;
 }
 
@@ -128,12 +134,8 @@ export interface StartedEmailSignIn {
 }
 
 // What the provider answered, as Orbit Web's callback page handed it to Orbit Web's page: a code, or why there is none.
-export type FinishEmailSignInRequest = { state: string; code: string; error: null } | { state: string; code: null; error: string };
-
-// A provider's own word for a sign-in that did not finish (`access_denied`, `consent_required`, …).
-const PROVIDER_ERROR = /^[a-z][a-z0-9_]{0,99}$/;
-// What a provider's code and Orbit Web's state are made of: URL-safe characters only.
-const OPAQUE = /^[A-Za-z0-9._~*!$'()+,;=:@/?%-]+$/;
+export type FinishEmailSignInRequest = SignInAnswer;
+export const checkFinishEmailSignIn = checkSignInAnswer;
 
 export function checkStartEmailSignIn(body: unknown): Checked<StartEmailSignInRequest> {
   if (!isRecord(body)) return NOT_OBJECT;
@@ -144,17 +146,6 @@ export function checkStartEmailSignIn(body: unknown): Checked<StartEmailSignInRe
   const connectionId = body.connectionId ?? null;
   if (connectionId !== null && !isWorkforceId(connectionId)) errors.push("connectionId must be a connection's id");
   return checked(errors, () => ({ provider: body.provider as EmailProviderKind, send: send as boolean, connectionId: connectionId as string | null }));
-}
-
-export function checkFinishEmailSignIn(body: unknown): Checked<FinishEmailSignInRequest> {
-  if (!isRecord(body)) return NOT_OBJECT;
-  const errors = unknownFields(body, ["state", "code", "error"]);
-  const { state, code = null, error = null } = body;
-  if (typeof state !== "string" || state.length === 0 || state.length > EMAIL_LIMITS.stateLength || !OPAQUE.test(state)) errors.push("state must be the sign-in's state, as the provider sent it back");
-  if ((code === null) === (error === null)) errors.push("give the provider's code, or the error it answered instead -- one of the two");
-  if (code !== null && (typeof code !== "string" || code.length === 0 || code.length > EMAIL_LIMITS.codeLength || !OPAQUE.test(code))) errors.push("code must be the code the provider sent back");
-  if (error !== null && (typeof error !== "string" || !PROVIDER_ERROR.test(error))) errors.push("error must be the provider's own word for why the sign-in did not finish");
-  return checked(errors, () => (code !== null ? { state: state as string, code: code as string, error: null } : { state: state as string, code: null, error: error as string }));
 }
 
 // WHAT A MAILBOX HOLDS, as a person chooses what an employee may read: its folders (Microsoft) or labels (Gmail). A

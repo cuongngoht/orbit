@@ -32,13 +32,14 @@ const CUSTOMIZATIONS: Customizations = {
 
 // The fake API answers the last route registered for a path: the account this dialog reads is given here, not registered
 // beside it.
-function show(section: SettingsSection, o: { status?: SetupStatus; connector?: "github" | "azure"; api?: FakeApi } = {}) {
+function show(section: SettingsSection, o: { status?: SetupStatus; connector?: "github" | "azure"; api?: FakeApi; waysIn?: () => unknown } = {}) {
   let status = o.status ?? setupStatus();
   const api = (o.api ?? fakeApi())
     .on("GET", "/api/setup/status", () => status)
     .on("GET", "/api/customizations", () => CUSTOMIZATIONS)
     .on("PATCH", "/api/settings", (body) => settings(body as object))
-    .on("GET", "/api/auth/sessions", () => sessionViews());
+    .on("GET", "/api/auth/sessions", () => sessionViews())
+    .on("GET", "/api/auth/identities", o.waysIn ?? (() => []));
   const signOut: SignOut = { signOut: vi.fn(async () => undefined), signOutEverywhere: vi.fn(async () => undefined), busy: false, error: null, clear: vi.fn() };
   const p: SettingsDialogProps = { section, connector: o.connector ?? null, auth: { ...authStatus(), user: authUser() }, onAuth: vi.fn(), signOut, settings: settings(), onSettings: vi.fn(), onSection: vi.fn(), onClose: vi.fn() };
   renderLive(<SettingsDialog {...p} />);
@@ -65,7 +66,7 @@ describe("Settings: the sections, over the page", () => {
     const { p } = show("account");
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     const nav = within(dialog).getByRole("navigation", { name: "Settings sections" });
-    expect(sections(nav)).toEqual(["Account", "Appearance", "Code", "AI Connections", "Compute & storage", "Connectors", "MCP servers", "Claude connectors", "Skills", "Plugins", "API access", "System"]);
+    expect(sections(nav)).toEqual(["Account", "Appearance", "Code", "Today", "Your CEO", "AI Connections", "Compute & storage", "Connections", "Connectors", "MCP servers", "Claude connectors", "Skills", "Plugins", "API access", "Activity", "System"]);
     expect(within(nav).getByRole("button", { name: "Account" })).toHaveAttribute("aria-current", "page");
     expect(within(dialog).getByRole("heading", { name: "Account" })).toBeInTheDocument();
     await userEvent.type(within(dialog).getByRole("searchbox", { name: "Search settings" }), "effort");
@@ -74,6 +75,10 @@ describe("Settings: the sections, over the page", () => {
     await userEvent.clear(within(dialog).getByRole("searchbox", { name: "Search settings" }));
     await userEvent.type(within(dialog).getByRole("searchbox", { name: "Search settings" }), "service account");
     expect(sections(nav)).toEqual(["API access"]);
+    // What went wrong while nobody looked is found by that.
+    await userEvent.clear(within(dialog).getByRole("searchbox", { name: "Search settings" }));
+    await userEvent.type(within(dialog).getByRole("searchbox", { name: "Search settings" }), "failed");
+    expect(sections(nav)).toEqual(["Activity"]);
     await userEvent.clear(within(dialog).getByRole("searchbox", { name: "Search settings" }));
     await userEvent.type(within(dialog).getByRole("searchbox", { name: "Search settings" }), "effort");
     await userEvent.click(within(nav).getByRole("button", { name: "Code" }));
@@ -83,6 +88,35 @@ describe("Settings: the sections, over the page", () => {
     expect(within(nav).getByText("Nothing matches.")).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: "Close settings" }));
     expect(p.onClose).toHaveBeenCalled();
+  });
+
+  test("Account: the password signs the person in, and so does an account elsewhere they let in -- until they stop it, here too", async () => {
+    let ways = [
+      { id: "w-1", provider: "microsoft", label: "ann@contoso.example", createdAt: "2026-11-20T08:00:00.000Z", lastUsedAt: "2026-11-21T08:00:00.000Z" },
+      { id: "w-2", provider: "microsoft", label: "ann@fabrikam.example", createdAt: "2026-11-20T09:00:00.000Z", lastUsedAt: null },
+    ];
+    let refused = true;
+    const api = fakeApi().on("DELETE", "/api/auth/identities/w-1", () => {
+      if (refused) return withStatus(503, { error: { code: "unavailable", message: "Try again in a moment." } });
+      ways = ways.slice(1);
+      return withStatus(204);
+    });
+    show("account", { api, waysIn: () => ways });
+    const account = await screen.findByLabelText("Account");
+    const block = within(account).getByRole("region", { name: "Ways to sign in" });
+    expect(within(block).getByText(/Your password always signs you in/)).toBeInTheDocument();
+    expect(within(block).getByRole("link", { name: "Settings › Connections" })).toHaveAttribute("href", "#/?settings=connections");
+    const list = await within(block).findByRole("list", { name: "Accounts that sign you in" });
+    const [used, fresh] = within(list).getAllByRole("listitem") as [HTMLElement, HTMLElement];
+    expect(used.textContent).toMatch(/Microsoft: ann@contoso\.example.*last used/);
+    expect(fresh.textContent).toMatch(/Microsoft: ann@fabrikam\.example.*never used/);
+    await userEvent.click(within(used).getByRole("button", { name: "Stop ann@contoso.example from signing you in" }));
+    expect(await within(block).findByText("Try again in a moment.")).toBeInTheDocument();
+    refused = false;
+    await userEvent.click(within(block).getByRole("button", { name: "Stop ann@contoso.example from signing you in" }));
+    await waitFor(() => expect(within(block).getAllByRole("listitem")).toHaveLength(1));
+    expect(within(block).queryByText("Try again in a moment.")).toBeNull();
+    expect(api.calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual(["/api/auth/identities/w-1", "/api/auth/identities/w-1"]);
   });
 
   test("Account: the person and the Orbit account -- profile, company with If-Match, password, sessions -- and the ways out", async () => {

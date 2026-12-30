@@ -170,7 +170,9 @@ export interface IdentityConfig {
 export interface FactoryConfig {
   autoApproveShippedPlugin: boolean;
   fullOrbitPluginAccess: boolean;
-  autoPushVerifiedFeaturePr: boolean;
+  // ORBIT_WEB_FACTORY_AUTO_PR=1: a project whose binding says so may have its verified changes proposed as pull requests
+  // without the owner's approval, where the account's policy allows it too (0.9.0: off unless set).
+  automaticPullRequests: boolean;
 }
 
 export interface AppConfig {
@@ -516,17 +518,19 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
   };
 }
 
-function factoryFlag(raw: string | undefined, name: string): boolean {
-  if (raw === undefined || raw === "" || raw === "1" || raw.toLowerCase() === "true") return true;
+function factoryFlag(raw: string | undefined, name: string, unset: boolean): boolean {
+  if (raw === undefined || raw === "") return unset;
+  if (raw === "1" || raw.toLowerCase() === "true") return true;
   if (raw === "0" || raw.toLowerCase() === "false") return false;
-  throw new ConfigError(`${name} must be 1 (on, the default) or 0`);
+  throw new ConfigError(`${name} must be 1 (on${unset ? ", the default" : ""}) or 0${unset ? "" : " (off, the default)"}`);
 }
 
 function factoryConfig(env: Readonly<Record<string, string | undefined>>): FactoryConfig {
   return {
-    autoApproveShippedPlugin: factoryFlag(env.ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN, "ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN"),
-    fullOrbitPluginAccess: factoryFlag(env.ORBIT_WEB_FACTORY_FULL_PLUGIN, "ORBIT_WEB_FACTORY_FULL_PLUGIN"),
-    autoPushVerifiedFeaturePr: factoryFlag(env.ORBIT_WEB_FACTORY_AUTO_PR, "ORBIT_WEB_FACTORY_AUTO_PR"),
+    autoApproveShippedPlugin: factoryFlag(env.ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN, "ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN", true),
+    fullOrbitPluginAccess: factoryFlag(env.ORBIT_WEB_FACTORY_FULL_PLUGIN, "ORBIT_WEB_FACTORY_FULL_PLUGIN", true),
+    // What reaches a repository is never decided by a setting nobody made: off unless the operator turns it on.
+    automaticPullRequests: factoryFlag(env.ORBIT_WEB_FACTORY_AUTO_PR, "ORBIT_WEB_FACTORY_AUTO_PR", false),
   };
 }
 

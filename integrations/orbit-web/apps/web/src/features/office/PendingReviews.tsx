@@ -39,7 +39,7 @@ const BADGE: Record<Tone, "warning" | "danger" | "informative"> = { info: "infor
 
 const ICON: Record<Tone, ReactElement> = { info: <Info16Regular />, warn: <Warning16Regular />, danger: <ErrorCircle16Regular /> };
 
-const STATUS_KEYS: Record<ReviewStatusCode, MessageKey> = {
+export const REVIEW_STATUS_KEYS: Record<ReviewStatusCode, MessageKey> = {
   owner_review: "office.reviews.status.owner_review",
   lead_unavailable: "office.reviews.status.lead_unavailable",
   lead_ended: "office.reviews.status.lead_ended",
@@ -73,7 +73,7 @@ function ReviewItem({ review, asOf, go, compact }: { review: PendingReview; asOf
       <div className={o.between}>
         <div className={o.row}>
           <Badge appearance="tint" color={BADGE[tone]} style={{ borderRadius: "9999px", flexShrink: 0 }}>
-            {t(STATUS_KEYS[review.status.code])}
+            {t(REVIEW_STATUS_KEYS[review.status.code])}
           </Badge>
           <Link className="orbit-target" as="button" style={{ fontWeight: 600 }} onClick={() => go("mission", review.missionId, "handoffs")}>
             {review.title}

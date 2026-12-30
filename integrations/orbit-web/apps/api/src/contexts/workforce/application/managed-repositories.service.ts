@@ -195,7 +195,7 @@ function rulesOf(): string[] {
   return [
     "- How to work in them: each is your OWN managed copy, kept across your missions (the upstream's real history, a bounded depth of it, and your accepted work on top). /work/repos/<name> is a clone of it at its local branch, with the upstream as `upstream/<branch>`; /repos/<name>.git is the copy itself, read-only.",
     "- Only COMMITTED work in /work/repos is kept, and only once your work is accepted: it is then promoted into your copy for your later work. Uncommitted changes, and work that is not accepted, are not kept. /work/repos is never published to your desk.",
-    "- Nothing is ever pushed. To propose a change to a repository's source (if you may write to it), commit it, then open a pull request with your connector's tool (github_create_pull_request or azure_devops_create_pull_request) carrying `git diff upstream/<branch>...HEAD` as its patch: the owner approves it before Orbit pushes it with its own sign-in.",
+    "- Nothing is ever pushed. To propose a change to a repository's source (if you may write to it), commit it, then open a pull request with your connector's tool (github_create_pull_request or azure_devops_create_pull_request), naming the clone's folder as `repositoryLeaf`: Orbit Web reads the change from there, and pushes it with its own sign-in once the account's policy or its owner lets it.",
     "- `git fetch managed` brings in what your copy holds now; accepted work kept aside (below, if any) is fetched by its ref.",
   ];
 }
@@ -295,6 +295,25 @@ export class ManagedRepositoriesService implements ManagedRepositories, OnModule
       if (!a.cloned && a.reason !== null) lines.push(`- /work/repos/${a.leaf}: no clone could be made (${a.reason.slice(0, 200)}) -- clone /repos/${a.leaf}.git yourself.`);
     }
     return lines;
+  }
+
+  // (0.9.0) What the assignment is pinned to moves with it: a later attempt is told where the copy stands now.
+  async refresh(work: { orbitId: string; employeeId: string; assignmentId: string; runId: string }, repositoryId: string, branch: string): Promise<{ leaf: string; upstream: string } | null> {
+    const { orbitId, employeeId, assignmentId } = work;
+    const row = await this.db.one(
+      `SELECT r.*, ar.leaf AS pinned_leaf, s.id AS sandbox FROM workforce.employee_repositories r
+         JOIN workforce.assignment_repositories ar ON ar.account_id = r.account_id AND ar.managed_id = r.id AND ar.assignment_id = $5 AND ar.outcome IS NULL
+         JOIN workforce.sandboxes s ON s.account_id = r.account_id AND s.employee_id = r.employee_id AND s.state = 'READY'
+        WHERE r.account_id = $1 AND r.employee_id = $2 AND r.repository_id = $3 AND r.branch = $4`,
+      [orbitId, employeeId, repositoryId, branch, assignmentId],
+    );
+    if (row === null) return null;
+    const held = this.heldOf(await this.access.ofEmployee(orbitId, employeeId), repositoryId);
+    if (held === null || !readable(held.access) || !branchAllowed(held.access, branch)) return null;
+    const { line, note, busy, refused: not } = await this.syncLine(systemCtx(orbitId, `run:${work.runId}`), { orbitId, employeeId, sandboxId: String(row.sandbox) }, lineOf(row), held, WAIT_MS, assignmentId);
+    if (note !== null || busy || not || line.upstream === null) return null;
+    await this.db.query("UPDATE workforce.assignment_repositories SET upstream_revision = $4 WHERE account_id = $1 AND assignment_id = $2 AND managed_id = $3 AND outcome IS NULL", [orbitId, assignmentId, line.id, line.upstream]);
+    return { leaf: String(row.pinned_leaf), upstream: line.upstream };
   }
 
   async promoteAccepted(orbitId: string, employeeId: string, sandboxId: string, assignmentId: string): Promise<void> {

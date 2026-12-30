@@ -4,7 +4,7 @@
 // `factory.runtime_selections`, updates the employee's execution profile for the next fresh provider session without
 // transferring another provider's credentials, and preserves Orbit-owned knowledge, evidence, checkpoints & permissions.
 import { Inject, Injectable } from "@nestjs/common";
-import { RUNTIME_KINDS, type RuntimeKind } from "@orbit-web/contracts";
+import { RUNTIME_KINDS, type CostVisibility, type ExcludedCandidate, type FactoryRuntimeChoice, type RuntimeKind, type RuntimeSelectionMode, type RuntimeSelectionView } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { employeeReadiness } from "../../execution/infrastructure/employee-runtimes.js";
@@ -12,43 +12,11 @@ import { OfficeGovernance, type Actor } from "../../shared/application/commands.
 import { conflictWith, missing, refused } from "../../shared/domain.js";
 import { ConnectionsReader } from "../../workforce/infrastructure/connections.reader.js";
 import { EmployeeRepository } from "../../workforce/infrastructure/repositories.js";
-import {
-  selectAttemptRuntime,
-  type CostVisibility,
-  type ExcludedCandidate,
-  type RuntimeCandidate,
-  type RuntimeSelectionMode,
-} from "../domain/runtime-selection.js";
+import { selectAttemptRuntime, type RuntimeCandidate } from "../domain/runtime-selection.js";
+import { endOf } from "../domain/order-end.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 import { FactoryProvisioningService } from "./factory-provisioning.service.js";
 import { FactoryOrchestratorService } from "./factory-orchestrator.service.js";
-
-export interface RuntimeSelectionView {
-  id: string;
-  orderId: string;
-  assignmentId: string;
-  fence: number;
-  selectionMode: RuntimeSelectionMode;
-  selectedRuntime: RuntimeKind;
-  connectionId: string;
-  model: string;
-  effort: string | null;
-  costVisibility: CostVisibility;
-  reasons: string[];
-  excludedCandidates: ExcludedCandidate[];
-  previousRuntime: RuntimeKind | null;
-  decidedBy: string;
-  createdAt: string;
-}
-
-export interface SelectNextAttemptRuntimeRequest {
-  mode?: RuntimeSelectionMode;
-  preferredRuntime?: RuntimeKind | null;
-  preferenceOrder?: RuntimeKind[];
-  requiredModel?: string | null;
-  requiredEffort?: string | null;
-  note?: string;
-}
 
 const str = (v: unknown): string => String(v);
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
@@ -67,6 +35,7 @@ export class RuntimeSelectorService {
   ) {}
 
   async listSelections(orbitId: string, orderId: string): Promise<RuntimeSelectionView[]> {
+    if ((await this.factory.getOrder(orbitId, orderId)) === null) throw missing("Software Work Order");
     const rows = await this.db.query(
       "SELECT * FROM factory.runtime_selections WHERE account_id = $1 AND order_id = $2 ORDER BY created_at DESC, id DESC LIMIT 50",
       [orbitId, orderId],
@@ -74,27 +43,14 @@ export class RuntimeSelectorService {
     return rows.map((r) => this.rowToView(r));
   }
 
-  async selectForNextAttempt(actor: Actor, orderId: string, req: SelectNextAttemptRuntimeRequest = {}): Promise<RuntimeSelectionView> {
+  async selectForNextAttempt(actor: Actor, orderId: string, req: FactoryRuntimeChoice = {}): Promise<RuntimeSelectionView> {
     if (actor.owner === null) {
       throw refused("owner_required", "Only the account's owner can authorize a Software Factory runtime selection override.");
     }
     const orbitId = actor.command.orbitId;
     const order = await this.factory.getOrder(orbitId, orderId);
     if (order === null) throw missing("Software Work Order");
-
-    // NEVER mutate a currently executing attempt!
-    const liveRun = await this.db.one(
-      `SELECT id, state FROM workforce.runs
-        WHERE account_id = $1 AND assignment_id = $2 AND state IN ('admitted', 'starting', 'running')
-        LIMIT 1`,
-      [orbitId, order.rootAssignmentId],
-    );
-    if (liveRun !== null) {
-      throw conflictWith(
-        "runtime_change_while_executing",
-        `Cannot change runtime while attempt ${String(liveRun.id)} is ${String(liveRun.state)}; settle or park the active attempt first.`,
-      );
-    }
+    await this.assertBetweenAttempts(orbitId, order.id);
 
     const emp = await this.employees.get(orbitId, order.employeeId);
     if (emp === null) throw missing("Software Factory Engineer");
@@ -181,6 +137,7 @@ export class RuntimeSelectorService {
 
     await this.governance.command(actor, "factory.runtime.select", order.id, async () => {
       await this.governance.authorize(actor, "factory.manage", order.id, { account: orbitId, order: order.id });
+      await this.assertBetweenAttempts(orbitId, order.id);
       const at = new Date().toISOString();
       const updatedEmp = await this.employees.get(orbitId, emp.id);
       const pinnedExec = {
@@ -242,6 +199,16 @@ export class RuntimeSelectorService {
     });
 
     return saved;
+  }
+
+  // A runtime is chosen for an attempt that is still to come: NEVER for one that is executing, nor for work that is over.
+  private async assertBetweenAttempts(orbitId: string, orderId: string): Promise<void> {
+    const order = await this.factory.orderById(orbitId, orderId);
+    if (order === null) throw missing("Software Work Order");
+    const end = endOf(order);
+    if (end !== null) throw conflictWith("order_over", `No further attempt is made of this work order: ${end}.`);
+    const live = await this.db.one("SELECT id, state FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state IN ('admitted', 'starting', 'running') LIMIT 1", [orbitId, order.rootAssignmentId]);
+    if (live !== null) throw conflictWith("runtime_change_while_executing", `Cannot change runtime while attempt ${String(live.id)} is ${String(live.state)}; settle or park the active attempt first.`);
   }
 
   private rowToView(r: Row): RuntimeSelectionView {

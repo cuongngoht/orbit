@@ -122,17 +122,22 @@ export class EmailAccess {
   }
 
   // The connection as it is kept now, while it may be used: connected, with its sign-in, at a provider this installation
-  // has a registration for -- one it no longer has is said on the connection, which keeps its sign-in.
+  // has a working registration for -- one it no longer has, or that does not work, is said on the connection, which keeps
+  // its sign-in.
   private async usable(orbitId: string, connectionId: string): Promise<Usable> {
     const c = await this.connections.get(orbitId, connectionId);
     if (c === null) throw missing("Mailbox connection");
     const sealed = c.refreshSealed;
     if (c.view.state !== "connected" || sealed === null) throw notConnected(c.view);
-    const provider = this.providers.get(c.view.provider);
-    if (provider !== null) return { c, sealed, provider };
-    const why = `This installation no longer has a ${NAMES[c.view.provider]} registration for Orbit Web: its operator sets it again.`;
-    await this.connections.troubled(orbitId, c.view.id, sealed, why, at());
-    throw new EmailProviderError("registration", why);
+    try {
+      const registered = await this.providers.get(c.view.provider);
+      if (registered !== null) return { c, sealed, provider: registered.provider };
+      const again = c.view.provider === "microsoft" && this.providers.throughTheApp ? "whoever set Orbit Web up enters its Microsoft app again in Settings › Connections" : "its operator sets it again";
+      throw new EmailProviderError("registration", `This installation no longer has a ${NAMES[c.view.provider]} registration for Orbit Web: ${again}.`);
+    } catch (err) {
+      if (err instanceof EmailProviderError) await this.connections.troubled(orbitId, c.view.id, sealed, err.message, at());
+      throw err;
+    }
   }
 
   // The token held for the sign-in kept now, while it lasts (null: none).
@@ -176,7 +181,8 @@ export class EmailAccess {
     const resealed = rotated !== null ? this.box.seal(rotated, binding) : this.box.stale(sealed) ? this.box.seal(refreshToken, binding) : null;
     const scopes = tokens.scopes;
     const canRead = scopes === null ? c.view.canRead : provider.canRead(scopes);
-    const canSend = scopes === null ? c.view.canSend : provider.canSend(scopes);
+    // Never more than the person asked for as they signed in, whatever else they allowed the app since.
+    const canSend = c.view.canSend && (scopes === null || provider.canSend(scopes));
     if (!(await this.connections.renewed(orbitId, c.view.id, sealed, { refreshSealed: resealed, scopes, canRead, canSend }, at()))) {
       throw new EmailProviderError("unavailable", "This mailbox's connection changed while its sign-in was renewed: ask again.");
     }

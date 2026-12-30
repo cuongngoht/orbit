@@ -1,5 +1,5 @@
 // THE SETTINGS SECTIONS COMPANY AND DEPARTMENT SHARE (0.8.2), each from what the API says now: the company's
-// integrations (AI connections, repository connectors, MCP servers and mailboxes, as they stand and where each is
+// integrations (AI connections, repository connectors, MCP servers, mailboxes and Teams accounts, as they stand and where each is
 // connected), its execution defaults (edited in the workforce page's dialog against the version read, then read again),
 // its resources and budgets and the policy it is held to; a department's execution defaults (what it leaves unset said as
 // the company's), the budget it draws on with its employees' counts, and its policy. An archived department is read only:
@@ -14,6 +14,7 @@ import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { authAccount, authSession, departmentPolicyOverview, departmentRevisionView, governanceOverview, sources } from "../../testing/fixtures";
 import { CONN_CLAUDE, CONN_CODEX, DEPT_ACCOUNTING, DEPT_LEGAL, EMP_ANA, appointmentSummary, connection, connectionsView, department, employeeCard, notSetUp, officeOperations, officeRecord, resourceSummary, roster } from "../../testing/officeFixtures";
 import { renderLive } from "../../testing/render";
+import { CONN_TEAMS } from "../../testing/todayFixtures";
 import { OfficeView } from "./OfficeView";
 
 beforeEach(() => rememberSession(authSession()));
@@ -33,7 +34,7 @@ const openDepartment = (tab: string | null) => renderLive(<OfficeView page="depa
 const fact = (scope: HTMLElement, label: string): string | null => within(scope).getByText(label, { selector: "dt" }).nextElementSibling?.textContent ?? null;
 
 describe("the company's settings: integrations, execution defaults, resources and policies", () => {
-  test("integrations: each AI connection, repository connector, MCP server and mailbox as it stands, with where it is managed -- connecting grants nobody anything", async () => {
+  test("integrations: each AI connection, repository connector, MCP server, mailbox and Teams account as it stands, with where it is managed -- connecting grants nobody anything", async () => {
     const chatgpt = connection({ id: CONN_CODEX, runtime: "codex", label: "ChatGPT", isDefault: false, employees: 1, employeeReady: { ready: false, reason: "its CLI listed no model", reasonCode: "no_models" } });
     fakeApi()
       .on("GET", "/api/company/access", () =>
@@ -42,6 +43,7 @@ describe("the company's settings: integrations, execution defaults, resources an
           { kind: "mcp_server", id: KB, name: "Team KB", detail: "https://kb.example/mcp", available: true },
           { kind: "mcp_server", id: OLD_KB, name: "Old KB", detail: "https://old.example/mcp", available: false },
           { kind: "mailbox", id: MAILBOX, name: "support@contoso.example", detail: "Microsoft", available: true },
+          { kind: "teams_account", id: CONN_TEAMS, name: "ann@contoso.example", detail: "Microsoft Teams · connected", available: true },
         ]),
       )
       .on("GET", "/api/connections", () => connectionsView({ connections: [connection(), chatgpt] }))
@@ -71,7 +73,7 @@ describe("the company's settings: integrations, execution defaults, resources an
     expect(azure).not.toHaveTextContent("as ");
     expect(within(connectors).getByRole("link", { name: "Settings → Connectors" })).toHaveAttribute("href", expect.stringContaining("settings=connectors"));
 
-    // MCP servers and mailboxes: each of its own kind, and one nobody can hold now says so.
+    // MCP servers, mailboxes and Teams accounts: each of its own kind, and one nobody can hold now says so.
     const mcp = screen.getByRole("region", { name: "MCP servers" });
     expect(within(mcp).getAllByRole("listitem").map((l) => l.getAttribute("aria-label"))).toEqual(["Team KB", "Old KB"]);
     expect(within(mcp).getByRole("listitem", { name: "Team KB" })).toHaveTextContent("https://kb.example/mcpAvailable");
@@ -80,6 +82,9 @@ describe("the company's settings: integrations, execution defaults, resources an
     const mail = screen.getByRole("region", { name: "Mailboxes" });
     expect(within(mail).getAllByRole("listitem").map((l) => l.getAttribute("aria-label"))).toEqual(["support@contoso.example"]);
     expect(within(mail).getByRole("link", { name: "Automation → Sources" })).toHaveAttribute("href", "#/office/automation/sources");
+    const teams = screen.getByRole("region", { name: "Microsoft Teams accounts" });
+    expect(within(teams).getByRole("listitem", { name: "ann@contoso.example" })).toHaveTextContent("Microsoft Teams · connectedAvailable");
+    expect(within(teams).getByRole("link", { name: "Settings → Connections" })).toHaveAttribute("href", expect.stringContaining("settings=connections"));
   });
 
   test("integrations with nothing connected say so, and a read that failed says why -- never an empty list that looks like nothing", async () => {
@@ -93,6 +98,7 @@ describe("the company's settings: integrations, execution defaults, resources an
     expect(within(screen.getByRole("region", { name: "Repository connectors" })).queryByRole("listitem")).toBeNull();
     expect(within(screen.getByRole("region", { name: "MCP servers" })).getByText("No MCP server is added to this account.")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Mailboxes" })).getByText("No mailbox is connected.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Microsoft Teams accounts" })).getByText("No Teams account is connected.")).toBeInTheDocument();
   });
 
   test("execution defaults: per runtime what is set, changed in the workforce page's dialog against the version read, then read again", async () => {
@@ -188,6 +194,7 @@ const departmentAccess = (over: Partial<DepartmentAccess> = {}): DepartmentAcces
   rules: [],
   effective: [{ kind: "repository", resourceId: REPO, name: "octo/app", mode: "READ_ONLY", decidedBy: "company_default", branches: [], protectedBranches: ["main"] }],
   mailboxes: [],
+  conversations: [],
   ...over,
 });
 const counts = (over: Partial<OperationsCounts> = {}): OperationsCounts => ({

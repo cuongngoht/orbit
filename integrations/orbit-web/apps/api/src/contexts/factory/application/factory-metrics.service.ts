@@ -3,31 +3,9 @@
 // independent verification, bounded repairs, capability reuse, overdue UNKNOWN external effects, and record publication.
 // NEVER infers developer quality from lines changed or commit counts, and NEVER reports unknown subscription spend as 0.
 import { Inject, Injectable } from "@nestjs/common";
+import type { FactoryOperationalMetricsView } from "@orbit-web/contracts";
 import { Db } from "../../../infra/db/db.js";
-
-export interface FactoryOperationalMetricsView {
-  readonly asOf: string;
-  readonly ordersTotal: number;
-  readonly ordersActive: number;
-  readonly ordersDelivered: number;
-  readonly queueWaitMsAvg: number | null;
-  readonly queueWaitSamples: number;
-  readonly reviewWaitMsAvg: number | null;
-  readonly reviewWaitSamples: number;
-  readonly resourceReleasesCount: number;
-  readonly unsettledRunsCount: number;
-  readonly staleApprovalsCount: number;
-  readonly timeToFirstVerifiedCandidateMsAvg: number | null;
-  readonly verifiedCandidateCount: number;
-  readonly totalRepairCount: number;
-  readonly avgRepairsPerOrder: number | null;
-  readonly activeCapabilitiesCount: number;
-  readonly adapterReuseCount: number;
-  readonly overdueUnknownEffectsCount: number;
-  readonly pendingHumanReconciliationsCount: number;
-  readonly publicationFailuresCount: number;
-  readonly subscriptionCost: "UNKNOWN";
-}
+import { GOES_ON, ORDERS_AND_WORK } from "../infrastructure/orders.sql.js";
 
 const numOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : Math.round(Number(v)));
 
@@ -38,12 +16,13 @@ export class FactoryMetricsService {
   async snapshot(orbitId: string, overdueMinutes = 15): Promise<FactoryOperationalMetricsView> {
     const asOf = new Date().toISOString();
 
+    // (What was called off, or failed, is neither: it is among all of them only.)
     const ordersRow = await this.db.one(
       `SELECT COUNT(*)::int AS total,
-              COUNT(*) FILTER (WHERE state IN ('AUTHORIZED', 'QUEUED', 'EXECUTING', 'BLOCKED'))::int AS active,
-              COUNT(*) FILTER (WHERE state IN ('DELIVERED', 'VERIFIED', 'ACCEPTED'))::int AS delivered
-         FROM factory.orders
-        WHERE account_id = $1`,
+              COUNT(*) FILTER (WHERE ${GOES_ON} AND o.state <> 'DELIVERED')::int AS active,
+              COUNT(*) FILTER (WHERE o.state = 'ACCEPTED' OR (${GOES_ON} AND o.state = 'DELIVERED'))::int AS delivered
+         FROM ${ORDERS_AND_WORK}
+        WHERE o.account_id = $1`,
       [orbitId],
     );
 

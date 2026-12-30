@@ -8,9 +8,13 @@
 // container provider in a deployment, a fake in tests); without a provider employees are hired and their work waits.
 import { type DynamicModule, Module, type Provider } from "@nestjs/common";
 import type { AppConfig } from "../config/config.js";
-import { APP_CONFIG } from "../core/tokens.js";
+import { APP_CONFIG, PUBLIC_HTTPS } from "../core/tokens.js";
 import { CredentialStore } from "../infra/connections/credentials.js";
+import type { HttpPort } from "../infra/egress/https.js";
 import { allowedPrivate } from "../infra/egress/proxy.js";
+import { MicrosoftApps } from "../infra/microsoft/app-in-use.js";
+import { GRAPH_TOKENS, GraphTransport } from "../infra/microsoft/graph.transport.js";
+import { TeamsApi } from "../infra/microsoft/teams.api.js";
 import { AGENT_PROCESS_PORT, type ProcessPort } from "../infra/process/process.port.js";
 import { ConnectionsModule } from "../modules/connections/connections.module.js";
 import { MissionRepositoryGrants } from "../modules/employee-access/mission-repositories.js";
@@ -20,6 +24,8 @@ import { DbIntelligenceController } from "../modules/db-intelligence/db-intellig
 import { PgBrokerService } from "../modules/db-intelligence/pg-broker.service.js";
 import { PgWriteBrokerService } from "../modules/db-intelligence/pg-write-broker.service.js";
 import { GovernanceModule } from "../modules/governance/governance.module.js";
+import { MicrosoftModule } from "../modules/microsoft/microsoft.module.js";
+import { SourcesModule } from "../modules/sources/sources.module.js";
 import { AccessWatch } from "./execution/application/access-watch.js";
 import { AttemptInputs } from "./execution/application/attempt-inputs.js";
 import { AttemptManifest } from "./execution/infrastructure/attempt-manifest.js";
@@ -79,6 +85,7 @@ import { AttemptDataService } from "./work/application/attempt-data.service.js";
 import { ClarificationsService } from "./work/application/clarifications.service.js";
 import { ClarificationRepository } from "./work/infrastructure/clarifications.repository.js";
 import { OrgReader } from "./work/infrastructure/org.reader.js";
+import { ReceiverAccess } from "./work/application/receiver-access.js";
 import { MissionInputRepository } from "./work/infrastructure/mission-inputs.js";
 import { MissionTemplateRepository } from "./work/infrastructure/mission-templates.repository.js";
 import { TeamService } from "./work/application/team.service.js";
@@ -125,6 +132,16 @@ import { ExecutiveReports } from "./executive/application/executive-reports.js";
 import { ExecutiveService } from "./executive/application/executive.service.js";
 import { ExecutiveNotices } from "./executive/application/notices.consumer.js";
 import { TurnRunner } from "./executive/application/turn-runner.js";
+import { CeoDispatch } from "./executive/application/ceo-dispatch.js";
+import { CeoRuns } from "./executive/application/ceo-runs.js";
+import { DayGate } from "./executive/application/day-gate.js";
+import { DayKeepings } from "./executive/application/day-keepings.js";
+import { DayPlanRunner } from "./executive/application/day-plan-runner.js";
+import { DayPlanner } from "./executive/application/day-planner.js";
+import { DayReading } from "./executive/application/day-reading.js";
+import { DayService } from "./executive/application/day.service.js";
+import { DaySettingsService } from "./executive/application/day-settings.service.js";
+import { DayRepository } from "./executive/infrastructure/day.repository.js";
 import { StaffingRunner } from "./executive/application/staffing.js";
 import { ProfileDrafts } from "./executive/application/drafts.js";
 import { TurnTasks } from "./executive/application/turn-tasks.js";
@@ -133,12 +150,17 @@ import { StaffingRepository } from "./executive/infrastructure/staffing.reposito
 import { ExecutiveTurns } from "./executive/application/turns.js";
 import { ExecutiveRepository } from "./executive/infrastructure/executive.repository.js";
 import { ExecutiveStream } from "./executive/infrastructure/executive-stream.js";
+import { ExecutiveDayController } from "./executive/presentation/day.controller.js";
 import { ExecutiveController } from "./executive/presentation/executive.controller.js";
 import { EventSourcesService } from "./automation/application/event-sources.service.js";
 import { EventKeeper } from "./automation/application/event-keeper.js";
 import { HookIntakeService } from "./automation/application/hook-intake.service.js";
+import { HookRefusals } from "./automation/application/hook-refusals.js";
 import { InternalEvents } from "./automation/application/internal-events.consumer.js";
+import { ConversationEventKeeper } from "./automation/application/conversation-events.js";
 import { MailEventKeeper } from "./automation/application/mail-events.js";
+import { ReadingRights } from "./automation/application/reading-rights.js";
+import { TEAMS_SOURCES } from "./automation/application/teams-sources.port.js";
 import { IncomingEventRepository } from "./automation/infrastructure/events.repository.js";
 import { EventSourceRepository } from "./automation/infrastructure/sources.repository.js";
 import { AutomationGrantsService } from "./automation/application/automation-grants.service.js";
@@ -158,6 +180,7 @@ import { EmailAccess } from "./email/application/email-access.js";
 import { EmailBroker } from "./email/application/email-broker.js";
 import { DeliveryMailer } from "./email/application/delivery-mail.js";
 import { EmailConnectionsService } from "./email/application/email-connections.service.js";
+import { MailboxMicrosoftApp } from "./email/application/microsoft-app-use.js";
 import { EmailSendTools } from "./email/application/email-send-tools.js";
 import { EMAIL_PROVIDERS } from "./email/application/email-provider.port.js";
 import { MailboxGrantsService } from "./email/application/mailbox-grants.service.js";
@@ -173,10 +196,11 @@ import { MailDocuments } from "./email/infrastructure/mail-documents.js";
 import { MailboxGrantRepository } from "./email/infrastructure/mailbox-grants.repository.js";
 import { ReadableMailboxes } from "./email/application/readable-mailboxes.js";
 import { OutboundRepository } from "./email/infrastructure/outbound.repository.js";
-import { emailProvidersOf } from "./email/infrastructure/providers.js";
+import { MailboxProviders } from "./email/infrastructure/providers.js";
 import { EmailSignInRepository } from "./email/infrastructure/sign-ins.repository.js";
 import { WatchedFolderRepository } from "./email/infrastructure/watched-folders.repository.js";
 import { EMAIL_SOURCES } from "./automation/application/email-sources.port.js";
+import { PROVIDER_SIGNALS, type ProviderSignalListener } from "./automation/application/provider-signals.port.js";
 import { EmailController } from "./email/presentation/email.controller.js";
 import { EXPERIENCE_INTAKE } from "./execution/application/experience-intake.port.js";
 import { GRANT_USES } from "./execution/application/grant-uses.port.js";
@@ -200,19 +224,141 @@ import { RecordsRepository } from "./records/infrastructure/records.repository.j
 import { RecordsController } from "./records/presentation/records.controller.js";
 import { CapabilityFactoryService } from "./factory/application/capability-factory.service.js";
 import { EngineToolsService } from "./factory/application/engine-tools.service.js";
-import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER, EXTERNAL_EFFECT_FAULT, ExternalEffectsService } from "./factory/application/external-effects.service.js";
+import { EXTERNAL_EFFECT_DRIVER, EXTERNAL_EFFECT_FAULT } from "./factory/application/effect-driver.port.js";
+import { ExternalEffectsService } from "./factory/application/external-effects.service.js";
 import { FactoryMetricsService } from "./factory/application/factory-metrics.service.js";
 import { FactoryOrchestratorService } from "./factory/application/factory-orchestrator.service.js";
 import { FactoryPrGateAdapter } from "./factory/application/factory-pr-gate.adapter.js";
 import { FactoryTransferredRecordsAdapter } from "./factory/application/factory-transferred-records.adapter.js";
 import { FactoryProvisioningService } from "./factory/application/factory-provisioning.service.js";
 import { FactoryRequirementsService, FACTORY_TRANSFER_FAULT } from "./factory/application/factory-requirements.service.js";
+import { CheckNotes } from "./factory/application/check-notes.service.js";
+import { DeliveryChecks } from "./factory/application/delivery-checks.service.js";
+import { DeliveryGate } from "./factory/application/delivery-gate.js";
+import { DeliveryStanding } from "./factory/application/delivery-standing.js";
 import { FactoryVerifierService } from "./factory/application/factory-verifier.service.js";
 import { FactoryWorkflowToolsService } from "./factory/application/factory-workflow-tools.service.js";
+import { ProposalApprovals } from "./factory/application/proposal-approvals.js";
+import { PullRequestApprovals } from "./factory/application/pull-request-approvals.js";
+import { PullRequestProposals } from "./factory/application/pull-request-proposals.service.js";
+import { PullRequestRecord } from "./factory/application/pull-request-record.js";
+import { PullRequestRights } from "./factory/application/pull-request-rights.js";
+import { PullRequestWorker } from "./factory/application/pull-request-worker.js";
+import { PullRequestsService } from "./factory/application/pull-requests.service.js";
 import { ReleasePipelineService } from "./factory/application/release-pipeline.service.js";
 import { RuntimeSelectorService } from "./factory/application/runtime-selector.service.js";
+import { WorkspacePatches } from "./factory/application/workspace-patch.js";
+import { CandidateGit } from "./factory/infrastructure/candidate-git.js";
+import { CheckHosts } from "./factory/infrastructure/check.hosts.js";
+import { DeliveryChecksRepository } from "./factory/infrastructure/delivery-checks.repository.js";
+import { EffectsRepository } from "./factory/infrastructure/effects.repository.js";
 import { FactoryRepository } from "./factory/infrastructure/factory.repository.js";
+import { ProviderEffectDriver } from "./factory/infrastructure/provider-effect.driver.js";
+import { PullRequestHosts } from "./factory/infrastructure/pull-request.hosts.js";
 import { FactoryController } from "./factory/presentation/factory.controller.js";
+import { PULL_REVIEWS } from "./automation/application/pull-reviews.port.js";
+import { ReviewStanding } from "./pull-reviews/application/review-standing.js";
+import { ReviewAccess } from "./pull-reviews/application/review-access.js";
+import { ReviewChecks } from "./pull-reviews/application/review-checks.js";
+import { ReviewEndings } from "./pull-reviews/application/review-endings.js";
+import { GitRoom } from "./pull-reviews/application/review-jobs.js";
+import { PullReviewKeeper } from "./pull-reviews/application/review-keeper.js";
+import { ReviewOutlookService } from "./pull-reviews/application/review-outlook.service.js";
+import { ReviewRulesService } from "./pull-reviews/application/review-rules.service.js";
+import { ReviewSnapshots } from "./pull-reviews/application/review-snapshots.js";
+import { ReviewStarts } from "./pull-reviews/application/review-starts.js";
+import { PullReviewsService } from "./pull-reviews/application/pull-reviews.service.js";
+import { ChangeGit } from "./pull-reviews/infrastructure/change-git.js";
+import { ReviewFiles } from "./pull-reviews/infrastructure/review-files.js";
+import { ReviewRepository } from "./pull-reviews/infrastructure/reviews.repository.js";
+import { PullReviewsController } from "./pull-reviews/presentation/pull-reviews.controller.js";
+import { ActivityService } from "./activity/application/activity.service.js";
+import { ActivityLogReader } from "./activity/infrastructure/activity-log.reader.js";
+import { StandingReader } from "./activity/infrastructure/standing.reader.js";
+import { ActivityController } from "./activity/presentation/activity.controller.js";
+import { ReviewRequestReader } from "./today/infrastructure/review-requests.reader.js";
+import { CONFINED_WORK } from "./work/application/confined-work.port.js";
+import { AzTransport } from "../infra/providers/az.transport.js";
+import { AzureChecksApi } from "../infra/providers/azure-checks.api.js";
+import { AzureDevOpsApi } from "../infra/providers/azure-devops.api.js";
+import { GhTransport } from "../infra/providers/gh.transport.js";
+import { GitHubApi } from "../infra/providers/github.api.js";
+import { GitHubChecksApi } from "../infra/providers/github-checks.api.js";
+import { ProviderProfiles } from "../infra/providers/profiles.js";
+import { TodayBoardService } from "./today/application/board.service.js";
+import { TodayBriefingMaker } from "./today/application/briefing-maker.js";
+import { TodayBriefingsService } from "./today/application/briefings.service.js";
+import { ConnectionAccess } from "./today/application/connection-access.js";
+import { ConnectionEndings } from "./today/application/connection-endings.js";
+import { TodayConnectionsService } from "./today/application/connections.service.js";
+import { TodayConversationsService } from "./today/application/conversations.service.js";
+import { TodayReceivers } from "./today/application/delegation-receivers.js";
+import { TodayDelegationTerms } from "./today/application/delegation-terms.js";
+import { TodayDelegationService } from "./today/application/delegation.service.js";
+import { TodayItemLook } from "./today/application/item-look.js";
+import { TodayLinksService } from "./today/application/links.service.js";
+import { OrbitWorkReader } from "./today/application/orbit-work.js";
+import { TodayDayKeeper } from "./today/application/day-keeper.js";
+import { TodayMicrosoftKeeper } from "./today/application/microsoft-app-keeper.js";
+import { TodayNoticesService } from "./today/application/notices.service.js";
+import { TodayPlanService } from "./today/application/plan.service.js";
+import { TodayPreferencesService } from "./today/application/preferences.service.js";
+import { TodayProviderEvents } from "./today/application/provider-events.js";
+import { TODAY_PROVIDER_PORTS, type TodayProviderPort } from "./today/application/provider.port.js";
+import { TodayReminderKeeper } from "./today/application/reminder-keeper.js";
+import { TodaySignInService } from "./today/application/sign-in.service.js";
+import { SourceReading } from "./today/application/source-reading.js";
+import { TodaySourcesService } from "./today/application/sources.service.js";
+import { TodaySyncRunner } from "./today/application/sync-runner.js";
+import { TodaySyncService } from "./today/application/sync.service.js";
+import { everyWriting, TODAY_WRITINGS, type TodayWritings } from "./today/application/writings.port.js";
+import { TeamsAccess } from "./today/application/teams-access.js";
+import { TEAMS_COMPANY } from "./today/application/teams-company.port.js";
+import { TeamsNotificationsService } from "./today/application/teams-notifications.service.js";
+import { TeamsSignInService } from "./today/application/teams-sign-in.service.js";
+import { TeamsSubscriptionsService } from "./today/application/teams-subscriptions.service.js";
+import { AzureTodayAdapter } from "./today/infrastructure/azure.adapter.js";
+import { TodayBoardReader } from "./today/infrastructure/board.reader.js";
+import { TodayBriefingRepository } from "./today/infrastructure/briefings.repository.js";
+import { TodayConnectionRepository } from "./today/infrastructure/connections.repository.js";
+import { GitHubTodayAdapter } from "./today/infrastructure/github.adapter.js";
+import { TodayHappeningsReader } from "./today/infrastructure/happenings.reader.js";
+import { TodayItemRepository } from "./today/infrastructure/items.repository.js";
+import { TodayKeepings } from "./today/infrastructure/keepings.repository.js";
+import { TodayLinkReader } from "./today/infrastructure/links.reader.js";
+import { TodayLinkRepository } from "./today/infrastructure/links.repository.js";
+import { TodayPlanRepository } from "./today/infrastructure/plans.repository.js";
+import { TodayPreferencesRepository } from "./today/infrastructure/preferences.repository.js";
+import { TodayReminderRepository } from "./today/infrastructure/reminders.repository.js";
+import { TodayRunRepository } from "./today/infrastructure/runs.repository.js";
+import { TodaySourceRepository } from "./today/infrastructure/sources.repository.js";
+import { TeamsSignInRepository } from "./today/infrastructure/teams-sign-ins.repository.js";
+import { TeamsSubscriptionRepository } from "./today/infrastructure/teams-subscriptions.repository.js";
+import { TeamsTodayAdapter } from "./today/infrastructure/teams.adapter.js";
+import { TeamsConversations } from "./today/infrastructure/teams.conversations.js";
+import { TodayWakeRepository } from "./today/infrastructure/wakes.repository.js";
+import { WorkPlacesReader } from "./today/infrastructure/work-places.reader.js";
+import { TeamsHookController } from "./today/presentation/teams-hook.controller.js";
+import { TodayController } from "./today/presentation/today.controller.js";
+import { CompanyConversations } from "./teams/application/company-conversations.js";
+import { ConversationDirectory } from "./teams/application/conversation-directory.js";
+import { CONVERSATION_EVENTS } from "./teams/application/conversation-events.port.js";
+import { ConversationGrantsService } from "./teams/application/conversation-grants.service.js";
+import { ConversationListener } from "./teams/application/conversation-listener.js";
+import { ConversationWatches } from "./teams/application/conversation-watches.js";
+import { ReadableConversations } from "./teams/application/readable-conversations.js";
+import { TeamsAccounts } from "./teams/application/teams-accounts.js";
+import { TeamsTools } from "./teams/application/teams-tools.js";
+import { OutboundApprovals } from "./teams/application/outbound-approvals.js";
+import { OutboundProposals } from "./teams/application/outbound-proposals.js";
+import { OutboundRights } from "./teams/application/outbound-rights.js";
+import { OutboundSender } from "./teams/application/outbound-sender.js";
+import { OutboundService as TeamsOutboundService } from "./teams/application/outbound.service.js";
+import { TeamsSendTools } from "./teams/application/teams-send-tools.js";
+import { TeamsOutboundRepository } from "./teams/infrastructure/outbound.repository.js";
+import { ConversationGrantRepository } from "./teams/infrastructure/conversation-grants.repository.js";
+import { WatchRepository } from "./teams/infrastructure/watches.repository.js";
+import { TeamsController } from "./teams/presentation/teams.controller.js";
 
 const PROVIDERS: Provider[] = [
   // runtime security (ADR 0063)
@@ -266,6 +412,7 @@ const PROVIDERS: Provider[] = [
   WorkLivenessService,
   AttemptDataService,
   OrgReader,
+  ReceiverAccess,
   ClarificationRepository,
   ClarificationsService,
   // automation (0.8.2): event sources and the events they send; the grants, rules and executions that make work of them
@@ -273,9 +420,12 @@ const PROVIDERS: Provider[] = [
   IncomingEventRepository,
   EventSourcesService,
   EventKeeper,
+  HookRefusals,
   HookIntakeService,
   InternalEvents,
   MailEventKeeper,
+  ConversationEventKeeper,
+  ReadingRights,
   AutomationGrantRepository,
   TriggerRuleRepository,
   TriggerExecutionRepository,
@@ -291,6 +441,7 @@ const PROVIDERS: Provider[] = [
   EmailSignInRepository,
   EmailAccess,
   EmailConnectionsService,
+  MailboxMicrosoftApp,
   MailboxGrantRepository,
   ReadableMailboxes,
   { provide: MailboxTurns, useFactory: () => new MailboxTurns() },
@@ -305,6 +456,28 @@ const PROVIDERS: Provider[] = [
   EmailSendTools,
   WatchedFolderRepository,
   SourceFolders,
+  // teams (0.9.0, ADR 0067 F9): which conversations of a person's Teams accounts a department's employees, or one employee,
+  // may read (filling the Access page's Teams conversations), and the tools that read them; which conversation an event
+  // source listens to, and who does; the messages employees propose, their approval and their sending. The accounts are Orbit
+  // Today's.
+  TeamsAccounts,
+  ConversationDirectory,
+  ConversationGrantRepository,
+  ConversationGrantsService,
+  ReadableConversations,
+  TeamsTools,
+  WatchRepository,
+  ConversationWatches,
+  ConversationListener,
+  TeamsOutboundRepository,
+  OutboundRights,
+  OutboundProposals,
+  OutboundApprovals,
+  OutboundSender,
+  TeamsOutboundService,
+  TeamsSendTools,
+  CompanyConversations,
+  { provide: TEAMS_COMPANY, useExisting: CompanyConversations },
   // delivery (0.8.2): where accepted results go outside the office, and each delivery of them -- decided, sent by a job of
   // its own (a mail through the email context's mailbox), approved by the owner when the policy asks
   DestinationRepository,
@@ -349,7 +522,21 @@ const PROVIDERS: Provider[] = [
   TurnRunner,
   ExecutiveService,
   ExecutiveNotices,
-  { provide: CONVERSATION_DISPATCH, useExisting: TurnRunner },
+  // The owner's day and their CEO (0.9.0, ADR 0067 F6): what of Orbit Today it is given, the plan it prepares, and what
+  // goes of its words when what they were written from does.
+  DayRepository,
+  CeoRuns,
+  DayReading,
+  DayGate,
+  DayPlanRunner,
+  DayPlanner,
+  DaySettingsService,
+  DayService,
+  DayKeepings,
+  // ... and whoever else keeps what was made from a thing on Today is told when that is let go of.
+  { provide: TODAY_WRITINGS, useFactory: (...all: TodayWritings[]) => everyWriting(all), inject: [DayKeepings, ReviewRepository] },
+  CeoDispatch,
+  { provide: CONVERSATION_DISPATCH, useExisting: CeoDispatch },
   // employee intelligence (0.8.2): the notes a hand-in takes, what its mission's end makes of them, the grants an
   // attempt used, the notes a person accepted kept in their employee's desk, what an employee recalls of them, their
   // lifecycle sweep, and what the owner inspects and moderates.
@@ -378,6 +565,26 @@ const PROVIDERS: Provider[] = [
   FactoryOrchestratorService,
   FactoryVerifierService,
   FactoryWorkflowToolsService,
+  // (0.9.0, ADR 0067 F8) what the Factory does outside Orbit Web: kept in one place, and a pull request -- proposed by its
+  // engineer, let go by a person or the policy, made and read back by one worker with this installation's own sign-ins.
+  EffectsRepository,
+  CandidateGit,
+  CheckHosts,
+  DeliveryChecksRepository,
+  DeliveryStanding,
+  DeliveryChecks,
+  DeliveryGate,
+  CheckNotes,
+  PullRequestHosts,
+  ProviderEffectDriver,
+  ProposalApprovals,
+  PullRequestRecord,
+  PullRequestRights,
+  WorkspacePatches,
+  PullRequestProposals,
+  PullRequestApprovals,
+  PullRequestWorker,
+  PullRequestsService,
   FactoryPrGateAdapter,
   FactoryTransferredRecordsAdapter,
   CapabilityFactoryService,
@@ -388,6 +595,95 @@ const PROVIDERS: Provider[] = [
   FactoryProvisioningService,
   FactoryRequirementsService,
   { provide: FACTORY_TRANSFER_FAULT, useValue: null },
+  // the providers' own APIs (0.9.0, ADR 0067), asked with the sign-in each request names: through their CLIs, and
+  // Microsoft Graph, which has none for this, with the token Today's Teams accounts give it.
+  GhTransport,
+  AzTransport,
+  GitHubApi,
+  GitHubChecksApi,
+  AzureDevOpsApi,
+  AzureChecksApi,
+  ProviderProfiles,
+  { provide: GRAPH_TOKENS, useExisting: TeamsAccess },
+  GraphTransport,
+  TeamsApi,
+  // orbit today (0.9.0, ADR 0067): a person's own day -- how it runs, who they are at each provider and what is watched
+  // there, and what Orbit found for them: when each source is read, and what a reading keeps. What waits in Orbit itself is
+  // read where it is decided, and kept nowhere else.
+  TodayPreferencesRepository,
+  TodayPreferencesService,
+  GitHubTodayAdapter,
+  AzureTodayAdapter,
+  TeamsAccess,
+  TeamsConversations,
+  TeamsTodayAdapter,
+  TodayConnectionRepository,
+  TodaySourceRepository,
+  TodayWakeRepository,
+  TodayRunRepository,
+  TodayItemRepository,
+  TodayKeepings,
+  ConnectionAccess,
+  SourceReading,
+  TodaySyncRunner,
+  TodaySignInService,
+  TeamsSignInRepository,
+  TeamsSignInService,
+  TeamsSubscriptionRepository,
+  TeamsSubscriptionsService,
+  TeamsNotificationsService,
+  ConnectionEndings,
+  TodayMicrosoftKeeper,
+  TodayConnectionsService,
+  TodaySourcesService,
+  TodaySyncService,
+  TodayProviderEvents,
+  WorkPlacesReader,
+  OrbitWorkReader,
+  // ... and all of it as one list, made each time it is looked at.
+  TodayBoardReader,
+  TodayHappeningsReader,
+  TodayLinkReader,
+  TodayLinkRepository,
+  TodayPlanRepository,
+  TodayReminderRepository,
+  TodayBriefingRepository,
+  TodayBoardService,
+  TodayReminderKeeper,
+  TodayConversationsService,
+  TodayPlanService,
+  TodayNoticesService,
+  TodayBriefingMaker,
+  TodayBriefingsService,
+  TodayDayKeeper,
+  // What is made of it: who could take it, on what terms, and what became of it.
+  TodayItemLook,
+  TodayReceivers,
+  TodayDelegationTerms,
+  TodayDelegationService,
+  TodayLinksService,
+  // reviews prepared for a person (0.9.0, ADR 0067 F7): which version of which pull request a draft is about, the change laid
+  // out for whoever works on it, and the draft held to it. The rule that asks for it is Automation's, the work Work's.
+  ReviewRequestReader,
+  ReviewFiles,
+  ChangeGit,
+  ReviewRepository,
+  ReviewAccess,
+  ReviewStanding,
+  { provide: PULL_REVIEWS, useExisting: ReviewStanding },
+  { provide: CONFINED_WORK, useExisting: ReviewStanding },
+  GitRoom,
+  ReviewStarts,
+  ReviewEndings,
+  ReviewSnapshots,
+  ReviewChecks,
+  PullReviewKeeper,
+  StandingReader,
+  ActivityLogReader,
+  ActivityService,
+  PullReviewsService,
+  ReviewRulesService,
+  ReviewOutlookService,
 ];
 
 @Module({})
@@ -400,11 +696,11 @@ export class OfficeModule {
     const defaults: Provider[] = [
       ...(bound.has(SANDBOX_PROVIDER) ? [] : [{ provide: SANDBOX_PROVIDER, useFactory: (config: AppConfig, inputs: AttemptInputs, process: ProcessPort) => sandboxProviderOf(config, (p) => inputs.read(p), process), inject: [APP_CONFIG, AttemptInputs, AGENT_PROCESS_PORT] }]),
       ...(bound.has(CONNECTION_SECRETS) ? [] : [{ provide: CONNECTION_SECRETS, useExisting: CredentialStore }]),
-      // An employee's tools beyond everyone's: the connectors', the knowledge bases' and the mailboxes' it was let use, and
-      // the notes it keeps.
+      // An employee's tools beyond everyone's: the connectors', the knowledge bases', the mailboxes' and the Teams
+      // conversations' it was let use, and the notes it keeps.
       ...(bound.has(CONNECTOR_TOOLS)
         ? []
-        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker, factoryEngine: EngineToolsService, factoryWorkflow: FactoryWorkflowToolsService, dbBroker: PgBrokerService, capFactory: CapabilityFactoryService) => composeTools([employee, email, sending, kept, factoryEngine, factoryWorkflow, dbBroker, capFactory]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker, EngineToolsService, FactoryWorkflowToolsService, PgBrokerService, CapabilityFactoryService] }]),
+        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, teams: TeamsTools, writing: TeamsSendTools, kept: ExperienceBroker, factoryEngine: EngineToolsService, factoryWorkflow: FactoryWorkflowToolsService, dbBroker: PgBrokerService, capFactory: CapabilityFactoryService) => composeTools([employee, email, sending, teams, writing, kept, factoryEngine, factoryWorkflow, dbBroker, capFactory]), inject: [EmployeeTools, EmailBroker, EmailSendTools, TeamsTools, TeamsSendTools, ExperienceBroker, EngineToolsService, FactoryWorkflowToolsService, PgBrokerService, CapabilityFactoryService] }]),
       // A mission's repositories: the company's registered ones its employee (or the departments it passes the work to) may
       // read, brought into its attempts as the employee's OWN managed copies (P13) -- each held again to what that
       // attempt's employee may read, synced by the control plane, mounted read-only, cloned into the work tree.
@@ -413,16 +709,26 @@ export class OfficeModule {
       // A runtime security incident that needs a person holds its assignment from a Retry.
       ...(bound.has(SECURITY_HOLDS) ? [] : [{ provide: SECURITY_HOLDS, useExisting: SecurityRepository }]),
       // Independent verification gate enforced on both Factory handoffs and owner acceptances (ADR 0065 §§14, 17).
-      ...(bound.has(FACTORY_VERIFICATION_GATE) ? [] : [{ provide: FACTORY_VERIFICATION_GATE, useExisting: FactoryVerifierService }]),
+      ...(bound.has(FACTORY_VERIFICATION_GATE) ? [] : [{ provide: FACTORY_VERIFICATION_GATE, useExisting: DeliveryGate }]),
       // Governed staging of accepted Company Records explicitly transferred with a Software Work Order (ADR 0065 §6).
       ...(bound.has(FACTORY_TRANSFERRED_RECORDS) ? [] : [{ provide: FACTORY_TRANSFERRED_RECORDS, useExisting: FactoryTransferredRecordsAdapter }]),
-      ...(bound.has(EXTERNAL_EFFECT_DRIVER) ? [] : [{ provide: EXTERNAL_EFFECT_DRIVER, useFactory: () => new DefaultExternalEffectDriver() }]),
+      // What does the Factory's effects out there: pull requests at GitHub and Azure DevOps, and a plain refusal of any other
+      // (a test binds one of its own).
+      ...(bound.has(EXTERNAL_EFFECT_DRIVER) ? [] : [{ provide: EXTERNAL_EFFECT_DRIVER, useExisting: ProviderEffectDriver }]),
       ...(bound.has(EXTERNAL_EFFECT_FAULT) ? [] : [{ provide: EXTERNAL_EFFECT_FAULT, useValue: null }]),
-      // The mailbox providers this installation registered Orbit Web with (a test binds fakes).
-      ...(bound.has(EMAIL_PROVIDERS) ? [] : [{ provide: EMAIL_PROVIDERS, useFactory: (config: AppConfig) => emailProvidersOf(config), inject: [APP_CONFIG] }]),
+      // Where Orbit Today finds a person's work, by provider.
+      ...(bound.has(TODAY_PROVIDER_PORTS) ? [] : [{ provide: TODAY_PROVIDER_PORTS, useFactory: (...ports: TodayProviderPort[]) => new Map(ports.map((p) => [p.provider, p])), inject: [GitHubTodayAdapter, AzureTodayAdapter, TeamsTodayAdapter] }]),
+      // Who hears that something happened at GitHub or Azure DevOps, when a webhook the account set up says so.
+      ...(bound.has(PROVIDER_SIGNALS) ? [] : [{ provide: PROVIDER_SIGNALS, useFactory: (...listeners: ProviderSignalListener[]) => listeners, inject: [TodayProviderEvents, DeliveryChecks] }]),
+      // The mailbox providers Orbit Web is registered with here: by its operator, or Microsoft through the installation's one
+      // app (a test binds fakes).
+      ...(bound.has(EMAIL_PROVIDERS) ? [] : [{ provide: EMAIL_PROVIDERS, useFactory: (config: AppConfig, http: HttpPort, apps: MicrosoftApps) => new MailboxProviders(config, http, apps), inject: [APP_CONFIG, PUBLIC_HTTPS, MicrosoftApps] }]),
       // The folder an email source watches, kept and read by the email context.
       ...(bound.has(EMAIL_SOURCES) ? [] : [{ provide: EMAIL_SOURCES, useExisting: SourceFolders }]),
       ...(bound.has(MAIL_EVENTS) ? [] : [{ provide: MAIL_EVENTS, useExisting: MailEventKeeper }]),
+      // The conversation a Teams source listens to, kept and read by the Teams context.
+      ...(bound.has(TEAMS_SOURCES) ? [] : [{ provide: TEAMS_SOURCES, useExisting: ConversationWatches }]),
+      ...(bound.has(CONVERSATION_EVENTS) ? [] : [{ provide: CONVERSATION_EVENTS, useExisting: ConversationEventKeeper }]),
       // The destinations a template names, kept and checked by the delivery context.
       ...(bound.has(DESTINATION_CHECK) ? [] : [{ provide: DESTINATION_CHECK, useExisting: DestinationsService }]),
       // A delivery's mail goes out through the email context; a webhook's post through Orbit Web's one way out, to the
@@ -438,9 +744,9 @@ export class OfficeModule {
     ];
     return {
       module: OfficeModule,
-      imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
+      imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, MicrosoftModule, SourcesModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],
     };
   }

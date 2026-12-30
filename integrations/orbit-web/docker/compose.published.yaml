@@ -1,5 +1,5 @@
-# Orbit Web 0.8.2 for a development machine -- ONE file, ONE Orbit Web image, no repository, no build.
-# The published image (ghcr.io/cuongngoht/orbit-web:0.8.2), for a machine without this repository: copy this
+# Orbit Web 0.9.0-rc01 for a development machine -- ONE file, ONE Orbit Web image, no repository, no build.
+# The published image (ghcr.io/cuongngoht/orbit-web:0.9.0-rc01), for a machine without this repository: copy this
 # file alone into an empty directory as compose.yaml (the repository's compose.yaml builds from source instead).
 #
 #   mkdir orbit-web && cd orbit-web          # put this file here as compose.yaml
@@ -14,14 +14,13 @@
 # or, on a machine nobody else can reach, give a standing one that the setup page fills in itself -- a `.env` beside
 # this file with:   ORBIT_WEB_SETUP_CODE=<8-64 characters>
 #
-# 0.8.2 starts from an empty database (its initial schema changed, adding operational office, durable work, Enterprise
-# API, automation, email, delivery, employee intelligence, and objectives through migration 17): a database made by
-# 0.8.1 or earlier is refused at start with the command that empties it -- before you pull 0.8.2 over an earlier
-# installation, keep what you need, then
+# 0.9.0 starts from an empty database: 0.8.x was experimental, and nothing of it is upgraded. A database made by 0.8.2 or
+# earlier is refused at start and left as it is, with the command that empties it -- before you pull 0.9.0 over an
+# earlier installation, back up what you need, then
 #   docker compose down -v        # or: docker compose exec orbit-web node /opt/orbit-web/apps/api/dist/cli/db.js reset --confirm=<database name> --with-data
 #
 # Requirements: Docker with Compose 2.23 or newer (Docker Desktop on macOS or Windows, in its default Linux-containers
-# mode with WSL2 on Windows, or Docker Engine on Linux) and about 6 GB of disk for the image + PostgreSQL. 0.8.2 is
+# mode with WSL2 on Windows, or Docker Engine on Linux) and about 6 GB of disk for the image + PostgreSQL. 0.9.0 is
 # published for linux/amd64 and linux/arm64: Docker pulls the one this machine needs.
 #
 # On Windows, if an AI employee's shell is refused because the storage quota cannot be enforced there, add
@@ -32,10 +31,17 @@
 #   ORBIT_WEB_PORT=3000                      the port on 127.0.0.1
 #   ORBIT_WEB_NAME=orbit-web                 the name of every container and volume this file makes (change it to run
 #                                            two installations on one machine)
-#   ORBIT_WEB_TAG=0.8.2                the image tag
+#   ORBIT_WEB_TAG=0.9.0-rc01                the image tag
 #   ORBIT_WEB_DB_PASSWORD / ORBIT_WEB_POSTGRES_PASSWORD   the database's passwords (set them BEFORE the first start;
 #                                            the database is never published, so the defaults are local-only)
 #   ORBIT_WEB_WORKFORCE_POOL_SIZE=20g        the disk the AI employees' storage may take
+#
+# With an https address of its own, which Microsoft Teams, Outlook and Gmail need (a reverse proxy on this machine passes
+# that name on to the port above, Host header and all):
+#
+#   ORBIT_WEB_ALLOWED_HOSTS=orbit.example.com
+#   ORBIT_WEB_PUBLIC_ORIGIN=https://orbit.example.com
+#   ORBIT_WEB_COOKIE_SECURE=1
 #
 # Four services: postgres (PostgreSQL 17 + pgvector, never published), orbit-web (the app), orbit-allocator (the only
 # holder of the Docker socket: it makes the AI employees' containers) and secret-init (runs once: makes the secret the
@@ -60,7 +66,7 @@ x-employees: &employees
 
 services:
   secret-init:
-    image: ghcr.io/cuongngoht/orbit-web:${ORBIT_WEB_TAG:-0.8.2}
+    image: ghcr.io/cuongngoht/orbit-web:${ORBIT_WEB_TAG:-0.9.0-rc01}
     container_name: ${ORBIT_WEB_NAME:-orbit-web}-secret-init
     user: "0:0"
     entrypoint:
@@ -120,7 +126,7 @@ services:
     stop_grace_period: 30s
 
   orbit-web:
-    image: ghcr.io/cuongngoht/orbit-web:${ORBIT_WEB_TAG:-0.8.2}
+    image: ghcr.io/cuongngoht/orbit-web:${ORBIT_WEB_TAG:-0.9.0-rc01}
     container_name: ${ORBIT_WEB_NAME:-orbit-web}
     hostname: ${ORBIT_WEB_NAME:-orbit-web}
     ports:
@@ -131,7 +137,26 @@ services:
     environment:
       <<: *employees
       ORBIT_WEB_DATABASE_URL: postgres://orbit:${ORBIT_WEB_DB_PASSWORD:-orbit-local}@postgres:5432/orbit
+      # A public https address in front of this installation (README, "A public address"): the name people reach it by, its
+      # origin, and cookies kept to https. Microsoft's and Google's sign-ins send a person back there, and providers call
+      # /api/v1/ there. Unset: this machine alone.
       ORBIT_WEB_ALLOWED_HOSTS: ${ORBIT_WEB_ALLOWED_HOSTS:-}
+      ORBIT_WEB_PUBLIC_ORIGIN: ${ORBIT_WEB_PUBLIC_ORIGIN:-}
+      ORBIT_WEB_COOKIE_SECURE: ${ORBIT_WEB_COOKIE_SECURE:-}
+      ORBIT_WEB_ENTERPRISE_API: ${ORBIT_WEB_ENTERPRISE_API:-}
+      # Mailboxes: Google's registration of this Orbit Web; and Microsoft's, only where mailboxes are to use another app
+      # than the one entered in Settings → Connections.
+      ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID: ${ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID:-}
+      ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET: ${ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET:-}
+      ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID: ${ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID:-}
+      ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET: ${ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET:-}
+      ORBIT_WEB_EMAIL_MICROSOFT_TENANT: ${ORBIT_WEB_EMAIL_MICROSOFT_TENANT:-}
+      # Software Factory: 1 lets a project whose own binding says so open pull requests of verified changes without the
+      # owner's approval (unset: each waits for it). 0 on the others: the shipped Orbit plugin is approved by hand, and
+      # only its engine's commands are offered.
+      ORBIT_WEB_FACTORY_AUTO_PR: ${ORBIT_WEB_FACTORY_AUTO_PR:-}
+      ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN: ${ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN:-}
+      ORBIT_WEB_FACTORY_FULL_PLUGIN: ${ORBIT_WEB_FACTORY_FULL_PLUGIN:-}
       ORBIT_WEB_MAX_BUDGET_USD: ${ORBIT_WEB_MAX_BUDGET_USD:-}
       ORBIT_WEB_SIGN_IN_ON_PAGE: ${ORBIT_WEB_SIGN_IN_ON_PAGE:-1}
       ORBIT_WEB_SETUP_CODE: ${ORBIT_WEB_SETUP_CODE:-}
@@ -161,7 +186,7 @@ services:
     stop_grace_period: 20s
 
   orbit-allocator:
-    image: ghcr.io/cuongngoht/orbit-web:${ORBIT_WEB_TAG:-0.8.2}
+    image: ghcr.io/cuongngoht/orbit-web:${ORBIT_WEB_TAG:-0.9.0-rc01}
     container_name: ${ORBIT_WEB_NAME:-orbit-web}-allocator
     command: ["node", "--disable-warning=ExperimentalWarning", "/opt/orbit-web/apps/api/dist/allocator/main.js"]
     user: "0:0"
@@ -169,7 +194,7 @@ services:
       <<: *employees
       ORBIT_WEB_DOCKER_SOCKET: /var/run/docker.sock
       ORBIT_WEB_ALLOCATOR_STATE_DIR: /var/lib/orbit-allocator
-      ORBIT_WEB_SANDBOX_IMAGE: ghcr.io/cuongngoht/orbit-web:${ORBIT_WEB_TAG:-0.8.2}
+      ORBIT_WEB_SANDBOX_IMAGE: ghcr.io/cuongngoht/orbit-web:${ORBIT_WEB_TAG:-0.9.0-rc01}
       ORBIT_WEB_DATA_VOLUME: ${ORBIT_WEB_NAME:-orbit-web}_orbit-web-data
       ORBIT_WEB_CONTROL_CONTAINER: ${ORBIT_WEB_NAME:-orbit-web}
       ORBIT_WEB_ATTEMPT_SUBNETS: ${ORBIT_WEB_ATTEMPT_SUBNETS:-}

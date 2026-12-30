@@ -3,9 +3,10 @@
 // tree is installed), typecheck, lint, the tests of each kind, and the production builds. It needs no credential and
 // no network beyond the package registry, and it prints how many tests of each kind ran and passed.
 //
-// Every test this tier collects must run and pass (pass = tests): a test that needs a real binary or a container is not
-// collected here but in its own tier, run where its condition holds -- npm run test:native -w @orbit-web/api (the pinned
-// codex installed, its sandbox running) and npm run test:sandbox -w @orbit-web/api (Docker) -- and reported apart.
+// Every test this tier collects must run and pass (pass = tests): a test that needs a real binary, a container or a real
+// provider is not collected here but in its own tier, run where its condition holds -- npm run test:native -w
+// @orbit-web/api (the pinned codex installed, its sandbox running), npm run test:sandbox -w @orbit-web/api (Docker) and
+// npm run test:live -w @orbit-web/api (a sign-in and a repository somebody names) -- and reported apart.
 //
 // The API's integration tests run against a REAL PostgreSQL with pgvector -- never a stand-in: the one
 // ORBIT_WEB_TEST_DATABASE_URL names (the PR workflow's service container), or else the pinned image this script starts
@@ -29,7 +30,7 @@ const STEPS = [
   { name: "lint", cmd: ["npx", "eslint", "--max-warnings=0", "."] },
   { name: "governance-core unit tests", cmd: ["npm", "run", "test", "-w", "@orbit-web/governance-core"], kind: "node" },
   { name: "contracts unit tests", cmd: ["npm", "run", "test", "-w", "@orbit-web/contracts"], kind: "node" },
-  { name: "scripts tests", cmd: ["node", "--test", "--test-reporter=spec", "scripts/update-pins.test.mjs", "scripts/release.test.mjs"], kind: "node" },
+  { name: "scripts tests", cmd: ["node", "--test", "--test-reporter=spec", "scripts/update-pins.test.mjs", "scripts/release.test.mjs", "scripts/deploy-azure-vm.test.mjs", "scripts/set-version.test.mjs"], kind: "node" },
   { name: "api compile tests", cmd: ["npm", "run", "test:compile", "-w", "@orbit-web/api"] },
   { name: "api unit tests", cmd: ["npm", "run", "test:unit", "-w", "@orbit-web/api"], kind: "node" },
   { name: "api integration tests (PostgreSQL, mocked processes)", cmd: ["npm", "run", "test:integration", "-w", "@orbit-web/api"], kind: "node" },
@@ -87,5 +88,5 @@ for (const step of failed ? [] : STEPS) {
 
 const width = Math.max(...rows.map((r) => r[0].length));
 process.stdout.write(`\nOrbit Web checks\n${rows.map(([n, s, d]) => `  ${n.padEnd(width)}  ${s.padEnd(7)}  ${d}`).join("\n")}\n`);
-process.stdout.write("  not in this tier: npm run test:native -w @orbit-web/api (an installed codex) and npm run test:sandbox -w @orbit-web/api (Docker)\n");
+process.stdout.write("  not in this tier: npm run test:native -w @orbit-web/api (an installed codex), npm run test:sandbox -w @orbit-web/api (Docker) and npm run test:live -w @orbit-web/api (a real provider)\n");
 process.exit(failed ? 1 : 0);

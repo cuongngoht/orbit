@@ -17,10 +17,11 @@
 //      - `STAGING_VERIFIED` allows PR/merge/staging, never deploys or migrates production.
 //      - `PRODUCTION_VERIFIED` refuses skipping verification gate and requires policy + per-action approvals.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import type {
   DeliveryTarget,
+  FactoryPipelineView,
   FactoryReadinessView,
   FactoryRequirementView,
   FactoryTransferResult,
@@ -40,10 +41,10 @@ import {
 } from "../../src/contexts/factory/application/external-effects.service.js";
 import {
   ReleasePipelineService,
-  type PipelineRecord,
   type ReleaseRecordView,
 } from "../../src/contexts/factory/application/release-pipeline.service.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
+import { makeProject, ofProject } from "../../src/testing/factory-office.js";
 import { FakeSandboxProvider } from "../../src/testing/fake-sandbox.js";
 import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
@@ -81,8 +82,8 @@ describe("F9b + Scenario J (Production) + Scenario U (Delivery Target Matrix)", 
   let driver: ProductionDriver;
   let effects: ExternalEffectsService;
   let pipelines: ReleasePipelineService;
-  let prodPipeline: PipelineRecord;
-  let stagingPipeline: PipelineRecord;
+  let prodPipeline: FactoryPipelineView;
+  let stagingPipeline: FactoryPipelineView;
   const PROD_KNOWN_GOOD_REV = "1000aaaa2000bbbb";
   const PROD_KNOWN_GOOD_ART = sha("prod-img-v1.0.0");
 
@@ -108,9 +109,7 @@ describe("F9b + Scenario J (Production) + Scenario U (Delivery Target Matrix)", 
       {
         revisionId: acc.revisionId,
         requirementDigest: acc.digest,
-        projectBindingId: null,
-        bindingRevision: null,
-        bindingDigest: null,
+        ...ofProject(target === "LOCAL_VERIFIED" ? null : await makeProject(owner, title)),
         deliveryTarget: target,
         expectedAssignee: {
           departmentId: ready.departmentId,
@@ -175,7 +174,7 @@ describe("F9b + Scenario J (Production) + Scenario U (Delivery Target Matrix)", 
         targetKey: "staging:app",
         verifiesPinnedInput: true,
       })
-    ).body as PipelineRecord;
+    ).body as FactoryPipelineView;
 
     prodPipeline = (
       await post("/api/factory/pipelines", {
@@ -190,7 +189,7 @@ describe("F9b + Scenario J (Production) + Scenario U (Delivery Target Matrix)", 
         lastVerifiedRevision: PROD_KNOWN_GOOD_REV,
         lastVerifiedArtifactDigest: PROD_KNOWN_GOOD_ART,
       })
-    ).body as PipelineRecord;
+    ).body as FactoryPipelineView;
   });
 
   after(async () => {
@@ -392,6 +391,15 @@ describe("F9b + Scenario J (Production) + Scenario U (Delivery Target Matrix)", 
     assert.equal(badVerdict.verdict.requiresDbCompatibilityCheck, true);
 
     // Governed production rollback requires dbCompatibilityChecked: true and succeeds to PROD_KNOWN_GOOD_REV!
+    // (From a release that is none of this pipeline's, whether it held a migration is not known: it is not taken for one that did not.)
+    const nowhere = await post(`/api/factory/orders/${prodOrderId}/releases/rollback`, {
+      pipelineId: prodPipeline.id,
+      fromReleaseId: randomUUID(),
+      targetRevision: PROD_KNOWN_GOOD_REV,
+      targetArtifactDigest: PROD_KNOWN_GOOD_ART,
+      dbCompatibilityChecked: false,
+    });
+    assert.deepEqual([nowhere.status, (nowhere.body as { error: { code: string } }).error.code], [404, "not_found"], textOf(nowhere.body));
     const rbRes = await post(`/api/factory/orders/${prodOrderId}/releases/rollback`, {
       pipelineId: prodPipeline.id,
       fromReleaseId: dep.release.id,

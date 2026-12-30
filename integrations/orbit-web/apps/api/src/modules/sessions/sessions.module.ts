@@ -57,7 +57,7 @@ export class SessionsController {
   @Post(":id/branch")
   @HttpCode(200)
   async moveBranch(@Param("id") id: string, @Body() body: unknown): Promise<SessionSummary> {
-    return this.branches.change(await this.sessions.record(id), body);
+    return this.branches.change(await this.sessions.recordToChange(id), body);
   }
 
   @Delete(":id")

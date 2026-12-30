@@ -1,12 +1,14 @@
-// SETTINGS → ACCOUNT: the person signed in to Orbit and the Orbit account they belong to. Four things, each saved on its
+// SETTINGS → ACCOUNT: the person signed in to Orbit and the Orbit account they belong to. Five things, each saved on its
 // own: the user's profile (full name, email -- unverified until Orbit can send mail), the account (company, time zone,
-// locale, contact email: changed against the version read, so two pages never overwrite each other), the password, and
-// the sessions of this user, any of which can be ended -- or all of them at once.
-import { Avatar, Badge, Button, Field, Input, MessageBar, MessageBarActions, MessageBarBody, Spinner, Text, makeStyles, tokens } from "@fluentui/react-components";
+// locale, contact email: changed against the version read, so two pages never overwrite each other), the password, the
+// accounts elsewhere that sign this user in too (0.9.0; allowed in Settings › Connections, stopped here as well), and the
+// sessions of this user, any of which can be ended -- or all of them at once.
+import { Avatar, Badge, Button, Field, Input, Link, MessageBar, MessageBarActions, MessageBarBody, Spinner, Text, makeStyles, tokens } from "@fluentui/react-components";
 import { Dismiss16Regular, SignOut20Regular } from "@fluentui/react-icons";
-import { checkUpdateAccountProfile, checkUpdateProfile, type AuthAccount, type AuthStatus, type AuthUser, type SessionView, type UpdateAccountProfileRequest } from "@orbit-web/contracts";
+import { checkUpdateAccountProfile, checkUpdateProfile, type AuthAccount, type AuthStatus, type AuthUser, type ExternalIdentityView, type SessionView, type UpdateAccountProfileRequest } from "@orbit-web/contracts";
 import { useState } from "react";
 import { TimeZoneSelect } from "../../components/TimeZoneSelect";
+import { settingsHref } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n } from "../../i18n";
 import { errorText, get, ifMatch, isStale, send } from "../../services/api";
@@ -214,6 +216,59 @@ function AccountForm({ account, onSaved }: { account: AuthAccount; onSaved: (a: 
   );
 }
 
+function WaysIn() {
+  const { t } = useI18n();
+  const s = useStyles();
+  const list = useResource<ExternalIdentityView[]>((signal) => get("/api/auth/identities", signal), []);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const stop = async (id: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await send<void>("DELETE", `/api/auth/identities/${encodeURIComponent(id)}`);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+      void list.reload();
+    }
+  };
+  const failed = error ?? list.error;
+  return (
+    <section className={s.block} aria-label={t("settings.account.waysIn.title")}>
+      <Text weight="semibold">{t("settings.account.waysIn.title")}</Text>
+      <Text size={200} className={s.hint}>
+        {t("settings.account.waysIn.about")} <Link href={settingsHref("connections")}>{t("settings.account.waysIn.open")}</Link>
+      </Text>
+      {list.data !== null && list.data.length > 0 && (
+        <ul className={s.sessions} aria-label={t("settings.account.waysIn.listAria")}>
+          {list.data.map((w) => (
+            <li key={w.id} className={s.session}>
+              <div className={s.sessionText}>
+                <Text className={s.ellipsis} title={w.label}>
+                  {t("settings.account.waysIn.microsoft", { login: w.label })}
+                </Text>
+                <Text size={200} className={s.hint}>
+                  {w.lastUsedAt === null ? t("settings.account.waysIn.neverUsed", { when: when(w.createdAt) }) : t("settings.account.waysIn.used", { when: when(w.createdAt), used: when(w.lastUsedAt) })}
+                </Text>
+              </div>
+              <Button appearance="subtle" size="small" icon={<Dismiss16Regular />} disabledFocusable={busy} onClick={() => void stop(w.id)} aria-label={t("settings.account.waysIn.stopAria", { login: w.label })}>
+                {t("settings.account.waysIn.stop")}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {failed !== null && (
+        <MessageBar intent="error">
+          <MessageBarBody>{failed}</MessageBarBody>
+        </MessageBar>
+      )}
+    </section>
+  );
+}
+
 function Sessions({ signOut }: { signOut: SignOut }) {
   const { t } = useI18n();
   const s = useStyles();
@@ -311,6 +366,7 @@ export function AccountSection({ auth, onAuth, signOut }: { auth: AuthStatus & {
         <Text weight="semibold">{t("settings.account.password")}</Text>
         <ChangePasswordForm username={user.username} onChanged={onAuth} />
       </section>
+      <WaysIn />
       <Sessions signOut={signOut} />
     </div>
   );

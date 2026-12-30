@@ -76,7 +76,7 @@ describe("Connect GitHub: gh's device flow driven from the page", () => {
     assert.equal(flow.code, "WXYZ-1234");
     assert.equal(flow.url, "https://github.com/login/device");
     const login = fake.callsOf(program("gh", "auth", "login"))[0];
-    assert.deepEqual(login?.args, ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key", "--insecure-storage"]);
+    assert.deepEqual(login?.args, ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--scopes", "workflow", "--web", "--skip-ssh-key", "--insecure-storage"]);
     loggedIn = true;
     (child as unknown as FakeChild).stderr("✓ Authentication complete.\n✓ Logged in as octo\n");
     (child as unknown as FakeChild).exit(0);

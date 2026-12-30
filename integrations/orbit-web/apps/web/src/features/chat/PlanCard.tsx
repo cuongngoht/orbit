@@ -33,7 +33,7 @@ export function PlanCard({ plan, truncated, onRun, canRun, superseded = false }:
           <div className={s.titleRow}>
             <Text weight="semibold">{t("chat.plan.title")}</Text>
             {superseded && (
-              <Badge size="small" appearance="outline" color="subtle">
+              <Badge size="small" appearance="outline" color="informative">
                 {t("chat.plan.superseded")}
               </Badge>
             )}

@@ -77,6 +77,7 @@ import {
   type DataShareView,
   type DeliveryView,
   type Employment,
+  type FactoryDeliveryReviewView,
   type HandoffStatus,
   type HandoffView,
   type MissionDetail,
@@ -94,7 +95,11 @@ import { office, useOfficeRead, wholeRoster, type AssignmentCommand } from "./ap
 import { AsOf, Callout, EmployeeAvatar, ProblemBar, RUN_STATE_KEYS, StateBadge, humanizeActor, humanizeWaitingOn, short, useAction, useOfficeStyles, when, whenSeconds } from "./parts";
 import { useAnswered } from "./AutomationParts";
 import { DeliveryCard } from "./DeliveryCard";
+import { whatFailed } from "./FactoryChecks";
 import { FactoryMissionDeliveryReview } from "./FactoryDeliveryReviewCard";
+import { useMissionOrder } from "./factoryApi";
+import { ReviewDrafts } from "../reviews/ReviewDrafts";
+import { MissionOrigin } from "../today/MissionOrigin";
 import { FactoryOrderTimeline } from "./FactoryOrderTimeline";
 import { presenceOf, presenceSentence } from "./presence";
 import { MissionCommunication } from "./MissionThread";
@@ -1297,6 +1302,13 @@ function PartActions({ a, c, go, onInspectRun }: { a: AssignmentView; c: ReturnT
 
 // ---- the plan: hierarchical interactive TreeView -----------------------------------------------------------------
 
+// A part's brief begins with its title, which stands above it here: said once.
+function goalBelowTitle(a: AssignmentView): string {
+  const [goal, title] = [a.brief.goal.trim(), a.title.trim()];
+  if (goal === title) return "";
+  return goal.startsWith(`${title}\n`) ? goal.slice(title.length).trim() : goal;
+}
+
 function AssignmentTreeItem({
   node,
   depth,
@@ -1341,8 +1353,8 @@ function AssignmentTreeItem({
   const friendlyDeps = a.brief.dependsOn.map((k) => titleByUnitKey.get(k) ?? k);
   const needsOwnerCallout = a.waitingOn !== null && a.waitingOn !== "team" && a.state !== "WAITING_FOR_SUBORDINATES";
   const showReasonLine = isAttention || (a.reason !== null && a.state !== "WAITING_FOR_SUBORDINATES" && a.state !== "COMPLETED");
-  const trimmedGoal = a.brief.goal.trim();
-  const showPartGoal = part && trimmedGoal !== "" && trimmedGoal !== a.title.trim();
+  const trimmedGoal = goalBelowTitle(a);
+  const showPartGoal = part && trimmedGoal !== "";
   const progressPct = progress !== null && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
   return (
     <li
@@ -1959,7 +1971,8 @@ function TeamRoom({ missionId, go }: { missionId: string; go: Go }) {
   );
 }
 
-function AcceptDialog({ h, onClose, onConfirm, busy }: { h: HandoffView; onClose: () => void; onConfirm: (note: string) => void; busy: boolean }) {
+// `commit`: of a result of the Software Factory's that came with a pull request, the one it is at (null: any other result).
+function AcceptDialog({ h, commit, onClose, onConfirm, busy }: { h: HandoffView; commit: string | null; onClose: () => void; onConfirm: (note: string) => void; busy: boolean }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const [note, setNote] = useState("");
@@ -1976,6 +1989,7 @@ function AcceptDialog({ h, onClose, onConfirm, busy }: { h: HandoffView; onClose
               <span className={o.mono}>{short(h.digest)}</span>
               {t("office.mission.acceptConfirmAfter")}
             </Text>
+            {commit !== null && <Text>{t("factory.accept.what", { commit: short(commit) })}</Text>}
             {h.missing.length > 0 && (
               <MessageBar intent="warning">
                 <MessageBarBody>{t("office.mission.missingRequired", { missing: h.missing.join(", ") })}</MessageBarBody>
@@ -2030,7 +2044,24 @@ function formatArtifactProvenance(
   return t("office.mission.artifactCreatedBy", { by, revision });
 }
 
-function Handoff({ h, a, assignments, pinnedSourceCount, onDone, onLoadLatest }: { h: HandoffView; a: AssignmentView | null; assignments: readonly AssignmentView[]; pinnedSourceCount: number; onDone: () => void; onLoadLatest: () => void }) {
+// `delivery`: of the hand-in that a Software Factory's work order is accepted by, how that delivery stands (null: any other).
+function Handoff({
+  h,
+  a,
+  assignments,
+  pinnedSourceCount,
+  delivery,
+  onDone,
+  onLoadLatest,
+}: {
+  h: HandoffView;
+  a: AssignmentView | null;
+  assignments: readonly AssignmentView[];
+  pinnedSourceCount: number;
+  delivery: FactoryDeliveryReviewView | null;
+  onDone: () => void;
+  onLoadLatest: () => void;
+}) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
@@ -2190,11 +2221,25 @@ function Handoff({ h, a, assignments, pinnedSourceCount, onDone, onLoadLatest }:
           {a.leadName ? t("office.mission.leadReviewsIt", { name: a.leadName }) : t("office.mission.itsLeadReviewsIt")}
         </Text>
       )}
+      {reviewable && a.actions.includes("accept") && delivery !== null && delivery.short.length > 0 && (
+        <Callout tone="warn">
+          <Text size={200} className={o.wrap}>
+            {t("factory.accept.notYet", { target: t(`factory.target.${delivery.deliveryTarget}`), why: delivery.short.join("; ") })}
+          </Text>
+        </Callout>
+      )}
       <div className={o.between}>
         {reviewable ? (
           <div className={o.row}>
             {a.actions.includes("request_revision") && (
-              <Button className={o.touch} disabled={act.busy} onClick={() => setRevising(!revising)}>
+              <Button
+                className={o.touch}
+                disabled={act.busy}
+                onClick={() => {
+                  if (!revising && criteria === "" && delivery !== null) setCriteria(whatFailed(delivery.checks, t));
+                  setRevising(!revising);
+                }}
+              >
                 {t("office.mission.requestRevision")}
               </Button>
             )}
@@ -2250,7 +2295,7 @@ function Handoff({ h, a, assignments, pinnedSourceCount, onDone, onLoadLatest }:
         </form>
       )}
       <ProblemBar problem={act.problem} onLoadLatest={onLoadLatest} />
-      {accepting && <AcceptDialog h={h} busy={act.busy} onClose={() => setAccepting(false)} onConfirm={(note) => void review("accept", { note })} />}
+      {accepting && <AcceptDialog h={h} commit={delivery?.pullRequest.headCommit ?? null} busy={act.busy} onClose={() => setAccepting(false)} onConfirm={(note) => void review("accept", { note })} />}
     </article>
   );
 }
@@ -2263,6 +2308,9 @@ function HandIns({ m, onDone, onLoadLatest }: { m: MissionDetail; onDone: () => 
   const o = useOfficeStyles();
   const newestFirst = (list: HandoffView[]) => [...list].sort((x, y) => y.revision - x.revision);
   const order = flatten(treeOf(m.assignments));
+  // Of a mission the Software Factory works on, how what it delivers stands: its work order's own hand-in is accepted by it.
+  const factory = useMissionOrder(m.id);
+  const deliveryOf = (a: AssignmentView | null) => (factory.data !== null && a !== null && factory.data.rootAssignmentId === a.id ? factory.data.deliveryReview : null);
   const groups: { key: string; a: AssignmentView | null; list: HandoffView[] }[] = order.map((a) => ({ key: a.id, a, list: newestFirst(m.handoffs.filter((h) => h.assignmentId === a.id)) }));
   // Hand-ins of an assignment the mission does not list: shown, never hidden (there is nothing to review them against).
   groups.push({ key: "", a: null, list: newestFirst(m.handoffs.filter((h) => !order.some((a) => a.id === h.assignmentId))) });
@@ -2270,14 +2318,14 @@ function HandIns({ m, onDone, onLoadLatest }: { m: MissionDetail; onDone: () => 
   if (shown.length === 0) {
     return (
       <>
-        <FactoryMissionDeliveryReview missionId={m.id} />
+        <FactoryMissionDeliveryReview order={factory} />
         <Text className={o.muted}>{t("office.mission.handoffsEmpty")}</Text>
       </>
     );
   }
   return (
     <>
-      <FactoryMissionDeliveryReview missionId={m.id} />
+      <FactoryMissionDeliveryReview order={factory} />
       {shown.map((g) => (
         <section key={g.key} className={s.group} aria-label={g.a === null ? t("office.mission.handInsOther") : t("office.mission.handInsOf", { title: g.a.title })}>
           {g.a !== null && (
@@ -2291,7 +2339,7 @@ function HandIns({ m, onDone, onLoadLatest }: { m: MissionDetail; onDone: () => 
             </div>
           )}
           {g.list.map((h) => (
-            <Handoff key={`${h.id}:${h.status}`} h={h} a={g.a} assignments={m.assignments} pinnedSourceCount={m.sourceRevisionIds.length} onDone={onDone} onLoadLatest={onLoadLatest} />
+            <Handoff key={`${h.id}:${h.status}`} h={h} a={g.a} assignments={m.assignments} pinnedSourceCount={m.sourceRevisionIds.length} delivery={deliveryOf(g.a)} onDone={onDone} onLoadLatest={onLoadLatest} />
           ))}
         </section>
       ))}
@@ -2678,7 +2726,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
                 <Text size={200} weight="semibold">
                   {t(RUN_STATE_KEYS[rootRunWaiting.state])}: {rootRunWaiting.waitingReason ?? t("office.run.noReasonGiven")}
                 </Text>
-                <Text size={200}>{t("office.mission.resourceWaitExplain")}</Text>
+                <Text size={200}>{t(rootRunWaiting.state === "unschedulable" ? "office.mission.unschedulableExplain" : "office.mission.resourceWaitExplain")}</Text>
               </div>
               {current !== "run" && root && (
                 <Button size="small" onClick={() => inspectRun(root.id)} style={{ flexShrink: 0 }}>
@@ -2747,13 +2795,16 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
 
       {current === "overview" && (
         <div className={s.overviewStack}>
+          {/* A work order of the Software Factory's: where it stands, and what waits for its owner, before the whole of its text. */}
+          <FactoryOrderTimeline missionId={m.id} />
           <MissionBriefCard
             m={m}
             latestRootHandoff={latestRootHandoff}
             showAdvanced={showBriefAdvanced}
             onToggleAdvanced={() => setShowBriefAdvanced((v) => !v)}
           />
-          <FactoryOrderTimeline missionId={m.id} />
+          <MissionOrigin missionId={m.id} go={go} />
+          {m.confined !== null && <ReviewDrafts of={{ mission: m.id }} go={go} />}
           <ResponsibleNowCard m={m} go={go} />
           {hasOpenQuestions && <Questions m={m} onDone={reload} onLoadLatest={reload} />}
           <section className={o.card} aria-label={t("office.mission.plan")}>
@@ -2794,6 +2845,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
 
       {current === "communication" && <MissionCommunication m={m} />}
 
+      {current === "handoffs" && m.confined !== null && <ReviewDrafts of={{ mission: m.id }} go={go} />}
       {current === "handoffs" && <HandIns m={m} onDone={reload} onLoadLatest={reload} />}
 
       {current === "team" && (

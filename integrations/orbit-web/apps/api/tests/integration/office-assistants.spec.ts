@@ -250,7 +250,7 @@ describe("temporary assistants: leads engage them for the mission at hand, withi
     assert.match(said["solo:prompt"]?.[0] ?? "", /nobody else in it works now/);
     assert.match(said["solo:prompt"]?.[0] ?? "", /you may engage 2 more/);
     assert.match(said["solo:plan"]?.[0] ?? "", /Gave 1 part\(s\) to your team.*Tam/s);
-    assert.match(said["solo:review-prompt"]?.[0] ?? "", /You manage your department\. Give the work to your team/, "with its assistant, it reviews as a manager with a team");
+    assert.match(said["solo:review-prompt"]?.[0] ?? "", /You manage your department\. Delegate ONLY to the teammate\(s\) directly needed/, "with its assistant, it reviews as a manager with a team");
 
     const [tam] = await assistantsOf(id);
     assert.ok(tam !== undefined);
@@ -338,7 +338,7 @@ describe("temporary assistants: leads engage them for the mission at hand, withi
     assert.deepEqual([fin?.employeeId, fin?.target?.kind, fin?.target?.departmentId], [ids.Hoa, "department", dept.Finance?.id], "the CEO gives work to departments: the part went to Finance's manager");
     assert.equal(m.assignments.find((a) => a.unitKey === "calc")?.employeeId, khoa.id, "and she gave work to the assistant");
     // Finance's manager, with the CEO's assistant on this mission, has a team -- and a quota of 0 engages none.
-    assert.match(said["fin:prompt"]?.[0] ?? "", /You manage your department\. Give the work to your team/);
+    assert.match(said["fin:prompt"]?.[0] ?? "", /You manage your department\. Delegate ONLY to the teammate\(s\) directly needed/);
     assert.match(said["fin:hire"]?.[0] ?? "", /"more": 0 of 0 assistants engaged/);
     assert.match(said["fin:plan"]?.[0] ?? "", /Gave 1 part\(s\)/);
 

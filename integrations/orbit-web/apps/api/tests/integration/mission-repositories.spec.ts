@@ -11,6 +11,7 @@ import { after, before, describe, test } from "node:test";
 import { DEFAULT_PRESETS, type Department, type EmployeeAccess, type EmployeeDetail, type EmployeeRepositories, type MissionAccepted, type MissionDetail, type MissionTargetPreview, type RepositoryCatalogEntry, type RuntimeConnection } from "@orbit-web/contracts";
 import { AttemptInputs } from "../../src/contexts/execution/application/attempt-inputs.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
+import { AzureAuthService } from "../../src/modules/azure-auth/azure-auth.service.js";
 import { program } from "../../src/testing/fake-process.js";
 import { FakeSandboxProvider, scriptedEmployee, type ToolCaller } from "../../src/testing/fake-sandbox.js";
 import { AZURE, AZURE_REPOSITORY, azureSignedIn, azureUpstreamPath, eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
@@ -76,6 +77,9 @@ describe("a mission's repositories", () => {
     const registered = await b.send("POST", "/api/company/repositories", { source: "azure", id: AZURE_REPOSITORY });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
     repository = registered.body as RepositoryCatalogEntry;
+    // Registering opens it to the whole company; the owner closes the company's default, and the hire holds nothing.
+    const closed = await b.send("PUT", "/api/company/access", { rules: [{ kind: "repository", resourceId: repository.id, mode: "NO_ACCESS" }] });
+    assert.equal(closed.status, 200, JSON.stringify(closed.body));
     const r = await give("Read the web app", [{ source: "azure", id: AZURE_REPOSITORY }]);
     assert.equal(r.status, 403, JSON.stringify(r.body));
     assert.equal((r.body as { error?: { code?: string } }).error?.code, "repository_not_granted");
@@ -192,6 +196,7 @@ describe("CEO-routed repository attachment and per-assignee authorization (Issue
   let b: Browser;
   const sandbox = new FakeSandboxProvider();
   let engineering = "";
+  let linh = "";
   const attemptMeta = new Map<string, { prompt: string; mounts: { id: string; leaf: string }[]; assignmentId: string; readme: string | null }>();
   const unitLines = (p: string, keys: string[]): string[] => p.split("\n").filter((l) => new RegExp(`^- (${keys.join("|")}): `).test(l));
   const digestOf = (line: string): string | undefined => /digest ([0-9a-f]{64})/.exec(line)?.[1];
@@ -224,14 +229,17 @@ describe("CEO-routed repository attachment and per-assignee authorization (Issue
     const manager = await hire("Mai", dept, "Engineering Manager");
     const permitted = await hire("Nam", dept, "Permitted Engineer");
     const unauthorized = await hire("Linh", dept, "Unauthorized Engineer");
+    linh = unauthorized.id;
 
     assert.equal((await b.send("POST", "/api/office/appointments", { role: "ceo", employeeId: ceo.id })).status, 201);
     assert.equal((await b.send("POST", "/api/office/appointments", { role: "manager", departmentId: dept, employeeId: manager.id })).status, 201);
-    // The company registers the repository and lets Engineering read it; a person restricts the manager and Linh, so of
-    // Engineering only Nam may read it -- and the CEO, in no department, holds nothing of it.
+    // The company registers the repository, closes its default (registering opens it to everyone) and lets Engineering
+    // read it; a person restricts the manager and Linh, so of Engineering only Nam may read it -- and the CEO, in no
+    // department, holds nothing of it.
     const registered = await b.send("POST", "/api/company/repositories", { source: "azure", id: AZURE_REPOSITORY });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
     const repositoryId = (registered.body as RepositoryCatalogEntry).id;
+    assert.equal((await b.send("PUT", "/api/company/access", { rules: [{ kind: "repository", resourceId: repositoryId, mode: "NO_ACCESS" }] })).status, 200);
     assert.equal((await b.send("PUT", `/api/departments/${dept}/access`, { rules: [{ kind: "repository", resourceId: repositoryId, mode: "READ_ONLY" }] })).status, 200);
     for (const emp of [manager, unauthorized]) {
       assert.equal((await b.send("PUT", `/api/employees/${emp.id}/access`, { rules: [{ kind: "repository", resourceId: repositoryId, mode: "NO_ACCESS" }] })).status, 200);
@@ -386,5 +394,67 @@ describe("CEO-routed repository attachment and per-assignee authorization (Issue
     // Copies were made for Nam alone: one employee's, never shared with another.
     const copies = await h.sql("SELECT DISTINCT employee_id FROM workforce.employee_repositories WHERE account_id = $1", [h.accountId as string]);
     assert.equal(copies.length, 1);
+  });
+
+  test("a repository its connector does not list, or cannot be asked about, comes with no work, whichever way it is given -- after what the company itself has against it -- and a request that was answered asks nobody", async () => {
+    const seen = ((await b.get("/api/missions/target?kind=ceo")).body as MissionTargetPreview).responsible;
+    const expectedAssignee = { employeeId: seen?.employeeId, appointmentId: seen?.appointmentId, appointmentRevision: seen?.appointmentRevision };
+    const bringing = (repository: string) => ({ goal: "Look into the web app.", deliverables: [], acceptanceCriteria: [], repositories: [{ source: "azure", id: repository, branch: null }] });
+    const talk = await b.send("POST", "/api/executive/conversations", { mission: { ...bringing(AZURE_REPOSITORY), title: "Said first" }, expectedAssignee }, { "Idempotency-Key": "k-said-first" });
+    assert.equal(talk.status, 201, JSON.stringify(talk.body));
+    const { conversationId } = talk.body as { conversationId: string };
+    // Every way a person gives work that brings a repository, each under a key of its own.
+    const roads: Record<string, (key: string, repository?: string) => ReturnType<Browser["send"]>> = {
+      given: (key, repository = AZURE_REPOSITORY) => b.send("POST", "/api/missions", { ...bringing(repository), title: "Given", target: { kind: "ceo" }, expectedAssignee, whenBusy: "enqueue" }, { "Idempotency-Key": `k-given-${key}` }),
+      "a conversation begun with it": (key, repository = AZURE_REPOSITORY) => b.send("POST", "/api/executive/conversations", { mission: { ...bringing(repository), title: "Begun" }, expectedAssignee }, { "Idempotency-Key": `k-begun-${key}` }),
+      "in a conversation": (key, repository = AZURE_REPOSITORY) => b.send("POST", `/api/executive/conversations/${conversationId}/missions`, { proposalMessageId: null, mission: { ...bringing(repository), title: "Said" }, expectedAssignee }, { "Idempotency-Key": `k-said-${key}` }),
+    };
+    const answers = async (key: string, repository?: string): Promise<(string | number | undefined)[][]> => {
+      const out = [];
+      for (const [road, ask] of Object.entries(roads)) {
+        const r = await ask(key, repository);
+        out.push([road, r.status, (r.body as { error?: { code?: string } }).error?.code]);
+      }
+      return out;
+    };
+    const everyRoad = (status: number, code: string): (string | number)[][] => Object.keys(roads).map((road) => [road, status, code]);
+    const missions = async (): Promise<number> => Number((await h.sql("SELECT count(*) AS n FROM workforce.missions WHERE account_id = $1", [h.accountId as string]))[0]?.n);
+    const listed = (value: unknown[]) => h.fake.on((file, args) => program("az", "rest")(file, args) && !args.includes("--debug") && args.some((a) => a.includes("/_apis/git/repositories?")), { run: { stdout: JSON.stringify({ value }) } });
+
+    const first = [];
+    for (const ask of Object.values(roads)) first.push(await ask("once"));
+    assert.ok(first.every((r) => r.status === 201 || r.status === 202), JSON.stringify(first.map((r) => r.body)));
+    const before = await missions();
+
+    // Azure DevOps does not list it any more.
+    listed([]);
+    assert.equal((await b.get("/api/repositories?source=azure&refresh=1")).status, 200);
+    assert.deepEqual(await answers("not-listed"), everyRoad(403, "repository_not_listed"));
+
+    // The operator signs Azure DevOps out of the installation. What the company itself has against a repository is said first.
+    azureSignedIn(h.fake);
+    h.fake.on(program("az", "logout"), { run: {} }).on(program("az", "account", "show"), { run: { code: 1, stderr: "Please run 'az login' to setup account.\n" } });
+    assert.equal((await b.send("POST", "/api/azure/logout")).status, 200);
+    assert.deepEqual(await answers("signed-out"), everyRoad(409, "azure_not_connected"));
+    assert.deepEqual(await answers("unknown", `${AZURE.organization}/00000000-0000-4000-8000-00000000abcd`), everyRoad(403, "repository_not_registered"));
+    const ungranted = await b.send("POST", "/api/missions", { ...bringing(AZURE_REPOSITORY), title: "Linh's", targetEmployeeId: linh, whenBusy: "enqueue" }, { "Idempotency-Key": "k-given-to-linh" });
+    assert.deepEqual([ungranted.status, (ungranted.body as { error?: { code?: string } }).error?.code], [403, "repository_not_granted"]);
+    assert.equal(await missions(), before);
+
+    // What was answered before is answered as it was, and nobody is asked for it.
+    const asked = h.fake.callsOf(program("az")).length;
+    const again = [];
+    for (const ask of Object.values(roads)) again.push(await ask("once"));
+    assert.deepEqual(again.map((r) => [r.status, r.body]), first.map((r) => [r.status, r.body]));
+    assert.deepEqual([h.fake.callsOf(program("az")).length, await missions()], [asked, before]);
+
+    // Signed in and listed again, a request that was refused goes through as it was sent.
+    azureSignedIn(h.fake);
+    assert.equal((await h.app.get(AzureAuthService).connection(true)).state, "connected");
+    for (const [road, ask] of Object.entries(roads)) {
+      const r = await ask("signed-out");
+      assert.ok(r.status === 201 || r.status === 202, `${road}: ${JSON.stringify(r.body)}`);
+    }
+    assert.equal(await missions(), before + Object.keys(roads).length);
   });
 });

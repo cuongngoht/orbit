@@ -229,11 +229,14 @@ describe("the company's authority: appointments, delegation grants, execution de
   });
 
   test("a handover moves blocked work to another employee with a new fence; the old holder is free; a hand-in awaiting review is refused", async () => {
+    // The attempt that left the work as it is ends a moment after it, and until it has, that is why a handover is refused.
+    const stopped = (assignmentId: string): Promise<unknown> =>
+      eventually(() => h.sql("SELECT count(*) AS n FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state IN ('starting', 'running', 'requested')", [h.accountId as string, assignmentId]), (r) => Number(r[0]?.n) === 0);
     const made = await b.send("POST", "/api/missions", { title: "Region", goal: "[ask] Size the market.", targetEmployeeId: ids.binh, deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: [] }, key());
     assert.equal(made.status, 201, JSON.stringify(made.body));
     const id = (made.body as MissionAccepted).missionId;
     const blocked = root(await eventually(() => mission(id), (m) => root(m).state === "BLOCKED"));
-    await eventually(() => h.sql("SELECT count(*) AS n FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state IN ('starting', 'running', 'requested')", [h.accountId as string, blocked.id]), (r) => Number(r[0]?.n) === 0);
+    await stopped(blocked.id);
     const fence = Number((await h.sql("SELECT fence FROM workforce.assignments WHERE id = $1", [blocked.id]))[0]?.fence);
     // Hoa holds the work given above (awaiting review): handing more to her is refused, as giving it would be.
     assert.equal(code(await b.send("POST", `/api/assignments/${blocked.id}/hand-over`, { employeeId: ids.hoa }, ifMatch(blocked.version))), "employee_busy");
@@ -251,6 +254,7 @@ describe("the company's authority: appointments, delegation grants, execution de
     assert.equal(answered.status, 200, JSON.stringify(answered.body));
     const handed = root(await eventually(() => mission(id), (m) => root(m).state === "AWAITING_ACCEPTANCE"));
     assert.equal(handed.employeeId, ids.lan, "the new holder handed it in");
+    await stopped(handed.id);
     assert.equal(code(await b.send("POST", `/api/assignments/${handed.id}/hand-over`, { employeeId: ids.binh }, ifMatch(handed.version))), "invalid_transition", "a hand-in awaiting review is reviewed, not handed over");
   });
   test("the CEO belongs to no department: a member appointed CEO leaves it, the CEO is never moved into one, and the database holds it", async () => {

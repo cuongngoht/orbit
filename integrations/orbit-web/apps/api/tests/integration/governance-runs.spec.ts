@@ -457,6 +457,8 @@ describe("a push to Azure DevOps", () => {
       .on(fetchRemote, { run: { code: 128, stderr: "unable to access (stand-in)" } })
       .on(pushes, { run: { code: 0, stderr: "To https://dev.azure.com/…\n * [new branch]\n" } });
     h = await startHarness({ fake });
+    // The default policy lets a push go out; this owner's asks for an approval of each.
+    await publish(h, "low", (c) => ({ ...c, rules: c.rules.map((r) => (r.action === "repository.push" ? { ...r, effect: "require_approval" as const } : r)) }));
   });
   after(() => h.close());
 

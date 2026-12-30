@@ -15,10 +15,10 @@
 //     In-Reply-To or References, else the provider's thread they went into -- and 0 when it answers none of them.
 import { AUTOMATION_LIMITS, isWorkforceId } from "@orbit-web/contracts";
 import { createHash } from "node:crypto";
+import { cutText, headerLine } from "../../../common/plain-text.js";
 import { messageIdsIn } from "../domain/outbound.js";
 import type { MailAddress, MailArrival, MailHeaders } from "./email-provider.port.js";
 import type { ArrivedMail, MailIgnoredReason } from "./mail-events.port.js";
-import { cutText, headerLine } from "./mail-text.js";
 
 // How long what an event says of a mail may be: a subject and a name as an employee reads them, and so many addresses
 // of each list (an event's fields are bounded: what does not fit is left out).

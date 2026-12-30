@@ -299,6 +299,7 @@ const NO_APPROVAL_FLOW: readonly ActionKind[] = [
   "automation.configure",
   "delivery.configure",
   "email.read",
+  "teams.read",
   "employee.desk.publish",
   "intelligence.promote",
   "performance.read",
@@ -310,6 +311,14 @@ const NO_APPROVAL_FLOW: readonly ActionKind[] = [
   "access.manage",
   "factory.manage",
   "factory.transfer",
+  "today.source.manage",
+  "today.read",
+  "today.sync",
+  "today.plan.change",
+  "today.delegate",
+  "executive.plan.prepare",
+  "executive.today.read",
+  "review.prepare",
 ];
 
 // Whether a require_approval verdict on this action can be carried to a person and back.
@@ -337,7 +346,7 @@ export function lintRules(rules: readonly Rule[], overlay = false): PolicyWarnin
   });
 }
 
-// THE ACTIONS A RELEASE ADDED (0.8.2): a policy published before them names none, so each is decided by its default
+// THE ACTIONS A RELEASE ADDED (0.8.2, 0.9.0): a policy written before them names none, so each is decided by its default
 // decision (deny, or require_approval) -- never allowed behind the owner's back. The upgrade draft offers the rules the
 // default policy now gives them.
 export const UPGRADE_ACTIONS: readonly ActionKind[] = [
@@ -350,6 +359,8 @@ export const UPGRADE_ACTIONS: readonly ActionKind[] = [
   "delivery.send",
   "email.read",
   "email.send",
+  "teams.read",
+  "teams.send",
   "employee.desk.publish",
   "intelligence.promote",
   "performance.read",
@@ -361,6 +372,14 @@ export const UPGRADE_ACTIONS: readonly ActionKind[] = [
   "access.manage",
   "factory.manage",
   "factory.transfer",
+  "today.source.manage",
+  "today.read",
+  "today.sync",
+  "today.plan.change",
+  "today.delegate",
+  "executive.plan.prepare",
+  "executive.today.read",
+  "review.prepare",
 ];
 
 // What an account's policy in effect does not say about the actions a release added: those no rule of it names.
@@ -395,8 +414,9 @@ export type PolicyDeployment = "single" | "governed";
 // after signing in -- and what a first change is compared with. Orbit starts permissive by default (all operational
 // actions, web tools, connectors, git pushes/PRs/merges, email/deliveries, staging/rollback and external DB writes are
 // allowed until the owner tightens them in Governance), while keeping hard security floors intact (no raw credentials,
-// no filesystem access outside the sandbox, agents can never modify Governance/Audit, and production deploy/migrate
-// require owner approval by default; destructive production data stays denied).
+// no filesystem access outside the sandbox, agents can never modify Governance/Audit, and production deploy/migrate --
+// and (0.9.0) a Teams message, which goes out as a person -- require owner approval by default; destructive production
+// data stays denied).
 //
 //   single    isolation OPTIONAL -- it can never be proven in one container, and requiring it would refuse every run.
 //   governed  isolation REQUIRED -- containers prove isolation while keeping operational actions open until restricted.
@@ -476,6 +496,20 @@ export function defaultAccountPolicy(accountId: string, deployment: PolicyDeploy
       { id: "factory-staging-deploy", action: "deployment.staging", effect: "allow" },
       { id: "factory-rollback", action: "deployment.rollback", effect: "allow" },
       { id: "factory-db-external-write", action: "database.external.write", effect: "allow" },
+      // 0.9.0, Orbit Today: a person's own day. What runs by itself -- the CEO's plan, a review's draft -- is allowed here
+      // and starts turned off all the same: each needs its owner to turn it on, with its limits.
+      { id: "today-sources", action: "today.source.manage", effect: "allow" },
+      { id: "today-read", action: "today.read", effect: "allow" },
+      { id: "today-sync", action: "today.sync", effect: "allow" },
+      { id: "today-plan", action: "today.plan.change", effect: "allow" },
+      { id: "today-delegate", action: "today.delegate", effect: "allow" },
+      { id: "executive-plan", action: "executive.plan.prepare", effect: "allow" },
+      { id: "executive-today", action: "executive.today.read", effect: "allow" },
+      { id: "review-prepare", action: "review.prepare", effect: "allow" },
+      // Nobody who works here reads a person's conversation until that person lets them; and what goes out as a person, one
+      // of them reads first.
+      { id: "teams-read", action: "teams.read", effect: "allow" },
+      { id: "teams-send", action: "teams.send", effect: "require_approval" },
     ],
   };
 }

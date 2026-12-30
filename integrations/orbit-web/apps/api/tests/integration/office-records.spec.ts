@@ -356,8 +356,14 @@ describe("the company's records: accepted work kept by the company, published on
       // Accepted at once; its publication tried and counted, with why.
       const tried = await eventually(() => recordRows(id), (rs) => rs.length === 2 && rs.every((r) => Number(r.attempts) >= 1), 30_000);
       assert.ok(tried.every((r) => r.publication === "pending" && /missing from the artifact store/.test(String(r.last_error))), JSON.stringify(tried));
-      // Its last attempt, now: given up on.
-      await h.sql("UPDATE workforce.jobs SET attempts = max_attempts - 1, run_at = now() WHERE account_id = $1 AND kind = 'records.publish' AND payload->>'recordId' = ANY($2) AND state = 'retry_wait'", [accountId, tried.map((r) => String(r.id))]);
+      // Its last attempt, now: given up on. A record says why its try failed a moment before its job waits for the next one.
+      const last = new Set<string>();
+      const lastTries = async (): Promise<number> => {
+        const rows = await h.sql("UPDATE workforce.jobs SET attempts = max_attempts - 1, run_at = now() WHERE account_id = $1 AND kind = 'records.publish' AND payload->>'recordId' = ANY($2) AND state = 'retry_wait' AND id <> ALL($3) RETURNING id", [accountId, tried.map((r) => String(r.id)), [...last]]);
+        for (const r of rows) last.add(String(r.id));
+        return last.size;
+      };
+      await eventually(lastTries, (n) => n === 2, 30_000);
       const failed = await eventually(() => recordRows(id), (rs) => rs.every((r) => r.publication === "failed"), 30_000);
       const inbox = await eventually(async () => ((await b.get("/api/inbox?state=open")).body as Inbox).items.filter((i) => i.missionId === id && i.kind === "record_publication"), (items) => items.length === 2, 30_000);
       assert.match(inbox[0]?.reason ?? "", /could not be published to the company's records/);

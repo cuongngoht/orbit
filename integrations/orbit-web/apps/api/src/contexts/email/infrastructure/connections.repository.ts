@@ -90,6 +90,11 @@ export class EmailConnectionRepository {
     return (await this.db.one("SELECT 1 AS x FROM email.connections WHERE provider = $1 AND subject = $2 AND id IS DISTINCT FROM $3::uuid AND state = 'connected' LIMIT 1", [provider, subject, exceptId])) !== null;
   }
 
+  // Over the whole installation, whoever's they are: how many mailboxes of a provider are kept.
+  async countOf(provider: EmailProviderKind): Promise<number> {
+    return Number((await this.db.one("SELECT count(*) AS n FROM email.connections WHERE provider = $1 AND state <> 'disconnected'", [provider]))?.n ?? 0);
+  }
+
   async insert(orbitId: string, id: string, provider: EmailProviderKind, signedIn: SignedIn, by: string, at: string): Promise<void> {
     await this.db.query(
       `INSERT INTO email.connections (id, account_id, provider, subject, mailbox, display_name, scopes, can_read, can_send, state, refresh_sealed, checked_at, connected_at, connected_by, created_at, updated_at)

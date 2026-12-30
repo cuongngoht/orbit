@@ -2,10 +2,26 @@
 // Uses @orbit-web/governance-core canonicalJson + digestOf; zero Node crypto imports.
 // Set-like arrays are canonically sorted and deduplicated; ordered lists preserve their declared order.
 // Decision identities (transferDecisionId, orderId) are intentionally excluded from the signed bytes.
-import { FACTORY_DIGEST_FORMAT_VERSION, type AcceptanceCriterionSpec, type Deliverable, type DeliveryTarget, type FactoryStage, type ProjectBindingConfig, type RequirementSourceKind } from "@orbit-web/contracts";
+import {
+  FACTORY_DIGEST_FORMAT_VERSION,
+  type AcceptanceCriterionSpec,
+  type Deliverable,
+  type DeliveryTarget,
+  type FactoryStage,
+  type ProjectBindingConfig,
+  type ProjectRequiredWorkflow,
+  type RequirementSourceKind,
+} from "@orbit-web/contracts";
 import { digestOf, type Sha256 } from "@orbit-web/governance-core";
 
-const sortedSet = (items: readonly string[]): string[] => [...new Set(items)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+const inOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const sortedSet = (items: readonly string[]): string[] => [...new Set(items)].sort(inOrder);
+
+// The checks a project requires, as a set: each is one workflow of one repository.
+const sortedWorkflows = (list: readonly ProjectRequiredWorkflow[]): Record<string, string | null>[] => {
+  const keyOf = (w: ProjectRequiredWorkflow): string => `${w.provider}:${w.repositoryId}:${w.workflowId}`;
+  return [...list].sort((a, b) => inOrder(keyOf(a), keyOf(b))).map((w) => ({ provider: w.provider, repositoryId: w.repositoryId, workflowId: w.workflowId, name: w.name, path: w.path, revision: w.revision }));
+};
 
 export interface RequirementDigestInput {
   formatRevision?: number;
@@ -59,23 +75,19 @@ export function computeBindingDigest(config: ProjectBindingConfig, sha256: Sha25
       kind: "factory.project_binding",
       formatRevision: FACTORY_DIGEST_FORMAT_VERSION,
       allowedRepositoryIds: sortedSet(config.allowedRepositoryIds),
-      allowedBranches: sortedSet(config.allowedBranches),
+      // Their order says where the work starts.
+      baseBranches: [...config.baseBranches],
+      branchPrefix: config.branchPrefix,
+      automaticPullRequests: config.automaticPullRequests,
+      allowSensitiveChanges: config.allowSensitiveChanges,
       environments: sortedSet(config.environments),
-      permittedApis: sortedSet(config.permittedApis),
-      mcpServerIds: sortedSet(config.mcpServerIds),
       databaseConnectionIds: sortedSet(config.databaseConnectionIds),
-      observabilityResources: sortedSet(config.observabilityResources),
-      dependencySources: sortedSet(config.dependencySources),
-      pipelineIds: sortedSet(config.pipelineIds),
-      deploymentTargets: sortedSet(config.deploymentTargets),
       protectedPaths: sortedSet(config.protectedPaths),
-      gateDefinitions: sortedSet(config.gateDefinitions),
-      rollbackConstraints: sortedSet(config.rollbackConstraints),
+      requiredWorkflows: sortedWorkflows(config.requiredWorkflows),
       dataExportPolicy: {
         allowedProviders: sortedSet(config.dataExportPolicy.allowedProviders),
         allowRawDataExport: config.dataExportPolicy.allowRawDataExport,
       },
-      maxDurationMinutes: config.maxDurationMinutes,
       maxSpendUsd: config.maxSpendUsd,
     },
     sha256,

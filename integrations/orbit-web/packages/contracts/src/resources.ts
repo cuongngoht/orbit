@@ -71,6 +71,10 @@ export const DEFAULT_PRESETS: readonly ResourcePreset[] = [
   { id: "build-test", name: "Build / Test", description: "Builds and test suites that use several cores.", profile: { presetId: "build-test", cpuMillis: 4000, memoryMiB: 8 * GiB, deskStorageMiB: 30 * GiB, scratchStorageMiB: 20 * GiB, cacheStorageMiB: 10 * GiB, pidsLimit: 2048, timeoutMinutes: 480 } },
 ];
 
+// The most one attempt may use of a computer, whatever its employee's profile allows: what a person sets for work a rule of
+// theirs starts (0.9.0). The smaller of the two holds.
+export type RunCeiling = Pick<ResourceProfile, "cpuMillis" | "memoryMiB" | "timeoutMinutes">;
+
 export const RESOURCE_BOUNDS = {
   cpuMillis: { min: 250, max: 64_000 },
   memoryMiB: { min: 512, max: 256 * GiB },

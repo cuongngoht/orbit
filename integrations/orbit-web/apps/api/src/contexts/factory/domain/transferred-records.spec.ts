@@ -127,7 +127,7 @@ describe("Software Factory transferred Company Records (domain + adapter + stagi
     assert.deepEqual(inputs[0]?.artifacts, [{ name: "nghien-cuu-dac-ta-tinh-nang-moi-1pr.md", sha256: SHA }]);
 
     const stager = new ResearchInputs({ data: { research: "/tmp" } } as AppConfig, fakeDb, {} as never);
-    const staged = stager.stagedOf("acct-1", { sources: [], handoffs: inputs, input: null });
+    const staged = stager.stagedOf("acct-1", { sources: [], handoffs: inputs, input: null, files: [] });
     assert.deepEqual(
       staged.map((s) => ({ name: s.name, origin: s.origin, storePath: s.storePath })),
       [

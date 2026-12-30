@@ -1,7 +1,7 @@
 // WHAT THE CEO DECIDED ITS ANSWER IS (Executive, pure; 0.8.2). The CEO ends every answer with one fenced block --
 //
 //   ```orbit-intent
-//   { "intent": "MULTI_DEPARTMENT_MISSION", "records": ["R2"], "missions": [], "rationale": "...",
+//   { "intent": "MULTI_DEPARTMENT_MISSION", "records": ["R2"], "missions": [], "work": [], "rationale": "...",
 //     "departments": [{ "department": "D1", "contribution": "...", "deliverable": "..." }, ...], "question": null, "action": null }
 //   ```
 //
@@ -25,7 +25,7 @@ export function intentBlocks(answer: string): { text: string; last: string | nul
   return { text: answer.replace(FENCE, "").replace(/\n{3,}/g, "\n\n").trim(), last: (blocks.at(-1) as RegExpMatchArray)[1] ?? "" };
 }
 
-const answerOnly = (notes: string[]): ExecutiveIntent => ({ kind: "DIRECT_ANSWER", records: [], missions: [], departments: [], question: null, action: null, rationale: null, notes, problems: [], route: null });
+const answerOnly = (notes: string[]): ExecutiveIntent => ({ kind: "DIRECT_ANSWER", records: [], missions: [], work: [], departments: [], question: null, action: null, rationale: null, notes, problems: [], route: null, dayPlan: null });
 
 const textOf = (v: unknown, n: number): string | null => (typeof v === "string" && v.trim().length > 0 ? flat(v, n) : null);
 
@@ -37,7 +37,7 @@ const kindOf = (v: unknown): ExecutiveIntentKind | null => {
 const listOf = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
 
 // The labels of one kind the block names, mapped -- and a note for each the turn did not give.
-function mapped<T>(v: unknown, prefix: "R" | "M", map: Record<string, T>, max: number, notes: string[], what: string): { label: string; to: T }[] {
+function mapped<T>(v: unknown, prefix: "R" | "M" | "W", map: Record<string, T>, max: number, notes: string[], what: string): { label: string; to: T }[] {
   const out: { label: string; to: T }[] = [];
   for (const x of listOf(v, max)) {
     const label = labelOf(x, prefix);
@@ -92,12 +92,13 @@ export function readIntent(raw: string | null, labels: ContextLabels): Executive
   const notes: string[] = [];
   const records = mapped(parsed.records, "R", labels.records, INTENT_LIMITS.records, notes, "a record").map((r) => ({ label: r.label, id: r.to.id, title: r.to.title, acceptedAt: r.to.acceptedAt, href: `#/ceo/desk/records/${r.to.id}` }));
   const missions = mapped(parsed.missions, "M", labels.missions, INTENT_LIMITS.missions, notes, "a mission").map((m) => ({ label: m.label, id: m.to.id, title: m.to.title, state: m.to.state, href: `#/office/mission/${m.to.id}` }));
+  const work = mapped(parsed.work, "W", labels.work, INTENT_LIMITS.work, notes, "a part of your day").map((w) => ({ label: w.label, key: w.to.key }));
   const departments = kind === "SINGLE_DEPARTMENT_MISSION" || kind === "MULTI_DEPARTMENT_MISSION" ? departmentsOf(parsed.departments, labels, notes) : [];
   const question = kind === "CLARIFICATION_REQUIRED" ? textOf(parsed.question, INTENT_LIMITS.questionLength) : null;
   const action = kind === "OPERATIONAL_ACTION_PROPOSAL" ? actionOf(parsed.action, notes) : null;
   if (kind === "FOLLOW_UP_EXISTING_MISSION" && missions.length === 0) notes.push("The CEO followed up a mission it did not name.");
   if (kind === "RETRIEVE_EXISTING_RECORD" && records.length === 0) notes.push("The CEO pointed to a record it did not name.");
-  return { kind, records, missions, departments, question, action, rationale: textOf(parsed.rationale, INTENT_LIMITS.rationaleLength), notes: notes.slice(0, INTENT_LIMITS.notes), problems: [], route: null };
+  return { kind, records, missions, work, departments, question, action, rationale: textOf(parsed.rationale, INTENT_LIMITS.rationaleLength), notes: notes.slice(0, INTENT_LIMITS.notes), problems: [], route: null, dayPlan: null };
 }
 
 const norm = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();

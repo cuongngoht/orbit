@@ -8,8 +8,10 @@ import { AccountsService } from "./accounts.service.js";
 import { AuthController } from "./auth.controller.js";
 import { AuthGuard } from "./auth.guard.js";
 import { AuthHooks } from "./auth-hooks.js";
-import { IdentityService } from "./identity.service.js";
 import { ExternalGate } from "./external-gate.js";
+import { ExternalIdentities } from "./external-identities.service.js";
+import { IdentityService } from "./identity.service.js";
+import { MicrosoftSignIn } from "./microsoft-sign-in.service.js";
 import { PrincipalResolver } from "./principals.js";
 import { ShareRecipients } from "./share-recipients.js";
 import { LoginThrottle } from "./throttle.js";
@@ -54,8 +56,8 @@ class StreamsEnd implements OnApplicationBootstrap, OnApplicationShutdown {
 
 @Global()
 @Module({
-  providers: [AuthHooks, AccountsService, IdentityService, LoginThrottle, PrincipalResolver, ExternalGate, ShareRecipients, TrialSeed, StreamsEnd, { provide: APP_GUARD, useClass: AuthGuard }],
+  providers: [AuthHooks, AccountsService, IdentityService, ExternalIdentities, MicrosoftSignIn, LoginThrottle, PrincipalResolver, ExternalGate, ShareRecipients, TrialSeed, StreamsEnd, { provide: APP_GUARD, useClass: AuthGuard }],
   controllers: [AuthController],
-  exports: [AuthHooks, AccountsService, IdentityService, PrincipalResolver, ShareRecipients],
+  exports: [AuthHooks, AccountsService, IdentityService, ExternalIdentities, PrincipalResolver, ShareRecipients],
 })
 export class AuthModule {}

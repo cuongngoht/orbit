@@ -1,0 +1,132 @@
+{
+  "things": 1000,
+  "requests": 200,
+  "rules": 0,
+  "takes": {
+    "github": 0,
+    "azure": 0
+  },
+  "results": [
+    {
+      "size": 100,
+      "sources": 110,
+      "things": 1000,
+      "first": {
+        "ms": 3559,
+        "github": 381,
+        "unchanged": 0,
+        "azure": 121,
+        "jobs": 3,
+        "readings": 2,
+        "briefings": 0,
+        "items": 1000,
+        "changed": 0,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "again": {
+        "ms": 1101,
+        "github": 181,
+        "unchanged": 120,
+        "azure": 121,
+        "jobs": 2,
+        "readings": 2,
+        "briefings": 0,
+        "items": 0,
+        "changed": 0,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "changed": {
+        "ms": 1283,
+        "github": 183,
+        "unchanged": 114,
+        "azure": 121,
+        "jobs": 2,
+        "readings": 2,
+        "briefings": 0,
+        "items": 0,
+        "changed": 10,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "day": {
+        "ms": 22435,
+        "github": 3620,
+        "unchanged": 2400,
+        "azure": 2420,
+        "jobs": 41,
+        "readings": 40,
+        "briefings": 1,
+        "items": 0,
+        "changed": 0,
+        "twice": 0,
+        "missions": 0,
+        "ai": 0,
+        "writes": 0
+      },
+      "page": {
+        "Today": {
+          "p50": 63.9,
+          "p95": 83.2,
+          "most": 123.8
+        },
+        "its next page": {
+          "p50": 54.2,
+          "p95": 66.3,
+          "most": 82.7
+        },
+        "one thing": {
+          "p50": 20.8,
+          "p95": 27.9,
+          "most": 46.4
+        },
+        "the briefing": {
+          "p50": 57.1,
+          "p95": 75.2,
+          "most": 111.4
+        },
+        "Activity": {
+          "p50": 42.2,
+          "p95": 50.8,
+          "most": 82.9
+        },
+        "Activity, what ran": {
+          "p50": 15.2,
+          "p95": 19.4,
+          "most": 26.5
+        }
+      },
+      "reviews": {
+        "quiet": {
+          "p50": 94,
+          "p95": 103,
+          "most": 123
+        },
+        "busy": {
+          "p50": 172,
+          "p95": 286,
+          "most": 316
+        },
+        "read": 22
+      },
+      "now": {
+        "jobs": 301,
+        "readings": 92,
+        "briefings": 1,
+        "items": 1000,
+        "changed": 10,
+        "twice": 0,
+        "missions": 40,
+        "ai": 120,
+        "writes": 0
+      }
+    }
+  ]
+}

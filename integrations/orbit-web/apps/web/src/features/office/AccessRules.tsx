@@ -1,5 +1,5 @@
-// WHAT ONE SCOPE SETS OF THE COMPANY'S RESOURCES (0.8.2), and what that comes to: one row per repository, MCP server and
-// mailbox -- the rule this scope sets (the company: what everybody holds by default, the most anybody may be given, the
+// WHAT ONE SCOPE SETS OF THE COMPANY'S RESOURCES (0.8.2), and what that comes to: one row per repository, MCP server,
+// mailbox and (0.9.0) Teams account -- the rule this scope sets (the company: what everybody holds by default, the most anybody may be given, the
 // branches nobody writes to; a department or an employee: INHERIT or a mode, and the branches it narrows to) and, beside
 // it, what the employee (or the department's members) then hold and which layer decided it, read back from the API.
 // Each row is saved on its own and names the version read: a rule changed meanwhile is refused (409 stale_rule) and the
@@ -7,6 +7,7 @@
 // the API refuses every change to (an archived department) is shown read only, with nothing to save.
 import { Badge, Button, Field, Input, Select, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import {
+  GRANTED_IN_PARTS,
   GRANTED_MODES,
   MAX_MODE,
   MODE_RANK,
@@ -47,6 +48,7 @@ const KIND_KEYS: Record<AccessResourceKind, MessageKey> = {
   repository: "office.accessRules.kind.repository",
   mcp_server: "office.accessRules.kind.mcp_server",
   mailbox: "office.accessRules.kind.mailbox",
+  teams_account: "office.accessRules.kind.teams_account",
   database: "office.accessRules.kind.database",
   pipeline: "office.accessRules.kind.pipeline",
   environment: "office.accessRules.kind.environment",
@@ -56,10 +58,14 @@ const SECTION_KEYS: Record<AccessResourceKind, MessageKey> = {
   repository: "office.accessRules.section.repository",
   mcp_server: "office.accessRules.section.mcp_server",
   mailbox: "office.accessRules.section.mailbox",
+  teams_account: "office.accessRules.section.teams_account",
   database: "office.accessRules.section.database",
   pipeline: "office.accessRules.section.pipeline",
   environment: "office.accessRules.section.environment",
 };
+
+// What is let part by part (a mailbox's folders, a Teams account's conversations), under a ceiling of the company's.
+const CEILING_KEYS: Readonly<Partial<Record<AccessResourceKind, MessageKey>>> = { mailbox: "office.accessRules.mailboxCeilingLabel", teams_account: "office.accessRules.teamsCeilingLabel" };
 
 const useStyles = makeStyles({
   root: { display: "flex", flexDirection: "column", gap: "16px", minWidth: 0 },
@@ -163,8 +169,9 @@ function RuleRow({
   const kind = resource.kind;
   const modes = modesFor(scope, kind, assistant);
   const company = scope === "company";
-  // The company's mailbox rule is a ceiling alone: what a mailbox grant may let, at most (No access: closed to everybody).
-  const ceilingOnly = company && kind === "mailbox";
+  // The company's rule of what is let in parts is a ceiling alone: what a grant may let, at most (No access: closed to
+  // everybody).
+  const ceilingOnly = company && GRANTED_IN_PARTS.includes(kind);
   const change: AccessRuleChange = {
     kind,
     resourceId: resource.id,
@@ -221,7 +228,7 @@ function RuleRow({
             </Field>
           )}
           {company && (
-            <Field className={s.field} label={t(ceilingOnly ? "office.accessRules.mailboxCeilingLabel" : "office.accessRules.ceilingLabel")} hint={t("office.accessRules.ceilingHint")}>
+            <Field className={s.field} label={t((ceilingOnly ? CEILING_KEYS[kind] : undefined) ?? "office.accessRules.ceilingLabel")} hint={t("office.accessRules.ceilingHint")}>
               <Select value={form.ceiling} disabled={readOnly} onChange={(_, d) => setForm((f) => ({ ...f, ceiling: d.value as GrantedMode }))}>
                 {ceilings.map((m) => (
                   <option key={m} value={m}>
@@ -289,8 +296,8 @@ export function AccessRules({
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
-  // A department sets no mailbox rule: its members read a mailbox through its grant (below).
-  const kinds: AccessResourceKind[] = scope === "department" ? ["repository", "mcp_server"] : ["repository", "mcp_server", "mailbox"];
+  // A department sets no rule of what is let in parts: its members read a mailbox, or a conversation, through its grant.
+  const kinds: AccessResourceKind[] = scope === "department" ? ["repository", "mcp_server"] : ["repository", "mcp_server", ...GRANTED_IN_PARTS];
   return (
     <div className={s.root}>
       {kinds.map((kind) => {

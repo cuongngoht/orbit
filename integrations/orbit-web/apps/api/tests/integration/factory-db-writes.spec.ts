@@ -13,19 +13,24 @@
 //   7. ADR 0037 isolated fixture write grants refuse Docker socket and enforce exact (order, fixture, tree, attempt, budget) bounds.
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { Client } from "pg";
 import type {
+  DatabaseConnectionView,
   FactoryReadinessView,
   FactoryRequirementView,
   FactoryTransferResult,
   RuntimeConnection,
 } from "@orbit-web/contracts";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
+import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER } from "../../src/contexts/factory/application/effect-driver.port.js";
 import type { ExternalProposalRecord } from "../../src/contexts/factory/application/external-effects.service.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
-import type { DatabaseConnectionView } from "../../src/modules/db-intelligence/pg-broker.service.js";
+import { CredentialStore } from "../../src/infra/connections/credentials.js";
 import { PgWriteBrokerService, type WriteReceiptView } from "../../src/modules/db-intelligence/pg-write-broker.service.js";
+import { makeProject, ofProject } from "../../src/testing/factory-office.js";
 import { FakeSandboxProvider } from "../../src/testing/fake-sandbox.js";
 import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
@@ -33,6 +38,14 @@ const ifMatch = (v: number) => ({ "if-match": `"${v}"` });
 let seq = 0;
 const key = () => ({ "idempotency-key": `f5b-${Date.now()}-${(seq += 1)}` });
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+
+// An installation that deploys: work that may write to a database outside is work that is released, and none is given such
+// a target where nothing releases it.
+class Deploying extends DefaultExternalEffectDriver {
+  override carries(): boolean {
+    return true;
+  }
+}
 
 describe("F5b — governed external PostgreSQL writes, row-ceiling rollback, witnesses & ADR 0037 fixture grants", () => {
   let h: Harness;
@@ -113,7 +126,10 @@ describe("F5b — governed external PostgreSQL writes, row-ceiling rollback, wit
     const sandbox = new FakeSandboxProvider();
     h = await startHarness({
       env: { ORBIT_WEB_WORKER_TICK_MS: "100" },
-      overrides: [[SANDBOX_PROVIDER, sandbox]],
+      overrides: [
+        [SANDBOX_PROVIDER, sandbox],
+        [EXTERNAL_EFFECT_DRIVER, new Deploying()],
+      ],
     });
     owner = h.owner!;
     orbitId = h.accountId!;
@@ -174,9 +190,7 @@ describe("F5b — governed external PostgreSQL writes, row-ceiling rollback, wit
       {
         revisionId: acc.revisionId,
         requirementDigest: acc.digest,
-        projectBindingId: null,
-        bindingRevision: null,
-        bindingDigest: null,
+        ...ofProject(await makeProject(owner, "Freight", { databaseConnectionIds: [connView.id] })),
         deliveryTarget: "STAGING_VERIFIED",
         expectedAssignee: {
           departmentId: readiness.departmentId,
@@ -220,6 +234,11 @@ describe("F5b — governed external PostgreSQL writes, row-ceiling rollback, wit
     });
     assert.equal(superRes.status, 403);
     assert.match(textOf(superRes.body), /privileged_write_role_refused/);
+    // 1b. One the database does not take is refused as that, and nothing is kept of it.
+    const wrong = await put(`/api/factory/databases/${connView.id}/write-credential`, { user: writerRole, password: `${writerPass}?`, allowedSchemas: ["app_data"] });
+    assert.equal(wrong.status, 422, textOf(wrong.body));
+    assert.match(textOf(wrong.body), /"write_credential_refused".*password authentication failed/);
+    assert.ok(!textOf(wrong.body).includes(writerPass), "nor said back");
 
     // 2. Proposing write BEFORE configuring separate write credential is refused!
     const noCred = await post(`/api/factory/databases/orders/${orderId}/propose-write`, {
@@ -242,6 +261,16 @@ describe("F5b — governed external PostgreSQL writes, row-ceiling rollback, wit
       maxAffectedRowsCap: 5,
     });
     assert.equal(cfgRes.status, 200, textOf(cfgRes.body));
+    // The one that takes its place leaves nothing of it: no password stays on this machine that nobody uses.
+    const secrets = h.app.get(CredentialStore);
+    const kept = async () => String((await h.sql("SELECT credential_ref FROM db_intelligence.write_credentials WHERE account_id = $1 AND connection_id = $2", [orbitId, connView.id]))[0]?.credential_ref);
+    const before = await kept();
+    const files = () => readdirSync(join(secrets.root, orbitId)).length;
+    const n = files();
+    const again = await put(`/api/factory/databases/${connView.id}/write-credential`, { user: writerRole, password: writerPass, allowedSchemas: ["app_data"], maxAffectedRowsCap: 5 });
+    assert.deepEqual([again.status, (again.body as { credentialVersion: number }).credentialVersion], [200, 2]);
+    assert.notEqual(await kept(), before);
+    assert.deepEqual([secrets.read(before), files()], [null, n]);
 
     // 3. Employee with only READ_ONLY grant is refused!
     const roGrant = await put(`/api/departments/${readiness.departmentId}/access`, {
@@ -461,5 +490,27 @@ describe("F5b — governed external PostgreSQL writes, row-ceiling rollback, wit
       }),
       /budget exhausted/i,
     );
+  });
+
+  test("a database that is put away leaves neither of its sign-ins here, takes no new one, and keeps what was written on record", async () => {
+    const secrets = h.app.get(CredentialStore);
+    const refs = (
+      await h.sql(
+        `SELECT credential_ref FROM db_intelligence.connections WHERE account_id = $1 AND id = $2
+         UNION ALL SELECT credential_ref FROM db_intelligence.write_credentials WHERE account_id = $1 AND connection_id = $2`,
+        [orbitId, connView.id],
+      )
+    ).map((r) => String(r.credential_ref));
+    assert.deepEqual(refs.map((ref) => secrets.read(ref) !== null), [true, true], "the reader's and the writer's");
+    assert.equal((await owner.send("DELETE", `/api/factory/databases/${connView.id}`)).status, 204);
+    assert.deepEqual(refs.map((ref) => secrets.read(ref)), [null, null]);
+
+    const files = () => readdirSync(join(secrets.root, orbitId)).length;
+    const n = files();
+    const late = await put(`/api/factory/databases/${connView.id}/write-credential`, { user: writerRole, password: writerPass, allowedSchemas: ["app_data"] });
+    assert.deepEqual([late.status, files()], [404, n]);
+    const written = await owner.get(`/api/factory/databases/${connView.id}/write-receipts`);
+    assert.equal(written.status, 200);
+    assert.ok((written.body as unknown[]).length > 0);
   });
 });

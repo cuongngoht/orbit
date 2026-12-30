@@ -6,8 +6,11 @@
 //   Q1. After expiring idempotency keys, repeating transfer of the same accepted revision is still refused (permanent DB uniqueness).
 //   Q2. Mid-transaction crash injected after MissionsService.create and before factory.orders link rolls back cleanly (0 orphans).
 //   R1. Drift between preview and execution: stale project binding digest, withdrawn provider export permission, stale requirement
-//       digest, unsupported delivery target (PRODUCTION_VERIFIED), and stale expectedAssignee are all rejected.
+//       digest, a delivery target the account's policy closes (PRODUCTION_VERIFIED, once production is denied), and stale
+//       expectedAssignee are all rejected.
 //   R2. Source evidence drift: pending Records publication or reclassifying a cited record to 'restricted' blocks transfer.
+//   R3. A project's repository its connector does not list, or cannot be asked about, gives no order; the same request goes
+//       through once that is mended, and asks nobody when it comes again.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type {
@@ -17,9 +20,15 @@ import type {
   FactoryRequirementView,
   FactoryTransferResult,
   ProjectBindingView,
+  RepositoryCatalogEntry,
+  RevisionView,
 } from "@orbit-web/contracts";
+import type { Constitution } from "@orbit-web/governance-core";
+import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER } from "../../src/contexts/factory/application/effect-driver.port.js";
 import { FACTORY_TRANSFER_FAULT, type FactoryTransferFault } from "../../src/contexts/factory/application/factory-requirements.service.js";
-import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
+import { GithubAuthService } from "../../src/modules/github/github-auth.service.js";
+import { program } from "../../src/testing/fake-process.js";
+import { eventually, REPOSITORY, signedIn, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
 const codeOf = (r: { body: unknown }): string | undefined => (r.body as { error?: { code?: string } } | null)?.error?.code;
 
@@ -36,6 +45,13 @@ const draftPayload = (objective: string, extra: Record<string, unknown> = {}) =>
   ...extra,
 });
 
+// An installation that deploys: what keeps a target closed there is its account's policy alone.
+class Deploying extends DefaultExternalEffectDriver {
+  override carries(): boolean {
+    return true;
+  }
+}
+
 describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollback, and drift", () => {
   let h: Harness;
   let b: Browser;
@@ -44,7 +60,12 @@ describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollbac
   const fault: FactoryTransferFault = {};
 
   before(async () => {
-    h = await startHarness({ overrides: [[FACTORY_TRANSFER_FAULT, fault]] });
+    h = await startHarness({
+      overrides: [
+        [FACTORY_TRANSFER_FAULT, fault],
+        [EXTERNAL_EFFECT_DRIVER, new Deploying()],
+      ],
+    });
     b = h.owner as Browser;
     accountId = (h.user as { accountId: string }).accountId;
     await b.send("POST", "/api/office/setup", { name: "Transfer Co" });
@@ -136,6 +157,11 @@ describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollbac
     assert.equal(orderView.status, 200, JSON.stringify(orderView.body));
     assert.equal((orderView.body as FactoryOrderView).transferDigest, transferred.transferDigest);
 
+    // The page of a mission asks for its own: that one, or none of the Factory's.
+    const ofMission = async (mission: string) => ((await b.get(`/api/factory/orders?mission=${mission}`)).body as FactoryOrderView[]).map((o) => o.id);
+    assert.deepEqual(await ofMission(transferred.missionId), [transferred.order.id]);
+    assert.deepEqual([await ofMission(transferred.order.id), await ofMission("nothing")], [[], []]);
+
     // Q1: Expire idempotency rows and attempt transfer with a fresh key -> blocked by permanent uniqueness on source revision!
     await h.sql("DELETE FROM workforce.idempotency_keys WHERE account_id = $1", [accountId]);
     const afterExpiry = await b.send(
@@ -211,7 +237,7 @@ describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollbac
       name: "Core App",
       config: {
         allowedRepositoryIds: [],
-        allowedBranches: ["main"],
+        baseBranches: ["main"],
         environments: ["local"],
         dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: false },
       },
@@ -222,7 +248,13 @@ describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollbac
     const draft = (await b.send("POST", "/api/factory/requirements", draftPayload("Drift test requirement", { projectBindingId: binding.id }))).body as FactoryRequirementView;
     const acc = (await b.send("POST", `/api/factory/requirements/${draft.id}/accept`, { revisionId: draft.revisionId, digest: draft.digest }, { "if-match": `"${draft.version}"` })).body as FactoryRequirementView;
 
-    // Unsupported delivery target (PRODUCTION_VERIFIED not yet enabled) -> 409 delivery_target_not_supported.
+    // A delivery target the account's policy closes (production denied by its owner) -> 409 delivery_target_not_supported.
+    const denial = (await b.send("POST", "/api/governance/revisions", {})).body as RevisionView;
+    const closed = (c: Constitution): Constitution => ({ ...c, rules: c.rules.map((r) => (r.action === "deployment.production" || r.action === "database.production.migrate" ? { ...r, effect: "deny" as const } : r)) });
+    assert.equal((await b.send("PUT", `/api/governance/revisions/${denial.id}`, { document: closed(denial.document as Constitution), expectedDigest: denial.digest })).status, 200);
+    const validated = (await b.send("POST", `/api/governance/revisions/${denial.id}/validate`, {})).body as RevisionView;
+    const published = await b.send("POST", `/api/governance/revisions/${denial.id}/publish`, { digest: validated.digest, base: validated.base, acknowledgedRisk: validated.impact?.risk ?? null });
+    assert.equal(published.status, 200, JSON.stringify(published.body));
     const prodBlocked = await b.send(
       "POST",
       `/api/factory/requirements/${draft.id}/transfer`,
@@ -239,6 +271,8 @@ describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollbac
     );
     assert.equal(prodBlocked.status, 409, JSON.stringify(prodBlocked.body));
     assert.equal(codeOf(prodBlocked), "delivery_target_not_supported");
+    const { details } = (prodBlocked.body as { error: { details: unknown } }).error;
+    assert.deepEqual(details, { deliveryTarget: "PRODUCTION_VERIFIED", supportedTargets: ["LOCAL_VERIFIED", "PR_VERIFIED", "STAGING_VERIFIED"], closedBy: "policy" });
 
     // Stale expectedAssignee slotRevision -> 409 target_changed.
     const staleSlot = await b.send(
@@ -331,5 +365,58 @@ describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollbac
     );
     assert.equal(staleOldRev.status, 409, JSON.stringify(staleOldRev.body));
     assert.equal(codeOf(staleOldRev), "requirement_not_accepted");
+  });
+
+  test("R3: a project's repository its connector does not list, or cannot be asked about, gives no order; mended, the same request goes through, and asks nobody when it comes again", async () => {
+    const registered = await b.send("POST", "/api/company/repositories", { source: "github", id: REPOSITORY });
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+    const made = await b.send("POST", "/api/factory/bindings", {
+      name: "Sums",
+      config: { allowedRepositoryIds: [(registered.body as RepositoryCatalogEntry).id], baseBranches: ["main"], environments: [], dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: false } },
+    });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const binding = made.body as ProjectBindingView;
+    const draft = (await b.send("POST", "/api/factory/requirements", draftPayload("Sums must add up"))).body as FactoryRequirementView;
+    const acc = (await b.send("POST", `/api/factory/requirements/${draft.id}/accept`, { revisionId: draft.revisionId, digest: draft.digest }, { "if-match": `"${draft.version}"` })).body as FactoryRequirementView;
+    const ask = (): ReturnType<Browser["send"]> =>
+      b.send(
+        "POST",
+        `/api/factory/requirements/${draft.id}/transfer`,
+        {
+          revisionId: acc.revisionId,
+          requirementDigest: acc.digest,
+          projectBindingId: binding.id,
+          bindingRevision: binding.revision,
+          bindingDigest: binding.digest,
+          deliveryTarget: "LOCAL_VERIFIED",
+          expectedAssignee: { employeeId: ready.employeeId, appointmentId: ready.appointmentId, appointmentRevision: ready.slotRevision },
+        },
+        { "idempotency-key": "transfer-of-a-project", "if-match": `"${acc.version}"` },
+      );
+    const orders = async (): Promise<number> => Number((await h.sql("SELECT count(*)::int AS n FROM factory.orders WHERE account_id = $1", [accountId]))[0]?.n);
+    const listings = (): number => h.fake.callsOf((file, args) => program("gh", "repo", "list")(file, args) || (program("gh", "api")(file, args) && args.some((a) => a.startsWith("user/repos")))).length;
+    const before = await orders();
+
+    // GitHub does not list it any more: somebody took the installation's account out of it.
+    h.fake.on((file, args) => program("gh", "api")(file, args) && args.some((a) => a.startsWith("user/repos")), { run: { stdout: "" } }).on(program("gh", "repo", "list"), { run: { stdout: "[]" } });
+    assert.equal((await b.get("/api/repositories?source=github&refresh=1")).status, 200);
+    const unlisted = await ask();
+    assert.deepEqual([unlisted.status, codeOf(unlisted), await orders()], [403, "repository_not_listed", before]);
+
+    // The operator signs GitHub out of the installation.
+    h.fake.on(program("gh", "auth", "logout"), { run: {} }).on(program("gh", "auth", "status"), { run: { stdout: JSON.stringify({ hosts: {} }) } });
+    assert.equal((await b.send("POST", "/api/github/logout")).status, 200);
+    const signedOut = await ask();
+    assert.deepEqual([signedOut.status, codeOf(signedOut), await orders()], [409, "github_not_connected", before]);
+
+    // It is all there again, and the request is sent as it was.
+    signedIn(h.fake);
+    assert.equal((await h.app.get(GithubAuthService).connection(true)).state, "connected");
+    const given = await ask();
+    assert.ok(given.status === 201 || given.status === 202, JSON.stringify(given.body));
+    const asked = listings();
+    const again = await ask();
+    assert.deepEqual([again.status, (again.body as FactoryTransferResult).order.id], [given.status, (given.body as FactoryTransferResult).order.id]);
+    assert.deepEqual([await orders(), listings()], [before + 1, asked]);
   });
 });

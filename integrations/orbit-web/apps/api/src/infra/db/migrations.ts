@@ -1,10 +1,11 @@
 // THE SCHEMA, as numbered migrations. Each is applied once, in order, and remembered with the SHA-256 of its text
 // (orbit.schema_migrations, migrate.ts): a migration already applied is never applied again, and one whose
 // text changed after it was applied is refused at start -- a database is never quietly moved onto a schema nobody
-// wrote down. A change of schema is a NEW migration at the end, never an edit of one that shipped -- save once: Orbit
-// Web 0.8.2 starts from an empty database (its owner's decision; nothing of an earlier release is migrated), and its
-// initial migration no longer makes the deliveries table, which 0.8.2 makes beside its destinations (v15). A database an
-// earlier release made is refused at start, saying how to start afresh (migrate.ts).
+// wrote down. A change of schema is a NEW migration at the end, never an edit of one that shipped -- save once in a
+// release that starts from an empty database (its owner's decision; nothing of an earlier release is migrated): 0.8.2,
+// whose initial migration no longer makes the deliveries table, which it makes beside its destinations (v15); and 0.9.0,
+// whose initial migration says so in its first line, so that no database of 0.8.x is taken for one of its own. A
+// database an earlier release made is refused at start, unchanged, saying how to start afresh (migrate.ts).
 //
 // Three schemas, one per domain, each reached by its unqualified names (the connection's search path):
 //
@@ -26,8 +27,8 @@
 //   workforce   the virtual office: departments, employees and their Personal Sandboxes, missions, assignments and
 //               reservations, runs, resources, handoffs and artifacts, decisions, the outbox, schedules
 //
-// Later releases add a schema per domain (executive, security, enterprise, automation, email, delivery, records), each in
-// the migration that introduces it.
+// Later releases add a schema per domain (executive, security, enterprise, automation, email, delivery, records, today),
+// each in the migration that introduces it.
 
 export interface Migration {
   version: number;
@@ -36,6 +37,7 @@ export interface Migration {
 }
 
 const INITIAL = String.raw`
+-- Orbit Web 0.9.0 starts from an empty database: one that 0.8.x or an earlier build of 0.9.0 made (before it had 31 migrations) is refused by this very line, never upgraded.
 CREATE SCHEMA app;
 CREATE SCHEMA research;
 CREATE SCHEMA governance;
@@ -2452,7 +2454,7 @@ CREATE INDEX approvals_due ON governance.approvals (expires_at) WHERE state IN (
 //   a schedule made it, else as a person's (no row is rewritten).
 // - workforce.mission_templates and their revisions: what automation makes missions from, in the owner's words, with
 //   the input each takes. A revision never changes; a mission pins the one it was made from.
-// - workforce.mission_inputs: the input a template's mission was given -- data its attempts read, never its brief.
+// - workforce.mission_inputs: the input a mission was given -- data its attempts read, never its brief.
 const MISSION_ORIGINS = String.raw`
 CREATE TABLE workforce.mission_templates (
   id uuid PRIMARY KEY,
@@ -3314,8 +3316,9 @@ CREATE TRIGGER attempts_account_fixed BEFORE UPDATE ON delivery.attempts FOR EAC
 //
 // - intelligence.grant_uses: what one attempt used under a grant, in a closed vocabulary -- a connector's reads
 //   (connector:github, connector:azure), one of the company's repositories (repository:<catalog entry>), a knowledge base
-//   (knowledge:<server>), a mailbox (mailbox:<connection>), a share of its mission's data (share:<share>). Written by the tool door as a granted tool answers, and as an attempt's inputs
-//   are staged; never by the employee. What an experience rests on is read from here, never from what its note says.
+//   (knowledge:<server>), a mailbox (mailbox:<connection>), a Teams account's conversations (teams:<connection>), a share of
+//   its mission's data (share:<share>). Written by the tool door as a granted tool answers, and as an attempt's inputs are
+//   staged; never by the employee. What an experience rests on is read from here, never from what its note says.
 // - intelligence.experiences: one note an employee wrote in its work tree (/work/.orbit/experience/<name>.md), as Orbit
 //   Web took it with one hand-in: what it says, the evidence it names (resolved to what its employee was given), what its
 //   employee's attempts of that work used (its dependencies), and how far it got. What was taken never changes (what its
@@ -4595,9 +4598,1342 @@ CREATE INDEX factory_release_records_by_order ON factory.release_records (accoun
 CREATE UNIQUE INDEX factory_release_active_target ON factory.release_records (account_id, target_key) WHERE state IN ('in_progress', 'verifying');
 `;
 
+// ORBIT TODAY (Orbit Web 0.9.0, ADR 0067): what a person of an account has to do, and what Orbit saw of it outside.
+//
+// - today.preferences: how the account's day runs -- its time zone, when its briefing is made, its working days, its
+//   quiet hours, what counts as waiting long -- and which of Today's features are on. One row, made when a person sets
+//   Today up: an account that never did has no briefing and no reminder.
+// - today.connections: an identity a person of the account proved at a provider by signing in, known by the provider's own
+//   stable id. One live connection at GitHub and one at Azure DevOps; at Microsoft Teams one for each account the person
+//   has. Another identity never takes a connection over: it ends (its items are emptied of what they said), and the next
+//   one starts at the next generation. `profile` names the room of the control plane where the provider's own CLI keeps
+//   that sign-in; Microsoft's, which has no such CLI, is kept sealed. No column holds a token as it is. today.sign_ins: a
+//   sign-in at Microsoft under way in a person's browser.
+// - today.sources: one scope a person chose to watch with a connection, at the provider's stable ids; its names are only
+//   shown. Each has its own schedule, lease, completeness and error, so one that fails costs the others nothing.
+//   today.source_streams is where each kind of reading of it stands: the pass under way and its place in it.
+//   today.source_wakes: one thing there that is to be read by itself, before the source is read again. The chats of a Teams
+//   account are a source too, made with the account; today.teams_subscriptions is what Microsoft was asked to say of a
+//   place some of them watch.
+// - today.sync_runs, today.sync_run_sources: a reading, and what became of it at each source.
+// - today.items: an object at a provider, ONE row whichever sources match it, keyed by the provider's stable scope and its
+//   own id. It says what the provider said (state, revision, due date) apart from what Orbit concludes (status).
+//   today.item_matches: why it is the person's, per source. today.rounds: each time it became theirs. today.item_events:
+//   what changed, in an order that is the order of commits.
+// - today.personal_states: a person's own plan of a subject (an item, or a decision inside Orbit) -- pinned, ordered,
+//   snoozed, waiting, read. Never the provider's state, and never written there.
+// - today.briefings: one per account and period. today.reminders: one per subject, round, kind and mark. Both hold
+//   references; what they name is read again, with the permission of then, when they are shown.
+// - today.links: what a person made of an item: a mission, a requirement, an order. One live link per item, round and
+//   purpose, so two confirmations never make two missions.
+const ORBIT_TODAY = String.raw`
+CREATE SCHEMA today;
+
+-- What a person settled lately is on their list too, by when it was.
+CREATE INDEX decisions_settled ON workforce.decisions (account_id, resolved_at DESC) WHERE state <> 'open';
+
+CREATE TABLE today.preferences (
+  account_id uuid PRIMARY KEY REFERENCES app.accounts (id),
+  timezone text NOT NULL CHECK (length(timezone) BETWEEN 1 AND 64),
+  discovery_on boolean NOT NULL,
+  sync_minutes integer NOT NULL CHECK (sync_minutes BETWEEN 5 AND 1440),
+  briefing_on boolean NOT NULL,
+  -- A local time of day, on the local days that are working days (1 Monday .. 7 Sunday) and not days off.
+  briefing_at text NOT NULL CHECK (briefing_at ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  work_days smallint[] NOT NULL CHECK (cardinality(work_days) BETWEEN 1 AND 7 AND work_days <@ ARRAY[1, 2, 3, 4, 5, 6, 7]::smallint[]),
+  days_off date[] NOT NULL DEFAULT '{}' CHECK (cardinality(days_off) <= 60),
+  reminders_on boolean NOT NULL,
+  -- Since when Orbit reminds of something by itself (null: it does not): what was so before is not told now.
+  remind_from timestamptz,
+  -- Local times between which it does not (what is due then waits for the end); from after until: over midnight.
+  quiet_from text CHECK (quiet_from ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  quiet_until text CHECK (quiet_until ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  review_wait_hours integer NOT NULL CHECK (review_wait_hours BETWEEN 1 AND 336),
+  stale_days integer NOT NULL CHECK (stale_days BETWEEN 1 AND 90),
+  due_soon_hours integer NOT NULL CHECK (due_soon_hours BETWEEN 1 AND 168),
+  -- When the next briefing is due (null: none is), and the moment the schedule counts from: nothing due before it is made.
+  next_briefing_at timestamptz,
+  schedule_from timestamptz NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  updated_by text NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  CHECK ((quiet_from IS NULL) = (quiet_until IS NULL)),
+  CHECK (quiet_from IS DISTINCT FROM quiet_until OR quiet_from IS NULL),
+  CHECK (briefing_on OR next_briefing_at IS NULL),
+  CHECK (reminders_on = (remind_from IS NOT NULL))
+);
+CREATE INDEX preferences_due ON today.preferences (next_briefing_at) WHERE next_briefing_at IS NOT NULL;
+CREATE TRIGGER preferences_account_fixed BEFORE UPDATE ON today.preferences FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.connections (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  provider text NOT NULL CHECK (provider IN ('github', 'azure_devops', 'microsoft_teams')),
+  -- 1 for the account's first identity at the provider, one more for each that came after it.
+  generation integer NOT NULL CHECK (generation >= 1),
+  -- The provider's stable id of who signed in, with the scope it is unique in: github.com:<user id>,
+  -- azure_devops:<tenant>:<profile id>, or microsoft:<tenant>:<object id>. What two sign-ins are compared by.
+  identity_key text NOT NULL CHECK (length(identity_key) BETWEEN 3 AND 200),
+  -- What the provider shows of them. Never compared.
+  login text NOT NULL CHECK (length(login) BETWEEN 1 AND 320),
+  display_name text CHECK (length(display_name) <= 200),
+  tenant text CHECK (length(tenant) <= 64),
+  state text NOT NULL CHECK (state IN ('connected', 'reauth_required', 'ended')),
+  -- This sign-in, while there is one: a new id with every sign-in. At GitHub and Azure DevOps it names the room of the
+  -- control plane that holds it.
+  profile uuid,
+  -- At Microsoft the sign-in is kept here: its refresh token, sealed (the secret box, bound to the account and the
+  -- connection), the app it was made through and what it was granted.
+  refresh_sealed text CHECK (length(refresh_sealed) <= 16384),
+  client uuid,
+  scopes text[] CHECK (cardinality(scopes) <= 30),
+  -- Whether the sign-in itself could write there (null: the provider did not say); at Microsoft Teams, whether its person let
+  -- it send the messages they approve. Today only ever reads.
+  can_write boolean,
+  checked_at timestamptz,
+  error_code text CHECK (length(error_code) <= 60),
+  last_error text CHECK (length(last_error) <= 500),
+  -- The provider asked Orbit Web to wait: nothing of this connection is read before then.
+  wait_until timestamptz,
+  connected_at timestamptz NOT NULL,
+  connected_by text NOT NULL,
+  ended_at timestamptz,
+  ended_by text,
+  ended_reason text CHECK (ended_reason IN ('disconnected', 'identity_changed', 'app_removed')),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, provider, generation),
+  CHECK ((state = 'connected') = (profile IS NOT NULL)),
+  CHECK ((provider = 'microsoft_teams' AND state = 'connected') = (refresh_sealed IS NOT NULL)),
+  CHECK ((refresh_sealed IS NULL) = (client IS NULL) AND (refresh_sealed IS NULL) = (scopes IS NULL)),
+  CHECK ((state = 'ended') = (ended_at IS NOT NULL AND ended_by IS NOT NULL AND ended_reason IS NOT NULL))
+);
+-- One identity of the account at a time at GitHub and at Azure DevOps; at Teams as many as the person has, each once.
+CREATE UNIQUE INDEX connections_one_live ON today.connections (account_id, provider) WHERE state <> 'ended' AND provider <> 'microsoft_teams';
+CREATE UNIQUE INDEX connections_one_live_identity ON today.connections (account_id, provider, identity_key) WHERE state <> 'ended';
+CREATE UNIQUE INDEX connections_one_profile ON today.connections (profile) WHERE profile IS NOT NULL;
+-- What is asked after the installation's Microsoft app changed: the sign-ins, of every account, made through another one.
+CREATE INDEX connections_by_client ON today.connections (client) WHERE state <> 'ended' AND provider = 'microsoft_teams';
+CREATE TRIGGER connections_account_fixed BEFORE UPDATE ON today.connections FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- A sign-in at Microsoft a person started in their browser and has not finished: a digest of its state (the state itself
+-- went to that browser alone), its PKCE verifier sealed, and the browser session that may finish it, until it runs out.
+-- Taken -- deleted -- by the finish, once.
+CREATE TABLE today.sign_ins (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  session_id uuid NOT NULL,
+  -- A sign-in again to this connection (null: another account), and whether it asks that channels may be read too, and that
+  -- it may send.
+  connection_id uuid,
+  channels boolean NOT NULL DEFAULT false,
+  sending boolean NOT NULL DEFAULT false,
+  state_digest text NOT NULL UNIQUE CHECK (state_digest ~ '^[0-9a-f]{64}$'),
+  verifier_sealed text NOT NULL CHECK (length(verifier_sealed) <= 1024),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL CHECK (expires_at > created_at),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
+  CHECK (connection_id IS NOT NULL OR NOT (channels OR sending))
+);
+CREATE INDEX sign_ins_by_account ON today.sign_ins (account_id, expires_at);
+CREATE INDEX sign_ins_by_age ON today.sign_ins (expires_at);
+CREATE TRIGGER sign_ins_account_fixed BEFORE UPDATE ON today.sign_ins FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.sources (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('github_repository', 'azure_project', 'azure_repository', 'teams_chats', 'teams_channel')),
+  -- github:repo:<id> · azure:project:<organization id>:<project id> · azure:repo:<organization id>:<repository id> ·
+  -- teams:chats:<tenant id>:<user id> · teams:channel:<tenant id>:<team id>:<channel id>.
+  scope_key text NOT NULL CHECK (length(scope_key) BETWEEN 3 AND 200),
+  -- Its names as last read: shown, sent in a request's path, never compared.
+  organization text NOT NULL CHECK (length(organization) BETWEEN 1 AND 120),
+  project text CHECK (length(project) <= 200),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
+  -- The id the connection's identity has inside this organization (Azure DevOps gives one per organization).
+  member text CHECK (length(member) <= 100),
+  -- unconfirmed: chosen with an identity that ended, not read until a person confirms it with this one. access_lost: the
+  -- provider no longer lets this identity read it. removed: kept as a record.
+  state text NOT NULL CHECK (state IN ('active', 'paused', 'unconfirmed', 'access_lost', 'removed')),
+  -- Null: the account's.
+  sync_minutes integer CHECK (sync_minutes BETWEEN 5 AND 1440),
+  next_sync_at timestamptz,
+  -- A reading of it under way holds it until then: what a reading writes back is written only while it still holds it.
+  lease_holder uuid,
+  lease_until timestamptz,
+  -- When its last reading began: what the provider says happened there wakes the next one no sooner than a while after.
+  last_read_at timestamptz,
+  failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  error_code text CHECK (length(error_code) <= 60),
+  last_error text CHECK (length(last_error) <= 500),
+  -- The last reading that read all it asked for, the last that compared everything, and whether the last one was whole.
+  last_success_at timestamptz,
+  last_full_at timestamptz,
+  complete boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL,
+  created_by text NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
+  CHECK ((lease_until IS NULL) = (lease_holder IS NULL)),
+  CHECK (state = 'active' OR next_sync_at IS NULL)
+);
+CREATE UNIQUE INDEX sources_one_scope ON today.sources (account_id, connection_id, scope_key) WHERE state <> 'removed';
+CREATE INDEX sources_due ON today.sources (next_sync_at) WHERE state = 'active';
+CREATE INDEX sources_by_scope ON today.sources (account_id, scope_key) WHERE state = 'active';
+-- What Microsoft says of a place is for every source that watches it, whoever's it is.
+CREATE INDEX sources_at_teams ON today.sources (scope_key) WHERE kind IN ('teams_chats', 'teams_channel');
+CREATE TRIGGER sources_account_fixed BEFORE UPDATE ON today.sources FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.source_streams (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  stream text NOT NULL CHECK (stream IN ('issues', 'reviews', 'work_items', 'messages')),
+  -- The pass under way: its number, when it began, and the next page to read (null: none is under way).
+  pass integer NOT NULL DEFAULT 0 CHECK (pass >= 0),
+  pass_started_at timestamptz,
+  cursor text CHECK (length(cursor) <= 4096),
+  -- What an unchanged answer is recognised by, while the last pass was one page.
+  etag text CHECK (length(etag) <= 200),
+  last_success_at timestamptz,
+  restarts integer NOT NULL DEFAULT 0 CHECK (restarts >= 0),
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, source_id, stream),
+  FOREIGN KEY (account_id, source_id) REFERENCES today.sources (account_id, id)
+);
+CREATE TRIGGER source_streams_account_fixed BEFORE UPDATE ON today.source_streams FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- One thing at a source that is to be read by itself, whether it was known or not: the provider said that something happened
+-- to it, a reminder of it is due, or its person came to look at it. "asks" counts how often that was asked, and a reading
+-- settles the ones it had seen: what is asked for while it reads is read again. Reading everything settles them all.
+CREATE TABLE today.source_wakes (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  object_key text NOT NULL CHECK (length(object_key) BETWEEN 3 AND 240),
+  asks integer NOT NULL DEFAULT 1 CHECK (asks >= 1),
+  -- When it is to be read (null: it was), and when it last was because it had been asked for.
+  due_at timestamptz,
+  read_at timestamptz,
+  PRIMARY KEY (account_id, source_id, object_key),
+  FOREIGN KEY (account_id, source_id) REFERENCES today.sources (account_id, id),
+  CHECK (due_at IS NOT NULL OR read_at IS NOT NULL)
+);
+CREATE INDEX source_wakes_due ON today.source_wakes (due_at) WHERE due_at IS NOT NULL;
+CREATE TRIGGER source_wakes_account_fixed BEFORE UPDATE ON today.source_wakes FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- What Microsoft was asked to say as it happens: that something was written at Teams, and where -- never what. It keeps one
+-- of these of an app for each person's chats and for each channel, so one counts for its PLACE: whichever source of it asked
+-- (this row's), every source that watches the same place is told by it. Microsoft calls an address of this one alone,
+-- whose last word nobody can guess, with a secret kept here as its digest. It lets one last three days at most, so each is
+-- renewed long before that, or made again.
+CREATE TABLE today.teams_subscriptions (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  -- wanted: it is to be asked for, unless another source of its place has one. asking: Microsoft is being asked, and calls
+  -- the address to see that somebody is there. active: it agreed. ended: its source is not read any more, and Microsoft is
+  -- still to be told so; there is no row once it was, or once it ran out.
+  state text NOT NULL CHECK (state IN ('wanted', 'asking', 'active', 'ended')),
+  address text UNIQUE CHECK (address ~ '^[0-9A-Za-z_-]{43}$'),
+  secret_digest text CHECK (secret_digest ~ '^[0-9a-f]{64}$'),
+  -- Microsoft's own id of it, and until when it lasts.
+  remote text CHECK (length(remote) BETWEEN 1 AND 100),
+  expires_at timestamptz,
+  -- When it is seen to next. Whoever sees to it moves this on first.
+  next_at timestamptz NOT NULL,
+  -- When Microsoft last said that something was written there.
+  told_at timestamptz,
+  failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  error_code text CHECK (length(error_code) <= 60),
+  last_error text CHECK (length(last_error) <= 500),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, source_id),
+  FOREIGN KEY (account_id, source_id) REFERENCES today.sources (account_id, id),
+  CHECK ((address IS NULL) = (secret_digest IS NULL)),
+  CHECK (state NOT IN ('asking', 'active') OR address IS NOT NULL),
+  CHECK ((remote IS NULL) = (expires_at IS NULL)),
+  CHECK (state NOT IN ('active', 'ended') OR remote IS NOT NULL),
+  CHECK ((error_code IS NULL) = (last_error IS NULL))
+);
+CREATE INDEX teams_subscriptions_due ON today.teams_subscriptions (next_at);
+CREATE TRIGGER teams_subscriptions_account_fixed BEFORE UPDATE ON today.teams_subscriptions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.sync_runs (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  reason text NOT NULL CHECK (reason IN ('schedule', 'manual', 'webhook', 'retry', 'resume', 'reminder', 'visit', 'review')),
+  state text NOT NULL CHECK (state IN ('queued', 'running', 'completed', 'partial', 'failed', 'cancelled')),
+  requested_by text NOT NULL,
+  correlation_id text NOT NULL,
+  requested_at timestamptz NOT NULL,
+  started_at timestamptz,
+  finished_at timestamptz,
+  provider_calls integer NOT NULL DEFAULT 0 CHECK (provider_calls >= 0),
+  retries integer NOT NULL DEFAULT 0 CHECK (retries >= 0),
+  -- What stopped the run itself (a source's own trouble is on its row).
+  error_code text CHECK (length(error_code) <= 60),
+  error text CHECK (length(error) <= 500),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
+  CHECK ((state IN ('queued', 'running')) = (finished_at IS NULL)),
+  CHECK ((error_code IS NULL) = (error IS NULL))
+);
+-- A connection is read by one run at a time: whoever asks while one is live is answered by it.
+CREATE UNIQUE INDEX sync_runs_one_live ON today.sync_runs (account_id, connection_id) WHERE state IN ('queued', 'running');
+CREATE INDEX sync_runs_by_account ON today.sync_runs (account_id, requested_at DESC, id);
+CREATE INDEX sync_runs_by_age ON today.sync_runs (requested_at);
+CREATE TRIGGER sync_runs_account_fixed BEFORE UPDATE ON today.sync_runs FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.sync_run_sources (
+  account_id uuid NOT NULL,
+  run_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  state text NOT NULL CHECK (state IN ('queued', 'running', 'completed', 'failed', 'skipped')),
+  started_at timestamptz,
+  finished_at timestamptz,
+  pages integer NOT NULL DEFAULT 0 CHECK (pages >= 0),
+  seen integer NOT NULL DEFAULT 0 CHECK (seen >= 0),
+  changed integer NOT NULL DEFAULT 0 CHECK (changed >= 0),
+  error_code text CHECK (length(error_code) <= 60),
+  error text CHECK (length(error) <= 500),
+  PRIMARY KEY (account_id, run_id, source_id),
+  FOREIGN KEY (account_id, run_id) REFERENCES today.sync_runs (account_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (account_id, source_id) REFERENCES today.sources (account_id, id)
+);
+CREATE INDEX sync_run_sources_by_source ON today.sync_run_sources (account_id, source_id);
+CREATE TRIGGER sync_run_sources_account_fixed BEFORE UPDATE ON today.sync_run_sources FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.items (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  provider text NOT NULL CHECK (provider IN ('github', 'azure_devops', 'microsoft_teams')),
+  kind text NOT NULL CHECK (kind IN ('issue', 'pull_request', 'work_item', 'conversation')),
+  -- github:issue|pull:<repository id>:<number> · azure:work_item:<organization id>:<id> ·
+  -- azure:pull:<organization id>:<repository id>:<id> · teams:chat:<tenant id>:<chat id> ·
+  -- teams:thread:<tenant id>:<team id>:<channel id>:<message id>. Never a title, a URL or a number alone.
+  object_key text NOT NULL CHECK (length(object_key) BETWEEN 3 AND 240),
+  -- What the provider said, as last read. Emptied when the connection that proved the right to read it ends.
+  label text NOT NULL CHECK (length(label) <= 40),
+  title text NOT NULL CHECK (length(title) <= 500),
+  url text NOT NULL CHECK (length(url) <= 1000),
+  place text NOT NULL CHECK (length(place) <= 400),
+  item_type text CHECK (length(item_type) <= 80),
+  provider_state text NOT NULL CHECK (length(provider_state) <= 80),
+  author text CHECK (length(author) <= 200),
+  assignee text CHECK (length(assignee) <= 200),
+  due_at timestamptz,
+  -- Where the due date is from, in the provider's words (a milestone, a field): shown beside it.
+  due_from text CHECK (length(due_from) <= 200),
+  base_ref text CHECK (length(base_ref) <= 255),
+  base_sha text CHECK (base_sha ~ '^[0-9a-f]{40,64}$'),
+  head_sha text CHECK (head_sha ~ '^[0-9a-f]{40,64}$'),
+  is_draft boolean,
+  is_fork boolean,
+  -- Of a conversation, what waits in it: how many messages, when the last of them was written, whether one of them names
+  -- the person, and the beginning of the one that says why it waits -- kept for as long as it does, and no longer.
+  talk_messages integer CHECK (talk_messages >= 0),
+  talk_last_at timestamptz,
+  talk_mention boolean,
+  talk_excerpt text CHECK (length(talk_excerpt) <= 200),
+  -- The person said here that they are done with all that was written in it up to then.
+  handled_at timestamptz,
+  provider_created_at timestamptz,
+  -- The provider's own revision of it, a number two revisions are ordered by, and when the read that gave it was asked:
+  -- an older observation never replaces a newer one.
+  revision text NOT NULL CHECK (length(revision) <= 200),
+  revision_order bigint NOT NULL,
+  asked_at timestamptz NOT NULL,
+  -- What Orbit concludes, and only from a read of the object itself or a list that names it.
+  status text NOT NULL CHECK (status IN ('open', 'unassigned', 'request_withdrawn', 'reviewed', 'answered', 'read', 'handled', 'closed', 'moved', 'access_lost', 'unknown')),
+  status_at timestamptz NOT NULL,
+  round integer NOT NULL DEFAULT 1 CHECK (round >= 1),
+  first_seen_at timestamptz NOT NULL,
+  last_seen_at timestamptz NOT NULL,
+  verified_at timestamptz NOT NULL,
+  emptied_at timestamptz,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, connection_id, object_key),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
+  CHECK ((kind = 'conversation') = (talk_messages IS NOT NULL) AND (kind = 'conversation') = (talk_mention IS NOT NULL)),
+  CHECK ((coalesce(talk_messages, 0) = 0) = (talk_last_at IS NULL)),
+  CHECK (talk_excerpt IS NULL OR (talk_messages > 0 AND status IN ('open', 'unknown'))),
+  CHECK (kind = 'conversation' OR handled_at IS NULL)
+);
+CREATE INDEX items_open ON today.items (account_id, due_at) WHERE status = 'open';
+CREATE INDEX items_by_status ON today.items (account_id, status, status_at DESC);
+CREATE TRIGGER items_account_fixed BEFORE UPDATE ON today.items FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.item_matches (
+  account_id uuid NOT NULL,
+  item_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  reason text NOT NULL CHECK (reason IN ('assigned', 'review_requested', 'messaged', 'mentioned')),
+  -- The last pass of the source's stream that listed it. False: a full pass did not, and it was read again by its id.
+  pass integer NOT NULL CHECK (pass >= 0),
+  matching boolean NOT NULL,
+  first_seen_at timestamptz NOT NULL,
+  last_seen_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, item_id, source_id, reason),
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  FOREIGN KEY (account_id, source_id) REFERENCES today.sources (account_id, id)
+);
+CREATE INDEX item_matches_by_source ON today.item_matches (account_id, source_id, reason, pass) WHERE matching;
+CREATE TRIGGER item_matches_account_fixed BEFORE UPDATE ON today.item_matches FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.rounds (
+  account_id uuid NOT NULL,
+  item_id uuid NOT NULL,
+  number integer NOT NULL CHECK (number >= 1),
+  reason text NOT NULL CHECK (reason IN ('assigned', 'review_requested', 'messaged', 'mentioned')),
+  -- When it became the person's, and who says so: the provider; or only that Orbit first saw it then -- between two
+  -- readings (observed), or already there at the first (found: it began some time before).
+  started_at timestamptz NOT NULL,
+  started_basis text NOT NULL CHECK (started_basis IN ('provider', 'observed', 'found')),
+  requested_by text CHECK (length(requested_by) <= 200),
+  ended_at timestamptz,
+  ended_reason text CHECK (ended_reason IN ('unassigned', 'request_withdrawn', 'reviewed', 'answered', 'read', 'handled', 'closed', 'moved', 'connection_ended')),
+  PRIMARY KEY (account_id, item_id, number),
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  CHECK ((ended_at IS NULL) = (ended_reason IS NULL))
+);
+CREATE UNIQUE INDEX rounds_one_open ON today.rounds (account_id, item_id) WHERE ended_at IS NULL;
+CREATE TRIGGER rounds_account_fixed BEFORE UPDATE ON today.rounds FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- What changed about an item. An account's events are written one transaction at a time (its events' lock), so their
+-- order is the order they were committed in: whoever read up to one has read all before it.
+CREATE TABLE today.item_events (
+  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  account_id uuid NOT NULL,
+  item_id uuid NOT NULL,
+  source_id uuid,
+  round integer NOT NULL CHECK (round >= 1),
+  type text NOT NULL CHECK (type IN ('found', 'round_started', 'round_ended', 'state', 'assignee', 'due', 'title', 'head', 'base', 'draft', 'message', 'access_lost', 'access_back')),
+  detail jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(detail) = 'object' AND octet_length(detail::text) <= 2048),
+  observed_at timestamptz NOT NULL,
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  FOREIGN KEY (account_id, source_id) REFERENCES today.sources (account_id, id)
+);
+CREATE INDEX item_events_by_item ON today.item_events (account_id, item_id, seq);
+CREATE INDEX item_events_by_account ON today.item_events (account_id, seq);
+CREATE INDEX item_events_by_age ON today.item_events (observed_at);
+CREATE INDEX item_events_lately ON today.item_events (account_id, observed_at);
+CREATE TRIGGER item_events_account_fixed BEFORE UPDATE ON today.item_events FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.personal_states (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  -- item:<id>, or a decision inside Orbit by its own key (orbit:<kind>:<id>), which no row here repeats.
+  subject text NOT NULL CHECK (length(subject) BETWEEN 3 AND 200),
+  item_id uuid,
+  -- The round of the item what is planned here is for (0: Orbit's own, which has one): one that came back is planned anew.
+  round integer NOT NULL DEFAULT 0 CHECK (round >= 0),
+  pinned boolean NOT NULL DEFAULT false,
+  -- Its place among the pinned, lowest first.
+  position integer CHECK (position >= 1),
+  slot_start timestamptz,
+  slot_end timestamptz,
+  -- Put off until then; and whom the person waits for with it, since when.
+  snoozed_until timestamptz,
+  waiting_on text CHECK (length(waiting_on) BETWEEN 1 AND 200),
+  waiting_since timestamptz,
+  -- The last of its events a person has seen.
+  read_seq bigint NOT NULL DEFAULT 0 CHECK (read_seq >= 0),
+  read_at timestamptz,
+  updated_at timestamptz NOT NULL,
+  -- How often a person changed what is planned (0: they only saw it).
+  version integer NOT NULL DEFAULT 0 CHECK (version >= 0),
+  PRIMARY KEY (account_id, subject),
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  CHECK ((item_id IS NULL) = (subject NOT LIKE 'item:%')),
+  CHECK (pinned = (position IS NOT NULL)),
+  CHECK ((slot_start IS NULL) = (slot_end IS NULL) AND slot_end > slot_start),
+  CHECK ((waiting_on IS NULL) = (waiting_since IS NULL))
+);
+CREATE TRIGGER personal_states_account_fixed BEFORE UPDATE ON today.personal_states FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.briefings (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  -- The local date it is for, and the instant it was due.
+  period text NOT NULL CHECK (period ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+  due_at timestamptz NOT NULL,
+  timezone text NOT NULL,
+  first boolean NOT NULL,
+  -- What it says, by reference: subjects, reasons, counts, and how far each source's items had been told of.
+  document jsonb NOT NULL CHECK (jsonb_typeof(document) = 'object' AND octet_length(document::text) <= 262144),
+  -- The last of the account's events there was when it was made.
+  read_upto bigint NOT NULL CHECK (read_upto >= 0),
+  made_at timestamptz NOT NULL,
+  read_at timestamptz,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, period)
+);
+CREATE TRIGGER briefings_account_fixed BEFORE UPDATE ON today.briefings FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.reminders (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  subject text NOT NULL CHECK (length(subject) BETWEEN 3 AND 200),
+  item_id uuid,
+  round integer NOT NULL CHECK (round >= 0),
+  kind text NOT NULL CHECK (kind IN ('snooze', 'slot', 'due_soon', 'overdue', 'review_wait', 'changed', 'message')),
+  -- What it marks: the time a person chose, the due date it is about, the event that mattered.
+  mark text NOT NULL CHECK (length(mark) BETWEEN 1 AND 120),
+  due_at timestamptz NOT NULL,
+  -- When what it is about was last asked for at its provider, to know whether it still holds.
+  asked_at timestamptz,
+  state text NOT NULL CHECK (state IN ('scheduled', 'told', 'cancelled')),
+  settled_at timestamptz,
+  settled_reason text CHECK (length(settled_reason) <= 200),
+  read_at timestamptz,
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, subject, round, kind, mark),
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  CHECK ((state = 'scheduled') = (settled_at IS NULL))
+);
+CREATE INDEX reminders_due ON today.reminders (due_at) WHERE state = 'scheduled';
+CREATE INDEX reminders_told ON today.reminders (account_id, settled_at DESC) WHERE state = 'told';
+CREATE TRIGGER reminders_account_fixed BEFORE UPDATE ON today.reminders FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE today.links (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  item_id uuid NOT NULL,
+  round integer NOT NULL CHECK (round >= 1),
+  -- delegation: a mission made from it. mission: one that was there already. requirement: a software requirement drafted
+  -- from it, and the order its transfer made.
+  purpose text NOT NULL CHECK (purpose IN ('delegation', 'mission', 'requirement')),
+  mission_id uuid,
+  requirement_id uuid,
+  order_id uuid,
+  -- The item as it was when a person linked it: its revision then, the last that had happened to it, and -- of a
+  -- conversation in which something waited -- when the last message was written. What happened later is what they have yet
+  -- to look at; that the work goes on as it is moves both on.
+  item_revision text NOT NULL CHECK (length(item_revision) <= 200),
+  known_seq bigint NOT NULL DEFAULT 0 CHECK (known_seq >= 0),
+  known_message_at timestamptz,
+  -- Of a delegation, the digest of the preview the person confirmed.
+  digest text CHECK (digest ~ '^[0-9a-f]{64}$'),
+  state text NOT NULL CHECK (state IN ('active', 'ended')),
+  created_at timestamptz NOT NULL,
+  created_by text NOT NULL,
+  ended_at timestamptz,
+  ended_reason text CHECK (length(ended_reason) <= 200),
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, requirement_id) REFERENCES factory.requirements (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  CHECK ((purpose = 'requirement') = (requirement_id IS NOT NULL)),
+  CHECK (purpose = 'requirement' OR mission_id IS NOT NULL),
+  CHECK ((state = 'ended') = (ended_at IS NOT NULL))
+);
+CREATE UNIQUE INDEX links_one_decision ON today.links (account_id, item_id, round, purpose) WHERE state = 'active' AND purpose <> 'mission';
+CREATE UNIQUE INDEX links_one_mission ON today.links (account_id, item_id, mission_id) WHERE state = 'active' AND mission_id IS NOT NULL;
+CREATE INDEX links_by_mission ON today.links (account_id, mission_id) WHERE mission_id IS NOT NULL;
+CREATE TRIGGER links_account_fixed BEFORE UPDATE ON today.links FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// MICROSOFT (Orbit Web 0.9.0, ADR 0067 F9): the one app a person registered in Microsoft Entra for this installation, and
+// the accounts there that sign somebody in to Orbit Web.
+//
+// - app.microsoft_app: the app's ids and who may sign in through it. The installation's own: one row, the system
+//   account's. An app that was removed leaves its row empty, so its version never starts again.
+// - app.microsoft_certificates: what Orbit Web proves itself to Microsoft with. The certificate is public; its private key
+//   is kept only sealed, and only while the certificate is waiting or in use: a retired one keeps none.
+// - app.external_identities: an account at Microsoft its person said signs them in here, by Microsoft's own ids. It signs
+//   in to one user of the installation, and never makes one.
+const MICROSOFT_APP = String.raw`
+CREATE TABLE app.microsoft_app (
+  account_id uuid PRIMARY KEY REFERENCES app.accounts (id) CHECK (account_id = '00000000-0000-4000-8000-000000000001'),
+  -- Application (client) ID and Directory (tenant) ID, as the app's Overview page shows them.
+  client uuid,
+  tenant uuid,
+  -- Who may sign in through it: people of several organizations, or only that directory's.
+  audience text CHECK (audience IN ('organizations', 'tenant')),
+  updated_at timestamptz NOT NULL,
+  updated_by text NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  CHECK ((client IS NULL) = (tenant IS NULL) AND (client IS NULL) = (audience IS NULL))
+);
+CREATE TRIGGER microsoft_app_account_fixed BEFORE UPDATE ON app.microsoft_app FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE app.microsoft_certificates (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.microsoft_app (account_id),
+  state text NOT NULL CHECK (state IN ('waiting', 'in_use', 'retired')),
+  -- X.509, DER: what a person uploads to the app. How Entra names it (SHA-1), and how an assertion does (SHA-256).
+  certificate bytea NOT NULL CHECK (octet_length(certificate) BETWEEN 1 AND 8192),
+  thumbprint text NOT NULL CHECK (thumbprint ~ '^[0-9A-F]{40}$'),
+  digest text NOT NULL CHECK (digest ~ '^[A-Za-z0-9_-]{43}$'),
+  key_sealed text CHECK (length(key_sealed) <= 8192),
+  not_before timestamptz NOT NULL,
+  not_after timestamptz NOT NULL CHECK (not_after > not_before),
+  -- When Microsoft was last asked whether the app has it, and what stood in the way.
+  checked_at timestamptz,
+  error_code text CHECK (length(error_code) <= 60),
+  last_error text CHECK (length(last_error) <= 500),
+  created_at timestamptz NOT NULL,
+  created_by text NOT NULL,
+  retired_at timestamptz,
+  CHECK ((error_code IS NULL) = (last_error IS NULL)),
+  CHECK ((state = 'retired') = (key_sealed IS NULL)),
+  CHECK ((state = 'retired') = (retired_at IS NOT NULL))
+);
+CREATE UNIQUE INDEX microsoft_certificates_one_waiting ON app.microsoft_certificates (account_id) WHERE state = 'waiting';
+CREATE UNIQUE INDEX microsoft_certificates_one_in_use ON app.microsoft_certificates (account_id) WHERE state = 'in_use';
+CREATE TRIGGER microsoft_certificates_account_fixed BEFORE UPDATE ON app.microsoft_certificates FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE app.external_identities (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  user_id uuid NOT NULL,
+  provider text NOT NULL CHECK (provider IN ('microsoft')),
+  -- microsoft:<directory id>:<object id>.
+  identity_key text NOT NULL UNIQUE CHECK (length(identity_key) BETWEEN 3 AND 200),
+  -- What the provider shows of it. Never compared.
+  label text NOT NULL CHECK (length(label) BETWEEN 1 AND 320),
+  created_at timestamptz NOT NULL,
+  last_used_at timestamptz,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, user_id) REFERENCES app.users (account_id, id)
+);
+CREATE INDEX external_identities_by_user ON app.external_identities (account_id, user_id);
+CREATE TRIGGER external_identities_account_fixed BEFORE UPDATE ON app.external_identities FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// THE OWNER'S DAY AND THEIR CEO (Orbit Web 0.9.0, ADR 0067 F6): what of Orbit Today the CEO may be given, and the plans of
+// the day it writes.
+//
+// - executive.day_settings: what the owner allows, one row for an account, made by their first save. Until then the CEO is
+//   given nothing.
+// - executive.day_plans: a plan of one day. By itself the CEO has one for each briefing, however often it is prepared
+//   again; and each answer in CEO Chat that wrote one has its own. It keeps the CEO's checked words by reference: the keys
+//   of what they speak of.
+// - executive.day_tries: every run of the CEO's AI for such a plan. It is what the owner's limit of runs a day counts.
+// - given_items, of a plan, a try and an answer in CEO Chat (executive.messages): the things at a provider whose text went
+//   to whoever wrote it. What was written from a thing's text goes when that text does (today.items.emptied_at). Of a
+//   message, null: nothing of Orbit Today was given; empty: only what waited inside Orbit itself.
+// - workforce.conversation_runs.purpose: what a bounded answer of the CEO is for. Its class says who goes first.
+const EXECUTIVE_DAY = String.raw`
+ALTER TABLE workforce.conversation_runs
+  ADD COLUMN purpose text NOT NULL DEFAULT 'answer' CHECK (purpose IN ('answer', 'day_plan'));
+
+ALTER TABLE executive.messages
+  ADD COLUMN given_items uuid[],
+  -- When its words went with what they were written from.
+  ADD COLUMN emptied_at timestamptz,
+  ADD CONSTRAINT message_given_items CHECK (given_items IS NULL OR role = 'ceo');
+CREATE INDEX messages_given_items ON executive.messages USING gin (given_items) WHERE emptied_at IS NULL;
+
+CREATE TABLE executive.day_settings (
+  account_id uuid PRIMARY KEY REFERENCES app.accounts (id),
+  reads_today boolean NOT NULL,
+  -- Whose work goes along; what waits inside Orbit always does.
+  providers text[] NOT NULL CHECK (providers <@ ARRAY['github', 'azure_devops', 'microsoft_teams']::text[]),
+  -- The one AI that may be given it: a runtime, and the connection it answers through. A choice, compared with what the CEO
+  -- runs on -- never followed, so a connection that is gone leaves a choice nothing matches.
+  receiver_runtime text CHECK (receiver_runtime IN ('claude', 'codex', 'agy')),
+  receiver_connection uuid,
+  plans_day boolean NOT NULL,
+  -- ISO weekdays; and the local time a plan is not made before (null: with the briefing).
+  plan_days integer[] NOT NULL CHECK (cardinality(plan_days) BETWEEN 1 AND 7 AND plan_days <@ ARRAY[1, 2, 3, 4, 5, 6, 7]),
+  plan_at text CHECK (plan_at ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  runs_a_day integer NOT NULL CHECK (runs_a_day BETWEEN 1 AND 10),
+  language text NOT NULL CHECK (length(language) BETWEEN 2 AND 35),
+  -- Since when plans are made by themselves: a briefing made before that is followed by none.
+  plans_since timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  updated_by text NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  CONSTRAINT day_settings_receiver CHECK ((receiver_runtime IS NULL) = (receiver_connection IS NULL) AND (NOT reads_today OR receiver_runtime IS NOT NULL)),
+  CONSTRAINT day_settings_plans CHECK ((NOT plans_day OR reads_today) AND plans_day = (plans_since IS NOT NULL))
+);
+CREATE TRIGGER day_settings_account_fixed BEFORE UPDATE ON executive.day_settings FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE executive.day_plans (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  -- The local date it is for, in that time zone.
+  period text NOT NULL CHECK (period ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+  timezone text NOT NULL,
+  -- What it came of: the briefing of the day, or an answer in CEO Chat.
+  briefing_id uuid,
+  message_id uuid,
+  -- The CEO's words, checked; what they were made from, by reference; a digest of the very lines that were given; and the
+  -- things at a provider among those. Without words: none came yet, or they went with what they were written from.
+  words jsonb CHECK (jsonb_typeof(words) = 'object' AND octet_length(words::text) <= 65536),
+  given jsonb CHECK (jsonb_typeof(given) = 'object' AND octet_length(given::text) <= 65536),
+  digest text CHECK (digest ~ '^[0-9a-f]{64}$'),
+  given_items uuid[] NOT NULL DEFAULT '{}',
+  -- Who wrote them, as it was then.
+  employee_id uuid,
+  author_name text,
+  appointment_id uuid,
+  appointment_revision integer,
+  made_at timestamptz,
+  emptied_at timestamptz,
+  -- What the owner did with them.
+  settled text CHECK (settled IN ('applied', 'dismissed')),
+  settled_at timestamptz,
+  settled_by text,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, briefing_id) REFERENCES today.briefings (account_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (account_id, message_id) REFERENCES executive.messages (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, appointment_id) REFERENCES workforce.appointments (account_id, id),
+  CONSTRAINT day_plan_comes_of_one CHECK ((briefing_id IS NULL) <> (message_id IS NULL)),
+  CONSTRAINT day_plan_words CHECK (words IS NULL OR (given IS NOT NULL AND digest IS NOT NULL AND employee_id IS NOT NULL AND author_name IS NOT NULL AND appointment_id IS NOT NULL AND appointment_revision IS NOT NULL AND made_at IS NOT NULL)),
+  CONSTRAINT day_plan_settled CHECK ((settled IS NULL) = (settled_at IS NULL) AND (settled IS NULL) = (settled_by IS NULL))
+);
+CREATE UNIQUE INDEX day_plans_one_a_day ON executive.day_plans (account_id, period) WHERE message_id IS NULL;
+CREATE UNIQUE INDEX day_plans_one_an_answer ON executive.day_plans (account_id, message_id) WHERE message_id IS NOT NULL;
+CREATE INDEX day_plans_of_day ON executive.day_plans (account_id, period, made_at);
+CREATE TRIGGER day_plans_account_fixed BEFORE UPDATE ON executive.day_plans FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE executive.day_tries (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  plan_id uuid NOT NULL,
+  run_id uuid NOT NULL,
+  -- By itself, once the day's briefing was made; because the owner asked; or again by itself, after a run that was cut off
+  -- without its fault. And under which version of what the owner allows.
+  asked_for text NOT NULL CHECK (asked_for IN ('briefing', 'person', 'again')),
+  settings_version integer NOT NULL,
+  -- The owner's own calendar day it counts in.
+  day text NOT NULL CHECK (day ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+  asked_at timestamptz NOT NULL,
+  -- When its AI was started, and the things at a provider it was given.
+  began_at timestamptz,
+  given_items uuid[] NOT NULL DEFAULT '{}',
+  ended_at timestamptz,
+  outcome text CHECK (outcome IN ('made', 'failed', 'interrupted', 'cancelled')),
+  code text,
+  detail text,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, run_id),
+  FOREIGN KEY (account_id, plan_id) REFERENCES executive.day_plans (account_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.conversation_runs (account_id, id),
+  CONSTRAINT day_try_ended CHECK ((ended_at IS NULL) = (outcome IS NULL))
+);
+-- One plan is prepared at a time.
+CREATE UNIQUE INDEX day_tries_one_live ON executive.day_tries (account_id) WHERE ended_at IS NULL;
+CREATE INDEX day_tries_of_day ON executive.day_tries (account_id, day);
+CREATE INDEX day_tries_of_plan ON executive.day_tries (account_id, plan_id, asked_at);
+CREATE TRIGGER day_tries_account_fixed BEFORE UPDATE ON executive.day_tries FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// REVIEWS PREPARED FOR A PERSON (Orbit Web 0.9.0, ADR 0067 F7): which version of a pull request a rule had a department
+// prepare a draft for, and what came of it. The rule, its event, its execution and the mission are Automation's and Work's.
+//
+// - automation.trigger_rule_revisions.review: which reviews a rule is about, and what the work it starts may use.
+// - workforce.missions.confined: work on something nobody here has approved, and what it may not have. Set when the mission
+//   is made, like its goal.
+// - governance.run_bindings.confined: an attempt of such work, whose sandbox reaches nothing outside itself.
+// - workforce.run_commands: what an attempt of such work ran in its sandbox, as Orbit saw it.
+// - pull_reviews.reviews: one try at one version of one pull request. One is under way for a pull request at a time, and one
+//   version has one draft at most, whichever rule asked for it.
+// - pull_reviews.files: the change as it was handed to the work, by name and digest. The bytes are the control plane's, and
+//   go a while after the work is over.
+const PULL_REVIEWS = String.raw`
+ALTER TABLE automation.trigger_rule_revisions
+  ADD COLUMN review jsonb,
+  ADD CONSTRAINT trigger_rule_review CHECK ((review IS NOT NULL) = ('ReviewWaiting' = ANY (event_types)) AND (review IS NULL OR (jsonb_typeof(review) = 'object' AND octet_length(review::text) <= 16384)));
+
+ALTER TABLE workforce.missions
+  ADD COLUMN confined jsonb CONSTRAINT mission_confined CHECK (confined IS NULL OR (jsonb_typeof(confined -> 'commands') = 'boolean' AND jsonb_typeof(confined -> 'run') = 'object'));
+
+ALTER TABLE governance.run_bindings
+  ADD COLUMN confined boolean NOT NULL DEFAULT false,
+  ADD CONSTRAINT run_binding_confined CHECK (NOT confined OR kind = 'assignment');
+
+-- Work kept apart from its employee's own (a mission's confined) lets go of them when it hands in: nothing of it is on the
+-- desk their next work starts from, so what its owner takes their time to decide holds nobody. Sent back, it waits for its
+-- turn in the queue. Every other assignment holds its employee as before, until it is accepted or ends.
+ALTER TABLE workforce.assignments
+  ADD COLUMN let_go boolean NOT NULL DEFAULT false,
+  ADD CONSTRAINT assignment_let_go CHECK (NOT let_go OR state IN ('AWAITING_ACCEPTANCE', 'PAUSED', 'CANCELLING', 'COMPLETED', 'CANCELLED', 'FAILED_FINAL'));
+
+CREATE OR REPLACE FUNCTION workforce.reservation_matches() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  aid uuid;
+  acc uuid;
+  a_state text;
+  a_employee uuid;
+  a_let_go boolean;
+  r_employee uuid;
+  has_reservation boolean;
+  holds boolean;
+BEGIN
+  IF TG_TABLE_NAME = 'assignments' THEN
+    aid := NEW.id; acc := NEW.account_id;
+  ELSIF TG_OP = 'DELETE' THEN
+    aid := OLD.assignment_id; acc := OLD.account_id;
+  ELSE
+    aid := NEW.assignment_id; acc := NEW.account_id;
+  END IF;
+  SELECT state, employee_id, let_go INTO a_state, a_employee, a_let_go FROM workforce.assignments WHERE account_id = acc AND id = aid;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT employee_id INTO r_employee FROM workforce.reservations WHERE account_id = acc AND assignment_id = aid;
+  has_reservation := FOUND;
+  holds := workforce.holds_employee(a_state) AND NOT a_let_go;
+  IF holds AND (NOT has_reservation OR r_employee <> a_employee) THEN
+    RAISE EXCEPTION 'assignment % is % without the reservation of its employee', aid, a_state USING ERRCODE = 'P0001';
+  END IF;
+  IF NOT holds AND has_reservation THEN
+    RAISE EXCEPTION 'assignment % is % and still holds a reservation', aid, a_state USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER assignment_reservation ON workforce.assignments;
+CREATE CONSTRAINT TRIGGER assignment_reservation AFTER INSERT OR UPDATE OF state, employee_id, let_go ON workforce.assignments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION workforce.reservation_matches();
+
+CREATE OR REPLACE FUNCTION workforce.assignment_holder_moves() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.employee_id IS DISTINCT FROM OLD.employee_id THEN
+    IF OLD.state NOT IN ('QUEUED', 'ASSIGNED', 'BLOCKED', 'PAUSED', 'WAITING_FOR_SUBORDINATES') THEN
+      RAISE EXCEPTION 'assignment % is % and is not handed over', OLD.id, OLD.state USING ERRCODE = 'P0001';
+    END IF;
+    IF workforce.holds_employee(OLD.state) AND NOT OLD.let_go AND NEW.fence <= OLD.fence THEN
+      RAISE EXCEPTION 'handing assignment % over moves its fence', OLD.id USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE TABLE workforce.run_commands (
+  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  account_id uuid NOT NULL,
+  run_id uuid NOT NULL,
+  -- As it was given to the shell, secrets masked and cut to length.
+  command text NOT NULL CHECK (length(command) <= 2000),
+  -- Null: it did not end by itself.
+  exit_code integer,
+  timed_out boolean NOT NULL,
+  seconds integer NOT NULL CHECK (seconds >= 0),
+  ran_at timestamptz NOT NULL,
+  CONSTRAINT run_command_run FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id)
+);
+CREATE INDEX run_commands_by_run ON workforce.run_commands (account_id, run_id, seq);
+CREATE TRIGGER run_commands_account_fixed BEFORE UPDATE ON workforce.run_commands FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE SCHEMA pull_reviews;
+
+CREATE TABLE pull_reviews.reviews (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  -- The pull request: the repository as the company registered it, its number there and what it is called; and the thing on
+  -- Orbit Today that says it waits for its person, in which round.
+  repository_id uuid NOT NULL,
+  number bigint NOT NULL CHECK (number >= 1),
+  label text NOT NULL CHECK (length(label) BETWEEN 1 AND 40),
+  item_id uuid NOT NULL,
+  round integer NOT NULL CHECK (round >= 1),
+  -- The version: its last commit; the branch it goes into, the commit that branch was at when the two were last compared, and
+  -- where the change left it (null: not found out yet). A branch that moves on leaves that as it is, unless it took part of
+  -- the change in: then what the change shows is another.
+  head_sha text NOT NULL CHECK (head_sha ~ '^[0-9a-f]{40,64}$'),
+  base_ref text NOT NULL CHECK (length(base_ref) BETWEEN 1 AND 255),
+  base_sha text CHECK (base_sha ~ '^[0-9a-f]{40,64}$'),
+  merge_base text CHECK (merge_base ~ '^[0-9a-f]{40,64}$'),
+  base_checked_at timestamptz,
+  is_fork boolean NOT NULL,
+  -- What had it prepared: a rule as it then was, and the event it was asked with (null: not asked yet, or long ago).
+  rule_id uuid NOT NULL,
+  rule_revision integer NOT NULL,
+  event_id uuid,
+  -- Whether the work may run commands, and how large the change is.
+  commands boolean NOT NULL,
+  change jsonb CHECK (jsonb_typeof(change) = 'object' AND octet_length(change::text) <= 1024),
+  state text NOT NULL CHECK (state IN ('preparing', 'asked', 'working', 'checking', 'ready', 'outdated', 'stopped', 'let_go')),
+  reason_code text CHECK (length(reason_code) <= 80),
+  reason text CHECK (length(reason) <= 1000),
+  -- Let go: when it may be asked for again by itself (null: not again as things are).
+  again_at timestamptz,
+  mission_id uuid,
+  -- The draft as it was handed in, checked; and the person's own text of it.
+  handoff_id uuid,
+  draft jsonb CHECK (jsonb_typeof(draft) = 'object' AND octet_length(draft::text) <= 1048576),
+  drafted_at timestamptz,
+  own_text text CHECK (length(own_text) BETWEEN 1 AND 60000),
+  -- When the change's files were removed.
+  cleared_at timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  -- When it was no longer under way.
+  settled_at timestamptz,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, repository_id) REFERENCES workforce.repository_catalog (account_id, id),
+  FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
+  FOREIGN KEY (account_id, rule_id, rule_revision) REFERENCES automation.trigger_rule_revisions (account_id, rule_id, revision),
+  FOREIGN KEY (account_id, event_id) REFERENCES automation.incoming_events (account_id, id) ON DELETE SET NULL (event_id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, handoff_id) REFERENCES workforce.handoffs (account_id, id),
+  CONSTRAINT review_change CHECK ((change IS NULL) = (merge_base IS NULL) AND (merge_base IS NULL OR base_sha IS NOT NULL)),
+  CONSTRAINT review_mission CHECK ((mission_id IS NULL OR merge_base IS NOT NULL) AND (state NOT IN ('working', 'checking', 'ready') OR mission_id IS NOT NULL)),
+  CONSTRAINT review_draft CHECK ((draft IS NULL) = (handoff_id IS NULL) AND (draft IS NULL) = (drafted_at IS NULL) AND (draft IS NULL OR mission_id IS NOT NULL) AND (state NOT IN ('checking', 'ready') OR draft IS NOT NULL)),
+  CONSTRAINT review_own_text CHECK (own_text IS NULL OR draft IS NOT NULL),
+  CONSTRAINT review_reason CHECK ((reason_code IS NULL) = (reason IS NULL) AND (state NOT IN ('stopped', 'let_go') OR reason_code IS NOT NULL)),
+  CONSTRAINT review_again CHECK (again_at IS NULL OR state = 'let_go'),
+  CONSTRAINT review_settled CHECK ((settled_at IS NULL) = (state IN ('preparing', 'asked', 'working', 'checking')))
+);
+CREATE UNIQUE INDEX reviews_one_under_way ON pull_reviews.reviews (account_id, repository_id, number) WHERE settled_at IS NULL;
+CREATE UNIQUE INDEX reviews_one_draft ON pull_reviews.reviews (account_id, repository_id, number, head_sha, merge_base) WHERE draft IS NOT NULL;
+CREATE UNIQUE INDEX reviews_of_mission ON pull_reviews.reviews (account_id, mission_id) WHERE mission_id IS NOT NULL;
+CREATE UNIQUE INDEX reviews_of_event ON pull_reviews.reviews (account_id, event_id) WHERE event_id IS NOT NULL;
+CREATE INDEX reviews_of_item ON pull_reviews.reviews (account_id, item_id, created_at DESC);
+-- What each look goes over: those under way, and the drafts that stand.
+CREATE INDEX reviews_standing ON pull_reviews.reviews (account_id) WHERE state IN ('preparing', 'asked', 'working', 'checking', 'ready');
+CREATE TRIGGER reviews_account_fixed BEFORE UPDATE ON pull_reviews.reviews FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE pull_reviews.files (
+  account_id uuid NOT NULL,
+  review_id uuid NOT NULL,
+  -- As it is called in the work's input folder.
+  name text NOT NULL CHECK (name ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  position integer NOT NULL CHECK (position >= 0),
+  -- diff: the change itself, which a finding is held to.
+  kind text NOT NULL CHECK (kind IN ('guide', 'diff', 'list', 'text', 'repository')),
+  sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  size bigint NOT NULL CHECK (size >= 0),
+  -- What the work is told of it.
+  about text NOT NULL CHECK (length(about) <= 1200),
+  PRIMARY KEY (account_id, review_id, name),
+  FOREIGN KEY (account_id, review_id) REFERENCES pull_reviews.reviews (account_id, id)
+);
+CREATE TRIGGER files_account_fixed BEFORE UPDATE ON pull_reviews.files FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// 0.9.0 (ADR 0067, F9): what the company does with a person's Teams conversations (contexts/teams). The accounts are the
+// person's own (today.connections), and connecting one lets nobody read or write anything with it.
+//
+// - teams.grants: the conversations of one account a department's employees (while they are its members) or one employee may
+//   read, and whether they may propose messages to the chats among them. One live grant per holder and account: a change
+//   revokes it and writes the next, so the history stays, and removing the account revokes every one. What a grant lets is
+//   bounded again, at every use, by the company's ceiling for the account and the employee's own restriction
+//   (workforce.access_rules).
+// - teams.outbound: one message an employee proposed to one chat, and what became of it. It is written as being sent BEFORE
+//   Microsoft is asked, so whatever happens in between leaves it "unknown", which is never sent again by itself. Its text and
+//   the names of the people it was for are kept until TEAMS_LIMITS.textDays after it was settled.
+// - teams.watches: the one conversation an event source of Automation listens to, fixed when it was made, from which moment on.
+// - teams.heard: how far each conversation of a watch was heard -- the chat itself, or each thread of a channel -- and
+//   whether Microsoft said since that something was written there. What says how far, by Microsoft's own clock, and the event
+//   that was made of it are written together: a message is of one event at most.
+const TEAMS = String.raw`
+-- A Teams account is a resource like a mailbox: the company's ceiling and an employee's own restriction bound its grants.
+ALTER TABLE workforce.access_rules
+  DROP CONSTRAINT access_rules_resource_kind_check,
+  ADD CONSTRAINT access_rules_resource_kind_check CHECK (resource_kind IN ('repository', 'mcp_server', 'mailbox', 'teams_account', 'database', 'pipeline', 'environment'));
+
+-- What is written in a Teams conversation is an event too, and it comes with no secret: Microsoft says that something was
+-- written, and Orbit Web looks itself.
+ALTER TABLE automation.event_sources
+  DROP CONSTRAINT event_sources_kind_check,
+  DROP CONSTRAINT event_sources_check,
+  ADD CONSTRAINT event_sources_kind_check CHECK (kind IN ('generic_webhook', 'github', 'azure_devops', 'internal', 'email', 'microsoft_teams')),
+  ADD CONSTRAINT event_sources_check CHECK ((kind IN ('internal', 'email', 'microsoft_teams')) = (secret_sealed IS NULL));
+
+ALTER TABLE intelligence.grant_uses
+  DROP CONSTRAINT grant_uses_scope_check,
+  ADD CONSTRAINT grant_uses_scope_check CHECK (scope ~ '^(connector:(github|azure)|(knowledge|mailbox|teams|share|repository):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$');
+
+CREATE SCHEMA teams;
+
+CREATE TABLE teams.grants (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  employee_id uuid,
+  department_id uuid,
+  connection_id uuid NOT NULL,
+  -- [{key, type, name}]: the chats and the channels it is for, and what each was called when it was chosen.
+  conversations jsonb NOT NULL CHECK (jsonb_typeof(conversations) = 'array' AND jsonb_array_length(conversations) BETWEEN 1 AND 50 AND octet_length(conversations::text) <= 131072),
+  may_propose boolean NOT NULL,
+  expires_at timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  revoked_by text,
+  revoked_at timestamptz,
+  revoked_reason text CHECK (length(revoked_reason) <= 300),
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
+  CONSTRAINT grant_holder CHECK ((employee_id IS NULL) <> (department_id IS NULL)),
+  CHECK ((revoked_by IS NULL) = (revoked_at IS NULL)),
+  CHECK (revoked_reason IS NULL OR revoked_at IS NOT NULL),
+  CHECK (expires_at IS NULL OR expires_at > created_at)
+);
+CREATE UNIQUE INDEX grants_one_live ON teams.grants (account_id, employee_id, connection_id) WHERE revoked_at IS NULL AND employee_id IS NOT NULL;
+CREATE UNIQUE INDEX grants_one_live_per_department ON teams.grants (account_id, department_id, connection_id) WHERE revoked_at IS NULL AND department_id IS NOT NULL;
+CREATE INDEX grants_live_by_connection ON teams.grants (account_id, connection_id) WHERE revoked_at IS NULL;
+CREATE TRIGGER grants_account_fixed BEFORE UPDATE ON teams.grants FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE teams.outbound (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  connection_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  -- The grant it was proposed under (before it is sent, the employee's grant AS IT IS THEN must let it go), and the attempt
+  -- that proposed it.
+  grant_id uuid NOT NULL,
+  run_id uuid,
+  assignment_id uuid,
+  mission_id uuid,
+  conversation_key text NOT NULL CHECK (conversation_key LIKE 'teams:chat:%' AND length(conversation_key) <= 240),
+  conversation_type text NOT NULL CHECK (conversation_type IN ('oneOnOne', 'group', 'meeting')),
+  conversation_name text NOT NULL CHECK (length(conversation_name) BETWEEN 1 AND 200),
+  -- [{id, name}]: who else was in the chat when it was last put before a person, or proposed.
+  people jsonb CHECK (jsonb_typeof(people) = 'array' AND octet_length(people::text) <= 262144),
+  body_text text CHECK (length(body_text) BETWEEN 1 AND 4000),
+  -- The text is a person's, not the employee's any more.
+  edited boolean NOT NULL DEFAULT false,
+  text_digest text NOT NULL CHECK (text_digest ~ '^[0-9a-f]{64}$'),
+  -- What the employee wrote, whatever became of the text: work that is done again, and says the same again, is told what
+  -- became of it.
+  proposed_digest text NOT NULL CHECK (proposed_digest ~ '^[0-9a-f]{64}$'),
+  state text NOT NULL CHECK (state IN ('awaiting_approval', 'ready', 'sending', 'sent', 'unknown', 'failed', 'refused', 'rejected', 'expired', 'cancelled')),
+  reason text CHECK (length(reason) <= 500),
+  approval_id text,
+  decision_id text CHECK (length(decision_id) <= 100),
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  -- When it was last handed to Microsoft; when Orbit Web last looked in the chat whether it is there, and when it does again
+  -- (null: it is not looked for any more, and while nobody knows a person says).
+  handed_at timestamptz,
+  looked_at timestamptz,
+  look_at timestamptz,
+  -- Microsoft's own id of it, once it is known, and when it was sent.
+  remote_id text CHECK (length(remote_id) BETWEEN 1 AND 150),
+  sent_at timestamptz,
+  -- When its text and the names were removed.
+  cleared_at timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, grant_id) REFERENCES teams.grants (account_id, id),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, approval_id) REFERENCES governance.approvals (account_id, id),
+  CHECK (state <> 'awaiting_approval' OR approval_id IS NOT NULL),
+  CHECK (state NOT IN ('sending', 'unknown') OR handed_at IS NOT NULL),
+  CHECK (look_at IS NULL OR state = 'unknown'),
+  CHECK ((state = 'sent') = (sent_at IS NOT NULL) AND (remote_id IS NULL OR state = 'sent')),
+  CHECK ((body_text IS NULL) = (cleared_at IS NOT NULL) AND (people IS NULL) = (cleared_at IS NOT NULL)),
+  CHECK (cleared_at IS NULL OR state NOT IN ('awaiting_approval', 'ready', 'sending', 'unknown'))
+);
+CREATE INDEX outbound_by_account ON teams.outbound (account_id, created_at DESC, id);
+-- What removing an account cancels, and what a person settles.
+CREATE INDEX outbound_open ON teams.outbound (account_id, connection_id) WHERE state IN ('awaiting_approval', 'ready', 'sending', 'unknown');
+CREATE UNIQUE INDEX outbound_by_approval ON teams.outbound (account_id, approval_id) WHERE approval_id IS NOT NULL;
+-- One message at Microsoft is one of these.
+CREATE UNIQUE INDEX outbound_by_remote ON teams.outbound (account_id, conversation_key, remote_id) WHERE remote_id IS NOT NULL;
+-- One piece of work says the same to a chat once.
+CREATE UNIQUE INDEX outbound_once ON teams.outbound (account_id, assignment_id, conversation_key, proposed_digest) WHERE state IN ('awaiting_approval', 'ready', 'sending', 'sent', 'unknown');
+CREATE INDEX outbound_to_look ON teams.outbound (look_at) WHERE look_at IS NOT NULL;
+CREATE INDEX outbound_by_age ON teams.outbound (updated_at) WHERE cleared_at IS NULL;
+CREATE TRIGGER outbound_account_fixed BEFORE UPDATE ON teams.outbound FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE teams.watches (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  conversation_key text NOT NULL CHECK (conversation_key ~ '^teams:(chat|channel):' AND length(conversation_key) <= 240),
+  conversation_type text NOT NULL CHECK (conversation_type IN ('oneOnOne', 'group', 'meeting', 'channel')),
+  conversation_name text NOT NULL CHECK (length(conversation_name) BETWEEN 1 AND 200),
+  -- Of what place Microsoft says that something was written there: the account's chats, or the channel itself (as
+  -- today.sources names it).
+  scope_key text NOT NULL CHECK (length(scope_key) BETWEEN 3 AND 200),
+  -- What was written up to then is no event of it: by Microsoft's clock.
+  began_at timestamptz NOT NULL,
+  -- When it is looked through next whether or not Microsoft said anything.
+  whole_at timestamptz NOT NULL,
+  looked_at timestamptz,
+  failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  last_error text CHECK (length(last_error) <= 500),
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, source_id),
+  FOREIGN KEY (account_id, source_id) REFERENCES automation.event_sources (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id)
+);
+-- What a call of Microsoft's is matched by, and what a look takes.
+CREATE INDEX watches_by_place ON teams.watches (scope_key, conversation_key);
+CREATE INDEX watches_whole ON teams.watches (whole_at);
+CREATE TRIGGER watches_account_fixed BEFORE UPDATE ON teams.watches FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE teams.heard (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  object_key text NOT NULL CHECK (object_key ~ '^teams:(chat|thread):' AND length(object_key) <= 260),
+  -- When the last message that was heard there was written (null: none was).
+  read_to timestamptz,
+  -- How often Microsoft has said that something was written there: a look that finds it went on is not the last. Then since
+  -- when nobody has looked, and when somebody does.
+  asks bigint NOT NULL DEFAULT 0 CHECK (asks >= 0),
+  asked_at timestamptz,
+  due_at timestamptz,
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, source_id, object_key),
+  FOREIGN KEY (account_id, source_id) REFERENCES teams.watches (account_id, source_id),
+  CHECK ((asked_at IS NULL) = (due_at IS NULL))
+);
+CREATE INDEX heard_due ON teams.heard (due_at) WHERE due_at IS NOT NULL;
+CREATE INDEX heard_by_age ON teams.heard (updated_at) WHERE due_at IS NULL;
+CREATE TRIGGER heard_account_fixed BEFORE UPDATE ON teams.heard FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// (0.9.0) THE FACTORY'S DELIVERIES (ADR 0067, F8): a change is proposed to its repository in two writes, its branch and
+// then its pull request, and each of them has three outcomes: done, not done, not known. What 0.8.2 kept of one effect --
+// a proposal, an intent, its attempts -- keeps saying it; what these columns add is which of the two is next, when somebody
+// looks again, and the one commit everything is about, made before anybody decides.
+//
+// - factory.project_binding_revisions: a project's binding as it was at each revision. Work already under way is held to
+//   the binding as it is now, and what was decided stays readable under the revision it was decided with.
+// - factory.pull_requests: a pull request that was read at its provider and is the one an intent asked for: at the pinned
+//   commit, onto the branch it was decided for. It stands beside the intent because it goes on changing after it.
+const FACTORY_DELIVERIES = String.raw`
+CREATE TABLE factory.project_binding_revisions (
+  account_id uuid NOT NULL,
+  binding_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  name text NOT NULL,
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  config jsonb NOT NULL CHECK (jsonb_typeof(config) = 'object'),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, binding_id, revision),
+  FOREIGN KEY (account_id, binding_id) REFERENCES factory.project_bindings (account_id, id)
+);
+CREATE TRIGGER factory_project_binding_revisions_account_fixed BEFORE UPDATE ON factory.project_binding_revisions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+ALTER TABLE factory.external_proposals
+  DROP CONSTRAINT external_proposals_account_id_order_id_operation_digest_key,
+  -- Whose attempt proposed it (null: no attempt did), and the project's binding as it was then (null: of no project).
+  ADD COLUMN run_id uuid,
+  ADD COLUMN binding_id uuid,
+  ADD COLUMN binding_revision integer,
+  -- Of a pull request: the company's repository, the branch it makes there, and the one commit that branch is made at.
+  ADD COLUMN repository_id uuid,
+  ADD COLUMN head_branch text,
+  ADD COLUMN head_commit text CHECK (head_commit ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  -- Let go without a person's approval; and the policy's decision it stands on.
+  ADD COLUMN automatic boolean NOT NULL DEFAULT false,
+  ADD COLUMN decision_key text,
+  -- Nothing more of it is to be done. What was sent before is still looked for.
+  ADD COLUMN cancelled_at timestamptz,
+  -- Why it came to nothing, or to no more, in words a person reads; and the proposal that took its place.
+  ADD COLUMN ended_reason text CHECK (length(ended_reason) <= 1000),
+  ADD COLUMN superseded_by uuid,
+  -- Which was kept after which. (created_at is the time its commit carries, taken before it was worked out: of two that
+  -- were worked out side by side it says nothing.)
+  ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY,
+  ADD CONSTRAINT external_proposals_run_fk FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id),
+  ADD CONSTRAINT external_proposals_binding_fk FOREIGN KEY (account_id, binding_id, binding_revision) REFERENCES factory.project_binding_revisions (account_id, binding_id, revision),
+  ADD CONSTRAINT external_proposals_repository_fk FOREIGN KEY (account_id, repository_id) REFERENCES workforce.repository_catalog (account_id, id),
+  ADD CONSTRAINT external_proposals_superseded_fk FOREIGN KEY (account_id, superseded_by) REFERENCES factory.external_proposals (account_id, id),
+  ADD CONSTRAINT external_proposals_binding_whole CHECK ((binding_id IS NULL) = (binding_revision IS NULL)),
+  ADD CONSTRAINT external_proposals_branch_whole CHECK ((repository_id IS NULL) = (head_branch IS NULL) AND (head_branch IS NULL) = (head_commit IS NULL));
+-- The same thing is asked for once while it is open or done; one that came to nothing may be asked for again, and so may a
+-- deployment that is done: something else may have taken its place since.
+CREATE UNIQUE INDEX external_proposals_once ON factory.external_proposals (account_id, order_id, operation_digest)
+  WHERE state NOT IN ('failed', 'cancelled', 'superseded') AND NOT (state = 'completed' AND operation_kind IN ('staging_deploy', 'production_deploy', 'rollback'));
+-- A verified candidate has one pull request in a repository: open, or on its way.
+CREATE UNIQUE INDEX external_proposals_candidate ON factory.external_proposals (account_id, order_id, repository_id, (payload->>'candidateTree')) WHERE repository_id IS NOT NULL AND state NOT IN ('failed', 'cancelled', 'superseded');
+-- A branch of a repository is made for one proposal at a time.
+CREATE UNIQUE INDEX external_proposals_branch ON factory.external_proposals (account_id, repository_id, head_branch) WHERE head_branch IS NOT NULL AND state IN ('proposed', 'approval_requested', 'dispatched', 'reconciling');
+
+CREATE OR REPLACE FUNCTION factory.external_proposal_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.action_kind <> OLD.action_kind OR NEW.operation_kind <> OLD.operation_kind OR NEW.provider_target <> OLD.provider_target
+     OR NEW.operation_digest <> OLD.operation_digest OR NEW.payload IS DISTINCT FROM OLD.payload
+     OR NEW.preconditions IS DISTINCT FROM OLD.preconditions OR NEW.fingerprint <> OLD.fingerprint
+     OR NEW.run_id IS DISTINCT FROM OLD.run_id OR NEW.binding_id IS DISTINCT FROM OLD.binding_id OR NEW.binding_revision IS DISTINCT FROM OLD.binding_revision
+     OR NEW.repository_id IS DISTINCT FROM OLD.repository_id OR NEW.head_branch IS DISTINCT FROM OLD.head_branch OR NEW.head_commit IS DISTINCT FROM OLD.head_commit
+     OR NEW.automatic <> OLD.automatic THEN
+    RAISE EXCEPTION 'external proposal % is immutable once normalized', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+
+ALTER TABLE factory.dispatch_intents
+  -- What is next: of a pull request its branch, then the pull request; of anything else the whole effect.
+  ADD COLUMN step text NOT NULL DEFAULT 'effect' CHECK (step IN ('effect', 'branch', 'pull_request')),
+  -- When the branch was read at the pinned commit in its repository: from then on it is out there.
+  ADD COLUMN branch_at timestamptz,
+  -- When Orbit Web takes it up by itself (null: it does not). While an attempt is under way: when that attempt's time is up.
+  ADD COLUMN due_at timestamptz,
+  -- How often in a row it was taken up and got no further.
+  ADD COLUMN tries integer NOT NULL DEFAULT 0 CHECK (tries >= 0),
+  ADD COLUMN version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  ADD CONSTRAINT dispatch_intents_due_open CHECK (due_at IS NULL OR state IN ('pending', 'in_flight', 'unknown'));
+CREATE INDEX dispatch_intents_due ON factory.dispatch_intents (due_at) WHERE due_at IS NOT NULL;
+
+ALTER TABLE factory.external_attempts ADD COLUMN step text NOT NULL DEFAULT 'effect' CHECK (step IN ('effect', 'branch', 'pull_request'));
+
+CREATE TABLE factory.pull_requests (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  proposal_id uuid NOT NULL,
+  intent_id uuid NOT NULL,
+  repository_id uuid NOT NULL,
+  provider text NOT NULL CHECK (provider IN ('github', 'azure_devops')),
+  -- The repository as its provider names it for good, whatever it is called; and the pull request in it.
+  provider_repository text NOT NULL CHECK (length(provider_repository) BETWEEN 1 AND 120),
+  number integer NOT NULL CHECK (number >= 1),
+  url text NOT NULL CHECK (url ~ '^https://'),
+  head_branch text NOT NULL,
+  base_branch text NOT NULL,
+  -- What was verified and decided on: the commit it was opened at, that commit's tree, and the base it was made on.
+  head_commit text NOT NULL,
+  base_commit text NOT NULL,
+  tree text NOT NULL,
+  draft boolean NOT NULL,
+  -- As it was last read at its provider.
+  state text NOT NULL CHECK (state IN ('open', 'merged', 'closed')),
+  seen_head text,
+  seen_at timestamptz NOT NULL,
+  opened_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, intent_id),
+  UNIQUE (account_id, provider, provider_repository, number),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, proposal_id) REFERENCES factory.external_proposals (account_id, id),
+  FOREIGN KEY (account_id, intent_id) REFERENCES factory.dispatch_intents (account_id, id),
+  FOREIGN KEY (account_id, repository_id) REFERENCES workforce.repository_catalog (account_id, id)
+);
+CREATE INDEX pull_requests_by_order ON factory.pull_requests (account_id, order_id, created_at DESC);
+CREATE TRIGGER factory_pull_requests_account_fixed BEFORE UPDATE ON factory.pull_requests FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// (0.9.0) WHAT A DELIVERY WAS CHECKED AS (ADR 0067, F8): what the checks a project requires came to on the commit that was
+// verified, as Orbit Web read it at their provider.
+//
+// - factory.check_runs: one try of one run. What it tested is kept with it: the pull request's own commit, or a merge of
+//   exactly the commit it was verified on and that one -- or why neither is known. It is of the pull request, and through
+//   it of one repository, one order and one account.
+// - factory.pull_requests gains when it is read again, and what was read of it: where it goes, and what merged it.
+// - factory.orders gains the delivery its owner accepted, as it stood then: nothing that is read later changes it.
+// - factory.ci_receipts keeps what a person notes of a check, and only that: nothing in it may say it is to be believed.
+const FACTORY_CHECKS = String.raw`
+ALTER TABLE factory.pull_requests
+  -- The branch it goes onto now, and the commit that merged it as it was verified (null: not read, or none did).
+  ADD COLUMN goes_onto text,
+  ADD COLUMN merged_as text,
+  -- When the reading of its checks that is kept here began (null: they were not read yet), and the checks it asked for, by
+  -- their provider's own ids: whether there is a run of any other is not known. An older reading is never written.
+  ADD COLUMN checked_at timestamptz,
+  ADD COLUMN checked_for text[] NOT NULL DEFAULT '{}',
+  -- When it is read again by itself (null: it is not), when a reading last showed something new (null: none did since it was
+  -- opened), and when a webhook last said that something happened there: a reading that began before that did not see it.
+  ADD COLUMN check_due_at timestamptz,
+  ADD COLUMN check_news_at timestamptz,
+  ADD COLUMN check_hint_at timestamptz,
+  -- When the last try to read it began, whatever came of that (null: nobody tried yet); why it came to nothing (null: it did
+  -- not), and whether that may pass by itself or a person has to mend it.
+  ADD COLUMN check_tried_at timestamptz,
+  ADD COLUMN check_problem text CHECK (length(check_problem) <= 1000),
+  ADD COLUMN check_problem_passes boolean,
+  ADD CONSTRAINT pull_requests_problem_whole CHECK ((check_problem IS NULL) = (check_problem_passes IS NULL)),
+  -- What is kept of its checks is kept of the commit it was opened at, and of no other.
+  ADD CONSTRAINT pull_requests_at_their_commit UNIQUE (account_id, id, head_commit);
+CREATE INDEX pull_requests_check_due ON factory.pull_requests (check_due_at) WHERE check_due_at IS NOT NULL;
+CREATE INDEX pull_requests_followed ON factory.pull_requests (account_id, provider, provider_repository) WHERE check_due_at IS NOT NULL;
+
+CREATE TABLE factory.check_runs (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  pull_request_id uuid NOT NULL,
+  -- The workflow or pipeline and the run, by their provider's own ids; of two runs the one with the greater number is the
+  -- later one, and of two tries of one run the later has the greater attempt.
+  workflow_key text NOT NULL CHECK (length(workflow_key) BETWEEN 1 AND 64),
+  run_key text NOT NULL CHECK (length(run_key) BETWEEN 1 AND 64),
+  run_number bigint NOT NULL CHECK (run_number >= 0),
+  attempt integer NOT NULL CHECK (attempt >= 1),
+  -- What started it; how far it is; and, in its provider's own word, how it ended or where it is.
+  started_by text NOT NULL CHECK (length(started_by) BETWEEN 1 AND 80),
+  outcome text NOT NULL CHECK (outcome IN ('running', 'succeeded', 'failed')),
+  said text NOT NULL CHECK (length(said) BETWEEN 1 AND 80),
+  -- The commit of the pull request it was started for, and what it tested: that commit itself, a merge of exactly the commit
+  -- it was verified on and that one, something else (or nobody can tell any more), or not known yet -- then why. All but the
+  -- last is settled for good. Of a merge, tested_commit is the one its provider says it built, or the one GitHub tries the
+  -- pull request with (null: it was merged since).
+  head_commit text NOT NULL,
+  tested text NOT NULL CHECK (tested IN ('head', 'merge', 'other', 'unproven')),
+  tested_commit text,
+  base_commit text,
+  why text CHECK (length(why) <= 500),
+  -- The version of its file or definition that ran (null: nobody asks for one).
+  revision text CHECK (length(revision) <= 128),
+  url text NOT NULL CHECK (url ~ '^https://'),
+  started_at timestamptz NOT NULL,
+  changed_at timestamptz NOT NULL,
+  -- When the reading that saw it so began.
+  observed_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, pull_request_id, workflow_key, run_key, attempt),
+  FOREIGN KEY (account_id, pull_request_id, head_commit) REFERENCES factory.pull_requests (account_id, id, head_commit),
+  CHECK (tested <> 'head' OR tested_commit = head_commit),
+  CHECK (tested <> 'merge' OR base_commit IS NOT NULL)
+);
+CREATE TRIGGER factory_check_runs_account_fixed BEFORE UPDATE ON factory.check_runs FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+ALTER TABLE factory.orders ADD COLUMN accepted_delivery jsonb CHECK (jsonb_typeof(accepted_delivery) = 'object');
+CREATE FUNCTION factory.accepted_delivery_stays() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.accepted_delivery IS NOT NULL AND NEW.accepted_delivery IS DISTINCT FROM OLD.accepted_delivery THEN
+    RAISE EXCEPTION 'the delivery order % was accepted with does not change', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER orders_accepted_delivery_stays BEFORE UPDATE ON factory.orders FOR EACH ROW EXECUTE FUNCTION factory.accepted_delivery_stays();
+
+ALTER TABLE factory.ci_receipts ADD CONSTRAINT ci_receipts_only_notes CHECK (NOT trusted);
+`;
+
+// (0.9.0) WHAT WAS RECORDED TOGETHER (ADR 0067): every record of one request, one reading or one event carries the same
+// correlation, and Governance › Audit shows them by it.
+const AUDIT_TOGETHER = String.raw`
+CREATE INDEX audit_by_correlation ON governance.audit_events (chain_id, correlation_id, seq);
+`;
+
+// (0.9.0) WHAT WAS LET GO BEFORE SOMETHING WAS SWITCHED OFF (ADR 0067 F8): how often the Factory was suspended so far, and of
+// what was let go how often it had been by then, and at which revision its project's rules were. Where the Factory was
+// suspended since, nothing more of it is written until a person says so; and what went without a person's approval goes no
+// further once its project let none go so, for however short a while.
+const FACTORY_PAUSES = String.raw`
+ALTER TABLE factory.positions ADD COLUMN suspended_count integer NOT NULL DEFAULT 0 CHECK (suspended_count >= 0);
+ALTER TABLE factory.dispatch_intents
+  ADD COLUMN suspended_count integer NOT NULL DEFAULT 0 CHECK (suspended_count >= 0),
+  -- (0: its work names no project.)
+  ADD COLUMN binding_revision integer NOT NULL DEFAULT 0 CHECK (binding_revision >= 0);
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
-// build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 starts from an empty
-// database too (its owner's decision): its initial migration changed, so a database of 0.8.1 or before is refused.
+// build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
+// empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
+// refused.
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -4734,5 +6070,50 @@ END $$;
 ALTER TABLE workforce.assignments
   ADD COLUMN IF NOT EXISTS recovered_from text;
 `,
+  },
+  {
+    version: 23,
+    name: "orbit_today",
+    sql: ORBIT_TODAY,
+  },
+  {
+    version: 24,
+    name: "microsoft_app",
+    sql: MICROSOFT_APP,
+  },
+  {
+    version: 25,
+    name: "executive_day",
+    sql: EXECUTIVE_DAY,
+  },
+  {
+    version: 26,
+    name: "pull_reviews",
+    sql: PULL_REVIEWS,
+  },
+  {
+    version: 27,
+    name: "teams",
+    sql: TEAMS,
+  },
+  {
+    version: 28,
+    name: "factory_deliveries",
+    sql: FACTORY_DELIVERIES,
+  },
+  {
+    version: 29,
+    name: "factory_checks",
+    sql: FACTORY_CHECKS,
+  },
+  {
+    version: 30,
+    name: "audit_together",
+    sql: AUDIT_TOGETHER,
+  },
+  {
+    version: 31,
+    name: "factory_pauses",
+    sql: FACTORY_PAUSES,
   },
 ];

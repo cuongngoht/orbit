@@ -2,29 +2,33 @@
 // person's words: what the CEO routes work by), who is in it (its manager and members), what its employees may use of the
 // company's repositories and MCP servers (INHERIT: the company's default; a mode of its own: every member holds it at
 // once, read live -- never copied into the employees, so a new member holds it and a transferred one loses it), and the
-// mailboxes its members read (unless an employee's own grant says otherwise). For the built-in SOFTWARE_FACTORY system
-// department, surfaces routing-isolation guarantees and direct owner setup/configure/bindings controls.
-import { Badge, Button, Field, Link, MessageBar, MessageBarActions, MessageBarBody, Spinner, Tab, TabList, Text, Textarea, makeStyles } from "@fluentui/react-components";
-import { Archive16Regular, DismissCircle16Regular, Settings16Regular, ShieldLock16Regular, Wrench16Regular } from "@fluentui/react-icons";
+// mailboxes and (0.9.0) Teams conversations its members read (unless an employee's own grant says otherwise). For the built-in SOFTWARE_FACTORY system
+// department it says how it differs from the others, and leads to its engineer and to what its projects may do.
+import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Spinner, Tab, TabList, Text, Textarea, makeStyles } from "@fluentui/react-components";
+import { Archive16Regular, Settings16Regular, ShieldLock16Regular, Wrench16Regular } from "@fluentui/react-icons";
 import { FACTORY_SYSTEM_KIND, WORKFORCE_LIMITS, type Department, type DepartmentAccess, type FactoryReadinessView, type Roster } from "@orbit-web/contracts";
 import { useState } from "react";
 import { officeHref, type OfficeGo } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n, type MessageKey } from "../../i18n";
+import { ConversationGrants } from "../teams/ConversationGrants";
+import { useOpener } from "../today/keyboard";
 import { AccessRules, resourcesOf } from "./AccessRules";
 import { office, wholeRoster } from "./api";
 import { MailboxGrants } from "./EmployeeMailboxes";
-import { STATUS_LABELS, factoryApi } from "./factoryApi";
+import { TurnOffFactory } from "./FactoryActs";
+import { factoryApi } from "./factoryApi";
 import { FactorySetupDialog } from "./FactorySetupDialog";
 import { Callout, ProblemBar, useAction, useOfficeStyles } from "./parts";
 import { DepartmentPolicySection, DepartmentResourcesSection, ExecutionDefaultsSection } from "./SettingsSections";
 
-export const DEPARTMENT_SECTIONS = ["overview", "access", "mailboxes", "execution", "resources", "policy"] as const;
+export const DEPARTMENT_SECTIONS = ["overview", "access", "mailboxes", "conversations", "execution", "resources", "policy"] as const;
 type DepartmentSection = (typeof DEPARTMENT_SECTIONS)[number];
 const SECTION_KEYS: Record<DepartmentSection, MessageKey> = {
   overview: "office.department.section.overview",
   access: "office.department.section.access",
   mailboxes: "office.department.section.mailboxes",
+  conversations: "office.department.section.conversations",
   execution: "office.department.section.execution",
   resources: "office.department.section.resources",
   policy: "office.department.section.policy",
@@ -33,7 +37,6 @@ const SECTION_KEYS: Record<DepartmentSection, MessageKey> = {
 const useStyles = makeStyles({
   members: { display: "flex", flexWrap: "wrap", gap: "6px 12px", minWidth: 0 },
   actions: { display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", marginTop: "6px" },
-  touch: { "@media (pointer: coarse)": { minHeight: "44px" } },
 });
 
 function Responsibilities({ department, isFactory, onSaved }: { department: Department; isFactory: boolean; onSaved: (d: Department) => void }) {
@@ -50,11 +53,7 @@ function Responsibilities({ department, isFactory, onSaved }: { department: Depa
     <section className={o.card} aria-label={t("office.department.responsibilitiesTitle")}>
       <Field
         label={t("office.department.responsibilitiesTitle")}
-        hint={
-          isFactory
-            ? "Optional Software Factory module: the CEO never routes ordinary business research here. Work enters only via an explicit owner-authorized requirement transfer."
-            : t("office.department.responsibilitiesHint")
-        }
+        hint={t(isFactory ? "factory.department.responsibilities" : "office.department.responsibilitiesHint")}
       >
         <Textarea value={text} resize="vertical" readOnly={department.archived} maxLength={WORKFORCE_LIMITS.responsibilitiesLength} onChange={(_, d) => setText(d.value)} />
       </Field>
@@ -75,14 +74,13 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
   const o = useOfficeStyles();
   const s = useStyles();
   const [setupOpen, setSetupOpen] = useState(false);
-  const [confirmDisable, setConfirmDisable] = useState(false);
-  const disableAct = useAction();
+  const engineer = useOpener(setupOpen);
   const current: DepartmentSection = (DEPARTMENT_SECTIONS as readonly string[]).includes(section ?? "") ? (section as DepartmentSection) : "overview";
   const roster = useResource<Roster>(() => wholeRoster(id), [id]);
   const access = useResource<DepartmentAccess>((signal) => office.departmentAccess(id, signal), [id]);
   const department = roster.data?.departments.find((d) => d.id === id) ?? null;
   const isFactory = department?.systemKind === FACTORY_SYSTEM_KIND;
-  const factoryReadiness = useResource<FactoryReadinessView | null>(isFactory ? (signal) => factoryApi.readinessOptional(signal) : null, [isFactory, id]);
+  const factory = useResource<FactoryReadinessView>(isFactory ? (signal) => factoryApi.readiness(signal) : null, [isFactory, id]);
   const members = (roster.data?.employees ?? []).filter((e) => e.departmentId === id);
   const error = roster.error ?? access.error;
   if (department === null || access.data === null)
@@ -97,7 +95,7 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
     ) : (
       <Spinner size="tiny" label={t("office.shared.reading")} />
     );
-  const fr = factoryReadiness.data;
+  const fr = factory.data;
   return (
     <div className={o.page}>
       <section className={o.heroCard} aria-label={department.name}>
@@ -107,12 +105,12 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
           </Text>
           {isFactory && (
             <Badge appearance="tint" color="brand" style={{ borderRadius: "9999px" }}>
-              Optional system module
+              {t("factory.department.module")}
             </Badge>
           )}
           {isFactory && fr !== null && (
             <Badge appearance="outline" color={fr.status === "READY" ? "success" : fr.status === "SUSPENDED" ? "danger" : "warning"}>
-              {STATUS_LABELS[fr.status] ?? fr.status}
+              {t(`factory.status.${fr.status}`)}
             </Badge>
           )}
           {department.archived && (
@@ -123,65 +121,24 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
         </div>
         <Text size={200} className={o.muted}>
           {department.manager !== null ? t("office.department.managedBy", { name: department.manager.name }) : t("office.department.noManager")} · {t(department.members === 1 ? "office.department.memberCountOne" : "office.department.memberCountMany", { count: department.members })}
-          {isFactory ? " · Single permanent engineer (0 assistants)" : ""}
         </Text>
         {isFactory && !department.archived && fr !== null && fr.status !== "UNPROVISIONED" && (
           <div className={s.actions}>
-            <Button
-              size="small"
-              appearance={fr.employeeId === null ? "primary" : "secondary"}
-              icon={fr.employeeId === null ? <Wrench16Regular /> : <Settings16Regular />}
-              className={s.touch}
-              onClick={() => setSetupOpen(true)}
-            >
-              {fr.employeeId === null ? "Set up Software Factory Engineer" : "Configure Engineer"}
+            <Button ref={engineer} size="small" appearance={fr.employeeId === null ? "primary" : "secondary"} icon={fr.employeeId === null ? <Wrench16Regular /> : <Settings16Regular />} className={o.touch} onClick={() => setSetupOpen(true)}>
+              {t(fr.employeeId === null ? "factory.card.setUp" : "factory.card.change")}
             </Button>
-            <Button size="small" appearance="outline" className={s.touch} onClick={() => go("company", "integrations")}>
-              Bindings, Databases &amp; Capabilities
+            <Button as="a" size="small" appearance="outline" className={o.touch} href={officeHref("company", "integrations")}>
+              {t("factory.card.hub")}
             </Button>
-            <Button
-              size="small"
-              appearance="subtle"
-              icon={<DismissCircle16Regular />}
-              className={s.touch}
-              disabled={disableAct.busy}
-              onClick={() => setConfirmDisable((prev) => !prev)}
-            >
-              Disable Software Factory
-            </Button>
+            {/* (The department is put away with it, so the page goes to those that are left.) */}
+            <TurnOffFactory onDone={() => go("workforce")} goesOn={() => undefined} />
           </div>
         )}
-        {confirmDisable && (
-          <MessageBar intent="warning">
-            <MessageBarBody>
-              Disable Software Factory? This archives the Software Factory department{fr?.employeeId ? " and its engineer (keeping evidence read-only)" : ""}. You can re-enable it anytime in Company Settings → Integrations.
-            </MessageBarBody>
-            <MessageBarActions>
-              <Button
-                size="small"
-                appearance="primary"
-                disabled={disableAct.busy}
-                onClick={() =>
-                  void disableAct.run(async () => {
-                    await factoryApi.disable("Disabled by owner from Department settings");
-                    setConfirmDisable(false);
-                    go("workforce");
-                  })
-                }
-              >
-                Confirm disable
-              </Button>
-              <Button size="small" appearance="subtle" disabled={disableAct.busy} onClick={() => setConfirmDisable(false)}>
-                Cancel
-              </Button>
-            </MessageBarActions>
-          </MessageBar>
-        )}
-        <ProblemBar problem={disableAct.problem} />
+        <ProblemBar problem={factory.error === null ? null : { text: t("factory.department.unread", { error: factory.error }), stale: false }} />
       </section>
       {isFactory && (
         <Callout tone="info" icon={<ShieldLock16Regular />}>
-          This optional module is strictly isolated from ordinary CEO business routing. It accepts work only through explicit owner-authorized requirement transfers, enforces a single permanent engineer with 0 temporary assistants, and routes all external writes through Orbit Governance.
+          {t("factory.department.about")}
         </Callout>
       )}
       {department.archived && (
@@ -206,20 +163,9 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
               {t("office.department.membersTitle")}
             </Text>
             {members.length === 0 ? (
-              <div className={o.stack}>
-                <Text size={200} className={o.muted}>
-                  {isFactory
-                    ? "No Software Factory Engineer is configured yet. Set up the single permanent engineer above to enable authorized work orders."
-                    : t("office.department.noMembers")}
-                </Text>
-                {isFactory && fr !== null && (
-                  <div className={o.row}>
-                    <Button size="small" appearance="primary" icon={<Wrench16Regular />} className={s.touch} onClick={() => setSetupOpen(true)}>
-                      Set up Engineer
-                    </Button>
-                  </div>
-                )}
-              </div>
+              <Text size={200} className={o.muted}>
+                {t(isFactory ? "factory.department.empty" : "office.department.noMembers")}
+              </Text>
             ) : (
               <div className={s.members}>
                 {members.map((m) => (
@@ -244,6 +190,7 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
         </section>
       )}
       {current === "mailboxes" && <MailboxGrants key={access.loadedAt ?? ""} holder={{ kind: "department", id, name: department.name }} start={access.data.mailboxes} readOnly={department.archived} />}
+      {current === "conversations" && <ConversationGrants key={access.loadedAt ?? ""} holder={{ kind: "department", id, name: department.name }} start={access.data.conversations} readOnly={department.archived} />}
       {current === "execution" && <ExecutionDefaultsSection key={department.version} target={{ kind: "department", department, company: roster.data?.office?.defaults ?? {} }} onSaved={() => void roster.reload()} />}
       {current === "resources" && <DepartmentResourcesSection department={department} members={members} />}
       {current === "policy" && <DepartmentPolicySection department={department} />}
@@ -252,10 +199,10 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
           open={setupOpen}
           readiness={fr}
           onClose={() => setSetupOpen(false)}
-          onSaved={() => {
-            void factoryReadiness.reload();
-            void roster.reload();
+          onSaved={async () => {
+            await Promise.all([factory.reload(), roster.reload()]);
           }}
+          onLatest={factory.reload}
         />
       )}
     </div>

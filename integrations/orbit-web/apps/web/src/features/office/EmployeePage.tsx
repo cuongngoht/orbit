@@ -836,7 +836,7 @@ function ProfileTab({ e, go, onSaved, onLoadLatest }: { e: EmployeeDetail; go: G
                   </Badge>
                 ))}
                 {p.languages.map((lg) => (
-                  <Badge key={`lg-${lg}`} appearance="outline" color="subtle" size="small" style={{ borderRadius: "9999px" }}>
+                  <Badge key={`lg-${lg}`} appearance="outline" color="informative" size="small" style={{ borderRadius: "9999px" }}>
                     {lg}
                   </Badge>
                 ))}

@@ -72,6 +72,13 @@ const observationAgent = (webSearch: boolean): AgyAgent => agyEmployeeAgent({ br
 
 export const noCatalog = (at: string | null): ConnectionCatalog => ({ source: "none", models: [], recommended: null, checkedAt: at });
 
+export interface CatalogRefreshResult {
+  record: ConnectionRecord;
+  changed: boolean;
+}
+
+const catalogSignature = (cat: ConnectionCatalog): string => JSON.stringify({ source: cat.source, recommended: cat.recommended, models: cat.models });
+
 interface Reading extends StatusReading {
   reasonCode: ConnectionReason | null;
 }
@@ -229,6 +236,34 @@ export class ConnectionProbe {
       if (pgCode(err) !== UNIQUE_VIOLATION) throw err;
       const taken = { ...status, authState: "auth_required" as const, reason: `${held.identity ?? "This identity"} was connected elsewhere at the same moment. One identity is connected to one account at a time.`, reasonCode: "identity_already_connected" as const, identityKey: null, catalog: noCatalog(at) };
       return (await this.d.connections.setStatus(c.accountId, c.id, taken)) ?? c;
+    }
+  }
+
+  // Non-destructive background refresh of a connected connection's catalog and capabilities (e.g. after a CLI upgrade or
+  // periodically). Unlike `check()`, transient CLI errors or fallback probe results never downgrade a connected
+  // connection or replace a live `account` catalog with `fallback`.
+  async refreshCatalog(c: ConnectionRecord, knownInstallation?: RuntimeInstallation, at = new Date().toISOString()): Promise<CatalogRefreshResult> {
+    const installation = knownInstallation ?? (await this.installation(c.runtime));
+    if (installation.state !== "installed") return { record: c, changed: false };
+    const capabilities = await this.capabilities(installation);
+    const said = await this.read(c, installation);
+    const held = said.auth === "connected" ? await this.hold(c, said) : null;
+    if (held === null || held.auth !== "connected") return { record: c, changed: false };
+    const probed = await this.catalog(c, at);
+    const downgrade = c.catalog.source === "account" && probed.source !== "account";
+    const catalog = downgrade ? c.catalog : probed;
+    const split = c.runtime === "codex" && catalog.source === "account" && catalog.recommended !== null ? await this.codexEmployeeModel(c, catalog.recommended) : c.runtime === "agy" && catalog.source === "account" && catalog.models.length > 0 ? await this.agyEmployeeSplit() : null;
+    const search = c.runtime === "agy" && split?.split === "yes" ? await this.agyEmployeeSearch() : null;
+    const observed = { ...capabilities, ...(split === null ? {} : { toolPlaneSplit: split.split }), ...(search === null ? {} : { webSearch: search.split }) };
+    const changed = catalogSignature(c.catalog) !== catalogSignature(catalog) || JSON.stringify(c.capabilities) !== JSON.stringify(observed);
+    if (downgrade && !changed) return { record: c, changed: false };
+    const status: ConnectionStatus = { authState: held.auth, reason: held.reason, reasonCode: held.reasonCode, identity: held.identity, identityKey: held.identityKey, catalog, capabilities: observed, checkedAt: at };
+    try {
+      const updated = (await this.d.connections.setStatus(c.accountId, c.id, status)) ?? c;
+      return { record: updated, changed };
+    } catch (err) {
+      if (pgCode(err) !== UNIQUE_VIOLATION) throw err;
+      return { record: c, changed: false };
     }
   }
 

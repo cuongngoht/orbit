@@ -2,35 +2,17 @@
 // custom values, each a number field beside a slider -- CPU, memory, desk storage, scratch storage, the dependency cache --
 // and the process and time limits. What a value breaks is said beside it: the account's per-employee limits (the API
 // refuses past them) and the bounds every profile keeps. Beside the fields, the account's budget as it stands now.
-import { Input, MessageBar, MessageBarBody, Slider, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
+import { Input, MessageBar, MessageBarBody, Slider, Text, makeStyles, tokens } from "@fluentui/react-components";
 import { RESOURCE_BOUNDS, ceilingProblems, checkResourceProfile, concurrencyOf, type PerEmployeeCeiling, type ResourcePreset, type ResourceProfile, type ResourceSummary, type RuntimeKind } from "@orbit-web/contracts";
 import { useState } from "react";
 import { t as tr, useI18n, type MessageKey } from "../../i18n";
 import { cpuText, fromGiB, fromVcpu, sizeText, toGiB, toVcpu } from "../resources/format";
 import { useOfficeStyles } from "./parts";
+import { RadioCards } from "./RadioCards";
 
 const useStyles = makeStyles({
   layout: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 300px)", gap: "16px", "@media (max-width: 899px)": { gridTemplateColumns: "minmax(0, 1fr)" } },
   presets: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 150px), 1fr))", gap: "8px" },
-  preset: {
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "flex-start",
-    gap: "2px",
-    textAlign: "left",
-    paddingTop: "10px",
-    paddingRight: "12px",
-    paddingBottom: "10px",
-    paddingLeft: "12px",
-    minHeight: "44px",
-    borderRadius: "12px",
-    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-    backgroundColor: "var(--orbit-card-bg)",
-    color: tokens.colorNeutralForeground1,
-    cursor: "pointer",
-    ":focus-visible": { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: "2px" },
-  },
-  presetOn: { ...shorthands.borderColor(tokens.colorBrandStroke1), backgroundColor: tokens.colorSubtleBackgroundSelected },
   fields: { display: "flex", flexDirection: "column", gap: "12px", minWidth: 0 },
   field: { display: "flex", flexDirection: "column", gap: "4px", minWidth: 0 },
   pair: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) 110px", gap: "10px", alignItems: "end", "@media (max-width: 479px)": { gridTemplateColumns: "minmax(0, 1fr)" } },
@@ -38,6 +20,9 @@ const useStyles = makeStyles({
   aside: { display: "flex", flexDirection: "column", gap: "8px", paddingTop: "12px", paddingRight: "14px", paddingBottom: "12px", paddingLeft: "14px", borderRadius: "12px", backgroundColor: tokens.colorNeutralBackground2, alignSelf: "start", minWidth: 0 },
   num: { fontVariantNumeric: "tabular-nums" },
 });
+
+// What is chosen where a profile is no preset's.
+const OWN = "own";
 
 // A number a person types: what they typed is kept while they type it, and the field follows the value when something
 // else (a preset, the slider) changes it.
@@ -169,25 +154,42 @@ export function ResourceFields({ value, onChange, presets, summary, runtime = nu
   return (
     <div className={s.layout}>
       <div className={s.fields}>
-        <div className={s.presets} role="radiogroup" aria-label={t("office.resources.presetAria")}>
-          {presets.map((p) => (
-            <button key={p.id} type="button" role="radio" aria-checked={value.presetId === p.id} className={mergeClasses(s.preset, value.presetId === p.id && s.presetOn)} onClick={() => onChange({ ...p.profile, presetId: p.id })}>
-              <Text weight="semibold">{p.name}</Text>
-              <Text size={200} className={o.muted}>
-                {profileLine(p.profile)}
-              </Text>
-              <Text size={200} className={o.muted}>
-                {p.description}
-              </Text>
-            </button>
-          ))}
-          <button type="button" role="radio" aria-checked={value.presetId === null} className={mergeClasses(s.preset, value.presetId === null && s.presetOn)} onClick={() => onChange({ ...value, presetId: null })}>
-            <Text weight="semibold">{t("office.resources.customName")}</Text>
-            <Text size={200} className={o.muted}>
-              {t("office.resources.customDesc")}
-            </Text>
-          </button>
-        </div>
+        <RadioCards
+          className={s.presets}
+          label={t("office.resources.presetAria")}
+          value={value.presetId ?? OWN}
+          onChoose={(id) => {
+            const p = presets.find((x) => x.id === id);
+            onChange(p === undefined ? { ...value, presetId: null } : { ...p.profile, presetId: p.id });
+          }}
+          cards={[
+            ...presets.map((p) => ({
+              value: p.id,
+              shows: (
+                <>
+                  <Text weight="semibold">{p.name}</Text>
+                  <Text size={200} className={o.muted}>
+                    {profileLine(p.profile)}
+                  </Text>
+                  <Text size={200} className={o.muted}>
+                    {p.description}
+                  </Text>
+                </>
+              ),
+            })),
+            {
+              value: OWN,
+              shows: (
+                <>
+                  <Text weight="semibold">{t("office.resources.customName")}</Text>
+                  <Text size={200} className={o.muted}>
+                    {t("office.resources.customDesc")}
+                  </Text>
+                </>
+              ),
+            },
+          ]}
+        />
         {SPECS.map((spec) => {
           const b = RESOURCE_BOUNDS[spec.key];
           const min = toField(spec, b.min);

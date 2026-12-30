@@ -10,12 +10,15 @@ import {
   checkFactorySetupEngineer,
   checkFactorySuspension,
   checkFactoryUpdateEngineer,
+  DELIVERY_TARGETS,
   FACTORY_SYSTEM_KIND,
   type DeliveryTarget,
   type EmployeeProfile,
+  type FactoryClosedTarget,
   type FactoryProvisionResult,
   type FactoryReadinessBlocker,
   type FactoryReadinessView,
+  type FactoryTargetClosedBy,
 } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
@@ -36,17 +39,16 @@ import { OfficeService } from "../../workforce/application/office.service.js";
 import { AppointmentRepository } from "../../workforce/infrastructure/appointments.repository.js";
 import { ConnectionsReader } from "../../workforce/infrastructure/connections.reader.js";
 import { DepartmentRepository, departmentView, EmployeeRepository, OfficeRepository, SandboxRepository } from "../../workforce/infrastructure/repositories.js";
+import { asksFor } from "../domain/targets.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
+import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER, type ExternalEffectDriver } from "./effect-driver.port.js";
 import { EngineToolsService } from "./engine-tools.service.js";
-
-// Delivery targets currently verified and enabled server-side; later milestones extend this list once their
-// independent verification and boundary executors are proven.
-// Delivery targets enabled by default; PRODUCTION_VERIFIED opens only when the account's live policy
-// explicitly authorizes `deployment.production` (require_approval), keeping production closed by default (ADR 0065 §16.3).
-export const SUPPORTED_FACTORY_TARGETS: readonly DeliveryTarget[] = ["LOCAL_VERIFIED", "PR_VERIFIED", "STAGING_VERIFIED"];
+import { PullRequestRecord } from "./pull-request-record.js";
 
 @Injectable()
 export class FactoryProvisioningService {
+  private readonly driver: ExternalEffectDriver;
+
   constructor(
     @Inject(Db) private readonly db: Db,
     @Inject(FactoryRepository) private readonly factory: FactoryRepository,
@@ -63,32 +65,46 @@ export class FactoryProvisioningService {
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(AccessHooks) private readonly hooks: AccessHooks,
+    @Inject(PullRequestRecord) private readonly pullRequests: PullRequestRecord,
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
     @Optional() @Inject(EngineToolsService) private readonly engineTools: EngineToolsService | null = null,
     @Optional() @Inject(PolicyService) private readonly policy: PolicyService | null = null,
-  ) {}
+    @Optional() @Inject(EXTERNAL_EFFECT_DRIVER) driver: ExternalEffectDriver | null = null,
+  ) {
+    this.driver = driver ?? new DefaultExternalEffectDriver();
+  }
 
-  async supportedTargetsFor(orbitId: string): Promise<DeliveryTarget[]> {
-    const base: DeliveryTarget[] = [...SUPPORTED_FACTORY_TARGETS];
-    if (this.policy === null) return base;
-    try {
-      const prod = await this.policy.preview(systemContext("factory-readiness", orbitId), {
-        action: "deployment.production",
-        resource: "production",
-        environment: "production",
-        scope: "ACCOUNT_EMPLOYEE",
-      });
-      if (prod.verdict !== "deny") base.push("PRODUCTION_VERIFIED");
-    } catch {
-      // Keep production closed if policy cannot be evaluated.
+  // The delivery targets work can be given, and what keeps each of the others closed: nothing on this installation carries
+  // out what it asks for outside Orbit Web, or the account's live policy denies a deployment to production (ADR 0065 §16.3).
+  async targetsFor(orbitId: string): Promise<{ supported: DeliveryTarget[]; closed: FactoryClosedTarget[] }> {
+    const [supported, closed] = [[] as DeliveryTarget[], [] as FactoryClosedTarget[]];
+    for (const target of DELIVERY_TARGETS) {
+      const by = await this.closedBy(orbitId, target);
+      if (by === null) supported.push(target);
+      else closed.push({ target, by });
     }
-    return base;
+    return { supported, closed };
+  }
+
+  private async closedBy(orbitId: string, target: DeliveryTarget): Promise<FactoryTargetClosedBy | null> {
+    if (!asksFor(target).every((operation) => this.driver.carries?.(operation) ?? true)) return "installation";
+    return target !== "PRODUCTION_VERIFIED" || (await this.mayGoToProduction(orbitId)) ? null : "policy";
+  }
+
+  private async mayGoToProduction(orbitId: string): Promise<boolean> {
+    if (this.policy === null) return false;
+    try {
+      const { verdict } = await this.policy.preview(systemContext("factory-readiness", orbitId), { action: "deployment.production", resource: "production", environment: "production", scope: "ACCOUNT_EMPLOYEE" });
+      return verdict !== "deny";
+    } catch {
+      return false; // (What the policy says cannot be told: production stays closed.)
+    }
   }
 
   // GET /api/factory/readiness — read-only live assessment, zero state creation, zero secrets.
   async readiness(orbitId: string): Promise<FactoryReadinessView> {
     const asOf = new Date().toISOString();
-    const supportedTargets = await this.supportedTargetsFor(orbitId);
+    const { supported: supportedTargets, closed: closedTargets } = await this.targetsFor(orbitId);
     const dept = await this.departments.findBySystemKind(orbitId, FACTORY_SYSTEM_KIND);
     const pos = await this.factory.position(orbitId);
     if (dept === null || dept.archivedAt !== null || pos === null) {
@@ -112,6 +128,7 @@ export class FactoryProvisioningService {
         connectionId: null,
         model: null,
         effort: null,
+        webSearch: null,
         resourceStrategy: pos?.resourceStrategy ?? "MAX_AUTHORIZED",
         resources: null,
         consentGranted: false,
@@ -120,6 +137,7 @@ export class FactoryProvisioningService {
         activeOrderId: null,
         queuedOrders: 0,
         supportedTargets,
+        closedTargets,
         blockers: [{ code: "factory_unprovisioned", message: "Software Factory is optional and currently turned off for this company.", remedy: "POST /api/factory/provision" }],
         asOf,
       };
@@ -155,6 +173,7 @@ export class FactoryProvisioningService {
         connectionId: null,
         model: null,
         effort: null,
+        webSearch: null,
         resourceStrategy: pos.resourceStrategy,
         resources: null,
         consentGranted: pos.consentGrantedAt !== null,
@@ -163,6 +182,7 @@ export class FactoryProvisioningService {
         activeOrderId: null,
         queuedOrders: 0,
         supportedTargets,
+        closedTargets,
         blockers,
         asOf,
       };
@@ -234,6 +254,7 @@ export class FactoryProvisioningService {
       connectionId: el?.execution.connectionId ?? profile?.execution.connectionId ?? null,
       model: el?.execution.model ?? profile?.execution.model ?? null,
       effort: el?.execution.effort ?? profile?.execution.effort ?? null,
+      webSearch: profile?.execution.webSearch ?? null,
       resourceStrategy: pos.resourceStrategy,
       resources: currentResources,
       consentGranted: pos.consentGrantedAt !== null,
@@ -242,6 +263,7 @@ export class FactoryProvisioningService {
       activeOrderId: heldRow === null ? null : String(heldRow.mission_id),
       queuedOrders: Number(queuedRow?.n ?? 0),
       supportedTargets,
+      closedTargets,
       blockers,
       asOf,
     };
@@ -326,13 +348,13 @@ export class FactoryProvisioningService {
           "Operate strictly within the frozen requirement, project binding, and credential-free workstation boundaries across Claude Code, Codex, and Antigravity. Default/protected branches (main) and production boundaries stay protected.",
           "1. FULL ORBIT PLUGIN DISCOVERY FIRST: Orbit Plugin is pre-approved and pre-configured for Software Factory (ORBIT_PLUGIN_DIR=/opt/orbit/plugin, ORBIT_STORE_DIR=/work/.orbit). Call orbit_engine_catalog / orbit_engine_skill / orbit_engine_agent, run typed orbit_engine_exec (engine.architecture.ensure, engine.intelligence.ensure, engine.runtime.discover, engine.context.for_task) or any of the 58 Orbit CLIs via orbit_plugin_run (or directly in shell) inside /work/repos/<name>, plus inspect repository standards (AGENTS.md, CODING_STANDARDS.md, manifests, existing apps/modules/tests). Record OBSERVED findings via factory_record_evidence.",
           "2. CODEBASE-FIRST INTEGRATION: Always integrate features natively into the repository's existing applications, frameworks, modules, routes, and test suites. Never create disconnected standalone root HTML/JS files inside an existing web/API monorepo unless explicitly instructed.",
-          "3. MANDATORY VERIFICATION BEFORE PR (AUTO-PUSH ON PASS): Advance DISCOVERY -> DESIGN -> IMPLEMENTATION via factory_advance_stage, commit cleanly on a dedicated feature branch (never the default/protected branch), and run factory_verify_candidate with the repository's real build/typecheck and automated tests until PASS receipts are minted on the exact candidate tree. Once CANDIDATE passes, call github_create_pull_request (prefer repositoryLeaf so Orbit extracts the exact verified diff) — under Software Factory defaults, Orbit pushes the verified feature branch and opens the PR automatically — then include BOTH the full test evidence (commands, pass/fail counts, verified commit/tree, AC coverage) and the clickable PR URL for review in /output deliverables and submit_handoff.",
+          "3. VERIFIED BEFORE IT IS PROPOSED: Advance DISCOVERY -> DESIGN -> IMPLEMENTATION via factory_advance_stage, commit cleanly on a dedicated feature branch (never the default/protected branch), and run factory_verify_candidate with the repository's real build/typecheck and automated tests until PASS receipts are minted on the exact candidate tree. Once CANDIDATE passes, call github_create_pull_request (or azure_devops_create_pull_request) once, with repositoryLeaf: Orbit Web reads the committed change from there and makes the branch and the pull request itself, at once where the account's policy and the project let it, otherwise when the owner approves. You never push. Then include the full test evidence (commands, pass/fail counts, verified commit/tree, AC coverage) in /output deliverables and submit_handoff; Orbit Web adds where the pull request stands.",
         ].join("\n"),
         skills: ["software-engineering", "orbit-engine", "verification", "debugging", "git"],
         languages: ["English"],
         knowledge: [],
         execution: { ...execution, orbitPlugin: false },
-        handoffStandard: "Always return structured Test & Verification Evidence (executed build/test commands, pass/fail/skip counts, verified commit & candidate tree SHA, AC-by-AC signed verification receipts) and the Pull Request link for review (clickable PR URL, branch head -> base, or approval ID when PR_VERIFIED+), alongside verified deliverables and a concise risk report.",
+        handoffStandard: "Always return structured Test & Verification Evidence (executed build/test commands, pass/fail/skip counts, verified commit & candidate tree SHA, AC-by-AC signed verification receipts) and what a reviewer of the pull request should look at first (when PR_VERIFIED+), alongside verified deliverables and a concise risk report.",
         reportingRule: "Classify every observation honestly (OBSERVED, INFERRED, UNKNOWN, BLOCKED — VERIFIED belongs exclusively to the control-plane verifier) and surface material scope or access changes as structured owner decisions.",
         canDelegate: false,
         maxAssistants: 0,
@@ -354,7 +376,7 @@ export class FactoryProvisioningService {
           createdBy: actor.command.actor,
           createdAt: at,
         },
-        { skip: req.skipProbation, reason: req.skipReason },
+        { skip: req.skipProbation, reason: req.skipReason ?? "" },
       );
 
       await this.hiring.employInTransaction(actor, emp, profile, chosenResources, "configured as Software Factory Engineer", at);
@@ -465,6 +487,8 @@ export class FactoryProvisioningService {
   }
 
   // POST /api/factory/suspend — owner suspends Factory: stops new work, settles active attempt cleanly, closes tool door, preserves evidence.
+  // The Factory stands still first, then its engineer: whoever looks in between finds the Factory suspended, never one whose
+  // engineer is gone. (It goes on the other way round.)
   async suspend(actor: Actor, body: unknown): Promise<FactoryReadinessView> {
     assertPerson(actor, "suspends Software Factory");
     const req = accepted(checkFactorySuspension(body));
@@ -472,6 +496,16 @@ export class FactoryProvisioningService {
     const dept = await this.departments.findBySystemKind(orbitId, FACTORY_SYSTEM_KIND);
     const pos = await this.factory.position(orbitId);
     if (dept === null || dept.archivedAt !== null || pos === null) throw conflictWith("factory_unprovisioned", "Software Factory is turned off: enable Software Factory first.");
+    await this.governance.command(actor, "factory.suspend", pos.id, async () => {
+      await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
+      const locked = await this.factory.position(orbitId, true);
+      if (locked === null) throw missing("Software Factory position");
+      const at = new Date().toISOString();
+      const v = await this.factory.setSuspended(orbitId, locked.id, at, req.reason || null, at, locked.version);
+      await this.pullRequests.lookAgain(orbitId);
+      await this.outbox.touched(orbitId, ["roster"]);
+      await this.governance.recorded(actor, "factory.suspend", "factory_position", locked.id, v, req.reason || "suspended");
+    });
     if (pos.employeeId !== null) {
       const empId = pos.employeeId;
       for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -493,24 +527,13 @@ export class FactoryProvisioningService {
           throw err;
         }
       }
+      this.hooks.changed(orbitId, { employeeId: empId, cause: "Software Factory suspended by owner" });
     }
-    await this.governance.command(actor, "factory.suspend", pos.id, async () => {
-      await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
-      const locked = await this.factory.position(orbitId, true);
-      if (locked === null) throw missing("Software Factory position");
-      const at = new Date().toISOString();
-      const v = await this.factory.setSuspended(orbitId, locked.id, at, req.reason || "Suspended by owner.", at, locked.version);
-      await this.outbox.touched(orbitId, ["roster"]);
-      await this.governance.recorded(actor, "factory.suspend", "factory_position", locked.id, v, req.reason || "suspended");
-      if (locked.employeeId !== null) {
-        const employeeId = locked.employeeId;
-        this.db.afterCommit(() => this.hooks.changed(orbitId, { employeeId, cause: "Software Factory suspended by owner" }));
-      }
-    });
     return this.readiness(orbitId);
   }
 
-  // POST /api/factory/resume — explicit owner resumption of Software Factory.
+  // POST /api/factory/resume — explicit owner resumption of Software Factory. A pull request that was let go before does not go
+  // on by itself with it: it is put before a person again (pull-request-worker.ts).
   async resume(actor: Actor, body: unknown): Promise<FactoryReadinessView> {
     assertPerson(actor, "resumes Software Factory");
     const req = accepted(checkFactorySuspension(body));
@@ -546,6 +569,7 @@ export class FactoryProvisioningService {
       if (locked === null) throw missing("Software Factory position");
       const at = new Date().toISOString();
       const v = await this.factory.setSuspended(orbitId, locked.id, null, null, at, locked.version);
+      await this.pullRequests.lookAgain(orbitId);
       await this.outbox.touched(orbitId, ["roster"]);
       await this.governance.recorded(actor, "factory.resume", "factory_position", locked.id, v, req.reason || "resumed");
     });
@@ -638,9 +662,10 @@ export class FactoryProvisioningService {
     }
     if (employeeId !== null) {
       const held = await this.db.one(
-        "SELECT id FROM workforce.assignments WHERE account_id = $1 AND employee_id = $2 AND state NOT IN ('COMPLETED', 'CANCELLED', 'FAILED_FINAL') LIMIT 1",
+        "SELECT id, state FROM workforce.assignments WHERE account_id = $1 AND employee_id = $2 AND state NOT IN ('COMPLETED', 'CANCELLED', 'FAILED_FINAL') ORDER BY state = 'CANCELLING' LIMIT 1",
         [orbitId, employeeId],
       );
+      if (held?.state === "CANCELLING") throw conflictWith("factory_has_active_orders", "The Software Factory Engineer is still being stopped on work that was cancelled: try again in a moment.");
       if (held !== null) {
         throw conflictWith("factory_has_active_orders", "The Software Factory Engineer still has open work: finish or cancel it before disabling Software Factory.");
       }

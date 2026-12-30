@@ -16,7 +16,7 @@ export * from "./workforce.js";
 export * from "./scheduling.js";
 export * from "./executive.js";
 
-export const ORBIT_WEB_VERSION = "0.8.2";
+export const ORBIT_WEB_VERSION = "0.9.0-rc01";
 
 // The header every state-changing request carries. A browser cannot add it to a cross-site request without a CORS
 // preflight the API never answers, so its presence is part of the CSRF defence.
@@ -46,3 +46,21 @@ export * from "./records.js";
 export * from "./repositories.js";
 export * from "./reviews.js";
 export * from "./factory.js";
+export * from "./factory-checks.js";
+export * from "./factory-requests.js";
+export * from "./factory-records.js";
+export * from "./sign-in-answer.js";
+export * from "./microsoft.js";
+export * from "./teams.js";
+export * from "./today.js";
+export * from "./today-sources.js";
+export * from "./today-sync.js";
+export * from "./today-conversations.js";
+export * from "./today-items.js";
+export * from "./today-delegation.js";
+export * from "./today-plan.js";
+export * from "./today-reminders.js";
+export * from "./today-briefings.js";
+export * from "./executive-day.js";
+export * from "./pull-reviews.js";
+export * from "./activity.js";

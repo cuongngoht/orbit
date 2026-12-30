@@ -85,6 +85,8 @@ describe("experience lifecycle, sweep and owner moderation (P6-4)", () => {
     other = await h.as("other-xp");
     assert.equal((await b.send("POST", "/api/office/setup", { name: "Lifecycle Office" })).status, 200);
     server = ok<McpServerView>(await b.send("POST", "/api/mcp-servers", { name: "Docs KB", url: kb.url, auth: { kind: "none" } }));
+    // Adding a server opens it to the whole company: closed here, so that what an employee holds is its own rule's.
+    ok(await b.send("PUT", "/api/company/access", { rules: [{ kind: "mcp_server", resourceId: server.id, mode: "NO_ACCESS" }] }));
     const connection = ((await b.get("/api/connections")).body as { connections: RuntimeConnection[] }).connections.find((c) => c.runtime === "claude" && c.auth === "connected") as RuntimeConnection;
     const model = connection.catalog.models[0] as { id: string; efforts: string[] };
     sandbox.cli.on(program("claude"), {

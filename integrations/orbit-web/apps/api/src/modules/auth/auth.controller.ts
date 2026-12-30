@@ -8,6 +8,12 @@
 //   POST   /api/auth/setup           public   { code, username, password, fullName, companyName?, timezone,
 //                                             contactEmail? } with a one-time code: the first administrator, another
 //                                             account, or (a reset code) a new password -- and a session
+//   POST   /api/auth/microsoft/start public   where this browser signs in at Microsoft, and what it keeps until it is back
+//                                             (an HttpOnly, SameSite=Strict cookie of a few minutes)
+//   POST   /api/auth/microsoft/finish public  { state, code | error } as Microsoft sent it back -> a NEW session, for a user
+//                                             who allowed that account; 403 identity_not_allowed for anybody else
+//   GET    /api/auth/identities      owner    the accounts elsewhere that sign this user in
+//   DELETE /api/auth/identities/:id  owner    one of them no longer does
 //   POST   /api/auth/logout          owner    this browser's session ends
 //   POST   /api/auth/logout-all      owner    every session of this user ends, this one with them
 //   POST   /api/auth/password        owner    { currentPassword, newPassword }; the user's other sessions end
@@ -18,8 +24,8 @@
 //   PATCH  /api/account              owner    { displayName?, companyName?, contactEmail?, timezone?, locale? } with
 //                                             If-Match: "<version>" (412 stale_version, 428 without it)
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Req, Res } from "@nestjs/common";
-import type { AuthAccount, AuthStatus, AuthUser, SessionView } from "@orbit-web/contracts";
-import type { Request, Response } from "express";
+import type { AuthAccount, AuthStatus, AuthUser, ExternalIdentityView, SessionView, StartedMicrosoftSignIn } from "@orbit-web/contracts";
+import type { CookieOptions, Request, Response } from "express";
 import type { AppConfig } from "../../config/config.js";
 import { APP_CONFIG } from "../../core/tokens.js";
 import { ApiError, notFound } from "../../common/errors.js";
@@ -27,7 +33,9 @@ import { viewer } from "../../common/request-scope.js";
 import { cookieValue } from "../../infra/security/guards.js";
 import { AccountsService, type Issued } from "./accounts.service.js";
 import { Public } from "./decorators.js";
+import { ExternalIdentities } from "./external-identities.service.js";
 import { IdentityService, type ClientOf } from "./identity.service.js";
+import { MICROSOFT_COOKIE, MICROSOFT_SIGN_IN_MS, MicrosoftSignIn } from "./microsoft-sign-in.service.js";
 import { PrincipalResolver, SESSION_COOKIE } from "./principals.js";
 
 const header = (req: Request, name: string): string | undefined => {
@@ -42,6 +50,8 @@ export class AuthController {
     @Inject(IdentityService) private readonly identity: IdentityService,
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(PrincipalResolver) private readonly principals: PrincipalResolver,
+    @Inject(MicrosoftSignIn) private readonly microsoft: MicrosoftSignIn,
+    @Inject(ExternalIdentities) private readonly identities: ExternalIdentities,
   ) {}
 
   @Get("auth/status")
@@ -63,6 +73,35 @@ export class AuthController {
   @HttpCode(200)
   async setup(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown): Promise<AuthStatus> {
     return this.signedIn(res, await this.retryAfter(res, () => this.identity.setup(body, this.client(req))));
+  }
+
+  @Post("auth/microsoft/start")
+  @Public()
+  @HttpCode(200)
+  async microsoftStart(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<StartedMicrosoftSignIn> {
+    const { kept, ...started } = await this.retryAfter(res, () => this.microsoft.start(this.client(req)));
+    res.cookie(MICROSOFT_COOKIE, kept, { ...this.microsoftCookie(), maxAge: MICROSOFT_SIGN_IN_MS });
+    return started;
+  }
+
+  // What the browser kept is spent, whatever comes of it.
+  @Post("auth/microsoft/finish")
+  @Public()
+  @HttpCode(200)
+  async microsoftFinish(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown): Promise<AuthStatus> {
+    res.clearCookie(MICROSOFT_COOKIE, this.microsoftCookie());
+    return this.signedIn(res, await this.retryAfter(res, () => this.microsoft.finish(body, cookieValue(req.headers.cookie, MICROSOFT_COOKIE), this.client(req))));
+  }
+
+  @Get("auth/identities")
+  waysIn(): Promise<ExternalIdentityView[]> {
+    return this.identities.list(viewer());
+  }
+
+  @Delete("auth/identities/:id")
+  @HttpCode(204)
+  async stopWayIn(@Param("id") id: string): Promise<void> {
+    await this.identities.remove(viewer(), id);
   }
 
   @Post("auth/logout")
@@ -117,6 +156,11 @@ export class AuthController {
     const account = await this.identity.updateAccount(viewer(), body, header(req, "if-match"));
     res.setHeader("ETag", `"${account.version}"`);
     return account;
+  }
+
+  // Sent back to these two routes alone.
+  private microsoftCookie(): CookieOptions {
+    return { httpOnly: true, sameSite: "strict", secure: this.config.secureCookie, path: "/api/auth/microsoft" };
   }
 
   private client(req: Request): ClientOf {

@@ -133,7 +133,7 @@ describe("Settings → AI Connections: three CLIs, each said as its own CLI says
     await userEvent.click(within(panel).getByRole("button", { name: "Send code" }));
     await waitFor(() => expect(api.calls.find((c) => c.method === "POST" && c.path.endsWith("/sign-in/code"))?.body).toEqual({ code: "the-code-0123#s1" }));
     expect(api.calls.find((c) => c.method === "POST" && c.path.endsWith("/sign-in/code"))?.headers["x-orbit-csrf"]).toBe(CSRF);
-    await waitFor(() => expect(api.calls.filter((c) => c.method === "GET" && c.path === "/api/connections").length).toBeGreaterThan(loads), { timeout: 3000 });
+    await waitFor(() => expect(api.calls.filter((c) => c.method === "GET" && c.path === "/api/connections").length).toBeGreaterThan(loads));
   });
 
   test("Codex: the link and the one-time code to enter there -- nothing to paste back", async () => {
@@ -174,7 +174,7 @@ describe("Settings → AI Connections: three CLIs, each said as its own CLI says
     const form = within(claude).getByRole("form", { name: "Add a Claude Code connection" });
     expect(form.textContent).toContain("Adding it starts its sign-in right away");
     await userEvent.click(within(form).getByRole("button", { name: "Add connection" }));
-    expect(await within(claude).findByRole("link", { name: "Sign-in link" }, { timeout: 3000 })).toHaveAttribute("href", "https://claude.com/cai/oauth/authorize?state=s2");
+    expect(await within(claude).findByRole("link", { name: "Sign-in link" })).toHaveAttribute("href", "https://claude.com/cai/oauth/authorize?state=s2");
     expect(api.calls.filter((c) => c.method === "POST" && c.path === `/api/connections/${CONN_CLAUDE}/sign-in`)).toHaveLength(1);
   });
 

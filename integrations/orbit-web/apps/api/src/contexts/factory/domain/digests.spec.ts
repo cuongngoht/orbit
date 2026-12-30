@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { describe, test } from "node:test";
+import type { ProjectBindingConfig } from "@orbit-web/contracts";
 import { computeActionFingerprint, computeBindingDigest, computeCandidateManifestDigest, computeRequirementDigest, computeTransferDigest } from "./digests.js";
 
 const sha256 = (t: string): string => createHash("sha256").update(t, "utf8").digest("hex");
@@ -39,49 +40,32 @@ describe("Factory canonical digests", () => {
   });
 
   test("transfer, binding, candidate manifest, and action fingerprint digests stay distinct and change on any material field", () => {
-    const b1 = computeBindingDigest(
-      {
-        allowedRepositoryIds: ["r1"],
-        allowedBranches: ["main"],
-        environments: ["local"],
-        permittedApis: [],
-        mcpServerIds: [],
-        databaseConnectionIds: [],
-        observabilityResources: [],
-        dependencySources: [],
-        pipelineIds: [],
-        deploymentTargets: [],
-        protectedPaths: [],
-        gateDefinitions: ["unit"],
-        rollbackConstraints: [],
-        dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: false },
-        maxDurationMinutes: 60,
-        maxSpendUsd: 5,
-      },
-      sha256,
-    );
-    const b2 = computeBindingDigest(
-      {
-        allowedRepositoryIds: ["r1"],
-        allowedBranches: ["main"],
-        environments: ["local"],
-        permittedApis: [],
-        mcpServerIds: [],
-        databaseConnectionIds: [],
-        observabilityResources: [],
-        dependencySources: [],
-        pipelineIds: [],
-        deploymentTargets: [],
-        protectedPaths: [],
-        gateDefinitions: ["unit"],
-        rollbackConstraints: [],
-        dataExportPolicy: { allowedProviders: ["codex"], allowRawDataExport: false },
-        maxDurationMinutes: 60,
-        maxSpendUsd: 5,
-      },
-      sha256,
-    );
+    const ci = { provider: "github_actions" as const, repositoryId: "r1", workflowId: "7", name: "ci", path: ".github/workflows/ci.yml", revision: null };
+    const binding = (over: Partial<ProjectBindingConfig> = {}): string =>
+      computeBindingDigest(
+        {
+          allowedRepositoryIds: ["r1"],
+          baseBranches: ["main"],
+          branchPrefix: null,
+          automaticPullRequests: false,
+          allowSensitiveChanges: false,
+          environments: ["local"],
+          databaseConnectionIds: [],
+          protectedPaths: [],
+          requiredWorkflows: [ci],
+          dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: false },
+          maxSpendUsd: 5,
+          ...over,
+        },
+        sha256,
+      );
+    const b1 = binding();
+    const b2 = binding({ dataExportPolicy: { allowedProviders: ["codex"], allowRawDataExport: false } });
     assert.notEqual(b1, b2);
+    // Which checks a project requires is a set, and which of them, and which version of one, is all part of it.
+    const lint = { ...ci, workflowId: "9", name: "lint" };
+    assert.equal(binding({ requiredWorkflows: [ci, lint] }), binding({ requiredWorkflows: [lint, ci] }));
+    for (const requiredWorkflows of [[], [lint], [{ ...ci, revision: "a".repeat(40) }], [{ ...ci, repositoryId: "r2" }]]) assert.notEqual(binding({ requiredWorkflows }), b1);
 
     const t1 = computeTransferDigest({
       requirementDigest: "1".repeat(64),

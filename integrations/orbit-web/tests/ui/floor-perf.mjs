@@ -20,7 +20,7 @@ const arg = (name, fallback) => process.argv.find((a) => a.startsWith(`--${name}
 const out = resolve(arg("out", "tests/ui/results/latest"));
 const sizes = arg("sizes", "10,50,100,200").split(",").map(Number).filter((n) => n > 0);
 const seconds = Number(arg("seconds", "10"));
-const release = arg("release", "0.8.2");
+const release = arg("release", "0.9.0");
 const illustrative = process.argv.includes("--illustrative");
 const mode = illustrative ? "-illustrative" : "";
 // Where the floor is: the Office overview until 0.8.1, the Workforce from 0.8.2 (the overview no longer draws it).

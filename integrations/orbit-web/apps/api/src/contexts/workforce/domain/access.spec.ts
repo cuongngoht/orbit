@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { branchAllowed } from "@orbit-web/contracts";
-import { grantModeOf, mailboxLayers, resolveAccess, ruleLayers, type AccessLayers, type CompanyRule, type LayerRule } from "./access.js";
+import { conversationModeOf, grantLayers, mailboxModeOf, resolveAccess, ruleLayers, type AccessLayers, type CompanyRule, type LayerRule } from "./access.js";
 
 const rule = (mode: LayerRule["mode"], branches: string[] = []): LayerRule => ({ mode, branches });
 const company = (mode: CompanyRule["mode"], ceiling: CompanyRule["ceiling"] = null, branches: string[] = []): CompanyRule => ({ mode, ceiling, branches });
@@ -79,13 +79,18 @@ test("an MCP server is used or not: nothing is above READ_ONLY", () => {
   assert.deepEqual(resolveAccess(mcp({ company: company("READ_ONLY", null, ["main"]) })).protectedBranches, [], "branches are a repository's alone");
 });
 
-test("a mailbox is read through its department's grant or the employee's own, bounded by the company's ceiling and the employee's restriction", () => {
-  const dept = { id: "g-dept", mayReply: false, maySend: false };
-  const own = { id: "g-own", mayReply: true, maySend: false };
-  assert.equal(grantModeOf(dept), "READ_ONLY");
-  assert.equal(grantModeOf(own), "READ_WRITE");
-  const of = (a: Partial<Parameters<typeof mailboxLayers>[0]>) => {
-    const m = mailboxLayers({ usable: true, company: null, departmentGrant: null, ownGrant: null, rule: null, ...a });
+test("what a grant lets is reading, and writing where it may reply, send or propose", () => {
+  const mail = (mayReply: boolean, maySend: boolean) => mailboxModeOf({ mayReply, maySend });
+  assert.deepEqual([mail(false, false), mail(true, false), mail(false, true)], ["READ_ONLY", "READ_WRITE", "READ_WRITE"]);
+  assert.deepEqual([conversationModeOf({ mayPropose: false }), conversationModeOf({ mayPropose: true })], ["READ_ONLY", "READ_WRITE"]);
+});
+
+for (const kind of ["mailbox", "teams_account"] as const) test(`a ${kind} is read through its department's grant or the employee's own, bounded by the company's ceiling and the employee's restriction`, () => {
+  const dept = { id: "g-dept", mode: "READ_ONLY" as const };
+  const own = { id: "g-own", mode: "READ_WRITE" as const };
+  const of = (a: Partial<Parameters<typeof grantLayers>[0]>) => {
+    const m = grantLayers({ kind, usable: true, company: null, departmentGrant: null, ownGrant: null, rule: null, ...a });
+    assert.equal(m.layers.kind, kind);
     const r = resolveAccess(m.layers);
     return [r.mode, r.decidedBy, m.grant?.id ?? null];
   };
@@ -97,7 +102,7 @@ test("a mailbox is read through its department's grant or the employee's own, bo
   assert.deepEqual(of({ ownGrant: own, company: company("NO_ACCESS", "READ_ONLY") }), ["READ_ONLY", "company_ceiling", "g-own"]);
   assert.deepEqual(of({ ownGrant: own, company: company("NO_ACCESS", "NO_ACCESS") }), ["NO_ACCESS", "company_mandatory", "g-own"]);
   assert.deepEqual(of({ departmentGrant: dept, usable: false }), ["NO_ACCESS", "inactive", "g-dept"]);
-  // A temporary assistant: only through the grant its lead reads the mailbox through, never one of its own.
+  // A temporary assistant: only through the grant its lead reads through, never one of its own.
   assert.deepEqual(of({ departmentGrant: dept, ownGrant: own, assistantOfGrant: "g-dept" }), ["READ_ONLY", "department", "g-dept"]);
   assert.deepEqual(of({ departmentGrant: dept, assistantOfGrant: "g-lead-own" }), ["NO_ACCESS", "company_default", null]);
   assert.deepEqual(of({ ownGrant: own, assistantOfGrant: null }), ["NO_ACCESS", "company_default", null]);

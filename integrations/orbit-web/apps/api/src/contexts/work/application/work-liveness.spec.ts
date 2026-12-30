@@ -41,6 +41,7 @@ function makeAssignment(over: Partial<AssignmentData> = {}): Assignment {
     pausedWaitingOn: null,
     blockedFrom: null,
     recoveredFrom: null,
+    letGo: false,
     target: null,
     pinned: PINNED,
     priority: 0,
@@ -62,6 +63,8 @@ interface HarnessState {
   units: { key: string; assignmentId: string; employeeId: string; employeeName: string; state: AssignmentState; dependsOn: string[]; handoff: null }[];
   openQuestions: { id: string }[];
   consecutivePreStart: number;
+  // The work is kept apart from its employees' own (a mission's `confined`).
+  confined: boolean;
   liveRuns: number;
   pendingRuns: number;
   existingFenceRun: boolean;
@@ -79,6 +82,7 @@ function createMissionsHarness(initial: Partial<HarnessState> = {}): { service: 
     units: [{ key: "part-1", assignmentId: "as-part", employeeId: "emp-part", employeeName: "Mai", state: "AWAITING_ACCEPTANCE", dependsOn: [], handoff: null }],
     openQuestions: [],
     consecutivePreStart: 1,
+    confined: false,
     liveRuns: 0,
     pendingRuns: 0,
     existingFenceRun: false,
@@ -111,7 +115,7 @@ function createMissionsHarness(initial: Partial<HarnessState> = {}): { service: 
   };
 
   const missions = {
-    get: async () => null,
+    get: async () => (state.confined ? { data: { confined: { commands: false, run: { cpuMillis: 1000, memoryMiB: 1024, timeoutMinutes: 30 } } } } : null),
     save: async () => 1,
   };
 
@@ -270,6 +274,27 @@ test("bounded pre-start auto-retry: 3rd consecutive interruption or any started 
   assert.equal(startedHarness.state.assignment.data.blockedFrom, "REVIEWING");
   assert.equal(startedHarness.state.requestedRuns.length, 0);
   assert.equal(startedHarness.state.openedDecisions[0]?.kind, "blocked");
+});
+
+test("work kept apart that was stopped from outside goes on by itself, whether its attempt ran or not: twice in a row, then a person decides", async () => {
+  const actor = systemActor(ORBIT, "execution-worker", "apart-1");
+  // The server was stopped while it ran, or its worker died and what it had started was found and removed.
+  for (const stoppedFor of [null, "reconciled"] as const) {
+    const h = createMissionsHarness({ confined: true, consecutivePreStart: 2, assignment: makeAssignment({ state: "RUNNING", fence: 2 }) });
+    await h.service.ended(actor, "as-lead", 2, { state: "interrupted", detail: "stopped", stoppedFor, startedAt: AT });
+    assert.deepEqual([h.state.assignment.state, h.state.assignment.data.fence, h.state.requestedRuns.map((r) => r.purpose), h.state.openedDecisions], ["ASSIGNED", 3, ["recovery"], []]);
+  }
+  const third = createMissionsHarness({ confined: true, consecutivePreStart: 3, assignment: makeAssignment({ state: "RUNNING", fence: 2 }) });
+  await third.service.ended(actor, "as-lead", 2, { state: "interrupted", detail: "stopped again", stoppedFor: null, startedAt: AT });
+  assert.deepEqual([third.state.assignment.state, third.state.requestedRuns.length, third.state.openedDecisions[0]?.kind], ["BLOCKED", 0, "blocked"]);
+  // What it ran into itself is not an interruption.
+  const failed = createMissionsHarness({ confined: true, assignment: makeAssignment({ state: "RUNNING", fence: 2 }) });
+  await failed.service.ended(actor, "as-lead", 2, { state: "failed", detail: "Out of memory", stoppedFor: null, startedAt: AT });
+  assert.equal(failed.state.assignment.state, "BLOCKED");
+  // Any other work that ran waits for a person, as it always did.
+  const other = createMissionsHarness({ assignment: makeAssignment({ state: "RUNNING", fence: 2 }) });
+  await other.service.ended(actor, "as-lead", 2, { state: "interrupted", detail: "stopped", stoppedFor: null, startedAt: AT });
+  assert.deepEqual([other.state.assignment.state, other.state.requestedRuns.length], ["BLOCKED", 0]);
 });
 
 test("settleOrphaned settles CANCELLING with no active/pending run and re-requests missing runs for acting assignments", async () => {

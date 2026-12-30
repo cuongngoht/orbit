@@ -6,6 +6,7 @@
 //   in-transaction schema & data precondition recheck, `rowCount <= maxAffectedRows` verification BEFORE COMMIT (ROLLBACK on mismatch),
 //   permanent witness-key deduplication (never blindly replaying after timeout), and redacted write receipts.
 import { Inject, Injectable } from "@nestjs/common";
+import type { DatabaseTlsMode, DatabaseWriteCredentialRequest, DatabaseWriteProposalRequest, DatabaseWriteValues } from "@orbit-web/contracts";
 import { canonicalJson } from "@orbit-web/governance-core";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { Pool } from "pg";
@@ -14,35 +15,14 @@ import { Db, type Row } from "../../infra/db/db.js";
 import { redactSecrets } from "../../infra/security/redact.js";
 import { EffectiveAccessService } from "../employee-access/effective-access.service.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../contexts/shared/application/commands.js";
-import { conflictWith, invalid, missing, refused } from "../../contexts/shared/domain.js";
+import { conflictWith, invalid, missing, refused, unprocessable } from "../../contexts/shared/domain.js";
 import {
   ExternalEffectsService,
   type ExternalProposalRecord,
 } from "../../contexts/factory/application/external-effects.service.js";
 import { pgSslConfig } from "./pg-attestation.js";
-import type { DbTlsMode } from "./pg-broker.service.js";
+import { alone, databaseWords } from "./pg-broker.service.js";
 import { validateBoundedDmlSql, validatePreconditionCountSql } from "./sql-write-guard.js";
-
-export interface ConfigureWriteCredentialInput {
-  readonly user: string;
-  readonly password: string;
-  readonly allowedSchemas?: string[];
-  readonly maxAffectedRowsCap?: number;
-}
-
-export interface ProposeExternalDbWriteInput {
-  readonly connectionId: string;
-  readonly employeeId: string;
-  readonly sql: string;
-  readonly params?: unknown[];
-  readonly expectedSchema: string;
-  readonly preconditionSql?: string | null;
-  readonly preconditionParams?: unknown[];
-  readonly expectedPreconditionCount?: number | null;
-  readonly maxAffectedRows: number;
-  readonly witnessKey: string;
-  readonly summary?: string;
-}
 
 export interface WriteReceiptView {
   readonly id: string;
@@ -138,14 +118,10 @@ export class PgWriteBrokerService {
   async configureWriteCredential(
     actor: Actor,
     connectionId: string,
-    input: ConfigureWriteCredentialInput,
+    input: DatabaseWriteCredentialRequest,
   ): Promise<{ connectionId: string; credentialVersion: number; allowedSchemas: string[]; maxAffectedRowsCap: number }> {
     assertPerson(actor, "configure a database write credential");
     const orbitId = actor.command.orbitId;
-    if (!input.user?.trim() || !input.password) {
-      throw invalid("invalid_write_credential", "Separate write user and password are required.");
-    }
-
     const connRow = await this.db.one(
       "SELECT * FROM db_intelligence.connections WHERE account_id = $1 AND id = $2 AND archived_at IS NULL",
       [orbitId, connectionId],
@@ -157,14 +133,17 @@ export class PgWriteBrokerService {
       host: str(connRow.host),
       port: Number(connRow.port),
       database: str(connRow.database_name),
-      user: input.user.trim(),
+      user: input.user,
+      // (What refuses it says so of its user, never of its password.)
       password: input.password,
-      ssl: pgSslConfig(str(connRow.tls_mode) as DbTlsMode),
+      ssl: pgSslConfig(str(connRow.tls_mode) as DatabaseTlsMode),
       max: 1,
       connectionTimeoutMillis: 5_000,
     });
     try {
-      const check = await pool.query("SELECT current_user AS u, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user");
+      const check = await pool.query("SELECT current_user AS u, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user").catch((err: unknown) => {
+        throw unprocessable("write_credential_refused", `The database did not take this sign-in, so nothing was kept of it: ${databaseWords(err)}`);
+      });
       const r = check.rows[0] as { u?: string; rolsuper?: boolean; rolbypassrls?: boolean } | undefined;
       if (r?.rolsuper || r?.rolbypassrls) {
         throw refused(
@@ -177,20 +156,23 @@ export class PgWriteBrokerService {
     }
 
     const existing = await this.db.one(
-      "SELECT id, credential_version FROM db_intelligence.write_credentials WHERE account_id = $1 AND connection_id = $2",
+      "SELECT id, credential_ref, credential_version FROM db_intelligence.write_credentials WHERE account_id = $1 AND connection_id = $2",
       [orbitId, connectionId],
     );
     const nextVersion = existing ? Number(existing.credential_version) + 1 : 1;
     const writeCredId = randomUUID();
     const credRef = this.credentials.refOf(orbitId, writeCredId);
     const allowedSchemas = input.allowedSchemas?.length ? input.allowedSchemas : ((connRow.allowed_schemas as string[]) ?? ["public"]);
-    const maxAffectedRowsCap = Math.max(1, Math.min(input.maxAffectedRowsCap ?? 100, 10_000));
+    const maxAffectedRowsCap = input.maxAffectedRowsCap ?? 100;
 
-    this.credentials.write(credRef, JSON.stringify({ user: input.user.trim(), password: input.password }));
+    this.credentials.write(credRef, JSON.stringify({ user: input.user, password: input.password }));
 
     const at = new Date().toISOString();
     await this.governance.command(actor, "db.write_credential.configure", connectionId, async () => {
       await this.governance.authorize(actor, "factory.manage", connectionId, { account: orbitId });
+      // (It may have been put away while its sign-in was tried: nothing is kept for one that is.)
+      const there = await this.db.one("SELECT id FROM db_intelligence.connections WHERE account_id = $1 AND id = $2 AND archived_at IS NULL FOR SHARE", [orbitId, connectionId]);
+      if (there === null) throw missing("Database connection");
       await this.db.query(
         `INSERT INTO db_intelligence.write_credentials (
            id, account_id, connection_id, credential_ref, credential_version,
@@ -205,7 +187,12 @@ export class PgWriteBrokerService {
                updated_at = excluded.updated_at`,
         [writeCredId, orbitId, connectionId, credRef, nextVersion, allowedSchemas, maxAffectedRowsCap, actor.command.actor, at],
       );
+    }).catch((err: unknown) => {
+      this.credentials.remove(credRef);
+      throw err;
     });
+    // (The one it takes the place of is of no use to anybody any more.)
+    if (existing !== null) this.credentials.remove(str(existing.credential_ref));
 
     return { connectionId, credentialVersion: nextVersion, allowedSchemas, maxAffectedRowsCap };
   }
@@ -273,7 +260,7 @@ export class PgWriteBrokerService {
   async proposeExternalWrite(
     actor: Actor,
     orderId: string,
-    input: ProposeExternalDbWriteInput,
+    input: DatabaseWriteProposalRequest,
   ): Promise<{ proposal: ExternalProposalRecord; approvalId: string; fingerprint: string; statementDigest: string; paramsDigest: string }> {
     const orbitId = actor.command.orbitId;
     const connRow = await this.db.one(
@@ -318,11 +305,8 @@ export class PgWriteBrokerService {
     }
 
     const cap = Number(writeCredRow.max_affected_rows_cap);
-    if (!Number.isInteger(input.maxAffectedRows) || input.maxAffectedRows < 1 || input.maxAffectedRows > cap) {
+    if (input.maxAffectedRows > cap) {
       throw invalid("invalid_max_affected_rows", `maxAffectedRows must be between 1 and ${cap}.`);
-    }
-    if (!input.witnessKey?.trim()) {
-      throw invalid("witness_key_required", "A unique witnessKey is required for external DB write reconciliation.");
     }
 
     const statementDigest = createHash("sha256").update(dml.normalizedSql).digest("hex");
@@ -346,7 +330,7 @@ export class PgWriteBrokerService {
         preconditionParamsDigest,
         expectedPreconditionCount: input.expectedPreconditionCount ?? null,
         maxAffectedRows: input.maxAffectedRows,
-        witnessKey: input.witnessKey.trim(),
+        witnessKey: input.witnessKey,
       },
       summary:
         input.summary ??
@@ -361,7 +345,7 @@ export class PgWriteBrokerService {
   async executeApprovedWrite(
     actor: Actor,
     proposalId: string,
-    rawInput: { params?: unknown[]; preconditionParams?: unknown[] } = {},
+    rawInput: DatabaseWriteValues = {},
   ): Promise<WriteReceiptView> {
     const orbitId = actor.command.orbitId;
     const proposal = await this.externalEffects.getProposal(orbitId, proposalId);
@@ -433,7 +417,7 @@ export class PgWriteBrokerService {
       database: str(connRow.database_name),
       user: secret.user,
       password: secret.password,
-      ssl: pgSslConfig(str(connRow.tls_mode) as DbTlsMode),
+      ssl: pgSslConfig(str(connRow.tls_mode) as DatabaseTlsMode),
       max: 1,
       connectionTimeoutMillis: 5_000,
     });
@@ -445,6 +429,8 @@ export class PgWriteBrokerService {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      // (What was checked is what runs: strings are read as sql-tokens.ts reads them, whatever the database is set to.)
+      await client.query("SET LOCAL standard_conforming_strings = on");
       await client.query(`SET LOCAL search_path TO "${expectedSchema}"`);
       await client.query(`SET LOCAL statement_timeout TO ${Number(connRow.statement_timeout_ms)}`);
       await client.query(`SET LOCAL lock_timeout TO ${Number(connRow.lock_timeout_ms)}`);
@@ -458,7 +444,7 @@ export class PgWriteBrokerService {
       } else {
         let preOk = true;
         if (preconditionSql && expectedPreconditionCount !== null) {
-          const preRes = await client.query(preconditionSql, rawInput.preconditionParams ?? []);
+          const preRes = await client.query(alone(preconditionSql, [...(rawInput.preconditionParams ?? [])]));
           const actualCount = Number((preRes.rows[0] as { c?: unknown } | undefined)?.c ?? -1);
           if (actualCount !== expectedPreconditionCount) {
             await client.query("ROLLBACK");
@@ -468,7 +454,7 @@ export class PgWriteBrokerService {
           }
         }
         if (preOk) {
-          const execRes = await client.query(normalizedSql, rawInput.params ?? []);
+          const execRes = await client.query(alone(normalizedSql, [...(rawInput.params ?? [])]));
           actualAffectedRows = execRes.rowCount ?? 0;
           if (actualAffectedRows > maxAffectedRows) {
             await client.query("ROLLBACK");
@@ -537,7 +523,9 @@ export class PgWriteBrokerService {
     return receiptOf(receiptRow as Row);
   }
 
+  // What was written into a database is read as long as its registration is there, archived or not.
   async listWriteReceipts(orbitId: string, connectionId: string): Promise<WriteReceiptView[]> {
+    if ((await this.db.one("SELECT id FROM db_intelligence.connections WHERE account_id = $1 AND id = $2", [orbitId, connectionId])) === null) throw missing("Database connection");
     const rows = await this.db.query(
       "SELECT * FROM db_intelligence.write_receipts WHERE account_id = $1 AND connection_id = $2 ORDER BY executed_at DESC LIMIT 100",
       [orbitId, connectionId],

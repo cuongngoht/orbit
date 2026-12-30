@@ -1,10 +1,11 @@
 // Every error the API sends has one shape: { error: { code, message, details? } }.
 import { ArgumentsHost, Catch, type ExceptionFilter, HttpException, HttpStatus, Logger } from "@nestjs/common";
 import type { ApiErrorBody, Checked } from "@orbit-web/contracts";
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import { AllocatorError } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 import { SandboxInputError } from "../contexts/execution/infrastructure/sandbox/ids.js";
 import { DomainError, type RefusalKind } from "../contexts/shared/domain.js";
+import { cleanText, pgCode } from "../infra/db/db.js";
 import { redactSecrets } from "../infra/security/redact.js";
 
 const DOMAIN_STATUS: Record<RefusalKind, number> = {
@@ -67,6 +68,14 @@ const BODY_ERRORS: Record<string, { status: number; message: string }> = {
   "encoding.unsupported": { status: 415, message: "The request body's content encoding is not supported." },
 };
 
+// An id in an address that is no id names nothing. Where nobody asked before (0.8.2 answered 500), PostgreSQL says so of
+// the very text, as it was sent there: `invalid input syntax for type uuid: "7"`.
+const namesNothing = (exception: unknown, address: Request["params"]): boolean =>
+  pgCode(exception) === "22P02" && Object.values(address).some((v) => typeof v === "string" && (exception as Error).message.endsWith(`: "${cleanText(v)}"`));
+
+// The route as it is declared, never what was written into it.
+const routeOf = (req: Request): string => `${req.method} ${String((req.route as { path?: unknown } | undefined)?.path ?? "(no route)")}`;
+
 function bodyOf(exception: HttpException): ApiErrorBody {
   const response = exception.getResponse();
   if (typeof response === "object" && response !== null && "error" in response && typeof (response as ApiErrorBody).error?.code === "string") return response as ApiErrorBody;
@@ -110,6 +119,13 @@ export class ApiExceptionFilter implements ExceptionFilter {
     }
     if (exception instanceof AllocatorError && exception.code !== "internal" && exception.code !== "unavailable") {
       res.status(exception.status).json({ error: { code: exception.code, message: exception.message } });
+      return;
+    }
+    const req = host.switchToHttp().getRequest<Request>();
+    if (namesNothing(exception, req.params)) {
+      // (Kept in the log: it could as well be Orbit Web that looked a name up as if it were an id.)
+      this.logger.warn(`${routeOf(req)}: what stands in its address is no id (PostgreSQL 22P02), answered as not found`);
+      res.status(404).json({ error: { code: "not_found", message: "There is nothing of yours at this address." } });
       return;
     }
     this.logger.error(redactSecrets(exception instanceof Error ? (exception.stack ?? exception.message) : String(exception)));

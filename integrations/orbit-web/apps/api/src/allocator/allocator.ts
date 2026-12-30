@@ -56,6 +56,7 @@ import {
   markerOf,
   ownPhase,
   partWayOf,
+  KEPT_APART,
   movedSince,
   PUBLISH_MARKER,
   seededAtOf,
@@ -142,7 +143,12 @@ interface WorkspaceRecord {
   // (0.8.2) The managed repositories cloned into its work tree (recorded before the clone is made): none of them is
   // removed while this workspace is there, and a promotion reads only a clone this record names, by its leaf.
   repositories?: RepositoryClone[];
+  // (0.9.0) Of confined work (sandbox.port.ts): made empty, its attempts without the employee's cache, never published.
+  apart?: true;
 }
+
+// The cache an attempt is given: its employee's -- none in confined work, which could leave something there for the next.
+const cacheOf = (ids: EmployeeIds, sandbox: Pick<SandboxRecord, "cacheMiB"> | null, ws: WorkspaceRecord | null): string | null => (sandbox !== null && sandbox.cacheMiB > 0 && ws?.apart !== true ? cacheArea(ids) : null);
 
 const SIGNALS: Record<number, string> = Object.fromEntries(Object.entries(osConstants.signals).map(([name, n]) => [n, name]));
 
@@ -295,6 +301,11 @@ export class Allocator implements AllocatorApi {
     return raw === null ? null : (JSON.parse(raw.toString("utf8")) as SandboxRecord);
   }
 
+  private async workspaceRecord(ids: EmployeeIds, assignmentId: string): Promise<WorkspaceRecord | null> {
+    const raw = await this.storage.get(workspaceMeta(ids, assignmentId));
+    return raw === null ? null : (JSON.parse(raw.toString("utf8")) as WorkspaceRecord);
+  }
+
   private async deskVersion(ids: EmployeeIds): Promise<DeskVersion> {
     const raw = await this.storage.get(`${deskArea(ids)}/version`);
     return raw === null ? { version: 0, by: null, from: null, changed: [], changedTotal: 0, digest: null } : (JSON.parse(raw.toString("utf8")) as DeskVersion);
@@ -421,7 +432,7 @@ export class Allocator implements AllocatorApi {
 
   // ---- an assignment's workspace -----------------------------------------------------------------------------------
 
-  async prepareWorkspace(idsIn: SandboxIds, assignmentIdIn: string, scratchMiBIn: number): Promise<AreaState> {
+  async prepareWorkspace(idsIn: SandboxIds, assignmentIdIn: string, scratchMiBIn: number, apart = false): Promise<AreaState> {
     const ids = checkSandboxIds(idsIn);
     const assignmentId = checkId(assignmentIdIn, "assignmentId");
     const scratchMiB = intIn(scratchMiBIn, 16, 4 * 1024 * 1024, "scratchMiB");
@@ -434,7 +445,10 @@ export class Allocator implements AllocatorApi {
       const metaPath = workspaceMeta(ids, assignmentId);
       const raw = await this.storage.get(metaPath);
       const existing = raw === null ? null : (JSON.parse(raw.toString("utf8")) as WorkspaceRecord);
-      if (existing === null) {
+      if (existing !== null && (existing.apart === true) !== apart) throw new AllocatorError("conflict", apart ? "the assignment's workspace was made from the desk: it cannot be kept apart from it now" : "the assignment's workspace is kept apart from the desk");
+      if (existing === null && apart) {
+        await this.storage.put(metaPath, Buffer.from(JSON.stringify({ assignmentId, seededFromDeskVersion: (await this.deskVersion(ids)).version, seededAtMs: this.now().getTime(), scratchMiB, createdAt: this.iso(), apart: true } satisfies WorkspaceRecord)));
+      } else if (existing === null) {
         const desk = await this.deskVersion(ids);
         const r = await this.storage.worker(
           employeeDir(ids),
@@ -475,6 +489,7 @@ export class Allocator implements AllocatorApi {
       const meta = await this.storage.get(metaPath);
       if (meta === null) return refused("no_workspace", "this assignment has no workspace");
       const ws = JSON.parse(meta.toString("utf8")) as WorkspaceRecord;
+      if (ws.apart === true) return refused("no_workspace", KEPT_APART);
       if (ws.answered !== undefined && ws.answered.claim >= claim) return ws.answered.result;
       const markerPath = `${deskArea(ids)}/files/${PUBLISH_MARKER}`;
       const marker = async () => markerOf(await this.storage.get(markerPath));
@@ -568,8 +583,9 @@ export class Allocator implements AllocatorApi {
   }
 
   // Only while nothing of the employee's work could still change the desk: no workspace (a work tree seeded before the
-  // clean would put back, when published, what the clean removed) and no attempt's container -- and only at the version
-  // the person chose what to remove at. The version does not move: it counts accepted results.
+  // clean would put back, when published, what the clean removed; one made apart from the desk never reaches it) and no
+  // attempt's container -- and only at the version the person chose what to remove at. The version does not move: it
+  // counts accepted results.
   async cleanDesk(idsIn: SandboxIds, orderIn: DeskCleanOrder, expectedIn: number): Promise<DeskCleaned> {
     const ids = checkSandboxIds(idsIn);
     const order = checkDeskOrder(orderIn);
@@ -579,7 +595,8 @@ export class Allocator implements AllocatorApi {
       const record = await this.readySandbox(ids);
       const desk = await this.deskVersion(ids);
       if (desk.version !== expected) throw new AllocatorError("conflict", `the desk is at version ${desk.version}, not ${expected}: accepted work reached it since it was read`);
-      const workspaces = await this.storage.subdirs(`${employeeDir(ids)}/assignments`);
+      const workspaces: string[] = [];
+      for (const w of await this.storage.subdirs(`${employeeDir(ids)}/assignments`)) if ((await this.workspaceRecord(ids, w))?.apart !== true) workspaces.push(w);
       if (workspaces.length > 0) throw new AllocatorError("conflict", `a workspace of this employee's work still exists (assignment ${workspaces[0]}): what it holds could still reach the desk`);
       const planes = (await this.employeeContainers(ids)).filter((c) => c.Labels[LABELS.role] === "tool-plane" || c.Labels[LABELS.role] === "model-plane");
       if (planes.length > 0) throw new AllocatorError("conflict", `${planes.length} container(s) of this employee's attempts exist`);
@@ -908,14 +925,15 @@ export class Allocator implements AllocatorApi {
       await this.attemptNetwork(nets.model, attemptLabels(this.prefix, s, "model-network"), s.dispatchKey);
       if (tool === null) {
         const record = await this.readySandbox(s);
-        if ((await this.storage.get(workspaceMeta(s, s.assignmentId))) === null) throw new AllocatorError("conflict", "the assignment's workspace was not prepared");
+        const ws = await this.workspaceRecord(s, s.assignmentId);
+        if (ws === null) throw new AllocatorError("conflict", "the assignment's workspace was not prepared");
         const scratch = scratchArea(s, s.assignmentId);
         const team = s.teamRoom === null ? null : teamArea(s.orbitId, s.teamRoom.id);
         if (team !== null && s.teamRoom !== null) await this.storage.ensureArea(team, s.teamRoom.quotaMiB * MiB, "employee", "0700");
         for (const r of s.repositories ?? []) if (!(await this.storage.subdirs(repositoryDir(s, r.id))).includes(REPOSITORY_GIT)) throw new AllocatorError("conflict", `the managed repository ${r.id} was never synced: it cannot be mounted`);
         const inputs = await this.storage.worker(employeeDir(s), [{ volume: st.volume, subpath: `${scratch}/input`, target: "/dst", readOnly: false }], ["node", "-e", nodeScript(syncScript), "inputs", "/dst"], Buffer.from(JSON.stringify(s.inputs)));
         if (inputs.code !== 0) throw new Error(failure("materializing the inputs", inputs));
-        const body = toolPlaneBody({ image: this.config.images.workstation, network: nets.tool, workforceVolume: st.volume, labels: { ...attemptLabels(this.prefix, s, "tool-plane"), ...this.security.labels(s.runtimeSecurity) }, areas: { scratch, cache: record.cacheMiB > 0 ? cacheArea(s) : null, team, repositories: this.repositoryMounts(s) }, resources: s.resources, egress: s.egress });
+        const body = toolPlaneBody({ image: this.config.images.workstation, network: nets.tool, workforceVolume: st.volume, labels: { ...attemptLabels(this.prefix, s, "tool-plane"), ...this.security.labels(s.runtimeSecurity) }, areas: { scratch, cache: cacheOf(s, record, ws), team, repositories: this.repositoryMounts(s) }, resources: s.resources, egress: s.egress });
         await this.engine.containerCreate(names.tool, body);
         tool = await this.engine.containerInspect(names.tool);
       }
@@ -1060,7 +1078,7 @@ export class Allocator implements AllocatorApi {
     add(check("model_plane_hardening", hardeningProblems(model, modelUser, nets.model), "no privilege or capability, read-only root, its own user, only its own network, nothing published"));
     add(check("attempt_networks", await this.networkProblems(dispatchKey, tool.Id, model.Id), `each plane alone on an internal network of its own${this.config.control.container !== null ? ` with Orbit Web's container (${this.config.control.container})` : ""}: no other attempt can reach either`));
     const record = await this.sandboxRecord(s);
-    const toolMounts = toolPlaneMounts(st.volume, { scratch: scratchArea(s, s.assignmentId), cache: record !== null && record.cacheMiB > 0 ? cacheArea(s) : null, team: s.teamRoom === null ? null : teamArea(s.orbitId, s.teamRoom.id), repositories: this.repositoryMounts(s) });
+    const toolMounts = toolPlaneMounts(st.volume, { scratch: scratchArea(s, s.assignmentId), cache: cacheOf(s, record, await this.workspaceRecord(s, s.assignmentId)), team: s.teamRoom === null ? null : teamArea(s.orbitId, s.teamRoom.id), repositories: this.repositoryMounts(s) });
     const modelMounts = modelPlaneMounts({ dataVolume: this.config.names.dataVolume, connectionSubpath: connectionSubpath(s.orbitId, s.modelPlane.connectionHome) });
     const requested = (c: ContainerInspect) => ((c.HostConfig as unknown as { Mounts?: { Target: string; Source: string; VolumeOptions?: { Subpath?: string } }[] }).Mounts ?? []);
     add(check("tool_plane_mounts", mountProblems(tool, toolMounts, [TOOL_PLANE.tmp], requested(tool)), `exactly its own areas (${toolMounts.map((m) => m.target).join(", ")}) and a tmpfs /tmp; no runtime socket`));

@@ -1,55 +1,81 @@
-# Orbit Web 0.8.2
+# Orbit Web 0.9.0-rc01
 
-Orbit's **Governed Agentic Workplace** ([what it is](../../README.md)), self-hosted in Docker: a **virtual office of AI
-employees**, each working in containers of its own under the account's policy, approvals and audit record -- and,
-beside it, a browser-based Claude Code experience with the [Orbit plugin](../../docs/plugin.md).
+This is the manual. **New to Orbit?** The [front page](../../README.md) says what it is, starts a trial in a few commands, and
+has good habits for the first weeks. Come here to install it for real, and to look things up.
 
-Run it (the image beside PostgreSQL and the allocator), open http://localhost:3000 and **sign in to Orbit Web**: its own
-accounts, a username and a password, independent of every AI CLI. The first administrator is set up with a one-time
-code the server's terminal prints ([Sign in](#sign-in-orbit-webs-own-accounts)); a localhost-only trial starts with
-`admin` / `123456`. Then **Settings → AI Connections** connects the CLIs your account works with -- Claude Code, OpenAI
-Codex, Google Antigravity -- each with a login or an API key of its own: never the server's, never another account's
-([AI connections](#ai-connections)). Then:
+Orbit Web runs on a machine of yours, in Docker. You open it in the browser, sign in to an account of its own, and connect the
+AI you have: Claude Code, OpenAI Codex or Google Antigravity. What you make belongs to your account: its connections, its
+company of AI employees, its policy and its record.
 
-- **Chat / Coding**, laid out like Claude Code: a sidebar (New session, Search, Customize, your chats, the Office, your
-  account) and the composer always at the bottom. Start a chat from a repository on **GitHub** or **Azure DevOps** -- or
-  from none, in an empty workspace of its own -- pick the model (Opus 5.5, Fable 5.2, Sonnet 5.5, Haiku 5.5), the effort
-  (Low to Max) and the mode (**Autonomous** or **Plan**), and ask. Claude Code runs with Orbit on your account's Claude
-  Code connection, in that chat's own workspace, with the repository's own skills, commands and agents; the page streams
-  what it writes and every tool it runs, shows the files it changed (read from git) and what Orbit says about the work.
-- **[Research](#research)**: your documents and pages, asked in conversation, every answer cited to a frozen passage.
-- **[The Office](#the-office-ai-employees)**: hire AI employees -- a CLI, a model and an effort each, and a personal
-  sandbox with limits of its own -- give them work, and review what they hand in. Every attempt runs in two containers of
-  its own; you request a revision or accept, and the employee takes its next work. Work may pin research sources, be
-  split across a team, recur on a schedule, arrive through the **Enterprise API** or **event-driven automation** (signed
-  webhooks, internal completions, and watched Microsoft/Google mailboxes), deliver accepted results to **external
-  destinations**, capture and recall **employee intelligence** notes on each desk, and track live **employee and
-  department performance**.
-- **Objectives (`#/objectives`)**: company and department OKRs with manual or live-performance key results, scheduled
-  and on-demand evaluations, and governed work proposals that create missions on acceptance.
-- **[CEO Chat](#ceo-chat)**: once your company exists, talk to its AI CEO -- ask about the company and its accepted
-  records, discuss ideas, and give it work, which goes only to the departments it needs.
+![Orbit Today: what needs you, why each thing is there, who waits for it and until when](docs/images/today.png)
+
+*Orbit Today, with made-up data.*
+
+## Where to find what
+
+| You want to | Read |
+|---|---|
+| Install it, or try it on this machine | [Run it](#run-it) |
+| Sign in, add people, set a new password | [Sign in](#sign-in-orbit-webs-own-accounts) |
+| Connect an AI | [AI connections](#ai-connections) |
+| Chat with an AI about a repository, and let it change code | [Use it](#use-it) |
+| Ask your documents, and get the passage with the answer | [Research](#research) |
+| Hire AI employees, give them work, review it | [The Office](#the-office-ai-employees) |
+| Talk to your company's AI CEO | [CEO Chat](#ceo-chat) |
+| Decide what may happen without you | [Governance](#governance) |
+| See what needs you today, and have a briefing each morning | [Orbit Today](#orbit-today-what-needs-you-and-why) |
+| Connect your own GitHub, Azure DevOps or Microsoft Teams | [Connections](#connections-who-you-are-at-github-azure-devops-and-microsoft-teams) |
+| Give chats and employees repositories to work on | [Connectors](#connectors-github-and-azure-devops) |
+| Get pull requests that were verified, with their checks | [Software Factory](#governed-autonomous-software-factory-082-adr-0065) |
+| Limit what goes on by itself, or switch it off | [What goes on by itself](#what-goes-on-by-itself-and-switching-it-off) |
+| Know what is protected, and what is not | [Security model](#security-model), [Runtime security](#runtime-security), [The governed deployment](#the-governed-deployment) |
+| Keep a copy, and get it back | [Back up and restore](#back-up-and-restore) |
+| Fix something that does not work | [Troubleshooting](#troubleshooting) |
+| Work on Orbit Web itself | [How it works](#how-it-works), [Develop and test](#develop-and-test) |
+
+## What is in it
+
+- **[Orbit Today](#orbit-today-what-needs-you-and-why)**: your issues, work items and review requests from GitHub and Azure
+  DevOps, what people wrote to you in Microsoft Teams, and what waits for your decision here, in one list. Each says why it is
+  there. A briefing comes at the hour you choose, and what you choose from the list can be given to a department.
+- **[Chat / Coding](#use-it)**, laid out like Claude Code: start from a repository on GitHub or Azure DevOps, or from none;
+  pick the model, the effort and the mode (**Autonomous** or **Plan**), and ask. The AI works in that chat's own workspace; the
+  page streams what it writes and every tool it runs, and shows the files it changed, read from git. A chat on Claude Code
+  runs with the [Orbit plugin](../../docs/plugin.md) and the repository's own skills, commands and agents.
+- **[Research](#research)**: your documents and web pages, asked in conversation. Every answer is cited to a frozen passage.
+- **[The Office](#the-office-ai-employees)**: a company of AI employees, each with an AI, a model and an effort of its own and a
+  personal sandbox with limits. Every attempt runs in two containers made for it. You accept what they hand in, or ask for a
+  revision. Work can be split across a team, come back on a schedule, arrive through the **Enterprise API** or start with an
+  **event** (signed webhooks, internal completions, watched Microsoft and Google mailboxes and [Teams
+  conversations](#employees-and-your-teams-conversations)). Accepted results can go to **external destinations**. Desks keep
+  what employees learned, and performance is shown by employee and department.
+- **[CEO Chat](#ceo-chat)**: ask your company's AI CEO about the company and its accepted records, discuss ideas, and give it
+  work, which goes only to the departments it needs.
+- **Objectives** (`#/objectives`): company and department OKRs with manual or live-performance key results, scheduled and
+  on-demand evaluations, and governed work proposals that create missions on acceptance.
+- **[Software Factory](#governed-autonomous-software-factory-082-adr-0065)**: takes a requirement you accepted to a verified
+  change, opens its pull request once you approved it, and reads its checks on exactly that commit.
 - **[Governance](#governance)**: each account's policy, approvals and hash-chained audit record.
 
-![Orbit Web workspace for Chat / Coding and Research](docs/images/workspace-chat.png)
+## What the image holds
 
 Docker is the only thing to install. Orbit Web keeps its records in **PostgreSQL 17 with pgvector** (the compose
 files run the pinned `pgvector/pgvector:0.8.1-pg17` image beside it). The image holds:
 
 | | version | how it is pinned |
 |---|---|---|
-| Claude Code CLI (`claude`) | 2.1.328 | exact npm version |
+| Claude Code CLI (`claude`) | 2.1.358 | exact npm version |
 | GitHub CLI (`gh`) | 2.89.0 | release tarball, SHA-256 per architecture |
 | Azure CLI (`az`, optional) | 2.91.0 | the plugin's own hash-checked lock (`catalog/locks/`), on CPython 3.13.15 (SHA-256 per architecture) -- exactly as Orbit's catalog pins it |
 | git | 2.39 (Debian 12) | the base image's digest |
 | Node.js | 24 | the base image's digest (`node:24-bookworm`) |
-| Orbit plugin | the commit the image is built from (0.7.0 today) | `git archive` of that commit |
-| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.8.2 | `package-lock.json`, exact versions |
+| Orbit plugin | the commit the image is built from (0.9.0-rc01 today) | `git archive` of that commit |
+| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.9.0-rc01 | `package-lock.json`, exact versions |
 | tini | 0.19.0 | release binary, SHA-256 per architecture |
 
 `GET /api/setup/status` (and Settings → System) reports every one of these versions, the Orbit commit included.
 
-One unified image (`ghcr.io/cuongngoht/orbit-web:0.8.2`) serves every role -- the Orbit Web API/UI, the allocator,
+One unified image (`ghcr.io/cuongngoht/orbit-web:0.9.0-rc01`) serves every role -- the Orbit Web API/UI, the allocator,
 session sandboxes, an AI employee's **tool plane** (non-root `employee`, uid 20001, no sudo, Python, Node, git, C
 toolchain, jq, read-only Orbit Engine subset), an AI employee's **model plane** (non-root `orbit`, uid 10001, AI CLIs,
 runner and tool bridge, no `/etc/claude-code`, `PATH` restricted to CLIs), and the allocator's **storage helper**
@@ -92,15 +118,15 @@ once an administrator exists. It is never stored, so it survives every reset; Or
 While nobody is set up, whoever can open the page can use it: leave it unset wherever that matters, and the one-time
 code above is the only way in again.
 
-**A trial on this machine** skips the code: `docker compose -f compose.yaml -f compose.trial.yaml up -d --build` turns
-trial mode on, with the account `admin` / `123456` made at the first start, a red bar on every page until its password
-is changed, and the port published on 127.0.0.1 alone. Because that password is public, Orbit Web refuses to start in
+**A trial on this machine** skips the code: with the `allocator.secret` made as above, `docker compose -f compose.yaml -f
+compose.trial.yaml up -d --build` turns trial mode on, with the account `admin` / `123456` made at the first start, a red
+bar on every page until its password is changed, and the port published on 127.0.0.1 alone. Because that password is public, Orbit Web refuses to start in
 trial mode unless only this machine can reach it -- loopback host names, no access token, the single deployment, no
 public origin, no Secure cookie setting -- and names the condition that failed. Never use it for anything another
 person can reach.
 
 **The published images, without this repository.** [`docker/compose.published.yaml`](docker/compose.published.yaml) is
-one file that runs `ghcr.io/cuongngoht/orbit-web*:0.8.2` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
+one file that runs `ghcr.io/cuongngoht/orbit-web*:0.9.0-rc01` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
 Linux) with nothing built: the database's first-start script is written into it, and a one-shot `secret-init` service
 makes the allocator's secret in a volume. Copy it alone into an empty directory as `compose.yaml`, then
 `docker compose pull && docker compose up -d` and the setup code above; its header lists the settings a `.env` may give
@@ -116,7 +142,7 @@ docker run -d --name orbit-web --hostname orbit-web \
   -p 127.0.0.1:3000:3000 -v orbit-web-data:/data \
   -e ORBIT_WEB_DATABASE_URL=postgres://orbit:<password>@<host>:5432/orbit \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/cuongngoht/orbit-web:0.8.2
+  ghcr.io/cuongngoht/orbit-web:0.9.0-rc01
 ```
 
 | what | command |
@@ -137,11 +163,25 @@ docker run -d --name orbit-web --hostname orbit-web \
 | delete every record, chat, workspace and every connection's login | `docker compose down -v` (Orbit Web's, the database's and the allocator's volumes) |
 | delete the employees' storage (the allocator made it) | `docker compose run --rm --entrypoint node orbit-allocator /opt/orbit-web/apps/api/dist/allocator/main.js destroy-storage --confirm=orbit-web-workforce` |
 
-**A fresh start (an experimental series: nothing is migrated).** 0.8.2 starts from an empty PostgreSQL database
-(migrations 1 through 19). A database created by 0.8.1, an earlier release candidate or an **earlier build of 0.8.2**
-is refused at start, with the command that empties it. An earlier 0.8.2 build's schema differs from this one's: company
-records, run purposes, company/department access rules, managed repositories and the CEO's plans were added in place.
-Nothing is ever emptied by itself. To start afresh, take each step yourself:
+**A public address.** Out of the box Orbit Web answers this machine alone. Some of what it does needs an https address
+other people's servers can use: Microsoft and Google send a person back to it after a sign-in, webhooks come in there, and
+Microsoft calls it when somebody writes to you in Teams. Put an https reverse proxy in front of `127.0.0.1:3000` that
+passes the `Host` header on, lets calls from the internet through to `/api/v1/hooks/` (each is held to a secret of its
+own), and write in `.env`:
+
+```bash
+ORBIT_WEB_ALLOWED_HOSTS=orbit.example.com
+ORBIT_WEB_PUBLIC_ORIGIN=https://orbit.example.com
+ORBIT_WEB_COOKIE_SECURE=1
+```
+
+then `docker compose up -d`. Orbit Web refuses to start on an origin that is not https, or whose host it does not answer
+to, and says which. Orbit Web's own sign-in is then the gate ([Security model](#security-model)).
+
+**A fresh start (0.8.x was experimental: nothing of it is migrated).** 0.9.0 starts from an empty PostgreSQL database. A
+database made by 0.8.2 or before, by a release candidate or by an **earlier build of 0.9.0** is refused at start and left
+exactly as it is, with the command that empties it. Nothing is ever emptied by itself. To start afresh, take each step
+yourself:
 
 1. Back up what you want to keep: the database and the data volume ([Back up and restore](#back-up-and-restore)), and
    the employees' storage if you want their desks.
@@ -189,6 +229,15 @@ moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base ima
 | `ORBIT_WEB_ACCESS_TOKEN` | unset | optional token mode (a perimeter before the sign-in, ADR 0061): every API call needs it (min. 16 characters); the page asks for it first (with *Show* and *Paste* beside the field), or takes it from an access link `https://<host>/#access=<token>`, then keeps it 30 days in an HttpOnly cookie (a browser restart or a redeploy asks again for nothing). Once in, **Settings → Account** offers the access link to copy or open in another browser -- never the sign-in page: the link is the token |
 | `ORBIT_WEB_SIGN_IN_ON_PAGE` | `1` | `0`: a subscription connection is signed in only in a terminal of the server (`connect.js`); its card shows the command alone and the sign-in routes refuse (ADR 0061) |
 | `ORBIT_WEB_COOKIE_SECURE` | unset | `1` marks the access cookie and the session's cookies Secure (behind an HTTPS proxy) |
+| `ORBIT_WEB_PUBLIC_ORIGIN` | unset | the https origin people reach Orbit Web at, such as `https://orbit.example.com` ([A public address](#run-it)); its host must be in `ORBIT_WEB_ALLOWED_HOSTS`. Microsoft Teams, Outlook, Gmail and signing in with Microsoft need it |
+| `ORBIT_WEB_ENTERPRISE_API` | `1` | `0` closes `/api/v1/`: the Enterprise API, and every address providers' webhooks call |
+| `ORBIT_WEB_SECRETS_KEY` / `_FILE` | generated | the key what Orbit Web keeps sealed is sealed with (32 random bytes in base64): mailboxes', webhooks' and Teams accounts' secrets, and the key of the [Microsoft app's certificate](#microsoft-teams-one-app-its-certificate-and-your-accounts). Unset, it is made once, at `/data/control/secret-box.key`. Without it none of those opens again |
+| `ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE` | unset | a file of the keys that one replaced, one a line: what they sealed still opens, and is sealed again with the new one when it is next written |
+| `ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID` / `_CLIENT_SECRET` | unset | Orbit Web's registration at Google, for Gmail mailboxes; the secret also as `…_CLIENT_SECRET_FILE` |
+| `ORBIT_WEB_FACTORY_AUTO_PR` | `0` | `1`: a verified change of the Software Factory may be pushed and opened as a pull request without a person, where the account's policy allows it **and** the project's binding says so ([its pull requests](#a-pull-request-of-the-factorys)). Unset, each one waits for its owner. In 0.8.2 it was on when unset |
+| `ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN` | `1` | `0`: the Orbit plugin's read-only engine that comes in the image has to be approved by a person before the Factory uses it |
+| `ORBIT_WEB_FACTORY_FULL_PLUGIN` | `1` | `0`: the Factory's engineer gets the commands of the catalog alone, not the whole engine of the plugin |
+| `ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID` / `_CLIENT_SECRET` / `_TENANT` | unset | a Microsoft registration for mailboxes alone, in place of the app entered in Settings; still needed for a personal Microsoft mailbox (tenant `common`) |
 | `CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | unset | **ignored**: no credential of the server's own is given to any program; each account connects its CLIs ([AI connections](#ai-connections)) |
 | `ORBIT_WEB_SETUP_CODE` | unset | a test installation's standing setup code (8-64 characters): the setup page fills it in until the first administrator exists; never stored ([Run it](#run-it)) |
 | `ORBIT_WEB_TRIAL` | unset | `1`: the localhost-only trial with `admin` / `123456` (`docker/compose.trial.yaml` sets it); refused at start unless only this machine can reach Orbit Web |
@@ -278,7 +327,7 @@ uid 10001) and private to it (mode 0700):
 | `/data/sessions/<session>/runs/` | a masked, bounded copy of each run's stream, for troubleshooting | Orbit Web |
 | `/data/home` | the user's home (caches the agent's tools make) | — |
 | `/data/repos/<session>.git` | Orbit Web's own bare copy of a chat's repository: what a push is made from (and, governed, what the workspace is cloned and fetched from) | git |
-| `/data/control` | the control plane's own room: its HOME for the CLIs it runs with a credential (governed), a push's bundles in passing, and `credentials/` -- an API-key connection's key, one 0600 file each, never mounted where an agent runs | Orbit Web |
+| `/data/control` | the control plane's own room: its HOME for the CLIs it runs with a credential (governed), a push's bundles in passing, and `credentials/` -- an API-key connection's key, one 0600 file each, never mounted where an agent runs -- and `provider-profiles/<OrbitId>/<profile>/`: each person's own GitHub or Azure DevOps sign-in ([Connections](#connections-who-you-are-at-github-azure-devops-and-microsoft-teams)), a 0700 directory for each, written by GitHub CLI or the Azure CLI alone -- and `secret-box.key`, what the database's sealed values open with | Orbit Web |
 
 In the governed deployment the agent's container mounts only `connections`, `workspaces`, `sessions`, `orbit` and `home`
 (and `repos` read-only); a run's log is kept in `/data/app/run-logs/` instead of `/data/sessions/<session>/runs/`. `research`
@@ -311,8 +360,9 @@ docker compose start orbit-web
 To restore, stop Orbit Web, restore the dump into an empty database where pgvector is enabled
 (`pg_restore -U orbit -d orbit --clean --if-exists < …dump`), empty the volume and unpack the archive into it with the
 owner kept (`tar -C /data --same-owner -xzf …`, as root in the helper container), then start it. A backup holds the CLIs'
-sign-ins (`/data/connections`, `/data/github`, `/data/azure`), the API keys (`/data/control/credentials`) and every research
-document: keep it as you would those. The employees' storage is the allocator's volume: back it up the same way, beside
+sign-ins (`/data/connections`, `/data/github`, `/data/azure`), each person's own provider sign-ins
+(`/data/control/provider-profiles`), the API keys (`/data/control/credentials`), the key that opens every sealed value of the database
+(`/data/control/secret-box.key`) and every research document: keep it as you would those. The employees' storage is the allocator's volume: back it up the same way, beside
 the database, while no attempt runs. The
 database and `/data/research` go together -- the database names research's files by hash, and the files are nothing
 without it.
@@ -344,8 +394,13 @@ independent of every AI CLI. Signing in starts no provider's login, and a CLI's 
   `ORBIT_WEB_SESSION_IDLE_HOURS` (24 hours) unused; every change the page makes carries its CSRF token. Changing the
   password ends the user's other sessions. **Settings → Account** lists the open sessions (end any of them) and *Sign
   out everywhere*; from a terminal, `owner revoke-sessions [--username=<name>]`.
+- **With Microsoft too (0.9.0), once somebody let an account in.** A person switches that on for one of their own Teams
+  accounts ([below](#microsoft-teams-one-app-its-certificate-and-your-accounts)), with their Orbit Web password; the
+  sign-in page then has a second button. Whoever signed in at Microsoft is found by their directory and object id, never
+  by an address. An account nobody let in is refused, and none is made for it. The password goes on working. **Settings →
+  Account → Ways to sign in** lists what opens the account, and takes one away.
 - **Always required, and enforced by the API, not only by the page.** Until a browser has a session, every route but
-  `GET /api/health`, `GET /api/auth/status`, the sign-in and the setup, `POST /api/access` (token mode) and a shared
+  `GET /api/health`, `GET /api/auth/status`, the two sign-ins and the setup, `POST /api/access` (token mode) and a shared
   chat's link answers 401 and runs nothing.
 - **No AI connection is needed to sign in or to look around.** The Office and its departments, Research's sources and
   Governance work without one; a chat, a research question and an employee's work need one, and say so with a link to
@@ -476,6 +531,8 @@ governed deployment a run reaches no connector. A connector acts as your account
 
 ## Use it
 
+![A chat that mended a rounding error in a repository: the files it changed, the tests it ran, and what it says at the end](docs/images/workspace-chat.png)
+
 A chat runs on your account's default Claude Code connection: connect one first ([AI connections](#ai-connections));
 until then the composer says so, with a link. With another connection connected (an **OpenAI Codex** one, say), the new
 chat's composer offers *AI connection*: the chat runs on the one chosen for its whole life, with that connection's own
@@ -520,7 +577,7 @@ the sidebar.
    starts the chat in an empty repository of its own (`git init`, one empty commit to start from), for a question, a
    prototype or anything that needs no code yet.
 3. **How it runs** -- on the right. **Model · Effort**: *Model · this session* lists the models your account may use
-   (read from its connection, [above](#ai-connections); by default Opus 5.5, Fable 5.2, Sonnet 5.5 and Haiku 5.5 -- the CLI's own
+   (read from its connection, [above](#ai-connections); by default Opus 5.6, Fable 5.2, Sonnet 5.6 and Haiku 5.5 -- the CLI's own
    aliases `opus`, `fable`, `sonnet`, `haiku`), and *Effort* the levels the chosen model takes -- Low, Medium
    (recommended), High, Extra and Max (`--effort low|medium|high|xhigh|max`: higher effort is more thorough, takes longer
    and uses your limits faster). A model auto mode is not available with plans only. **Mode**:
@@ -538,7 +595,7 @@ the sidebar.
    workspace. The line each message starts with says which (*Auto mode*, *no approvals asked*).
 
    A new chat starts with the defaults in Settings → Code, chosen in the same order: the **AI** (Claude Code until you
-   choose another you signed in), then a model of that AI's own, its effort and the mode (Sonnet 5.5, Medium,
+   choose another you signed in), then a model of that AI's own, its effort and the mode (Sonnet 5.6, Medium,
    Autonomous on Claude Code until you change them). With no AI signed in yet, Settings → Code and the new chat offer no
    model at all: they point to Settings → AI Connections, to sign one in with your subscription first.
 4. **Sending the first message creates the chat** and opens it. Orbit Web prepares its workspace, step by step in the
@@ -725,9 +782,9 @@ files; it is refused while one of its sessions is answering.
 account is usable -- for Chat, for Research, or to run employees; each connection's card says which, and why not -- and
 nothing comes with it (no department, employee, mission or CEO). Losing the connection later only changes what can run.
 
-![Virtual office overview and live company floor](docs/images/office-floor.png)
+![The company's overview: what needs you, who works on what, and who waits for whom](docs/images/office-overview.png)
 
-![Virtual office department rooms and AI employee desks](docs/images/office-departments.png)
+![The floor: departments as rooms, and each employee at a desk with what they are working on](docs/images/office-floor.png)
 
 **Leadership** (Office → Overview): appoint a **CEO** and one **manager** per department (a member of it); replace,
 suspend, reinstate or revoke an appointment -- each numbered, versioned and kept as history. While the company has no
@@ -831,31 +888,36 @@ and read live -- nothing a department says is copied into its employees, so a ne
 from its first attempt, and a change reaches every member at its next ask:
 
 - **Company settings** (*Office → Overview → Company settings*, `#/office/company`): the **repositories** the company
-  registers from what its GitHub and Azure DevOps sign-ins list (**registering one grants nobody anything**; archiving
-  one takes it from everybody), and for each repository, MCP server and mailbox what everybody holds unless something
-  below says otherwise (its *default*; none set: nothing), the most anybody may be given (its *ceiling* -- *No access*
-  is a **mandatory restriction** nothing below overrides) and, for a repository, its **protected branches**, which
-  nobody writes to. An MCP server is at most *Read only*; a mailbox is limited there (a ceiling), never given. Its
-  other sections show, as the API says them now: its **integrations** (each AI connection, repository connector, MCP
-  server and mailbox, with where each is managed -- connecting one grants nobody anything), its **execution defaults**
-  (changed in the workforce page's own dialog, at the version read), its **resources and budgets** (Compute & storage)
-  and the **policies** it is held to (the revision in effect and what waits on it, kept in Governance).
+  registers from what its GitHub and Azure DevOps sign-ins list (**registering one opens it to every employee, *Read &
+  write* with its default branch protected, until you narrow it here**; archiving one takes it from everybody), and for
+  each repository, MCP server, mailbox and Teams account what everybody holds unless something below says otherwise (its
+  *default*: *Read & write* for a repository from the moment it is registered, *Read only* for an MCP server from the
+  moment it is added; none set: nothing), the most anybody may be given (its *ceiling* -- *No access* is a **mandatory
+  restriction** nothing below overrides) and, for a repository, its **protected branches**, which nobody writes to. An MCP
+  server is at most *Read only*; a mailbox and a Teams account are limited there (a ceiling), never given: nobody holds one
+  until a department or an employee is let. Its other sections show, as the API says them now: its **integrations** (each AI
+  connection, repository connector, MCP server, mailbox and Teams account, with where each is managed -- a connection by
+  itself grants nobody anything, except that a new MCP server is open to every employee), its **execution defaults**
+  (changed in the workforce page's own dialog, at the version read), its **resources and budgets** (Compute & storage) and
+  the **policies** it is held to (the revision in effect and what waits on it, kept in Governance).
 - **Department settings** (a department's menu → *Department settings*, `#/office/department/<id>`): its
   responsibilities, its members, its access to each resource -- *Inherit* (the company's default), *No access*, *Read
-  only*, *Read & write*, and for a repository the branches it may use -- capped by the company's ceiling, and its
-  **mailbox grants** (the folders, and whether replying or sending is allowed), which every member reads through. Its
-  **execution defaults** (what it leaves unset is the company's), the **resources** it draws on (the company's budget --
-  a department holds none of its own -- and what its employees are doing now) and its **policy** (the company's
-  revision, its own, and a link to it in Governance) are there too. An archived department is shown read only: the API
-  refuses every change to it, so nothing there offers one.
+  only*, *Read & write*, and for a repository the branches it may use -- capped by the company's ceiling, its **mailbox
+  grants** (the folders, and whether replying or sending is allowed) and its **[Teams
+  conversations](#employees-and-your-teams-conversations)**, which every member reads through. Its **execution defaults**
+  (what it leaves unset is the company's), the **resources** it draws on (the company's budget -- a department holds none
+  of its own -- and what its employees are doing now) and its **policy** (the company's revision, its own, and a link to it
+  in Governance) are there too. An archived department is shown read only: the API refuses every change to it, so nothing
+  there offers one.
 - **An employee's Access tab**: what it holds of each, and the layer that decided it (*the company's default*, *its
   department*, *its own setting*, *the company's ceiling*, *closed by the company to everybody*, *the lead that engaged
   it*), with its own setting: a **restriction**, or an **exception** a person authorizes up to the company's ceiling
-  (its own mailbox grant takes its department's place). A temporary assistant holds at most what its engaging lead
-  holds, and its own setting only ever lowers that.
+  (its own grant on a mailbox or a Teams account takes its department's place). A temporary assistant holds at most what
+  its engaging lead holds, and its own setting only ever lowers that.
 
-*Read & write* lets an employee **propose** a write -- never push, merge or deploy: each write still waits for the
-account's policy and its approval (below). Every layer is read again at each use, and every use is still decided by the
+*Read & write* lets an employee **propose** a write, which Orbit Web carries out -- the employee itself never pushes, merges
+or deploys -- once the account's policy decided it (below): a new account's policy lets it through at once, and waits for you
+where you say so. Every layer is read again at each use, and every use is still decided by the
 account's policy: a grant and the policy's decision are both needed. A change of the company's, a department's or an
 employee's own access, and an employee's move to another department, stop every live attempt using what is no longer
 its employee's (a heartbeat checks again every minute) and quarantine the experience notes that rested on it; an employee
@@ -874,27 +936,29 @@ enters the employee's sandbox**, and nothing is written (reading only). Each ask
 the account's policy (`tool.connector`, the repository or project its resource) and recorded; its answer is fenced as
 data the employee must not take instructions from, and cut to 256 KiB. Turned off, the next ask is refused.
 
-An employee reads only, unless it holds **Read & write** of the repository: it may then *propose* a comment on a work
-item, an issue or a pull request, or a work item's new state (on GitHub in a repository it may write to, on Azure DevOps
+An employee that holds **Read & write** of the repository (every one does from the moment it is registered, until you
+narrow it) may also *propose* a comment on a work item, an issue or a pull request, or a work item's new state (on GitHub in a repository it may write to, on Azure DevOps
 in a project holding one), or a
 **pull request**: a new branch from a base it names -- the new branch one its access lets it write to and never a
 protected one, the base one it may read --, one commit of a unified diff (at most 512 KiB) and the pull request. Orbit Web checks it first against a one-commit clone of the base -- the base exists, the new branch is
 none of the default, a protected or an existing branch, the patch applies cleanly -- and the approval shows the files
 and lines it changes; Orbit Web then makes the branch, commits, pushes with the installation's sign-in and opens it,
-and the employee is never given a credential. Each write is the account policy's decision (`connector.write`, bound to the item, the operation and a digest
-of the text): by default it **waits for the account owner's approval** of that exact write in *Governance → Approvals*
-(the employee is told so, and nothing is written yet); approved, Orbit Web writes it at once with the installation's
-sign-in -- once: the approval is spent before the write, against a fingerprint taken again from what it would write. A
-policy may allow such writes outright, or deny them.
+and the employee is never given a credential. Each write is the account policy's decision (`connector.write`, bound to the
+item, the operation and a digest of the text). **A new account's policy allows it, and Orbit Web writes it at once with the
+installation's sign-in.** To read each one first, tick *You approve first* beside `connector.write` in *Governance → Policy*:
+it then waits for your approval of that exact write in *Governance → Approvals* (the employee is told so, and nothing is
+written yet) and is written once -- the approval is spent before the write, against a fingerprint taken again from what it
+would write. A policy may also deny such writes.
 
 **Knowledge bases (MCP servers).** **Settings → MCP servers** keeps the account's remote MCP servers (Streamable HTTP):
 a knowledge base, a wiki, a document store. A person adds one with a name, its URL and how Orbit Web signs in to it --
 nothing, a bearer token, or a token in a header they name; a token is typed once, kept in Orbit Web's credential store
 and never shown again, and a server with a token is reached over https only. Orbit Web reads its tools at once (a server
-that cannot be read yet is kept, saying why, so its sign-in can be put right and read again) and **allows only the ones
-the server marks read-only**; any other, and any tool the server adds later, is offered to employees only once a person
-checks it. Each server is then **off for every employee until a person lets them read it** -- the company's default,
-a department's access or an employee's own setting, as above. The employee sees its allowed tools as `kb_<server>_<tool>`; Orbit Web makes
+that cannot be read yet is kept, saying why, so its sign-in can be put right and read again) and **opens it: every tool it
+has by then, for every employee, until a person narrows it** -- which tools, there on the page (one that is not marked
+read-only can change something at the server: take away what nobody needs); who may ask, by the company's default, a
+department's access or an employee's own setting, as above. A tool the server adds later is offered to employees only once a
+person checks it. The employee sees its allowed tools as `kb_<server>_<tool>`; Orbit Web makes
 each ask itself, with the server's credential, on its own side -- **the credential never enters the sandbox**, and the
 employee's CLI keeps its one MCP server (Orbit's tools). Each ask is held to the grant and the tools allowed now, decided
 by the account's policy (`tool.connector`, resource `mcp:<server>/<tool>`) and recorded; its answer is fenced as data,
@@ -952,7 +1016,7 @@ review the mission's result, and every revision stays as it was handed in. An at
 ends at once, by design, so a lead and its part never hold one execution slot together. Taking back what a lead shared
 (*Revoke* on the mission), or moving an employee to another department, stops an attempt that held it.
 
-![Mission overview with multi-team execution plan, live ownership, and deliverables](docs/images/mission-overview.png)
+![A mission's plan: who has which part, what each hands in, and what is done](docs/images/mission-overview.png)
 
 **Recurring work** (*Schedule*): daily, weekly, monthly or quarterly, at a local time in a time zone (a time a clock
 change skips or repeats is resolved by a stated rule), makes one mission per period whoever asks; what happens to the
@@ -974,7 +1038,8 @@ Office's own hire and appointment dialogs; nobody is appointed for you.
   records that match them (the company's and its departments' -- published and *internal* only: a record you marked
   *restricted* and every employee's private desk are never given), the missions open and lately ended, each department
   (what it is responsible for, its manager and people, what it may read, its work and reviews, its last 30 days, its
-  objectives), the registered repositories and the capacity there is -- each fact under a label, never an id. The CEO
+  objectives), the registered repositories and the capacity there is -- each fact under a label, never an id. What waits
+  for you on [Orbit Today](#a-plan-of-your-day-from-your-ceo) is given only once you allowed that. The CEO
   cites the records it stands on (*[R1]*, a link to the record on the CEO Desk, with when it was accepted: history, not
   what is true now) and says what its answer is: an answer, a record, a follow-up of a mission (linked, nothing new
   made), a question for you, a mission plan, or a change only you make (a budget, access, a policy, staffing, a
@@ -1012,7 +1077,7 @@ Governance is the **account's**, and you -- the account's owner, signed in -- go
 sidebar: there is no second sign-in, no operator and no organization to create. It shows what your
 account owns and nothing of another account's.
 
-![Governance overview with active policy revision and verified hash-chained audit record](docs/images/governance-overview.png)
+![Governance: what runs and what waits now, the policy in effect, and the record with its chain](docs/images/governance-overview.png)
 
 - **Employee desks.** **Governance → Employee desks** lists every employee's desk -- of those in the office first,
   then of those who left -- with what its desk and cache commit of the account's storage and what was last measured in
@@ -1049,11 +1114,14 @@ account owns and nothing of another account's.
   account, or narrowed by an override --, its runs under way, its approvals waiting and its recent activity. A resource
   that was deleted stays listed: what governed it stays on record.
 - **The policy.** Your account starts with a **default policy**, published the moment the account is made, fitting the
-  deployment: in the single deployment what Orbit Web always allowed there (the web tools and connectors allowed,
-  isolation optional); in the governed deployment the strict default. A policy is a document of rules over a closed set
+  deployment. In the single deployment it is **open, so that a first try works**: the web tools, the connectors and what
+  employees write through them, a push of a chat's branch, mail and deliveries are allowed; a message to Microsoft Teams, a
+  release to production and a migration of a production database wait for you; destroying production data and reading a
+  credential are denied; isolation is optional. Tick *You approve first* for what you want to see before it happens. In the
+  governed deployment it is the same with isolation required. A policy is a document of rules over a closed set
   of actions -- run an agent, read and write the workspace, run its commands, the web tools, a connector, network egress
   by `host:port`, credentials, privileged settings, pushes, production -- each `allow`, `require_approval` or `deny`, the
-  default `deny`, the strictest winning; you edit it in its table (one row per action, *Allowed* and *A person approves
+  default `deny`, the strictest winning; you edit it in its table (one row per action, *Allowed* and *You approve
   first*; the hosts the agent may reach as a list; the obligations as boxes).
 - **Inheritance.** The deployment's mandatory limits (what no kind of principal may ever be granted, what nothing here can
   carry out, no credential in the governed deployment, research without tools) ▸ the account's published policy ▸ an
@@ -1221,6 +1289,448 @@ loss counters, and how many running attempts each protection state holds -- coun
 - *Events lost / unattributed* on the page: the allocator's ring overflowed before Orbit Web read it (said, never
   hidden), or a container Orbit did not make was seen (expected: only Orbit's containers belong to an account).
 
+## Orbit Today: what needs you, and why
+
+**Today** in the sidebar (0.9.0, `#/office/today`) puts what waits for you in one list: the issues, work items and pull
+requests Orbit found at your providers and the conversations in which somebody wrote to you in Microsoft Teams
+([Connections](#connections-who-you-are-at-github-azure-devops-and-microsoft-teams)), and what waits for you inside Orbit.
+It opens with no company and asks no AI. Without a company it says what one would add, and makes none.
+
+- **The first lines** say how many things need you, what presses, who waits for you, how many of your sources are up to
+  date and when anything was last read. A source that is behind is named with why.
+- **Five groups**, by whose move it is. *Needs your decision*: a question, a result to review, an approval, a mail nobody
+  knows the fate of. *Today*: yours to do at a provider, a conversation that waits for you, and what was delivered to you
+  to read. *Waiting for others*: a result its lead reviews, for one; when that review needs a decision of yours, the
+  decision is listed by itself and named there. *Handed over*: yours at the provider, with a mission working on it.
+  *Handled*: what ended in the last 7 days, and how; a conversation, for 24 hours.
+- **The order** is always the same: what blocks work, what is overdue, what is due today, reviews that wait, conversations
+  that wait, what became yours since your last working day began, the rest. Within each, the nearest date, then the
+  longest wait.
+- **A row** says where the thing is, what it is, its state, why it is yours, its date with what gives it that date, who
+  waits, and when the provider last said so. No date is made up. Where Orbit only noticed something, it says *noticed*,
+  and for what was already there at the first reading, *first seen*. Azure Boards keeps a date as the midnight it began
+  at where it was picked; the page reads it in your account's time zone, so one picked far from there can be a day off.
+- **Each thing is dealt with where it is kept.** Its button opens the provider's own page, Needs me, the mission or
+  Governance; nothing is settled from the list, but that you may say you are *done* with a conversation. A mission and the
+  ticket it works on keep their own states: a completed mission closes nothing at the provider.
+- **One thing's page** has everything known of it, what happened to it, what is new since you last opened it, each time
+  it was yours, and [what was made of it in Orbit](#giving-it-to-somebody-in-orbit).
+- **Filters** by where it is from, repository or project, kind and state are kept in the address, so a reload, a link and
+  Back come back to them. The counts stay those of everything.
+- **What may be shown.** Something found at a provider is shown while your sign-in is honoured and a source that holds it
+  was read within the last 72 hours. After that, or once your access is gone, it is kept, not shown, and counted as such.
+  *Nothing waits for you* is said only when everything you watch is up to date. While something is behind, paused or not
+  shown, the page speaks of what was *found so far*; with nothing watched, of what is Orbit's own.
+
+The page follows changes by itself. If the policy stops letting you read Today (`today.read`), an open page shows nothing
+of it any more.
+
+### Your plan
+
+**Plan**, on every row, is yours alone. It changes nothing at a provider, moves no due date there, and books nothing.
+
+- **Pin** puts a thing first in its group; *Move up* and *Move down* order the pinned.
+- **Set aside a time** keeps some of a day for it, listed under *Time you set aside*. Two that run into each other are
+  kept and said, and you move one.
+- **Put off** for an hour, until a time, or until your next working day, takes a thing to *Waiting* and brings it back
+  then. **Waiting for somebody** does the same until you say otherwise.
+- A plan is for this time the thing is yours: closed and asked of you again, it starts without one. A decision you put off
+  is still asked for in Needs me, and the work that waits for it still waits.
+
+### Giving it to somebody in Orbit
+
+A thing's page says first who in Orbit is on it already, and then what you can do with it. This needs a company. Whatever
+becomes of it here, the thing stays yours at its provider until it ends there.
+
+- **Give it to a department.** You say what should be done, which files are handed in, what makes them good enough and
+  until when, or take a mission template. Orbit names each department with what speaks for it, and suggests one: whether
+  it may read the repository or project, whether what it answers for speaks of the same things, and what its people have
+  in hand. One that cannot take work says why.
+- **You see exactly what would be given, before anything is.** Who gets it and why, the words, each field that goes along,
+  what its receiver may read, what it runs with, and whether it starts at once. The thing is read again at its provider
+  for this. If something it stands on is another when you press (the thing, its receiver, their access, the template), no
+  mission is made and you are shown what changed. Two pages, or an answer that got lost, make one mission.
+- **What goes along** is what Orbit knows of the thing: title, state, date, place, link. It goes beside the mission, as
+  data, and only to who may read the place the thing is in; anybody else gets your words alone. *Company settings →
+  Access* and *Repositories* are where that changes. A copy of the repository goes along only if you ask for it: of a
+  pull request, the branch it goes into, never the code it proposes.
+- **Of a Teams conversation nothing goes along by itself.** You tick messages, and see them word for word before they go.
+  What you gave is the mission's from then on, also after you remove the account it came from.
+- **Link a mission** that is about it already. Nothing goes to that mission, and *Unlink* takes the link back. Missions
+  whose title or goal names the thing are offered.
+- **Ask the CEO** opens CEO Chat with the thing named in your message. You write the rest, and send it.
+- **Draft a software requirement** for the Software Factory: a draft you can save and go on with, the revision you accept,
+  a preview of its transfer, and the transfer, which you authorize. Accepting makes no order, no mission and no run.
+  Software reaches the Factory in no other way.
+- **It changed after you gave it away**: renamed, another date, new commits, closed, a new message. It comes back to
+  *Needs your decision* with what changed, and *It goes on as it is* says that you know. The mission is not changed by
+  itself.
+- **Three things are told apart**: that you accepted the result, that the company's record of it is published on the CEO
+  Desk, and that the thing is closed where it is kept. None follows from another. Closed there and asked of you again, it
+  is new, and can be given anew.
+
+The mission's own page says where it came from, and what went along.
+
+### A draft for a review that waits too long
+
+A rule may have one of your departments prepare the review of a pull request that waits for you: *when a pull request in
+these repositories has waited for my review for 4 hours, have Engineering prepare a draft*. It takes a company, and a
+repository that you watch (*Settings → Connections*) and that your company registered (*Company settings → Repositories*).
+
+- **Write it** under **Automation → Trigger rules → New rule about reviews**: which repositories and branches, how long a
+  review has waited, whether draft pull requests and forks count, who prepares it, whether they may run commands, and how
+  much of it there may be: drafts an hour, a day and open at once, the minutes, processor and memory of an attempt, and
+  until when it holds. *See what it would do now* goes through the reviews that wait for you and says of each what would
+  become of it, and why. The rule is off until you enable it; *Disable* and *Retire* stop it, and so does revoking or
+  the end of its grant.
+- **Nobody has to do anything for it to begin.** Orbit looks once a minute, with no page open and no webhook. A review waits
+  since you were asked, as GitHub says it; Azure DevOps says no time, so there it counts from when Orbit first saw it. A new
+  commit rests for 15 minutes first, because another often follows.
+- **Each version has one draft**, however many rules cover it. With a new commit, or once it is compared with another commit
+  of the branch it goes into, the draft is one of a version before: it stays readable, and the new version is prepared.
+- **What it is prepared from** is that version of the change, fetched with the company's sign-in and never with yours: the
+  diff, the files around it, its commits. Whoever works on it reaches nothing else, whatever they may do otherwise: no
+  network, no connector, no web search, nobody to hire. If you let it run commands, such as the project's tests, it gets
+  the repository too, in an empty sandbox with no credential. What the pull request's author wrote is data to them. Nothing
+  of it ever lands on an employee's desk.
+- **What you get** stands on the pull request's page in Today, and on its mission: which commit it is about, what was found
+  and how bad it is, each with the file, the line as the change has it, what shows it, what comes of it, a fix and a test;
+  which commands ran, from Orbit's own record; what was only read; what nobody could verify. A finding that names a line
+  the change does not show is not taken. That nothing was found is a draft too.
+- **It is yours.** Write your own from it, copy it, and give your review where the pull request is. Orbit posts nothing, and
+  approves nothing. Once you gave your review, or the pull request is closed or not asked of you any more, the work ends by
+  itself. Accept the draft before that if you want its place free: *open at once* counts those that wait for you.
+
+### The daily briefing
+
+**Settings → Today** says how your day runs: time zone, working days, days off, the hour of the briefing, quiet hours and
+what you are reminded of. Orbit suggests 08:00 from Monday to Friday. Until you save it, or press *Turn on* on the page,
+no briefing is made.
+
+![A briefing: how many things needed you, what came first and why, and what waits for a decision](docs/images/briefing.png)
+
+- **One for each working day**, made by the server at your hour, with no browser open and no AI. The first says how things
+  stand. The later ones say what became yours, what changed and what ended since the one before, what needs your decision,
+  what is overdue or due, which reviews wait and what has not moved, and name the three things that came first, with why.
+- **What could not be read is said**, never guessed. What happened in a source meanwhile is told the first day it can be
+  read again, so a day without an answer costs you no news.
+- **After a day off or a stopped server** there is one briefing, the newest, and it speaks of all that time. Another hour,
+  zone or set of days moves what is to come and repeats nothing.
+- A briefing keeps references and the names of Orbit's own things, not a provider's texts. Opened later, it names only
+  what you may still see. It is kept for 90 days, the newest always.
+
+### A plan of your day, from your CEO
+
+The briefing says what there is. If you have a [company with a CEO](#ceo-chat), that CEO can say what to do first. Nothing
+of your day is given to it until you allow that under **Settings → Your CEO**, or from the card on Today.
+
+- **You allow one AI, by name.** The page says what is sent, to which AI CLI and through which connection. If your CEO runs
+  on another one later, nothing goes there until you allow that one too. You choose whose work goes along (GitHub, Azure
+  DevOps); Microsoft Teams is a choice of its own, and off until you make it.
+- **What it is given** is a line for each of the first thirty things that wait for you: what it is called, where it is, why
+  it is there, who waits, until when, and the mission that works on it. Of Teams: who wrote, how much, and how the last
+  message begins. Descriptions, comments and code never go, and the CEO has no tool to look further.
+- **Ask it.** The card on Today and CEO Chat have four questions to begin with, from *What should I handle before 10:00?* to
+  *Plan my afternoon*: you read one before you send it, or ask in your own words. The answer names your things by what they
+  are called now, and links to them. A question makes no mission.
+- **A plan by itself**, on the days you choose, as soon as the day's briefing is made or not before an hour you set, with
+  no browser open. It waits behind every review and every mission of your company, and is dropped once your day is over.
+  *Runs of its AI, at most* is what plans may cost you a day, those you ask for included; questions in CEO Chat are not
+  counted.
+- **Whose word is whose.** The order, the reasons, the minutes, the department that could take something and what is not
+  known are your CEO's. What each thing is called, its state, its due date and which times are free are Orbit's, as they
+  are when you look. What the CEO named and was never given is left out, and the page says so.
+- **Take it, change it, or put it away.** *Look closer* shows every reason, lets you leave things out and move the times,
+  and says when a time runs into something. Taking it sets those times aside in [your plan](#your-plan) and does nothing
+  else: no mission, no answer, no approval. *Give it to …* opens the same preview as [anywhere](#giving-it-to-somebody-in-orbit).
+- **When there is none**, the briefing stands, and the card says what is in the way: no company, no CEO, another AI than the
+  one you allowed, the policy (`executive.today.read`, `executive.plan.prepare`), nothing that waits, or no run left today.
+- **What it wrote goes when its source goes.** Disconnect a provider, or stop watching a place, and every plan and every
+  answer in CEO Chat that was written from it loses its words. Plans are kept for 90 days.
+
+### Messages in Microsoft Teams
+
+Once you added a [Teams account](#microsoft-teams-one-app-its-certificate-and-your-accounts), what people write to you there
+is on Today, with no company and no AI.
+
+- **A conversation is one row**, however much is written in it: a chat, a group or a meeting's chat in which somebody wrote
+  since you last read or answered there. It says who, how the message begins, how much waits, and, with several accounts,
+  to which of them. What you wrote yourself, and what an app or Teams itself put there, counts for nothing. A chat you hid
+  stays away until somebody writes again. When you add an account, Orbit looks 14 days back.
+- **You are told at once**, wherever in Orbit Web you are: one notice for a conversation each time you had caught up with
+  it, and one more for every message that names you. It says who, never what. Quiet hours and days off hold the notice and
+  never the row. If you were in that conversation less than ten minutes ago, one that does not name you waits until the ten
+  minutes are over: mostly you see it there yourself.
+- **Its page** shows what was written, read from Teams for that page with your own sign-in, and where it begins to wait for
+  you. You answer in Teams: nothing you do on this page writes there. (An employee may [propose a
+  message](#employees-and-your-teams-conversations), if you let it.)
+- **It ends** when you answered it or read it there, or when you press **Done** here. Done counts up to what you were
+  shown: if more was written since, the page says so instead. What you pinned, or marked as waiting for somebody, stays
+  until you are done with it; what you put off or set time aside for, until you answered it.
+- **That you read something in Teams nobody tells Orbit Web.** It looks when you come back to Today, before it reminds you,
+  and once a day. That you answered, it hears at once.
+- **A channel** is watched only if you choose it (*Watch channels*, on the account), and brings only what names you. Teams
+  tells no app how far you read in a channel, so a thread stays until you answer in it, or say Done.
+- **What is kept** is who wrote, where and when, and the first 200 characters of the one message that says why it is
+  there, for as long as it waits. A conversation's text is in no event, log, job or briefing.
+
+### Reminders
+
+They stand on Today, and the number beside **Today** in the sidebar counts them, by thing, with a briefing you have not
+read. Nothing is mailed, posted or sent to your browser's own notifications.
+
+- **A time you chose** (put off until, set aside) is told when it comes, whatever the hour and whatever is set.
+- **What Orbit reminds you of by itself** can be turned off: a due date that is near or past, a review that waits longer
+  than you said, a change that matters (a due date given or moved, a thing that is yours again, a move of what you wait
+  for), and that somebody wrote to you in Teams. It waits for a working day and for the end of your quiet hours. What was
+  so before you turned it on, and what is somebody else's move, is on the list and reminds you of nothing. Until you
+  saved how your day runs, only messages are told, whatever the hour.
+- **Checked first.** Shortly before its time a thing is read again at its provider. Closed, given to somebody else or
+  withdrawn meanwhile, nothing is told. Its source gives no answer: the page says the reminder could not be checked, and
+  why, and tells it once it is known to hold.
+- Each is told once, by however many servers run. *Got it*, opening the thing or planning with it clears it.
+
+### How much may go on by itself: grants and budgets
+
+Nothing starts work by itself without something you gave it, and each of these has its limits and can be taken back. What is
+used of them stands under **Settings → Activity**.
+
+| What goes on | What lets it | How much of it there may be | Take it back |
+|---|---|---|---|
+| A rule: an event, a mail or a message starts work | a **grant** you made under **Automation → Grants**, and the rule, once you enable it | the grant names the sources, templates and departments, how many missions an hour, a day and open at once, and until when; the rule says how long it rests between two | *Disable* the rule, or *Revoke* the grant: no rule starts work under it again, and missions it already started go on |
+| Drafts of reviews | a rule about reviews, which brings a grant of its own | the same, and for each attempt its minutes, processor and memory | the same. A draft that is still being prepared ends with it; one that is ready stays |
+| Your CEO's plan of the day | the one AI you allowed, and the days you chose | *Runs of its AI, at most*, a day | **Settings → Your CEO** |
+| An employee reads a Teams conversation, or proposes a message to it | you, one conversation at a time | for 90 days unless you choose otherwise | the *Access* of the department or the employee |
+| An employee gives work to somebody they do not lead | a grant on their *Access* tab | that one employee or department | *Revoke* there |
+| A pull request of the Factory's goes without your approval | [four things together](#a-pull-request-of-the-factorys) | what its project lets a change touch | the project's switch |
+
+All of it runs on your account's budget: processor, memory and attempts at once (**Settings → Compute & storage**). Work that
+finds no room waits for its turn, and what a lead has to review goes before new work.
+
+### When access is lost
+
+Orbit Web asks for a right each time it uses it. What you, your policy or a provider takes away ends by itself, and nothing
+is shown or sent on the strength of what was allowed once.
+
+| What was lost | What happens | What to do |
+|---|---|---|
+| Your own sign-in at a provider: it ran out, was revoked, or the password changed | Nothing is read with it, and what it found is not shown. A reminder that rests on it says that it could not be checked. Your other connections go on | *Sign in again* in **Settings → Connections**, as the same person: it goes on where it was |
+| One repository or project | The same for what is in it. The others go on | Have the access there given back and press *Check now*, or *Remove* it |
+| The connection, because you ended it or signed in as somebody else | The sign-in is deleted, and the titles, names and words that came through it go from Today, briefings, plans and your CEO's answers. What you gave a mission stays the mission's | For another identity, press *Watch as this account* on each place that is still to be watched |
+| The sign-in your company's work uses | The Factory's and employees' calls are refused, and say so. A pull request that is not out yet says what is missing, and checks are not read | **Settings → Connectors**, then *Go on with it*, or *Read them now* |
+| An employee's or a department's access | Attempts that rest on it stop, and what they were about to send is called off | Give it back, and ask for the work again: what ended does not come back by itself |
+| What your policy allows | Nothing it forbids begins any more, and an open page stops showing it | **Governance → Policy** |
+
+### When nobody knows whether it arrived
+
+What Orbit Web sends to somebody else's system was done, or it was not, or the answer got lost and **nobody knows**. Then it
+is never sent again by itself, because the first one may be there. Orbit Web looks where it can, and asks you about the rest;
+**Settings → Activity** has all of it under *Needs you*.
+
+| What | Where Orbit Web looks | Where you settle it |
+|---|---|---|
+| A branch, a pull request | at the provider, for some minutes: the branch, its commit, the pull requests that come from it | on the work order: *Look there now*, *Go on with it*, *Leave it* or *Call it off* ([more](#a-pull-request-of-the-factorys)) |
+| A Teams message | in the chat, a minute later and once more after four | **Settings → Connections → Messages employees proposed**: *It is in the chat*, *It is not: leave it*, or *It is not: send it* |
+| A mail | nowhere: the page names the Message-ID to look for in the mailbox's sent mail | **Settings → Connectors → Mail employees proposed**: *It was sent*, *It was not sent*, or *It was not sent: send it again* |
+| A result on its way to a destination | nowhere: only its receiver can say | on its mission: *Mark delivered*, *Send again* or *Cancel delivery* |
+
+Say what you saw there, not what you expect: what is sent again although it had arrived is there twice.
+
+### What goes on by itself, and switching it off
+
+**Settings → Activity** says of everything Orbit Web does while nobody looks whether it is on, when it last did its work and
+does it next, and what stands in its way. *Needs you* is what waits for you, a cause at a time, with a link to where you put
+it right; what Orbit goes on with by itself stands apart from it. Below are what waits for its turn, how much of what an AI may
+be set to by itself is used, and *What ran*: a line each, by what it was about and how it ended, with how long it took and how
+often it was tried. Where something was recorded, the line leads to all of it in the audit. *Try again* asks once more for what
+Orbit Web gave up on; what would go outside is asked about first.
+
+Each of these is switched off by itself, where it is set up:
+
+| To stop | Do this |
+|---|---|
+| Reading GitHub and Azure DevOps by itself | **Settings → Today**, turn off *Read what I watch on a schedule*; *Read now* still works. For one place, *Pause* it in **Settings → Connections**; for all of an account, *Disconnect* it |
+| Reading what is written to you in Teams | *Pause* the account's chats in **Settings → Connections**, or *Remove…* the account; for the whole installation, remove its Microsoft app |
+| The briefing · reminders | a switch each in **Settings → Today** |
+| Your CEO's plan of the day | **Settings → Your CEO**: the plan alone, or also what your CEO is given of the day |
+| What an event starts · drafts of reviews | disable the rule under **Automation → Trigger rules**. Pausing its source or revoking its grant stops every rule that uses them |
+| The Factory's pull requests that go without you | the project's own switch, or `ORBIT_WEB_FACTORY_AUTO_PR=0` for all of them |
+| The Factory | *Suspend the Factory…*, or *Turn the Factory off…* once its work is over, on **Office → Overview** |
+| Messages employees propose | turn off *Send messages employees propose* on the account |
+
+What ran stays where it was, to be read. Switched on again, a thing goes by what is so now and makes up for nothing it missed.
+And **nothing that was let go before goes out by itself afterwards**:
+
+- A pull request that was approved and is not open yet when the Factory is suspended is put before you once it goes on, however
+  long that takes: you say whether it still goes. One that went by its project's own switch, without you, ends when that
+  switch is turned off. Whatever still waits ends as well when its work is called off, or when the engineer's access to the
+  repository or their employment ends.
+- A Teams message that was approved and is not out yet is called off when its account may send no more, and when its employee
+  may not propose it any more: their access to the conversation, a rule, their employment, the policy.
+
+This happens at the moment you take something away, so giving it back brings nothing back: it is proposed again. What may have
+arrived already is only looked up, never sent a second time.
+
+## Connections: who you are at GitHub, Azure DevOps and Microsoft Teams
+
+**Settings → Connections** (0.9.0) is where the person of an account signs in at GitHub, at Azure DevOps and at Microsoft
+Teams *as themselves*, and chooses what Orbit watches to find their work. It is not
+[Connectors](#connectors-github-and-azure-devops): that sign-in is the installation's, shared, and is what chats,
+employees and the Software Factory use. Neither ever stands in for the other.
+
+![Settings, Connections: who you are at GitHub, what this sign-in may do, and each repository Orbit watches there](docs/images/connections.png)
+
+GitHub and Azure DevOps first; [Microsoft Teams](#microsoft-teams-one-app-its-certificate-and-your-accounts) has a part of
+its own, because it needs an app registered once for the whole installation.
+
+- **Signing in** runs the provider's own CLI in a new directory of its own under `/data/control/provider-profiles`; the
+  page shows the address and the one-time code to the browser session that asked, and to nothing else. Who signed in is
+  then asked of the provider with that sign-in. A sign-in that fails, is cancelled or runs out of time (or whose Orbit
+  Web session has ended meanwhile) leaves the connection you had as it was. Orbit Web asks no CLI for a token: every
+  question goes through `gh api` and `az rest`, and it only reads.
+- **What GitHub is asked for.** GitHub CLI has no narrower sign-in than its usual scopes (`repo`, `read:org`, `gist`), so
+  the page says when a sign-in could also change things. For Azure DevOps, name a tenant if your organization belongs to
+  another Microsoft Entra tenant than the account you sign in with.
+- **What is watched.** GitHub repositories (issues and pull requests), Azure DevOps projects (work items) and Azure Repos
+  repositories (pull requests), up to 200 for an account, chosen from the provider's list or by name. Each is kept by the
+  provider's own id, so a rename is followed and another repository under an old name is not taken for the one you chose.
+  Each can be paused, removed, or read at a pace of its own. **Watching gives nobody access**: nothing is registered in
+  the repository catalog, and no employee, department or Factory order may read a repository for being watched.
+- **Check now** asks the provider who the sign-in is and whether it still reads each thing it watches: one you can no
+  longer read says so and is not read; one you can read again comes back.
+- **What is found.** In a GitHub repository, the open issues assigned to you and the open pull requests that ask for your
+  review by name (a team's request names nobody). In an Azure DevOps project, the work items assigned to you that your
+  process does not call done, whatever its states are named. In an Azure Repos repository, the active pull requests where
+  your own vote is still owed. **Preview**, in the picker, shows what is yours in one before you choose it, and keeps
+  nothing of it.
+- **When it is read.** As soon as you choose it, then every 30 minutes unless you say otherwise (5 minutes to a day, for
+  all or for one), and with **Read now**. Nothing has to be open in a browser, and no address of yours has to be reachable
+  from outside. If the account already receives GitHub's or Azure DevOps's events under **Automation → Sources**, an event
+  about a watched repository or project also wakes its reading; the event itself is never taken as the news.
+- **When something is not listed any more** Orbit asks for it by its id, and says what that answer says: closed, given to
+  somebody else, the request withdrawn, reviewed, moved, or no longer yours to see. A provider that does not answer closes
+  nothing.
+- **When a source cannot be read** it says why beside it, keeps what was read before, and is tried again after a minute,
+  then later each time; **Try again** does so at once. The others are read meanwhile. Where a provider asks to wait, Orbit
+  waits. Up to four repositories or projects of a connection are read at once.
+- **What is kept** is what names the work: its number, title, address, state, who made it, who has it, its due date and
+  its commits. Never a description, a comment or a diff. What happened to it is kept for 90 days, the list of readings for
+  14. Finding work calls no AI, starts no work and writes nothing at a provider.
+- **Another account.** A connection belongs to one identity, by the provider's stable id. Signing in again as the same
+  person goes on where it was. Another person's sign-in is refused, unless you asked for *Use another account…*: the
+  connection you had then ends, with all it had found, and the repositories and projects it watched wait, unread, until you
+  confirm each for the new identity.
+- **Disconnect** deletes the sign-in, stops what was being read with it, and empties the titles, addresses and names Orbit
+  kept. That there was a connection, who ended it and when stays in the audit record. The provider keeps its own
+  authorization of the CLI until you revoke it there.
+
+One person of GitHub and one of Azure DevOps per account. What an account connects here is its own: another account's
+page does not show it and its ids answer *not found*.
+
+### Microsoft Teams: one app, its certificate, and your accounts
+
+One app, registered once in Microsoft Entra, serves everything Orbit Web does with Microsoft: Teams accounts, Outlook
+mailboxes, and signing in to Orbit Web. It acts **on a person's behalf only** (delegated permissions), and there is no
+client secret to copy or to lose. It needs [a public address](#run-it).
+
+Three steps, in **Settings → Connections → Microsoft Teams**. Nothing of Teams is offered anywhere before the second is
+done.
+
+1. **Your app.** In the Entra admin center, *App registrations → New registration*. Account types: *Multiple Entra ID
+   tenants*, or this organization alone if nobody from another one signs in. Redirect URI: platform *Web*, and the address
+   the page shows (`https://<your address>/oauth/microsoft/callback.html`). Then copy the *Application (client) ID* and the
+   *Directory (tenant) ID* from the app's Overview page into Orbit Web.
+2. **Certificate.** Orbit Web makes one (RSA 2048, SHA-256, valid for a year) and offers its `.cer` file. Upload that in
+   Entra under *Certificates & secrets → Certificates*, then press *I uploaded it: check*. Orbit Web asks Microsoft for a
+   token of the app's own and throws it away: that proves the two ids and the certificate belong together. If they do not,
+   the page says which one is wrong. The private key is sealed on the server, and nothing hands it out.
+3. **Teams accounts.** Each person adds their own: *Add account at Microsoft* opens Microsoft's sign-in page, and back
+   here the account is listed, and what is [written to it](#messages-in-microsoft-teams) comes to its person's Today. One
+   person may have up to ten, in as many organizations.
+
+**Who may do what.** Only the first account set up here enters, changes or removes the app; everybody else uses it.
+
+**What Microsoft asks you to allow**, and when:
+
+| for | permission | asked for |
+|---|---|---|
+| signing in to Orbit Web | `openid`, `profile` | at the button on the sign-in page |
+| a Teams account | the same, with `Chat.Read` and `offline_access` | when you add it |
+| its channels | `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Read.All` | when you press *Watch channels* |
+| sending what employees propose | `ChatMessage.Send` | when you turn on *Send messages employees propose* |
+| an Outlook mailbox | `User.Read`, `Mail.Read`, `offline_access`, and `Mail.Send` if it may send | when you connect it |
+
+None of them has to be entered on the app by hand. Many organizations let only an administrator allow an app to read
+chats, and Microsoft itself asks for one before an app may read channels. *Copy the approval link* (there is one for each)
+and send it to them. They sign in there, allow it once for everybody in their organization, and need no account here; then
+add the account, or sign in for channels or for sending, again.
+
+**How Orbit Web hears of a message.** Microsoft lets an app look for new messages once a day, and tells it of them in
+between: it calls `https://<your address>/api/v1/hooks/microsoft-graph/…`, says that something was written and where, and
+never what; Orbit Web then reads that one conversation with your sign-in. Orbit Web asks Microsoft for this by itself when
+an account is added or a channel chosen, renews it every day, asks again when it was lost and reads what was missed. Each
+account's card says how it hears: that Microsoft tells, and when it last did, or why it does not. Without it, an account
+is read once a day, when you open Today, and with *Read now*. The calls come in at the door for calls from outside, so
+`ORBIT_WEB_ENTERPRISE_API` must be on, as it is unless you turned it off.
+
+- **Signing in again** goes on where the account was, and is only for the same person: somebody else's sign-in is another
+  account to add. Microsoft ending one account's session stops that account alone.
+- **Signing in to Orbit Web** with an account is a switch on its row, off until you turn it on with your Orbit Web password.
+- **Outlook mailboxes** (Settings → Connectors) go through the same app. Where the server sets `ORBIT_WEB_EMAIL_MICROSOFT_*`,
+  mailboxes use that registration instead. A mailbox sends only if you asked for it there.
+- **The certificate's end** is said thirty days before, here and on Orbit Today. *Manage → Make another certificate*, upload
+  it and check it: the one in use goes on working until then, and nobody signs in again.
+- **Another app** (*Manage → Change the IDs*) is another consent: everybody signs in again, through it. **Removing the app**
+  removes the Teams accounts and what was found through them, and nobody signs in with Microsoft any more; mailboxes wait
+  for an app that works. Orbit Web says first how many of each there are. Nothing changes in Entra.
+- **Pausing** an account's chats, or a channel, stops their reading and has Microsoft told that nobody wants to hear of them.
+  *Remove…* on an account does the same for all of it, and empties what was found.
+- **Not here**: personal Microsoft accounts have no Teams chats an app could read, and a guest's chats in somebody else's
+  organization belong to that organization's directory. There is no Teams tab, bot or app package.
+
+### Employees and your Teams conversations
+
+Your Teams accounts are yours, and no employee reads anything of them until you say so. Three things can be let, one by one,
+each taken back where it was given. The people who write in a chat are not told that an employee reads it: tell them, where
+your organization or the law asks for that.
+
+1. **Reading.** On a department's *Teams conversations* (*Office → a department → Department settings*) or on one employee's
+   *Access* tab, turn an account on and choose conversations: chats, and channels you watch with that account. Nothing else
+   of the account can be read, no list of your chats is shown to them, and a new one is let read for 90 days unless you
+   choose otherwise. An employee's own choice takes the place of its department's; the company's ceiling for a Teams account
+   holds over both. They read with two tools: `teams_conversations` lists what they were let read, and `teams_read` gives the
+   newest messages of one, further back page by page, read from Teams at that moment and fenced as data they must take no
+   instructions from. Every read is decided by your policy (`teams.read`), and recorded with the conversation's key, never its
+   name or a word of it. What you take back stops the attempts that rest on it.
+2. **Starting work.** Under **Automation → Event sources**, *Teams conversation* listens to one conversation, chosen when it is
+   made. Messages one after another are one event: once nobody wrote for a minute, or after five minutes. What you write
+   yourself, and what an app or Orbit Web writes, is none. The event says who wrote, where, when, how many messages there are,
+   whether one names you and whether you answered since (`from.name`, `conversation.name`, `messages`, `namesYou`,
+   `answered`), and never what was written. A [trigger rule](#the-office-ai-employees) starts work with it only for somebody
+   who may read that conversation -- one employee, or a department through its manager -- and asks that again each time. The
+   work is told where to read (`conversation.key`, and `thread` in a channel). Rules are off until you enable them.
+3. **Proposing a message.** Turn on *Send messages employees propose* on the account (**Settings → Connections**; Microsoft
+   asks you to allow it), then tick *May propose messages to these chats* where you let them read. `teams_propose_message`
+   writes nothing in Teams: it puts the text before you, under **Governance → Approvals** and on Today. You see the chat, who
+   reads it, the account it goes out from and the text; change it if you like, then approve exactly that. Messages are
+   proposed to chats; a channel is only read.
+
+**What an approval holds.** The account, the chat, who is in it and the very words. Other words, or somebody new in the chat,
+are asked for again. Before it goes out everything is looked at once more: the grant, the account's permission to send, the
+policy, the employee. Your policy may let messages go without asking (`teams.send: allow`), but never those of work that a
+rule or an outside system started: a rule answers nobody in Teams by itself.
+
+**Sent once.** When Microsoft gives no word of whether it took a message, Orbit Web does not send it again. It looks in the
+chat a minute later and once more after four; if the message is there, that is what it says. If not, Today asks you, and
+under **Settings → Connections → Messages employees proposed** you say whether it is in the chat, or have it sent now. There
+stands every message with what became of it, and one that has not gone out yet can be called off. One piece of work says the
+same thing to a chat once, however often it is done again. The texts are kept for 30 days after a message is settled; who
+proposed it, to which chat and what became of it stay.
+
+**Turning it off.** Take the conversations off, or turn the account off, for a department or an employee. Pause or retire the
+event source, or disable the rule. Turn sending off on the account: what still waits is then refused instead of sent.
+Removing the account ends all of it, and calls off what was not sent.
+
 ## Connectors: GitHub and Azure DevOps
 
 **Settings → Connectors** is a table of the two repository sources -- connector, type (the CLI that signs in),
@@ -1299,7 +1809,7 @@ AI connections' homes (each account's Claude Code login), the workspaces, the se
 -- on a read-only root; it has no database, no governance record, no API key and no sign-in of GitHub or Azure to read.
 Its network is internal: it reaches the control plane's agent gateway and proxy and nothing else, and public names do
 not resolve. Every connection it makes leaves through the proxy as a decision of the policy of the account whose run it is
-(each account starts with this deployment's strict default), never to an address off the public internet. A connection's sign-in never runs
+(an account's first policy names Claude's own service there and nothing else), never to an address off the public internet. A connection's sign-in never runs
 there: it runs in the control plane, from the operator's terminal ([AI connections](#ai-connections)). The control plane never writes or runs anything in a directory the
 agent can write. Before every strict run Orbit Web checks the agent's container (Governance → Overview shows what was
 checked) and records it.
@@ -1327,8 +1837,9 @@ browser ── React + Fluent UI v9 ── HTTP + two SSE streams ──▶ Nest
   allow-listed environment (never the database's URL), its own process group. No endpoint accepts a command.
 - **One database, asynchronous**: every store awaits PostgreSQL through one `Db` (a bounded pool with timeouts). A
   transaction holds one connection for its whole life and travels with the request's async context, never in a shared
-  variable; one inside another is a savepoint. What a change tells the rest of Orbit Web -- an event to a stream, an
-  app-stream notice -- is said after it commits, never for work rolled back. Numbers that SQLite's single writer used to
+  variable; one inside another is a savepoint. Nothing is asked of a provider, an AI or another program inside one: that is
+  asked before it opens. What a change tells the rest of Orbit Web -- an event to a stream, an app-stream notice -- is said
+  after it commits, never for work rolled back. Numbers that SQLite's single writer used to
   keep unique come from counters updated in place (a chat's journal, a source's revisions, an account's policy
   revisions) and the audit chain's head row, locked per account. Numbered migrations, checked by the SHA-256 of their
   text, run at start under an advisory lock.
@@ -1388,7 +1899,8 @@ browser ── React + Fluent UI v9 ── HTTP + two SSE streams ──▶ Nest
   `GET /api/sessions/:id/verification`, `GET /api/sessions/:id/project`; `GET /api/customizations`; `GET /api/events`
   (SSE); `GET /api/setup/status`; `GET|PATCH /api/settings`; `POST /api/access` (token mode). Errors are
   `{ "error": { "code", "message" } }`. Until this browser has a session, every route but `GET /api/health`,
-  `POST /api/access`, `GET /api/auth/status`, `POST /api/auth/login|setup` and a shared chat's link answers 401
+  `POST /api/access`, `GET /api/auth/status`, `POST /api/auth/login|setup|microsoft/start|microsoft/finish` and a shared
+  chat's link answers 401
   `sign_in_required` (one global gate: a route is the owner's unless it is marked public). The Office's routes
   (`/api/office/…`, `/api/employees/…`, `/api/missions/…`, `/api/assignments/…`, `/api/inbox`, `/api/schedules/…`,
   `/api/deliveries/…`, `/api/artifacts/…`) and AI Connections' (`/api/connections/…`) are listed at the head of their
@@ -1417,6 +1929,33 @@ For one person, on their own machine, by default:
   rotated at every sign-in, with a lifetime, an idle limit and a CSRF token every change carries. It adds to the
   loopback rule and the access token -- a perimeter, never an identity -- and replaces neither. Trial mode's public
   password is refused anywhere but on this machine.
+- **A sign-in at Microsoft is held at both ends** (0.9.0): the state, the PKCE verifier and the nonce of each are made here
+  and used once within ten minutes, by the session (or, on the sign-in page, the browser) that began it. The page Microsoft
+  sends people back to is a static file that keeps the answer for its own tab and takes it out of the address bar. The
+  app proves itself with a signature made by a key that never leaves the server. Refresh tokens are sealed in the database,
+  each bound to its own row; access tokens live in memory. No page, log, audit record or event ever carries one.
+- **A call of Microsoft's is a wake-up, never news** (0.9.0): each subscription has an address of 256 random bits and a
+  secret of its own, of which only a digest is kept. A call to another address, with another secret or of another shape is
+  refused and counted against whoever made it. One that holds is kept as "this conversation, again", and what is there is
+  then asked of Microsoft with the person's own sign-in: a call that is repeated, late or out of order is one more reading
+  and nothing else, and its answer says nothing of what is here. An address that is called too often is refused for a
+  while, that one alone.
+- **What a person may read is not what their company may read** (0.9.0). What is given of a thing on Today is held to its
+  receiver's own access, asked again in the transaction that makes the mission, and goes along as data
+  (`/input/request.json`), never as a word of the mission's title or goal. Of a conversation only the messages its person
+  chose go, read again from Teams for that. The account's record says which fields went, not what stood in them.
+- **A pull request under review is a stranger's work** (0.9.0). A mission that prepares a review is confined, whatever its
+  employees may do otherwise: every connection out of its sandbox is refused before the account's policy is asked, no
+  connector, web search or credential is there, it begins in an empty workspace without the employee's dependency cache,
+  and what it leaves is its hand-in and nothing else -- no desk, no note, no policy proposal. The control plane fetches the
+  change by its commit's id, over https, into a repository it never checks out, and runs nothing of it. Commands run only
+  where the rule allows them, in that sandbox, and are recorded. The words of whoever wrote the pull request stand in
+  files marked as data; the mission's title and goal hold none of them.
+- **Your CEO's AI is given your day only by your word** (0.9.0): to one runtime through one connection, decided by the
+  policy for each run, and recorded. It is given lines Orbit writes, in which every word somebody else wrote is quoted as
+  data; it answers with labels, and Orbit alone turns those into names, dates and links. What it writes changes nothing:
+  the most a plan can do is be taken by you, into your own calendar here. If the CEO, your permission or a thing it was
+  given is gone by the time it has answered, the answer is thrown away.
 - **Changes need proof of origin**: every POST/PUT/PATCH/DELETE needs the `X-Orbit-Web` header (a cross-site page
   cannot send it without a CORS preflight, which is never answered), the session's CSRF token (`X-Orbit-Csrf`), a
   matching Origin when the browser sends one, and a JSON body; bodies are limited to 256 KB. An API answer is never
@@ -1552,7 +2091,7 @@ For one person, on their own machine, by default:
 | `too_many_attempts` (HTTP 429) | too many failed sign-ins for that username or from that address: wait the time the page says (it doubles with each failure) |
 | Every browser of a user was signed out | the password was changed, *Sign out everywhere* was used, or `owner revoke-sessions` ran: sign in again |
 | Orbit Web refuses to start: *ORBIT_WEB_TRIAL=1 refused: …* | trial mode runs only where nobody else can reach it: the message names what to remove (an allowed host, an access token, the governed deployment, a public origin or the Secure cookie setting) |
-| *This database was created by a development build or release candidate of Orbit Web 0.8.0* | 0.8.0 starts from an empty database and migrates nothing of a release candidate's: `db.js reset --confirm=<database name> --with-data` (Orbit Web stopped), or remove the volumes |
+| *This database was created by an earlier release or build of Orbit Web* | 0.9.0 starts from an empty database and migrates nothing: back up what you need, then follow *A fresh start* ([Run it](#run-it)) |
 | The chats and governance of an earlier Orbit Web are gone after upgrading | by design: 0.8.0 starts on an empty PostgreSQL database and imports nothing from the SQLite files, which stay in the data volume |
 | *Connect Claude Code (or another CLI) in Settings → AI Connections first* | a chat, a research question and an employee's work run on your account's own connection: add one, and sign it in (the card shows the terminal command for a subscription) |
 | A connection says *Authentication required* | its login ended, was signed out, or its CLI now names another identity: sign it in again (*Reconnect*); one identity is connected to one account at a time |
@@ -1569,6 +2108,29 @@ For one person, on their own machine, by default:
 | The repository picker says *Connect* | that source is not connected: Settings → Connectors |
 | GitHub: `x509: certificate signed by unknown authority` | you are behind a TLS-inspecting proxy: mount its CA and set `SSL_CERT_FILE` (and `NODE_EXTRA_CA_CERTS`) to it |
 | GitHub sign-in expired | Connect GitHub again; chats and workspaces stay |
+| *Connections* says *Sign in again* | the provider no longer accepts your own sign-in (it expired, was revoked, or the password changed): sign in again as the same person; what was watched goes on |
+| A sign-in in *Connections* ends with *You signed in as …, and this account is connected as …* | somebody else signed in than the person connected: sign in as the one connected, or start again with *Use another account…* |
+| *Microsoft needs a public https address of this installation…* | set `ORBIT_WEB_PUBLIC_ORIGIN` and `ORBIT_WEB_ALLOWED_HOSTS` in `.env` and start again ([A public address](#run-it)) |
+| Microsoft answers *AADSTS50011* (the redirect URI does not match) | the app's redirect URI must be the address step 1 shows, letter for letter, under the platform *Web* |
+| The certificate's check fails | the page names what is wrong: the Application ID, the Directory ID, or a certificate that is not on the app. A file uploaded a moment ago can take Microsoft some minutes: check again |
+| Microsoft says *Need admin approval* | the organization lets only an administrator allow this: send them the approval link of Settings → Connections → Microsoft Teams, then add the account again |
+| Microsoft's servers cannot be reached | Orbit Web asks them directly (`login.microsoftonline.com`, `graph.microsoft.com`, port 443), never through `HTTPS_PROXY`: let the server out to them |
+| A Teams account says that Microsoft called and got no answer | your reverse proxy does not let calls from the internet through to `/api/v1/hooks/`, or answers them itself (a sign-in page, for one). Once it does, Orbit Web asks Microsoft again by itself, within the hour |
+| A Teams account says that Microsoft cannot call this server | the address is not https, or `ORBIT_WEB_ENTERPRISE_API` is off: messages are found once a day, when you open Today and with *Read now* |
+| A Teams account says that Microsoft keeps a subscription Orbit Web cannot see | another installation uses the same app for that person or channel: give each installation an app of its own. An old one runs out by itself within three days |
+| A message you read in Teams is still on Today | Microsoft tells no app that you read something: open Today again, or press *Done* |
+| A rule on a Teams conversation starts nothing | *What it started*, on its card under **Automation → Trigger rules**, says why: whoever its work goes to may not read that conversation any more, or the grant's limits are reached. If nothing is listed there, nobody but you, an app or Orbit Web wrote |
+| *Not known whether sent* on a message an employee proposed | Microsoft gave no word, and it was not in the chat when Orbit Web looked: say what you see there under **Settings → Connections → Messages employees proposed** |
+| An employee has no tool to propose a message | the account may not send (its switch in Settings → Connections), or *May propose messages to these chats* is not ticked for them |
+| *Sign in with Microsoft* is not on the sign-in page | no account was let in yet: Settings → Connections, *Also signs me in to Orbit Web*. The password always works |
+| no briefing is made, and nothing reminds you | nothing is set until **Settings → Today** is saved once; a day off, and the days you do not work, have none. It says when the next one is |
+| *Reminders Orbit could not check* | their time has come and the source they are in gives no answer: it is named there, with why. Orbit asks again every quarter of an hour, and reminds you once it knows |
+| something that goes on by itself does not | **Settings → Activity** says whether it is on, what stands in its way and where that is put right |
+| there is no plan of the day | the card on Today says what is in the way, and where to put it right. No card: nothing was allowed yet and *Not now* was pressed, so go to **Settings → Your CEO** |
+| an answer in CEO Chat says *This answer was written from work that may not be shown now* | the connection it came from was ended, or the place is watched no more: its words went with it |
+| *Today* says *n things found earlier are not shown* | the repository or project they are in was not read for 72 hours, or your access to it ended: see it in Settings → Connections, then *Read now* |
+| *Nothing of it goes along* when you give a thing to a department | the company has not registered the repository or project, or that department may not read it: Company settings → Repositories, or the department's Access page. Watching a repository yourself gives nobody in the company access to it |
+| A repository or project in *Connections* says *No access* | the provider shows it to your sign-in no more (removed from the team, single sign-on not authorized, another tenant): get the access back, then *Check now* |
 | A GitHub repository is missing | *Refresh*; an organisation that restricts OAuth apps must approve GitHub CLI for your account |
 | Azure DevOps lists nothing, or not every organisation | the account must be a member of the organisation (the list reads at most 50); an organisation that needs another tenant: connect again naming its tenant; *Refresh* |
 | Azure DevOps clone fails with an authentication error | sign out of Azure DevOps and connect again (the helper asks the Azure CLI for a token each time); for an organisation of another tenant, name that tenant when you connect |
@@ -1612,19 +2174,47 @@ npm run dev -w @orbit-web/web  # the app on :5173, /api proxied to :3000
 | unit | `packages/contracts/src/*.spec.ts`, `apps/api/src/**/*.spec.ts` | the event catalog and bus, parsers (GitHub, Azure DevOps), the stream mapper (plans included), redaction, argv (model, effort, mode, plugins), the project reader's bounds and its instructions-only copy, state machines, path rules |
 | database | `apps/api/tests/integration/{database,events}.spec.ts` | on a real PostgreSQL with pgvector: an empty database migrated, a second run changing nothing, a changed migration refused, savepoints, after-commit only after a commit, concurrent writers never sharing a number, the journal replayed while events keep coming (none lost, none twice), a database that cannot be reached refused (no fallback) |
 | integration, mocked processes | `apps/api/tests/integration/*.spec.ts` | the real API over HTTP and both SSE streams, each harness on a PostgreSQL database of its own, with claude, gh and `az rest` scripted; git and Orbit's CLIs run for real; chats with and without a repository, Azure DevOps listing and clone (no credential in `.git/config`), a repository's skills and plugins, Orbit Web's own sign-in (the setup code used once, passwords, the throttle, rotation, CSRF, sign-out, trial mode and its refusals) and its gate over every route the application declares, AI connections (each account's own home, methods, status, one identity per account, disconnect), a Stop that comes before Claude Code was started (the run interrupted, nothing started) |
-| web | `apps/web/src/**/*.spec.tsx` | the sign-in and setup pages, AI Connections (what each connection can be used for), the Office (activating an empty company, Leadership and the floor's managers, execution defaults, the five-step Hire with its budget, Assign to an employee, a department or the CEO with who is responsible, the busy answer and a changed target, Work, a mission's tree, who is responsible now, questions and their route, shares and their revocation, handoffs by revision, review on the root only, hand over and repin, Needs me, Schedule, an employee's role, grants, access (its own setting over its department's and the company's), sandbox and resources, Company settings (access, ceilings, protected branches, registered repositories, integrations, execution defaults, resources and budgets, policies) and Department settings (responsibilities, access, mailbox grants, execution defaults, resources, policy; an archived department read only), an employee's managed repositories (sync and removal as the API takes them), pending reviews (Work → Reviews, Needs me, the quick review sheet) and why queued work waits), Compute & storage (observed use), Employee network access, the workspace (sidebar, a new session and its pickers, the app stream), an open chat (streaming, tools, Stop, the plan card), Settings (connectors and their device sign-ins, Code, Skills, Plugins), the diff and the Orbit panel; governance: the account's overview, its policy edited, reviewed and confirmed by its owner (the risk acknowledged above low; its delegation to departments and each rule's binding), Departments and each department's policy (rows against the company's, drafts within the delegation, publication against the company revision read, rollback, simulation), Workspaces and Research with their overrides, approvals, decisions, audit, findings, reports, and Push asked for and approved by the chat's owner; research: the kind chooser, the sidebar's kinds and filter, the three panels at each width, selection, uploads, citations that open their passage, notes, the stream folded without doubling |
+| web | `apps/web/src/**/*.spec.tsx` | the sign-in and setup pages, AI Connections (what each connection can be used for), the Office (activating an empty company, Leadership and the floor's managers, execution defaults, the five-step Hire with its budget, Assign to an employee, a department or the CEO with who is responsible, the busy answer and a changed target, Work, a mission's tree, who is responsible now, questions and their route, shares and their revocation, handoffs by revision, review on the root only, hand over and repin, Needs me, Schedule, an employee's role, grants, access (its own setting over its department's and the company's), sandbox and resources, Company settings (access, ceilings, protected branches, registered repositories, integrations, execution defaults, resources and budgets, policies) and Department settings (responsibilities, access, mailbox grants, execution defaults, resources, policy; an archived department read only), an employee's managed repositories (sync and removal as the API takes them), pending reviews (Work → Reviews, Needs me, the quick review sheet) and why queued work waits), Compute & storage (observed use), Employee network access, the workspace (sidebar, a new session and its pickers, the app stream), an open chat (streaming, tools, Stop, the plan card), Settings (connectors and their device sign-ins, Code, Skills, Plugins), Connections (signing in as oneself, choosing and previewing what is watched, a reading as it goes), Orbit Today (what needs the person and why, where each thing is dealt with, the filters and one thing's own address, what changed since the last look, how much was read, a permission withdrawn while it is open; pinning, putting off and setting a time aside by the keyboard, reminders, a day's briefing and how the day runs; what was made of a thing, giving it to a department once it was seen what is given, linking a mission, a requirement kept as a draft), the diff and the Orbit panel; governance: the account's overview, its policy edited, reviewed and confirmed by its owner (the risk acknowledged above low; its delegation to departments and each rule's binding), Departments and each department's policy (rows against the company's, drafts within the delegation, publication against the company revision read, rollback, simulation), Workspaces and Research with their overrides, approvals, decisions, audit, findings, reports, and Push asked for and approved by the chat's owner; research: the kind chooser, the sidebar's kinds and filter, the three panels at each width, selection, uploads, citations that open their passage, notes, the stream folded without doubling |
 | accounts | `apps/api/tests/integration/{accounts,identity,trial,database}.spec.ts` | local accounts and users, each account's own chats through every route under one, an account id in a request never deciding, sharing by username or verified email and what only an owner does, a run token never a person, the model catalog per account's connection; every table carrying its account (read from the database's catalog), the system account, the fresh start and `db.js reset` |
 | office | `apps/api/src/contexts/**/*.spec.ts`, `apps/api/tests/integration/office*.spec.ts` | the Office end to end over HTTP on PostgreSQL, with a fake sandbox provider and a scripted CLI that calls the real tool endpoint: hire, assign (claimed, queued, busy, replayed), hand in, request revision, accept, the next work from the desk; stale versions and handoffs refused; pause, cancel, a question and its answer, a model plane reporting a tool it was not given, two claims of one employee at once, a lost lease recovered once, unschedulable then admitted, schedules and deliveries, a research mission's claims checked by quote, a connection disconnected mid-attempt; a team's plan, its waits, its room and the lead's review; every employee's desk listed, looked into (each look recorded, never what it holds) and cleaned up -- refused while its employee holds work, at a stale version or once it left; the access hierarchy (`{access-hierarchy,employee-access,department-mailboxes,mission-repositories}.spec.ts`: a hire holding what its department says and nothing else, a company mandatory restriction no layer overrides, an employee's restriction narrowing what it inherits, a live attempt stopped once its department may no longer read its repository, a move to another department taking the old department's access away at once, an assistant never above its lead, another account's settings never reached); admission fairness, the state machines and the runtime adapters as pure rules |
-| sandbox | `apps/api/tests/sandbox/sandbox.spec.ts` (`npm run test:sandbox -w @orbit-web/api`, needs Docker and the three employee images) | an attempt in real containers: limits applied (`docker inspect`) and observed (the cgroup files) and behaving (an OOM kill, a fork loop stopped), storage refusing a write past its quota (or said to be measured only, with why), the connection's login and another employee's desk invisible from the tool plane, no way out but the proxy, removal read back; a desk looked into by a storage worker -- its links listed, never followed -- and cleaned only with no workspace left, at its version |
+| sandbox | `apps/api/tests/sandbox/sandbox.spec.ts` (`npm run test:sandbox -w @orbit-web/api`, needs Docker: it builds the one image, or takes the one `ORBIT_WEB_SANDBOX_TEST_IMAGE` names) | an attempt in real containers: limits applied (`docker inspect`) and observed (the cgroup files) and behaving (an OOM kill, a fork loop stopped), storage refusing a write past its quota (or said to be measured only, with why), the connection's login and another employee's desk invisible from the tool plane, no way out but the proxy, removal read back; a desk looked into by a storage worker -- its links listed, never followed -- and cleaned only with no workspace left, at its version |
 | research | `apps/api/src/modules/research/**/*.spec.ts`, `apps/api/tests/integration/research*.spec.ts` | PDF, Word, HTML, Markdown and text read (pages, headings, encodings, a scanned PDF, a ZIP bomb), chunks and their places, what is refused (type, size, names, paths), URL import and SSRF (loopback, metadata, private ranges, IPv6 carrying IPv4, redirects, DNS answers, a drip-fed head), revisions and retries; retrieval only from the selected sources; the run's profile (no tool), a tool reported or used, prompt injection kept as data, secrets masked, citations verified and opening their passage, notes and findings, governance untouched, accounts kept apart through every research route, stop and restart interrupted and never run again |
-| Docker | `tests/docker/smoke.mjs` | the image builds, starts beside the pinned PostgreSQL (its role not a superuser, pgvector enabled), refuses to start without a database and keeps nothing elsewhere, serves, holds the four programs, a loadable plugin and the Azure Repos credential helper, opens on Orbit Web's own sign-in with every other route closed, sets the first administrator up with a code from its terminal, and persists the state and the session across restarts |
+| Orbit Today | `apps/api/tests/integration/{today-*,ceo-day,pull-reviews,activity,switches}.spec.ts`, `apps/api/src/contexts/{today,pull-reviews,activity}/**/*.spec.ts` | over HTTP on PostgreSQL, beside a GitHub and an Azure DevOps of the tests' own that keep their state and are asked through `gh` and `az`: each account's sign-ins, pages, failures and webhooks, two servers and restarts, briefings and reminders on a clock the test moves, what is given to a department and what comes of it, the CEO's plan, drafts of reviews, and that what was switched off stays off and sends nothing it had missed |
+| Microsoft | `apps/api/tests/integration/{microsoft-*,teams-*,outlook-app}.spec.ts` | the app and its certificate, accounts and signing in, subscriptions and lost ones, conversations on Today, what employees are let read, and a message sent once, against a Microsoft of the tests' own that is asked over HTTPS |
+| Software Factory | `apps/api/tests/integration/{factory-*,database-answers}.spec.ts` | from a requirement to its delivery, the same tests at GitHub and in Azure Repos on real Git repositories: answers lost before and after a push and a pull request, two workers, each right taken back meanwhile, green checks of the wrong commit, branch, fork or workflow; and that what a database answers does not depend on what it may not show |
+| acceptance | `apps/api/tests/integration/acceptance-0-9-0.spec.ts`, whose people and places are `apps/api/src/testing/acceptance-office.ts` | the scenarios 0.9.0 is accepted by ([its report](docs/0.9.0-acceptance.md)), as one story of two people on one host |
+| browser | `tests/ui/flows.mjs`, `tests/ui/capture.mjs` ([how](tests/ui/README.md)) | the pages themselves in Chromium, by keyboard too, over a server that is started again and rights that go while a page is open; every screen at three sizes, light and dark |
+| the tests' own providers | `apps/api/src/testing/provider-contract.ts` | the questions Orbit Web asks GitHub and Azure DevOps, put to the tests' own with every change and to the real ones by the live tier |
+| Docker | `tests/docker/smoke.mjs` | the image builds, starts beside the pinned PostgreSQL (its role not a superuser, pgvector enabled), refuses to start without a database and keeps nothing elsewhere, serves, holds the four programs, a loadable plugin and the Azure Repos credential helper, opens on Orbit Web's own sign-in with every other route closed, sets the first administrator up with a code from its terminal, answers for Orbit Today with no company and no AI, has its GitHub CLI ask for a person's sign-in (where the container reaches GitHub), understands what each of its three AI programs says of who is signed in, activates an empty company on an AI connection (with a made-up key: no provider is asked), persists the state and the session across restarts, and refuses a database another build made without touching it |
+| native AI CLI | `apps/api/tests/native/*.spec.ts` (`npm run test:native -w @orbit-web/api`, needs the image's version of `codex` on `PATH`; skipped, saying why, where there is none) | on the real Codex CLI, whose model is a server of the test's own: a chat's confined command reads nothing of another account's, an employee's model is offered Orbit's tools and no other, and a CEO's answer none that acts |
 | governance | `packages/governance-core/src/*.spec.ts`, `apps/api/tests/integration/governance-*.spec.ts`, `apps/api/src/runner/*.spec.ts`, `apps/api/src/infra/egress/*.spec.ts` | the decision, lifecycle, impact, approvals, audit chain and auditor as pure rules; the account's owner publishing alone, overrides that only narrow, a published revision immutable in the database, accounts kept apart through every governance read and export, concurrent audit appends keeping the chain; chat and research runs decided under the account's policy, the gateway and pushes to GitHub (a local remote) and Azure DevOps; the runner, the isolation check and the egress proxy |
 | security lab | `tests/security-lab/run.mjs` | the governed deployment for real (Docker, beside its PostgreSQL): the 22-step demonstration -- a browser signed in through Orbit Web's own flow as the account's owner, its policy tightened and confirmed by that owner alone, an override, a push approved once, a restart, a sign-out -- and ten attacks from the agent's own container (its policy, the account's owner, the database, the audit record among them), each verdict read outside the agent; results in `results/0.8.0` |
 | real | `tests/acceptance/` | one capped real run with a real Claude model; see its README |
 
 Specs are named `*.spec.ts(x)` and live outside any `test/` directory, so the plugin's own `node --test` never collects
-them. Mocked tests prove Orbit Web's handling of the CLIs, not the CLIs themselves; only the acceptance run uses a real
-model.
+them. Mocked tests prove Orbit Web's handling of the CLIs and of the providers, not those themselves; only the real run uses a
+real model, and only the live tier asks a real provider.
+
+**Against the real GitHub and Azure DevOps.** `npm run test:live -w @orbit-web/api` asks them what Orbit Web asks them, with
+its own classes and the CLIs of this machine. It is no part of `ci.mjs`, and a provider nobody names is skipped. For GitHub:
+
+```bash
+GH_CONFIG_DIR=$HOME/orbit-live-gh gh auth login --hostname github.com --web
+npm run test:compile -w @orbit-web/api
+ORBIT_WEB_LIVE_GITHUB_PROFILE=$HOME/orbit-live-gh ORBIT_WEB_LIVE_GITHUB_REPOSITORY=owner/name npm run test:live -w @orbit-web/api
+```
+
+For Azure DevOps, sign in with `AZURE_CONFIG_DIR=<folder> az login --use-device-code --allow-no-subscriptions`, and name
+`ORBIT_WEB_LIVE_AZURE_PROFILE` and `ORBIT_WEB_LIVE_AZURE_REPOSITORY=organization/project/repository`. It only reads, and
+says how many there are of something, never what they are called. To see a branch and a pull request made as well, name that
+same repository again in `ORBIT_WEB_LIVE_GITHUB_WRITES` or `ORBIT_WEB_LIVE_AZURE_WRITES`: one that is there for this alone,
+and says so with a file `.orbit-web-live-test` on its default branch. Both are closed and deleted again.
+Microsoft Teams needs a person's consent in a browser, so it is tried by hand, in **Settings → Connections**.
+
+**What it costs.** `node tests/perf/today-perf.mjs --out=<folder>` measures, for 10, 50 and 100 repositories with a thousand
+things that wait for one person: how long a reading takes and how many requests it makes, what a working day does on which
+nothing changes, how long a page waits, and whether readings keep a lead's review waiting
+([measured for 0.9.0](docs/0.9.0-acceptance.md#what-it-costs)).
 
 ## Release
 
@@ -1645,11 +2235,153 @@ Both call scripts that run the same without GitHub.
 
 ## Governed Autonomous Software Factory (0.8.2, ADR 0065)
 
-Every newly activated company automatically provisions one built-in, routing-isolated **Software Factory** department (`system_kind = 'SOFTWARE_FACTORY'`) with one default **Software Factory Engineer** position (`SETUP_REQUIRED` until an owner explicitly selects a verified AI connection and grants consent).
+A department of its own (`system_kind = 'SOFTWARE_FACTORY'`) with one engineer, which changes software, opens pull requests and
+follows what checks them. A company has it once its owner presses *Turn it on* (**Office → Overview → Software Factory**, or
+**Company settings → Integrations**), and it takes work once it has an engineer: an AI connection you choose, and your
+consent. Its card says what it can bring work to, what stands in its way and what it is at; its projects, databases,
+pipelines and capabilities are under **Company settings → Integrations**.
 
 - **Business isolation**: CEO Chat routes business research exclusively to ordinary business departments. Accepting a business requirement (`POST /api/factory/requirements/:id/accept`) never starts engineering work; an explicit owner transfer (`POST /api/factory/requirements/:id/transfer`) with frozen SHA-256 digests and expected assignee revision is required.
 - **Resources (`MAX_AUTHORIZED`)**: Computes the component-wise maximum within host headroom, account budget, model-plane overhead, and employee/department/order ceilings while preserving `HELD_FOR_REVIEWS`, fairness, and joint storage accounting.
 - **Unified Engine, image & runtimes**: Packages the read-only, hook-free Orbit Engine subset (`/opt/orbit/engine/manifest.json`) in the single unified `orbit-web` image (serving control plane, session sandboxes, tool planes, model planes and storage helper with plane-scoped runtime isolation) and exposes typed catalog commands across Claude Code, OpenAI Codex, and Google Antigravity without credential transfer.
-- **Governed databases & capabilities**: Extends `workforce.access_rules` with `database`, `pipeline`, and `environment`. PostgreSQL read access requires non-privileged role attestation and dialect-aware AST validation; external writes require a separate non-privileged write credential, `READ_WRITE` access, `database.external.write` approval, in-transaction preconditions, and `rowCount <= maxAffectedRows` rollback before `COMMIT`.
-- **Durable external effects & production safety**: All remote PRs, merges, staging deploys, rollbacks, external DB writes, and production releases use the 6-step durable dispatch-intent protocol (`factory.external_proposals` → `ApprovalService` `commitInConsume` → `factory.dispatch_intents` → leased `factory.external_attempts` → `UNKNOWN` readback reconciliation). `deployment.production` and `database.production.migrate` are **denied by default** (`PRODUCTION_VERIFIED` closed unless explicitly enabled as `require_approval` in Account Policy); `data.production.destroy` remains permanently disabled.
-- **Disabling without losing records**: Use `POST /api/factory/suspend`, set specific policy actions to `deny`, revoke capabilities (`POST /api/factory/capabilities/:id/revoke`), or revoke database rules. All audit records, evidence, receipts, and read-only reconciliation (`POST /api/factory/intents/:id/reconcile`) remain intact. See [ADR 0065](../../docs/adr/0065-orbit-web-0-8-2-governed-software-factory.md) and [0.8.2-acceptance.md](docs/0.8.2-acceptance.md).
+- **Governed databases & capabilities** ([below](#the-databases-it-may-read)): Extends `workforce.access_rules` with `database`, `pipeline`, and `environment`. PostgreSQL read access requires non-privileged role attestation and dialect-aware validation of each statement; external writes require a separate non-privileged write credential, `READ_WRITE` access, `database.external.write` approval, in-transaction preconditions, and `rowCount <= maxAffectedRows` rollback before `COMMIT`.
+- **Durable external effects & production safety**: Pull requests, merges, staging deploys, rollbacks, external DB writes, and production releases use one durable protocol (`factory.external_proposals` → `ApprovalService` `commitInConsume` → `factory.dispatch_intents` → leased `factory.external_attempts` → `UNKNOWN` readback reconciliation). Since 0.9.0 Orbit Web carries out the pull requests itself, at GitHub and in Azure Repos ([below](#a-pull-request-of-the-factorys)); for the other operations it ships no driver, says so instead of pretending, and offers no work a target that needs one: `STAGING_VERIFIED` and `PRODUCTION_VERIFIED` are shown closed. By default the policy has a person approve each production deploy and each production migration (`deployment.production`, `database.production.migrate`: `require_approval`); set them to `deny` and `PRODUCTION_VERIFIED` is closed. `data.production.destroy` is denied, and no policy opens it.
+- **Disabling without losing records** ([what goes on by itself, and switching it off](#what-goes-on-by-itself-and-switching-it-off)): *Suspend the Factory…* and *Turn the Factory off…* on its card (`POST /api/factory/suspend` and `/disable`), set specific policy actions to `deny`, take a capability away (`POST /api/factory/capabilities/:id/revoke`), or take a database rule back. All audit records, evidence, receipts, and read-only reconciliation (`POST /api/factory/intents/:id/reconcile`) remain intact. See [ADR 0065](../../docs/adr/0065-orbit-web-0-8-2-governed-software-factory.md) and [0.8.2-acceptance.md](docs/0.8.2-acceptance.md).
+
+### A pull request of the Factory's
+
+A work order whose target is `PR_VERIFIED` or higher ends in a pull request, and since 0.9.0 Orbit Web makes it: the
+engineer proposes one with its connector's tool, and one worker of the server pushes the branch and opens it, with the
+sign-in the company's work uses (Settings → Connectors) and never the one a person made for Today. `LOCAL_VERIFIED`
+writes nothing outside.
+
+**Say what a project allows (Company settings → Integrations → Project bindings).** The binding names the repositories
+its work may use, the branches a change may go onto (none: each repository's default branch), what each new branch begins
+with, the checks that have to pass, the files and folders held apart, the environments it may change, and two switches:
+*let a change touch what is held apart, and ask me each time*, and *open a verified pull request without asking me*. What
+decides how changes are built, checked and released -- workflows, pipelines, Dockerfiles, code owners -- is held apart
+always. A change of the binding is a revision of its own and counts at once, for work that is under way too. **Work without
+a project goes no further than Local Verified**: the transfer asks for one before it hands over anything beyond.
+
+**When it waits for you.** Each pull request does, unless four things hold together: the account's policy allows
+`repository.pull_request`, the installation sets `ORBIT_WEB_FACTORY_AUTO_PR=1`, the project's binding has that second
+switch on, and the change touches nothing held apart. A policy that says `require_approval` is never overruled, and one
+that says `deny` refuses it. It waits in Needs me and under Governance → Approvals, with its description, why you are
+asked, the files it touches and the change itself; what you approve is that commit on that branch, once. The commit is
+worked out before you are asked, from the very tree that was verified.
+
+![An approval: the pull request that is proposed, why you are asked, and what your yes allows](docs/images/approval.png)
+
+**What can end it before it is sent.** The branch it goes onto moved, or the work has another candidate: the proposal is
+over, you are told why, and the engineer verifies again on the new base before it proposes anew. The engineer may not write
+there any more, or the binding changed: nothing is sent, and it says what is missing. The Factory is suspended: nothing is
+sent, and once it goes on you say whether this one is still to be opened. A branch
+that is there already is never written over, whoever made it: a repaired change gets a branch and a pull request of its
+own, and the earlier one is named beside it. The same verified candidate gets no second one, under whatever name. And the
+newest verification counts: one that fails ends a proposal an earlier one had let through.
+
+**When nobody answered.** A push or a request whose answer was lost is *not known yet*. Orbit Web reads what is out there,
+by itself, for some minutes: the pull request that is there is taken for what it is; a branch that stands at that very
+commit is gone on with, after every right was asked again; and what is not there, or is something else, is put before you
+in Needs me and in Today. **Look there now** only reads. **Go on with it** has it made again after another look, **Leave
+it** ends it as it is, and **Call it off** works until it is open. Orbit Web never sends the same step a second time by
+itself unless it saw that the first never arrived, and removes nothing that is out there: a branch that was left is yours
+to delete at the provider.
+
+| It says | What to do |
+|---|---|
+| *The branch trunk is at … now, and the change was verified on …* | Ask for a revision: the engineer takes in the new base and verifies again |
+| *Nothing can be written to …: the sign-in the company's work uses may not write to it* | Sign in with one that may, under Settings → Connectors, then **Go on with it** or propose again |
+| *The project … does not let a change touch …* | Let the project have such changes put before you, or have the work leave those files alone |
+| *There is a branch … on … already* | The engineer proposes under another name; nothing was written |
+| *Its branch … stays on …* | Nothing of Orbit Web's removes it: delete it at the provider if you do not want it |
+
+**Switching it off.** `ORBIT_WEB_FACTORY_AUTO_PR=0` has each one asked for again. `repository.pull_request` set to `deny`
+in the account's policy stops them all, and *Suspend the Factory…* on its card stops whatever has not begun, for good until
+you say otherwise. Reading back what may have happened goes on either way, and no record is lost.
+
+### What checks a delivery
+
+A result whose target is `PR_VERIFIED` is accepted when its pull request stands at the commit that was verified and every
+check its project asks for passed on exactly that commit. Orbit Web reads this at the provider itself, with the sign-in the
+company's work uses. It only reads: it starts, stops and writes nothing there.
+
+![A delivery that was accepted: verified, approved, opened as a pull request, and each check passed on exactly this commit](docs/images/factory-delivery.png)
+
+**Name the checks (Company settings → Integrations → Project bindings → Checks that have to pass).** Each repository of the
+project lists what it has: the workflows under `.github/workflows` at GitHub, the pipelines of that repository in Azure
+DevOps. Choose those that have to pass. *Count only the version that is there now* holds one to its file (and, in Azure
+DevOps, its settings) as it is: when somebody changes it, it counts again once you choose the new version. **With no check
+named, no pull request of that project's work can be accepted.**
+
+**What counts.** A run that passed, and that tested the verified commit itself or a merge of exactly that commit onto the
+one it was verified on. The newest run of a check speaks: while it runs, or if it failed, was skipped, cancelled or timed
+out, an earlier one that passed says nothing. A run of another commit, branch, fork, repository or of another check with the
+same name never counts, and neither does anybody's word. What is entered by hand (`POST
+/api/factory/orders/:id/ci-receipts`) is a note beside the evidence.
+
+**Whose move it is.** The work order on its mission's page says it first, then each step apart: verified here, approved, its
+branch, its pull request, its checks, its acceptance, the company's record. The engineer hands the work in while checks run;
+until they are over it is the provider's move, and Orbit Today lists it under *Waiting*. A check that does not get going by
+itself is yours to look after. When you press **Accept…** the pull request and its checks are read once more. What you accept
+is that commit, and what happens to it later changes nothing of the record.
+
+**When it is read.** By itself from the moment it is open, a minute later at first and a quarter of an hour at most, once an
+hour when nothing is under way, for two weeks. **Read them now** does not wait. A webhook of an event source for that
+repository (Automation → Event sources: `workflow_run`, `check_suite`, `push`, `pull_request`; in Azure DevOps *Build
+completed*, *Code pushed* and the pull request events) has it read sooner. Behind a NAT with no webhook, everything works.
+When a provider asks to be left alone for a while, nothing is asked with that sign-in before the time is over, not even by
+you.
+
+| It says | What to do |
+|---|---|
+| *None named* | Name the checks on the project. What already ran counts at once |
+| *Not read yet* | Nothing: Orbit Web asks within a minute, or at once when you press **Read them now** |
+| *No run yet* | Nothing at first: a run takes a while to begin. After half an hour it says *Waits for somebody* |
+| *Waits for somebody* | What for stands under it. GitHub runs it once somebody there approved the run, its environment holds it, or its pipeline is paused: do that there. Nothing started it: it does not run for this branch or for pull requests, so change when it runs, or start it at the provider |
+| *Does not count: the branch it goes onto moved …* | Have the check run for the branch itself (`on: push`), or ask for a revision on the new base |
+| *Another version* | Its file changed since you held it to one: choose the version that is there now, if you trust it |
+| *Failed* | Before the hand-in the engineer mends it by themselves. After it, **Request revision** is filled in with what failed and where. A run that is started again at the provider counts, too |
+| *Not what was verified* | Somebody pushed to the branch, or it goes onto another: put it back, or ask for a revision |
+| *Nothing was accepted: … could not be read just now* | The provider did not answer. Accept again when it does; what is known is still shown, and since when |
+| *They could not be read since: …*, and it is your move | It does not pass by itself: the sign-in the company's work uses ended or may not read there, or the repository is another one now or was archived. Put that right (Settings → Connectors, Company settings → Repositories), then **Read them now** |
+
+**Staging and production.** `STAGING_VERIFIED` and `PRODUCTION_VERIFIED` ask for all of this and for a release of that very
+commit, or of the one that merged it as long as that changed nothing of it: approved, carried out, confirmed, seen to be well
+there by you (`POST /api/factory/releases/:id/verify`), and the last that was sent to that place, by whatever work. **Orbit
+Web ships nothing that deploys**, so on an installation as it comes neither can be chosen; the transfer dialog and `GET
+/api/factory/readiness` (`closedTargets`) say so. The Factory's writes to outside databases belong to the same two targets.
+They open with a deployment driver (`EXTERNAL_EFFECT_DRIVER`), which is code and not a setting. When that driver is taken
+away again, work that was given for one of the two stays what it is and can no longer be released: call it off, or bring the
+driver back.
+
+### The databases it may read
+
+**Company settings → Integrations → Databases → Add a database** registers a PostgreSQL its engineer may read: one `SELECT` at a
+time, read-only, with a limit of rows, bytes and time. *Check it* asks the database whether the sign-in can do more than read:
+until that has passed nobody reads it, and then only whom **Company settings → Access** lets. What it may show is said here, and
+holds wherever a query reads a table:
+
+- **Schemas it shows, and only these tables.** A table that is not among them is refused wherever it stands in the query.
+- **Only some rows.** A column and its value: only rows that hold it are shown, whatever the query asks. A table without that
+  column is refused; allow a view that has it instead (`allowedViews`, through the API).
+- **Columns kept covered.** Shown as `[masked]`, by their last four characters or as a digest, in every table that has a column
+  of that name and under whatever name a query gives them. An answer that goes by such a column says that it was given masks. A
+  view is a table of its own here: name the column as the view calls it.
+- **Let what is read go to the AI provider.** Unless this is on, and the project lets raw data go there too, the engineer's AI
+  is told how many rows there are and what kind each value is, and never a value.
+
+A project may name which of them its work uses, which AI providers it may be given to, and what it may spend (**Projects**).
+An answer is the same whatever is in what is not shown, so the engineer is not told how a query would be run (`EXPLAIN`) where a
+table is filtered or has a covered column. A view or a function you approved reads what it reads: the rows and columns above are
+not held against what is inside it, so approve none that shows more. *Archive…* closes a database and removes its passwords from
+this machine; what was read and written stays on record.
+
+### What it was taught: capabilities
+
+A capability is a way of reading a database under a name of its own: commands with a query each, kept as a version with its
+digest. It is drafted through the API (`POST /api/factory/capabilities/draft`) and stands under **Company settings →
+Integrations → Capabilities**. *Try it…* runs it once on a database you choose, as its engineer would and no further, and says
+what it does not hold to. *Turn it on* is there once that has passed. It reads the databases of the order's project only,
+under the same limits as any query. *Take it away…* ends it at once, for work that is under way too, and *Go back to …*
+brings back a version that was in use before.

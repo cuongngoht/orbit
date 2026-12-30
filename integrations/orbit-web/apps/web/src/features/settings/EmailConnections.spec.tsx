@@ -5,7 +5,7 @@
 // whose sending is not known, and cancels one not yet handed over.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { EMAIL_SIGN_IN_ANSWER_KEY, type EmailConnectionView, type EmailOutboundPage } from "@orbit-web/contracts";
+import { EMAIL_SIGN_IN_ANSWER_KEY, type EmailConnectionView, type EmailOutboundPage, type EmailSetupView } from "@orbit-web/contracts";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
@@ -29,6 +29,7 @@ beforeEach(() => rememberSession(authSession()));
 afterEach(() => {
   rememberSession(null);
   window.sessionStorage.clear();
+  vi.restoreAllMocks();
 });
 
 describe("Settings › Mailboxes", () => {
@@ -58,12 +59,51 @@ describe("Settings › Mailboxes", () => {
     expect(api.calls.filter((c) => c.method === "POST")[1]?.body).toEqual({ provider: "google", send: true, connectionId: null });
   });
 
-  test("with no provider this installation can reach, nothing can be connected, and the page says what to register", async () => {
-    mailboxes(() => []).on("GET", "/api/email/setup", () => emailSetup({ providers: [{ provider: "microsoft", available: false }, { provider: "google", available: false }] }));
-    renderLive(<EmailConnections go={vi.fn()} />);
-    expect(await screen.findByText(/No mailbox can be connected on this installation/)).toBeInTheDocument();
+  test("with no provider this installation can reach, nothing can be connected, and the page says what each waits for", async () => {
+    const setup = emailSetup({ providers: [{ provider: "microsoft", available: false, approval: null }, { provider: "google", available: false, approval: null }] });
+    let told = setup;
+    mailboxes(() => []).on("GET", "/api/email/setup", () => told);
+    const page = renderLive(<EmailConnections go={vi.fn()} />);
+    expect(await screen.findByText(/No mailbox can be connected here yet/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Set it up in Settings › Connections" })).toHaveAttribute("href", expect.stringContaining("settings=connections"));
     expect(screen.getByText(/https:\/\/orbit\.example\.com\/oauth\/email\/callback\.html/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Sign in at/ })).toBeNull();
+    page.unmount();
+
+    told = { ...setup, redirectUri: null };
+    renderLive(<EmailConnections go={vi.fn()} />);
+    expect(await screen.findByText(/it has none: whoever runs the server sets ORBIT_WEB_PUBLIC_ORIGIN/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Set it up/ })).toBeNull();
+  });
+
+  test("with Gmail alone, the page says how Outlook is set up; with the app, an administrator's link is there to pass on, for what is asked", async () => {
+    const written: string[] = [];
+    let microsoft: EmailSetupView["providers"][number] = { provider: "microsoft", available: false, approval: null };
+    mailboxes(() => []).on("GET", "/api/email/setup", () => emailSetup({ providers: [microsoft, { provider: "google", available: true, approval: null }] }));
+    const page = renderLive(<EmailConnections go={vi.fn()} />);
+    const connect = await screen.findByRole("region", { name: "Connect a mailbox" });
+    expect(within(connect).getByRole("button", { name: "Sign in at Google" })).toBeInTheDocument();
+    expect(within(connect).getByText(/Outlook mailboxes go through this installation's Microsoft app, which is not set up yet/)).toBeInTheDocument();
+    expect(within(connect).queryByRole("button", { name: "Copy the approval link" })).toBeNull();
+    page.unmount();
+
+    microsoft = { provider: "microsoft", available: true, approval: { read: "https://login.example/read", send: "https://login.example/send" } };
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, "writeText").mockImplementation((text) => {
+      written.push(text);
+      return Promise.resolve();
+    });
+    renderLive(<EmailConnections go={vi.fn()} />);
+    const both = await screen.findByRole("region", { name: "Connect a mailbox" });
+    expect(within(both).queryByText(/which is not set up yet/)).toBeNull();
+    await user.click(within(both).getByRole("button", { name: "Copy the approval link" }));
+    expect(await within(both).findByRole("button", { name: "Copied" })).toBeInTheDocument();
+    await user.click(within(both).getByRole("checkbox", { name: /Also let it send mail/ }));
+    await user.click(within(both).getByRole("button", { name: /Copied|Copy the approval link/ }));
+    await waitFor(() => expect(written).toEqual(["https://login.example/read", "https://login.example/send"]));
+    // Gmail has no such link.
+    await user.click(within(both).getByRole("radio", { name: "Google" }));
+    expect(within(both).queryByText(/Does Microsoft ask for an administrator/)).toBeNull();
   });
 
   test("the provider's answer is finished once, however often the section is drawn", async () => {

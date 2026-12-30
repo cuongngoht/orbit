@@ -29,14 +29,13 @@
 // Gmail no longer has (404: it keeps them about a week) is a lost cursor. Each message that arrived is read once, as
 // metadata, for who sent it to whom, its subject, when, and its headers that tell a mail an automation sent.
 import { EMAIL_LIMITS, isMailFolderId, type MailFolderKind } from "@orbit-web/contracts";
+import { parsed, retryAfterMs, type HttpAnswer, type HttpPort } from "../../../infra/egress/https.js";
 import type { EmailIdentity, EmailProvider, EmailTokens, FolderStanding, MailArrival, MailAttachmentContent, MailboxCall, MailChanges, MailFolder, MailFolders, MailHeaders, MailMessage, MailPage, MailQuery, MailSent, MailSummary, MailToSend } from "../application/email-provider.port.js";
 import { EmailProviderError, MAIL_HEADERS } from "../application/email-provider.port.js";
 import { isSafeQuery, queryDay, queryWords } from "../application/mail-query.js";
-import type { HttpAnswer, HttpPort } from "./http.js";
-import { parsed, retryAfterMs } from "./answers.js";
 import { addressesOf, decodeText, headersOf, headerText, unescapeSnippet, walkMime, type MimeFile, type MimeText } from "./gmail-mime.js";
 import { byKindThenName, clipped, cut, dateOf, idOf, listOf, MAIL_BOUNDS, mailHeadersOf, messageIdOf, readProblemOf, recordOf } from "./mail-fields.js";
-import { exchangeCode, problemOf, refreshTokens, revokeToken, type OAuthClient, type OAuthServer } from "./oauth.js";
+import { exchangeCode, problemOf, refreshTokens, revokeToken, type OAuthApp, type OAuthServer } from "./sign-in-protocol.js";
 
 export const GMAIL = "https://gmail.googleapis.com/gmail/v1";
 export const GMAIL_READ = "https://www.googleapis.com/auth/gmail.readonly";
@@ -99,14 +98,14 @@ export class GoogleMail implements EmailProvider {
   readonly concurrency = 5;
 
   constructor(
-    private readonly client: OAuthClient,
+    private readonly app: OAuthApp,
     private readonly http: HttpPort,
   ) {}
 
   authorizationUrl(o: { state: string; codeChallenge: string; redirectUri: string; send: boolean; loginHint: string | null }): string {
     const url = new URL(GOOGLE_SERVER.authorization);
     url.search = new URLSearchParams({
-      client_id: this.client.clientId,
+      client_id: this.app.clientId,
       response_type: "code",
       redirect_uri: o.redirectUri,
       scope: this.scopesFor(o.send).join(" "),
@@ -125,14 +124,14 @@ export class GoogleMail implements EmailProvider {
   }
 
   exchangeCode(o: { code: string; state: string; verifier: string; redirectUri: string }): Promise<EmailTokens> {
-    return exchangeCode(this.http, GOOGLE_SERVER, this.client, o);
+    return exchangeCode(this.http, GOOGLE_SERVER, this.app, o);
   }
 
   refresh(refreshToken: string): Promise<EmailTokens> {
-    return refreshTokens(this.http, GOOGLE_SERVER, this.client, refreshToken);
+    return refreshTokens(this.http, GOOGLE_SERVER, this.app, refreshToken);
   }
 
-  readonly revoke = (refreshToken: string): Promise<void> => revokeToken(this.http, GOOGLE_SERVER, this.client, refreshToken);
+  readonly revoke = (refreshToken: string): Promise<void> => revokeToken(this.http, GOOGLE_SERVER, this.app, refreshToken);
 
   // The Gmail profile: the mailbox's address is its id (Google names no other without asking for the person's profile).
   async identity(accessToken: string): Promise<EmailIdentity> {

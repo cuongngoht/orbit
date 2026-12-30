@@ -23,6 +23,7 @@ import { SettingsModule } from "./modules/settings/settings.module.js";
 import { SetupModule } from "./modules/setup/setup.module.js";
 import { ShareModule } from "./modules/share/share.module.js";
 import { McpServersModule } from "./modules/mcp-servers/mcp-servers.module.js";
+import { MicrosoftModule } from "./modules/microsoft/microsoft.module.js";
 import { SourcesModule } from "./modules/sources/sources.module.js";
 
 @Module({})
@@ -44,6 +45,7 @@ export class AppModule {
         SettingsModule,
         SourcesModule,
         McpServersModule,
+        MicrosoftModule,
         ProjectModule,
         EventsModule,
         OrbitModule,

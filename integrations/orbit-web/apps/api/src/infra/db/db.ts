@@ -70,7 +70,7 @@ const typeParser = {
 // PostgreSQL text holds no NUL character: one in a value (a tool's output, a page's text) is replaced, never fatal.
 // eslint-disable-next-line no-control-regex -- finding the NUL character is the point
 const NUL = /\u0000/g;
-const cleanText = (s: string): string => (s.includes("\u0000") ? s.replace(NUL, "�") : s);
+export const cleanText = (s: string): string => (s.includes("\u0000") ? s.replace(NUL, "�") : s);
 
 function cleanParam(p: Param): unknown {
   if (typeof p === "string") return cleanText(p);

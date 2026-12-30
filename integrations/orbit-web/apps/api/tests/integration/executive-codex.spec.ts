@@ -185,6 +185,35 @@ describe("a CEO on OpenAI Codex answers in CEO Chat, held to no tool that acts",
   });
 });
 
+// A CEO's run may take ten minutes: here a minute lasts a fifth of a second.
+describe("a CEO whose AI provider cannot be reached", () => {
+  let o: CodexOffice;
+  const offline = "Reconnecting... waiting for network (Connection failed: error sending request)";
+
+  before(async () => {
+    o = await codexOffice({ ORBIT_WEB_RUN_MINUTE_MS: "200" });
+    o.h.fake.on(executiveCodexRun, {
+      spawn: (c) => {
+        c.onSignal((signal) => c.exit(null, signal));
+        c.onInputClosed(() => {
+          for (const line of [{ type: "thread.started", thread_id: "th_ceo" }, { type: "turn.started" }, { type: "error", message: offline }]) c.line(line);
+        });
+      },
+    });
+  });
+
+  after(async () => {
+    await o?.h.close();
+  });
+
+  test("the answer is stopped at its limit, and says that it was still waiting for its provider", async () => {
+    const d = await ended(o.b, await ask(o.b, "How are we doing?"));
+    assert.deepEqual([d.turns[0]?.state, d.turns[0]?.code], ["interrupted", "time_limit"]);
+    assert.equal(d.turns[0]?.detail, `The answer took longer than an answer may, and was stopped where it was. It was still waiting for its AI provider when its time was over: ${offline}.`);
+    assert.deepEqual(d.messages.map((m) => m.role), ["owner"], "and nothing stands for an answer");
+  });
+});
+
 describe("a Codex binary seen offering a tool-less run a tool: its CEO does not answer", () => {
   let o: CodexOffice;
   // Held for an employee (Orbit's tools through its bridge); a run with no MCP server is offered the provider's search.

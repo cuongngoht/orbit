@@ -34,6 +34,7 @@ import { hashPassword } from "../modules/auth/passwords.js";
 import { SESSION_COOKIE } from "../modules/auth/principals.js";
 import { createTestDatabase, type TestDatabase } from "./database.js";
 import { FakeProcessPort, program, type Call, type FakeChild } from "./fake-process.js";
+import { Outside } from "./outside.js";
 
 // The repository's own Orbit plugin: the nearest directory above this file whose manifest names "orbit".
 export function orbitPluginDir(): string {
@@ -163,8 +164,14 @@ export interface HarnessOptions {
   database?: TestDatabase;
   fake?: FakeProcessPort;
   env?: Record<string, string>;
+  // Where it listens on this machine, for a page that is open while its server is started again (default: any free port).
+  port?: number;
   // Providers replaced for this test (a research URL fetch's address policy, say), as [token, value].
   overrides?: [unknown, unknown][];
+  // Whether it looks round by itself as it starts and each minute after that, as it does in an installation: at what is due
+  // to be read, a briefing, a reminder, a pull request, its checks. By default it does so when a test has it do so (`tick`):
+  // a minute of its own would come in between, on a machine slow enough for one to pass.
+  byItself?: boolean;
   // Whether the harness makes its account and signs a browser in (default true).
   signIn?: boolean;
   // The harness's own user (default `octo`, Octo Cat, octo@example.com verified) and its account's options.
@@ -296,21 +303,28 @@ export async function startHarness(o: HarnessOptions = {}): Promise<Harness> {
   ensureDataDirs(config.data);
   const fake = o.fake ?? signedIn(new FakeProcessPort(new NodeProcessPort()));
   let builder = Test.createTestingModule({ imports: [AppModule.forRoot(config)] }).overrideProvider(PROCESS_PORT).useValue(fake);
-  for (const [token, value] of o.overrides ?? []) builder = builder.overrideProvider(token).useValue(value);
+  const outside = new Outside();
+  for (const [token, value] of o.overrides ?? []) builder = builder.overrideProvider(token).useValue(outside.heard(token, value));
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ ...NEST_OPTIONS, logger: false });
   configureApp(app, config);
-  await app.listen(0, "127.0.0.1");
+  // Those who look round by the minute ask, as the server starts, whether they are to.
+  process.env.ORBIT_WEB_DISABLE_TIMERS = o.byItself === true ? "0" : "1";
+  await app.listen(o.port ?? 0, "127.0.0.1");
   const port = (app.getHttpServer().address() as AddressInfo).port;
   // The agent gateway is told where Orbit Web listens: here, the free port it was given.
   config.port = port;
   const url = `http://127.0.0.1:${port}`;
   const db = app.get(Db);
+  outside.of(db);
+  const unwatch = fake.watch(outside.program);
   const identities = claudeIdentities(fake);
-  identities.fallback = async (accountId) => {
+  const before = identities.fallback;
+  const fallback: ClaudeIdentities["fallback"] = async (accountId) => {
     const first = (await db.query("SELECT username FROM users WHERE account_id = $1 ORDER BY created_at, id LIMIT 1", [accountId]))[0];
     return first === undefined ? null : claudeIdentityOf(String(first.username));
   };
+  identities.fallback = fallback;
   const users = new Map<string, TestUser>();
   const anonymous = browserAt(url);
 
@@ -416,8 +430,12 @@ export async function startHarness(o: HarnessOptions = {}): Promise<Harness> {
     sql: (text, params = []) => db.query(text, params),
     close: async (keepData = false) => {
       await app.close();
+      unwatch();
+      // A server beside another one of the same installation: that one goes on answering for the accounts.
+      if (identities.fallback === fallback) identities.fallback = before;
       if (keepData) return;
-      rmSync(dataDir, { recursive: true, force: true });
+      // A program the server started may be writing its last file still.
+      rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
       await database.drop();
     },
   };
@@ -625,12 +643,15 @@ export function fetchFrom(call: Call, upstream: string): { code: number; stdout:
 export const AZURE = { organization: "Fabrikam", project: "Fiber", name: "Web", repositoryId: "278d5cd2-584d-4b63-824a-2ba458937249", user: "octo@fabrikam.example" };
 export const AZURE_REPOSITORY = `${AZURE.organization}/${AZURE.repositoryId}`;
 
-const azRest = (url: string) => (file: string, args: string[]) => program("az", "rest")(file, args) && args.some((a) => a.startsWith(url));
+// The installation's own sign-in, never a person's: those ask with --debug, each with a profile of their own
+// (testing/fake-azure-devops.ts), so a test may have both.
+const azRest = (url: string) => (file: string, args: string[]) => program("az", "rest")(file, args) && !args.includes("--debug") && args.some((a) => a.startsWith(url));
+const azInstalled = (file: string, args: string[], env: Record<string, string>): boolean => program("az", "account", "show")(file, args) && !(env.AZURE_CONFIG_DIR ?? "").includes("/provider-profiles/");
 
 export function azureSignedIn(fake: FakeProcessPort): FakeProcessPort {
   const repo = { id: AZURE.repositoryId, name: AZURE.name, project: { name: AZURE.project, visibility: "private" }, defaultBranch: "refs/heads/main", remoteUrl: `https://${AZURE.organization}@dev.azure.com/${AZURE.organization}/${AZURE.project}/_git/${AZURE.name}` };
   return fake
-    .on(program("az", "account", "show"), { run: { stdout: JSON.stringify({ user: { name: AZURE.user, type: "user" }, tenantId: "tenant-1", name: "Fabrikam Dev", id: "sub-1" }) } })
+    .on(azInstalled, { run: { stdout: JSON.stringify({ user: { name: AZURE.user, type: "user" }, tenantId: "tenant-1", name: "Fabrikam Dev", id: "sub-1" }) } })
     .on(azRest("https://app.vssps.visualstudio.com/_apis/profile/profiles/me"), { run: { stdout: JSON.stringify({ id: "d6245f20-2af8-44f4-9451-8107cb2767db", displayName: "Octo", emailAddress: AZURE.user }) } })
     .on(azRest("https://app.vssps.visualstudio.com/_apis/accounts"), { run: { stdout: JSON.stringify({ value: [{ accountName: AZURE.organization }] }) } })
     .on(azRest(`https://dev.azure.com/${AZURE.organization}/_apis/git/repositories?`), { run: { stdout: JSON.stringify({ value: [repo] }) } })

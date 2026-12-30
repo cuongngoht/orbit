@@ -25,11 +25,11 @@ import type {
   FactoryTransferResult,
   MissionDetail,
   RuntimeConnection,
+  RuntimeSelectionView,
 } from "@orbit-web/contracts";
 import { AttemptInputs } from "../../src/contexts/execution/application/attempt-inputs.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { FactoryOrchestratorService } from "../../src/contexts/factory/application/factory-orchestrator.service.js";
-import type { RuntimeSelectionView } from "../../src/contexts/factory/application/runtime-selector.service.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
 import { homeOf, homePath } from "../../src/infra/connections/homes.js";
 import { AGY_AGENTS_DIR, AGY_LOGIN_FILE } from "../../src/modules/connections/agy-agent.js";
@@ -386,5 +386,20 @@ describe("F4b + Scenario E — unified runtime independence across Claude Code, 
 
     const selections = (await b.get(`/api/factory/orders/${orderId}/runtime-selections`)).body as RuntimeSelectionView[];
     assert.equal(selections.length, 2);
+
+    // Once it was called off no further attempt is made of it: nothing is chosen for one, and nothing is changed.
+    const last = rootOf((await b.get(`/api/missions/${tr.missionId}`)).body as MissionDetail);
+    const off = await b.send("POST", `/api/assignments/${last.id}/cancel`, { reason: "Not needed any more." }, ifMatch(last.version));
+    assert.equal(off.status, 200, JSON.stringify(off.body));
+    const kept = async (): Promise<unknown> => [
+      await h.sql("SELECT profile_revision, version FROM workforce.employees WHERE account_id = $1 AND id = $2", [orbitId, readiness.employeeId]),
+      await h.sql("SELECT pinned FROM workforce.assignments WHERE account_id = $1 AND id = $2", [orbitId, tr.assignmentId]),
+      (await b.get(`/api/factory/orders/${orderId}/runtime-selections`)).body,
+    ];
+    const before = await kept();
+    const late = await b.send("POST", `/api/factory/orders/${orderId}/select-runtime`, { mode: "FIXED", preferredRuntime: "codex", note: "Too late" });
+    assert.equal(late.status, 409, JSON.stringify(late.body));
+    assert.match(JSON.stringify(late.body), /"order_over".*the work it is of was cancelled/);
+    assert.deepEqual(await kept(), before);
   });
 });

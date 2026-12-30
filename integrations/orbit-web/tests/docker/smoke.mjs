@@ -11,19 +11,25 @@
 // another machine could reach it, and on this machine `admin` / `123456` signs in. The company: with no AI connection it
 // is not activated (409 connection_required, saying where to connect); with a Codex API-key connection holding a
 // PLACEHOLDER key -- readiness is the CLI's own status, no provider is asked -- it is activated, empty, when the CLI says
-// so, and the line is BLOCKED (never a pass) when it does not. With --browser (Playwright's Chromium on this machine) the
-// trial is then walked through in a real browser: the sign-in page, the company waiting for a usable AI connection and
-// saying why, a subscription connection added and its terminal command shown, Compute & storage, Employee network
-// access, and every page at 320 px without sideways scrolling (screenshots into --out).
+// so, and the line is BLOCKED (never a pass) when it does not; an answer of a CLI that nobody here understands is a failure,
+// whatever it is about. Before that, with neither: Orbit Today answers and says what
+// there is to set up, nothing goes on by itself, and the image's own GitHub CLI is asked for a person's sign-in -- which is
+// called off as soon as it shows its one-time code (BLOCKED where the container does not reach GitHub). And a database that
+// an earlier build made is refused at start, saying what to do, and left as it is. With --browser (Playwright's Chromium on
+// this machine) the trial is then walked through in a real browser: the sign-in page, Orbit Today and its settings with
+// nothing set up, the company waiting for a usable AI connection and saying why, a subscription connection added and its
+// terminal command shown, Compute & storage, Employee network access, and every page at 320 px without sideways scrolling
+// (screenshots into --out). `--ca-file`: on a network whose proxy looks into TLS, its certificate authority -- for the build,
+// and for the containers in the way README's Troubleshooting says.
 //
-//   node tests/docker/smoke.mjs [--image=orbit-web:0.8.1] [--build] [--ca-file=<pem>] [--keep] [--browser [--out=<dir>]]
+//   node tests/docker/smoke.mjs [--image=orbit-web:0.9.0-rc01] [--build] [--ca-file=<pem>] [--keep] [--browser [--out=<dir>]]
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { request } from "node:http";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -135,7 +141,8 @@ const superSql = (db, query) => docker(["exec", "-e", `PGPASSWORD=${PG_PASSWORD}
 // `databaseUrl`: where the API's database is (another one: what a broken configuration does). `env`: more of its
 // environment (the trial's). `data`: its data volume.
 function start(port, { databaseUrl = DATABASE_URL, as = name, env = [], data = volume } = {}) {
-  return docker(["run", "-d", "--name", as, "--hostname", "orbit-web", "--network", network, "-p", `127.0.0.1:${port}:3000`, "-v", `${data}:/data`, "-e", `ORBIT_WEB_DATABASE_URL=${databaseUrl}`, ...env.flatMap((e) => ["-e", e]), "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", image]);
+  const ca = opt("ca-file") === null ? [] : ["-v", `${resolve(opt("ca-file"))}:/run/network-ca.pem:ro`, "-e", "SSL_CERT_FILE=/run/network-ca.pem", "-e", "NODE_EXTRA_CA_CERTS=/run/network-ca.pem"];
+  return docker(["run", "-d", "--name", as, "--hostname", "orbit-web", "--network", network, "-p", `127.0.0.1:${port}:3000`, "-v", `${data}:/data`, "-e", `ORBIT_WEB_DATABASE_URL=${databaseUrl}`, ...ca, ...env.flatMap((e) => ["-e", e]), "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", image]);
 }
 
 // A browser: the cookies the API sets, and what a page sends with a change (the header, and its session's CSRF token).
@@ -213,6 +220,59 @@ async function researchKept(port, seeded) {
   const content = await web(port, `/api/research/sources/${seeded.source}/content`);
   const text = JSON.stringify(content.body);
   return { ok: found && state === "ready" && text.includes("own data volume"), detail: `workspace ${found ? "listed" : "missing"}, source ${state}, content HTTP ${content.status}` };
+}
+
+// ORBIT TODAY BEFORE THERE IS ANYTHING (0.9.0): no company, no AI connection, nobody signed in at any provider.
+async function todayAlone(port) {
+  const board = await web(port, "/api/today");
+  const { company, connections, day } = board.body?.setup ?? {};
+  check("13. Orbit Today answers with no company and no AI connection, and says what there is to set up", board.status === 200 && board.body?.needsYou === 0 && company === false && connections === 0 && day === false, `HTTP ${board.status} ${JSON.stringify(board.body?.setup ?? null)}`);
+  const people = await web(port, "/api/today/connections");
+  const signedInAt = (people.body?.providers ?? []).map((p) => `${p.provider}: ${p.connection === null ? "nobody" : p.connection.login}`).join(", ");
+  check("   nobody is signed in at a provider for this person, whoever the installation is there", signedInAt === "github: nobody, azure_devops: nobody", signedInAt || `HTTP ${people.status}`);
+  const teams = await web(port, "/api/microsoft/app");
+  check("   Microsoft Teams waits for a public https address, and says so", teams.status === 200 && teams.body?.unavailable === "public_origin" && teams.body?.clientId === null, `HTTP ${teams.status} ${teams.body?.unavailable ?? ""}`);
+  const { status, body } = await web(port, "/api/activity");
+  check("   nothing of it goes on by itself: every feature is as nobody ever set it up", status === 200 && body?.features?.length > 0 && body.features.every((f) => f.state === "unset"), (body?.features ?? []).map((f) => `${f.feature} ${f.state}`).join(", ") || `HTTP ${status}`);
+  await aPersonsSignIn(port);
+}
+
+// The image's own GitHub CLI asks GitHub for a sign-in, in a folder of that person's alone. Nobody enters its code: it is called
+// off, and nothing of it is kept.
+async function aPersonsSignIn(port) {
+  const path = "/api/today/connections/github/sign-in";
+  const profiles = "/data/control/provider-profiles";
+  let r = await web(port, path, { method: "POST", body: JSON.stringify({ tenant: null, replace: false }) });
+  for (let i = 0; i < 40 && r.body?.flow?.state === "starting"; i += 1) {
+    await sleep(1000);
+    r = await web(port, path);
+  }
+  const flow = r.body?.flow ?? { state: `HTTP ${r.status}`, message: r.text.slice(0, 160) };
+  if (flow.state === "awaiting_user") {
+    const rooms = exec("sh", "-c", `stat -c '%a' ${profiles}/*/*`).stdout.trim().split("\n");
+    check("   a person signs in at GitHub for themselves: the image's own CLI shows the page to open and a one-time code, in a private folder of theirs", /^https:\/\/github\.com\//.test(flow.url ?? "") && /^[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(flow.code ?? "") && rooms.join() === "700", `${flow.url}, a code of ${flow.code?.length ?? 0} characters, ${rooms.length} folder(s) ${rooms.join()}`);
+  } else blocked("a person's sign-in at GitHub with the image's own CLI", `this container got no code from GitHub (${flow.state}): ${String(flow.message ?? "").slice(0, 200)}`);
+  const off = await web(port, `${path}/cancel`, { method: "POST", body: "{}" });
+  const left = exec("sh", "-c", `find ${profiles} -mindepth 2 2>/dev/null | wc -l`).stdout.trim();
+  check("   ...called off or come to nothing, it leaves nothing behind", off.status === 200 && left === "0" && (await web(port, "/api/today/connections")).body?.providers?.[0]?.connection === null, `HTTP ${off.status} ${off.body?.flow?.state ?? ""}, ${left} left`);
+}
+
+// A database this build did not make -- its first migration is another one's -- is refused at start, and nothing of it is changed.
+async function anothersDatabase(port, databaseName) {
+  const as = `${name}-older`;
+  const kept = () => superSql(databaseName, "SELECT (SELECT count(*) FROM orbit.schema_migrations) || ' migrations, ' || (SELECT count(*) FROM app.accounts) || ' accounts, ' || (SELECT count(*) FROM information_schema.tables) || ' tables'").stdout.trim();
+  superSql(databaseName, "UPDATE orbit.schema_migrations SET checksum = repeat('0', 64) WHERE version = 1");
+  const before = kept();
+  start(port, { as, data: `${volume}-trial`, databaseUrl: `postgres://orbit:${DB_PASSWORD}@${database}:5432/${databaseName}` });
+  let ended = "";
+  for (let i = 0; i < 60 && !ended.startsWith("exited"); i += 1) {
+    await sleep(1000);
+    ended = docker(["inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", as]).stdout.trim();
+  }
+  const logs = docker(["logs", as]);
+  docker(["rm", "-f", as]);
+  const said = (`${logs.stdout}${logs.stderr}`.match(/[^\n]*created by an earlier release[^\n]*/) ?? [""])[0];
+  check("   a database an earlier build made is refused at start, saying to back it up and begin afresh, and left as it is", ended.startsWith("exited") && !ended.endsWith(" 0") && /back up what you need/.test(said) && before !== "" && kept() === before, `${ended}; ${before}; ${said.slice(0, 120)}`);
 }
 
 async function main() {
@@ -324,6 +384,7 @@ async function main() {
   const setup = await web(port, "/api/setup/status");
   check("   the session opens the API", setup.status === 200, `HTTP ${setup.status}`);
   check("   ...which reads the build info", /^[0-9a-f]{40}$/.test(setup.body.versions?.orbitCommit ?? ""), JSON.stringify(setup.body.versions));
+  await todayAlone(port);
   // The company: activated only with an AI connection of the account that can be used now.
   const unconnected = await web(port, "/api/connections");
   const waiting = await web(port, "/api/office/setup", { method: "POST", body: JSON.stringify({ name: "Smoke company" }) });
@@ -335,10 +396,23 @@ async function main() {
   if (keyed.status === 201 && usable?.ready === true) {
     const activated = await web(port, "/api/office/setup", { method: "POST", body: JSON.stringify({ name: "Smoke company" }) });
     const roster = await web(port, "/api/office/roster");
-    check("   a Codex API-key connection its CLI reports signed in activates the company with only the built-in Software Factory department and zero employees (placeholder key: readiness is the CLI's own status, no provider asked)", activated.status === 200 && roster.body?.office?.name === "Smoke company" && roster.body?.departments?.length === 1 && roster.body?.departments?.[0]?.systemKind === "SOFTWARE_FACTORY" && roster.body?.employees?.length === 0, `HTTP ${activated.status}; uses ${JSON.stringify(usable.uses)}`);
+    const held = `${roster.body?.departments?.length} department(s), ${roster.body?.employees?.length} employee(s)`;
+    check("   a Codex API-key connection its CLI reports signed in activates the company -- EMPTY, the Software Factory only once it is asked for (placeholder key: readiness is the CLI's own status, no provider asked)", activated.status === 200 && roster.body?.office?.name === "Smoke company" && roster.body?.departments?.length === 0 && roster.body?.employees?.length === 0, `HTTP ${activated.status}; ${held}; uses ${JSON.stringify(usable.uses)}`);
+    const factory = await web(port, "/api/factory/provision", { method: "POST", body: "{}" });
+    const withFactory = await web(port, "/api/office/roster");
+    check("   ...and asked for, it is one department of its own, nobody in it", factory.status === 200 && withFactory.body?.departments?.length === 1 && withFactory.body?.departments?.[0]?.systemKind === "SOFTWARE_FACTORY" && withFactory.body?.employees?.length === 0, `HTTP ${factory.status}`);
+  } else if (keyed.status !== 201 || keyed.body?.auth === "error") {
+    check("   what the image's own Codex says of an API key it was handed is understood", false, `HTTP ${keyed.status} ${keyed.body?.auth ?? ""}: ${keyed.body?.reason ?? keyed.body?.error?.message ?? "no reason"}`);
   } else {
     blocked("activating the company with a usable AI connection, in the real image", `the Codex connection with a placeholder key is ${keyed.body?.auth ?? `HTTP ${keyed.status}`} (${keyed.body?.reason ?? keyed.body?.error?.message ?? "no reason"}); the success path needs a real AI connection here -- it is covered with scripted CLIs in office-activation.spec.ts`);
   }
+  // What a CLI answers may change with its version: each one's own words for "nobody is signed in here" are read as that.
+  const nobody = [];
+  for (const runtime of ["claude", "codex", "agy"]) {
+    const r = await web(port, "/api/connections", { method: "POST", body: JSON.stringify({ runtime, method: "subscription", label: `Smoke ${runtime}` }) });
+    nobody.push({ runtime, auth: r.body?.auth ?? `HTTP ${r.status}`, reason: r.body?.reason ?? r.body?.error?.message ?? "" });
+  }
+  check("   what each AI CLI of the image says of a connection nobody signed in is understood: Disconnected", nobody.every((n) => n.auth === "disconnected"), nobody.map((n) => `${n.runtime}: ${n.auth}${n.auth === "disconnected" ? "" : ` (${n.reason})`}`).join(", ").slice(0, 400));
   const change = await web(port, "/api/settings", { method: "PATCH", body: JSON.stringify({ theme: "dark", defaultModel: "opus" }) });
   check("9. state is written to the volume", change.status === 200 && change.body.defaultModel === "opus");
   // Research keeps its workspaces in the database and its documents under /data/research: one of each, made now, read
@@ -395,6 +469,7 @@ async function main() {
   check("   ...and admin / 123456 signs in", trialLogin.status === 200 && trialLogin.body?.state === "signed_in", `HTTP ${trialLogin.status}`);
   if (flag("browser")) await inBrowser(trialPort);
   docker(["rm", "-f", trial]);
+  await anothersDatabase(await freePort(), "orbit_trial");
 
   if (!flag("keep")) cleanUp();
   const failed = results.filter((r) => !r.ok);
@@ -408,12 +483,13 @@ async function inBrowser(port) {
   try {
     ({ chromium } = createRequire(import.meta.url)("playwright"));
   } catch {
-    check("13. a real browser (--browser)", false, "Playwright is not installed on this machine");
+    check("14. a real browser (--browser)", false, "Playwright is not installed on this machine");
     return;
   }
   const out = opt("out");
   if (out) mkdirSync(out, { recursive: true });
-  const shot = async (page, file) => out && (await page.screenshot({ path: join(out, file) }));
+  // As it stands, not on its way in: a dialog that is still fading in shows the page behind it.
+  const shot = async (page, file) => out && (await page.screenshot({ path: join(out, file), animations: "disabled" }));
   const url = `http://127.0.0.1:${port}`;
   const errors = [];
   const browser = await chromium.launch();
@@ -429,7 +505,7 @@ async function inBrowser(port) {
     await page.getByText("Sign in to Orbit Web").first().waitFor({ timeout: 15_000 });
     const signInText = await page.locator("body").innerText();
     await shot(page, "signin.png");
-    check("13. a real browser: the sign-in page is Orbit Web's own, the trial's login said in a red bar", /Sign in to Orbit Web/.test(signInText) && /Trial login admin \/ 123456/.test(signInText) && !/Continue with Claude/.test(signInText));
+    check("14. a real browser: the sign-in page is Orbit Web's own, the trial's login said in a red bar", /Sign in to Orbit Web/.test(signInText) && /Trial login admin \/ 123456/.test(signInText) && !/Continue with Claude/.test(signInText));
     await page.getByRole("textbox", { name: "Username" }).fill("admin");
     await page.getByRole("textbox", { name: "Password" }).fill("123456");
     await page.getByRole("button", { name: "Sign in" }).click();
@@ -441,6 +517,19 @@ async function inBrowser(port) {
     await page.waitForFunction("window.location.hash === '#/'", null, { timeout: 15_000 }).catch(() => undefined);
     const ceoHash = await page.evaluate("window.location.hash");
     check("   before a company: Create company in the sidebar, no CEO Chat, and #/ceo goes back to a new session", ceoOffered === 0 && ceoHash === "#/", `CEO Chat ${ceoOffered === 0 ? "not offered" : "offered"}, #/ceo -> ${ceoHash}`);
+    await page.goto(`${url}/#/office/today`);
+    await page.getByText("Connect where your work is").first().waitFor({ timeout: 15_000 });
+    const today = await page.locator("body").innerText();
+    await shot(page, "today.png");
+    check("   Orbit Today is there without a company: it says where to begin, and what needs one", /Everything else here works without one/.test(today));
+    const said = {};
+    for (const [section, words] of [["connections", "Azure DevOps"], ["activity", "What goes on by itself"]]) {
+      await page.goto(`${url}/#/settings/${section}`);
+      await page.getByRole("dialog").getByText(words).first().waitFor({ timeout: 15_000 });
+      said[section] = await page.getByRole("dialog").first().innerText();
+      await shot(page, `${section}.png`);
+    }
+    check("   Settings has a person's own connections, apart from the installation's, and says that nothing goes on by itself yet", /This is separate from the sign-in under Connectors/.test(said.connections) && /Nothing goes on by itself yet/.test(said.activity));
     await page.goto(`${url}/#/office`);
     const activate = page.getByRole("button", { name: "Activate the company" });
     await activate.waitFor({ timeout: 15_000 });
@@ -483,7 +572,8 @@ async function inBrowser(port) {
     await p.getByRole("button", { name: "Sign in" }).click();
     await p.waitForTimeout(1500);
     const wide = [];
-    for (const hash of ["#/office", "#/office/work", "#/office/inbox", "#/office/schedule", "#/settings/ai-connections", "#/settings/compute", "#/governance/policy"]) {
+    const pages = ["#/office", "#/office/today", "#/office/work", "#/office/inbox", "#/office/schedule", "#/settings/connections", "#/settings/activity", "#/settings/ai-connections", "#/settings/compute", "#/governance/policy"];
+    for (const hash of pages) {
       await p.goto(`${url}/${hash}`);
       await p.waitForTimeout(1500);
       // Evaluated in the page (a string: this file runs in Node, where neither global exists).
@@ -491,7 +581,7 @@ async function inBrowser(port) {
       if (w > 0) wide.push(`${hash} +${w}px`);
       await shot(p, `320-${hash.replace(/[#/]+/g, "-").replace(/^-|-$/g, "")}.png`);
     }
-    check("   at 320 px no page of the Office, Settings or Governance scrolls sideways", wide.length === 0, wide.join(", ") || "7 pages");
+    check("   at 320 px no page of the Office, Settings or Governance scrolls sideways", wide.length === 0, wide.join(", ") || `${pages.length} pages`);
     await small.close();
   } catch (err) {
     // Playwright's first line says what timed out; its call log says which locator it was waiting for, and where.
@@ -506,7 +596,7 @@ async function inBrowser(port) {
 }
 
 function cleanUp() {
-  docker(["rm", "-f", name, `${name}-trial`, `${name}-trial-exposed`]);
+  docker(["rm", "-f", name, `${name}-trial`, `${name}-trial-exposed`, `${name}-older`]);
   docker(["rm", "-f", "-v", database]);
   docker(["volume", "rm", volume, `${volume}-trial`]);
   docker(["network", "rm", network]);

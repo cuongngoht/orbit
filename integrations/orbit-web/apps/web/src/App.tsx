@@ -7,7 +7,7 @@
 // one read-only chat and asks the API for nothing else.
 import { Button, FluentProvider, MessageBar, MessageBarActions, MessageBarBody, OverlayDrawer, Spinner, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { Dismiss20Regular } from "@fluentui/react-icons";
-import { PASSWORD_CHANGE_REQUIRED, SIGN_IN_REQUIRED, type AuthStatus, type ConnectorName, type SessionSummary, type Settings } from "@orbit-web/contracts";
+import { MICROSOFT_ANSWER_KEYS, PASSWORD_CHANGE_REQUIRED, SIGN_IN_REQUIRED, type AuthStatus, type ConnectorName, type SessionSummary, type Settings } from "@orbit-web/contracts";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { TrialBar } from "./features/auth/TrialBar";
 import { useSignOut, type SignOut } from "./features/auth/useSignOut";
@@ -21,6 +21,7 @@ import { CeoChatView } from "./features/executive/CeoChatView";
 import { CeoDeskView } from "./features/records/CeoDeskView";
 import { ResearchPage } from "./features/research/ResearchPage";
 import { SettingsDialog } from "./features/settings/SettingsDialog";
+import { TodayNoticesProvider, useTodayNotices } from "./features/today/Notices";
 import { useHashRoute, type GovernancePage, type OfficePage, type OfficeParams } from "./hooks/useHashRoute";
 import { useResearchSessions, useSessions, useSources } from "./hooks/useLive";
 import { useResource, type Resource } from "./hooks/useResource";
@@ -33,6 +34,7 @@ import { SignInPage } from "./pages/SignInPage";
 import { rememberSession } from "./services/account";
 import { get } from "./services/api";
 import { AppEventsProvider, useAppEvent } from "./services/events/AppEvents";
+import { takeKeptAnswer } from "./services/signInAnswer";
 import { ModelCatalogProvider } from "./services/models/ModelCatalog";
 import { I18nProvider, useI18n } from "./i18n";
 import { isDark, themeOf, useSystemDark } from "./themes/theme";
@@ -131,6 +133,7 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
   const sessions = useSessions();
   const researchSessions = useResearchSessions();
   const sources = useSources();
+  const notices = useTodayNotices();
   const [collapsed, toggle] = useCollapsed();
   const [drawerOpen, setDrawerOpen] = useState(false);
   // The connector a page sent the person to Settings to connect, opened there.
@@ -138,6 +141,7 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
   const selected = route.view.view === "chat" || route.view.view === "research" ? route.view.sessionId : null;
   const governance = route.view.view === "governance" ? route.view : null;
   const office = route.view.view === "office" ? route.view : null;
+  const today = office !== null && office.page === "today";
   const objectives = route.view.view === "objectives" ? route.view : null;
   const ceo = route.view.view === "ceo" ? route.view : null;
   const desk = route.view.view === "desk" ? route.view : null;
@@ -203,7 +207,10 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
     },
     onCustomize: closeDrawer(() => openSettings("skills")),
     onSettings: closeDrawer(() => openSettings("account")),
-    office: office !== null,
+    today,
+    todayCount: notices.count,
+    onToday: closeDrawer(() => goOffice("today")),
+    office: office !== null && !today,
     onOffice: closeDrawer(() => goOffice("overview")),
     objectives: objectives !== null,
     onObjectives: closeDrawer(() => open({ view: "objectives", item: null })),
@@ -264,7 +271,7 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
         )}
         <div className={s.view}>
           {ceo !== null ? (
-            company === null ? null : <CeoChatView state={executiveState} conversationId={ceo.conversationId} go={(conversationId) => open({ view: "ceo", conversationId })} onOpenNav={onOpenNav} />
+            company === null ? null : <CeoChatView state={executiveState} conversationId={ceo.conversationId} about={ceo.about ?? null} ask={ceo.ask ?? null} go={(conversationId) => open({ view: "ceo", conversationId })} onOpenNav={onOpenNav} />
           ) : desk !== null ? (
             company === null ? null : (
               <CeoDeskView
@@ -337,6 +344,11 @@ function Gate({ auth, settings }: { auth: Resource<AuthStatus>; settings: Resour
   const { reload: reloadAuth, set: setAuth } = auth;
   const reload = useCallback(() => void reloadAuth(), [reloadAuth]);
   const signOut = useSignOut(reload);
+  // A sign-in at Microsoft this browser came back from, and needs no more: it was signed in meanwhile.
+  const signedIn = auth.data?.state === "signed_in";
+  useEffect(() => {
+    if (signedIn) takeKeptAnswer(MICROSOFT_ANSWER_KEYS.sign_in);
+  }, [signedIn]);
   if (auth.errorCode === ACCESS_TOKEN_REQUIRED) return <AccessPage onGranted={reload} />;
   if (auth.data === null) {
     if (auth.loading)
@@ -366,7 +378,9 @@ function Gate({ auth, settings }: { auth: Resource<AuthStatus>; settings: Resour
   return (
     <AppEventsProvider key={`${status.session.orbitId}:${user.id}`}>
       <ModelCatalogProvider>
-        <Workspace auth={{ ...status, user }} settings={settings} onAuth={setAuth} reloadAuth={reload} signOut={signOut} />
+        <TodayNoticesProvider>
+          <Workspace auth={{ ...status, user }} settings={settings} onAuth={setAuth} reloadAuth={reload} signOut={signOut} />
+        </TodayNoticesProvider>
       </ModelCatalogProvider>
     </AppEventsProvider>
   );

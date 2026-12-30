@@ -268,9 +268,24 @@ export interface EmailProvider {
   arrival(call: MailboxCall, messageId: string): Promise<MailArrival | null>;
 }
 
-// The providers this installation registered Orbit Web with: null for one it did not.
+// A provider Orbit Web is registered with, and how a person is sent to it and comes back.
+export interface RegisteredProvider {
+  provider: EmailProvider;
+  redirectUri: string;
+  // What a sign-in's state begins with, for a page that several parts of Orbit Web share (empty: the page is the mailboxes'
+  // own).
+  errand: string;
+  // Where an administrator allows it for their organization (null: this registration has no such address).
+  approvalUrl: ((send: boolean) => string) | null;
+}
+
 export interface EmailProviderRegistry {
-  get(kind: EmailProviderKind): EmailProvider | null;
-  // Where a provider sends a person back (null: no public origin, so no mailbox can be connected).
+  // As it is now. Null: Orbit Web is not registered with it. Refused (EmailProviderError, `registration`) while the
+  // registration there is cannot be used: nobody's sign-in is lost for that.
+  get(kind: EmailProviderKind): Promise<RegisteredProvider | null>;
+  // Where a provider sends a person back that the operator registers with (null: no public origin, so no mailbox can be
+  // connected).
   readonly redirectUri: string | null;
+  // Whether Microsoft is used through the installation's one app (ADR 0067 F9), and not a registration of the operator's.
+  readonly throughTheApp: boolean;
 }

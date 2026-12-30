@@ -4,8 +4,8 @@
 // a store's: the bytes are served only when that name is in the run's manifest (written before it started), the run is
 // live, and what the manifest names is STILL what the attempt may read now -- the same grant that staged it, worked out
 // again. Anything else is refused and recorded as a boundary violation of the account it named. What is read behind it:
-// a mission's input, a research revision, a hand-in's artifact or a hand-in's summary (ResearchInputs) -- of that account
-// only. A repository an attempt was handed is in its manifest too (what the access watch holds it to), but it is a MOUNT
+// a mission's input, a research revision, a hand-in's artifact or a hand-in's summary (ResearchInputs), a file laid out for
+// a confined mission (Work, through the port) -- of that account only. A repository an attempt was handed is in its manifest too (what the access watch holds it to), but it is a MOUNT
 // of its employee's managed copy (managed-repositories.port.ts): never bytes served here.
 import { Inject, Injectable } from "@nestjs/common";
 import { contextOf } from "../../../modules/auth/principal.js";
@@ -13,13 +13,14 @@ import { AuditService } from "../../../modules/governance/audit.service.js";
 import { AttemptManifest } from "../infrastructure/attempt-manifest.js";
 import { RunRepository } from "../infrastructure/runs.repository.js";
 import { REPO_MOUNT_PREFIX } from "./managed-repositories.port.js";
-import { ResearchInputs } from "./research-inputs.js";
+import { MISSION_FILE_PREFIX, ResearchInputs } from "./research-inputs.js";
 import { ATTEMPT_DATA, type AttemptData, type AttemptDataPort } from "./run-outcomes.port.js";
 
 // One file of an attempt's /input, why it is there, and what gave it.
 export interface StagedInput {
   name: string;
-  // What is read behind it (a store's path: mission-input:, research-text:, research-object:, artifact:, handoff-summary:;
+  // What is read behind it (a store's path: mission-input:, mission-file:, research-text:, research-object:, artifact:,
+  // handoff-summary:;
   // repo-mount: names a mounted repository, never read here).
   storePath: string;
   origin: "mission" | "share" | "supervision" | "repository";
@@ -33,6 +34,7 @@ export interface StagedInput {
 const ATTEMPT_INPUT = /^attempt:([0-9a-f-]{36})\/([0-9a-f-]{36})\/([A-Za-z0-9._-]{1,160})$/;
 const ACCOUNT_IN = /^[a-z-]+:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\//;
 const ARTIFACT_PATH = /^artifact:([0-9a-f-]{36})\/([0-9a-f]{64})$/;
+const MISSION_FILE = /^mission-file:([0-9a-f-]{36})\/([0-9a-f-]{36})\/([A-Za-z0-9._-]{1,128})$/;
 const LIVE = ["starting", "running"];
 
 export const attemptInputPath = (orbitId: string, runId: string, name: string): string => `attempt:${orbitId}/${runId}/${name}`;
@@ -51,7 +53,7 @@ export class AttemptInputs {
 
   // What one attempt may read now, as the files of its /input (its repositories aside: `repositories` says whether they
   // still come with it).
-  stagedOf(orbitId: string, data: Pick<AttemptData, "sources" | "handoffs" | "input">): StagedInput[] {
+  stagedOf(orbitId: string, data: Pick<AttemptData, "sources" | "handoffs" | "input" | "files">): StagedInput[] {
     return this.research.stagedOf(orbitId, data);
   }
 
@@ -92,6 +94,8 @@ export class AttemptInputs {
   // A repository is mounted, never served as a file of /input: asked for, it is refused like anything not an input.
   private behind(orbitId: string, runId: string, storePath: string): Promise<Buffer> {
     if (storePath.startsWith(REPO_MOUNT_PREFIX)) return this.refuse(orbitId, runId, storePath, "a repository is mounted, never read as an input");
+    const file = storePath.startsWith(MISSION_FILE_PREFIX) ? MISSION_FILE.exec(storePath) : null;
+    if (file !== null) return this.data.file(file[1] as string, file[2] as string, file[3] as string);
     return this.research.read(storePath);
   }
 

@@ -66,14 +66,15 @@ export class ExecutiveStream {
     return () => set.delete(handler);
   }
 
-  async serve(conversationId: string, holder: StreamHolder, req: Request, res: Response): Promise<void> {
+  // `now`: what of the journal is told again, as it may be told now (0.9.0: an answer written from the owner's day).
+  async serve(conversationId: string, holder: StreamHolder, req: Request, res: Response, now: (events: AnyExecutiveEvent[]) => Promise<AnyExecutiveEvent[]>): Promise<void> {
     let unsubscribe: () => void = () => undefined;
     const channel = this.gateway.openStream(holder, req, res, () => unsubscribe());
     unsubscribe = await replayThenLive({
       channel,
       after: resumeAfter(req),
       head: () => this.repo.head(conversationId),
-      read: async (after, until) => (await this.repo.since(conversationId, after, 1_000, until)).map(asJournal),
+      read: async (after, until) => (await now(await this.repo.since(conversationId, after, 1_000, until))).map(asJournal),
       subscribe: (push) => this.subscribe(conversationId, (event) => push(asJournal(event))),
     });
     if (channel.closed) return unsubscribe();

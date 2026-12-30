@@ -2,18 +2,17 @@
 // each made by a person's own sign-in at Microsoft or Google, started here and finished here once the provider sends the
 // person back through Orbit Web's own page -- a mailbox's folders (what a grant or a source chooses from), and the mail
 // employees proposed. A change names the version it was made against (`If-Match`).
-import {
-  EMAIL_SIGN_IN_ANSWER_KEY,
-  type EmailConnectionView,
-  type EmailOutboundPage,
-  type EmailOutboundState,
-  type EmailOutboundView,
-  type EmailProviderKind,
-  type EmailReconcileOutcome,
-  type EmailSetupView,
-  type FinishEmailSignInRequest,
-  type MailboxFoldersView,
-  type StartedEmailSignIn,
+import type {
+  EmailConnectionView,
+  EmailOutboundPage,
+  EmailOutboundState,
+  EmailOutboundView,
+  EmailProviderKind,
+  EmailReconcileOutcome,
+  EmailSetupView,
+  FinishEmailSignInRequest,
+  MailboxFoldersView,
+  StartedEmailSignIn,
 } from "@orbit-web/contracts";
 import { get, ifMatch, send } from "../../services/api";
 
@@ -50,37 +49,3 @@ export const email = {
   cancel: (o: EmailOutboundView) => send<EmailOutboundView>("POST", `${outbound(o.id)}/cancel`, undefined, ifMatch(o.version)),
   reconcile: (o: EmailOutboundView, outcome: EmailReconcileOutcome) => send<EmailOutboundView>("POST", `${outbound(o.id)}/reconcile`, { outcome }, ifMatch(o.version)),
 };
-
-// What the provider sent back, as Orbit Web's callback page kept it for this tab: an answer to finish, one that cannot be
-// finished (it names no sign-in, or says neither a code nor why there is none), or nothing.
-export type SignInAnswer = { kind: "answer"; request: FinishEmailSignInRequest } | { kind: "unusable" } | null;
-
-const isText = (v: unknown): v is string => typeof v === "string" && v.length > 0;
-
-function answerOf(raw: string): SignInAnswer {
-  let kept: unknown;
-  try {
-    kept = JSON.parse(raw);
-  } catch {
-    return { kind: "unusable" };
-  }
-  if (typeof kept !== "object" || kept === null) return { kind: "unusable" };
-  const { state, code, error } = kept as Record<string, unknown>;
-  if (!isText(state)) return { kind: "unusable" };
-  if (isText(code)) return { kind: "answer", request: { state, code, error: null } };
-  if (isText(error)) return { kind: "answer", request: { state, code: null, error } };
-  return { kind: "unusable" };
-}
-
-// The answer waiting for this tab, taken out of its storage as it is read -- so it is finished once, however often the
-// page that reads it is drawn. A tab whose storage cannot be read has none.
-export function takeSignInAnswer(): SignInAnswer {
-  try {
-    const raw = window.sessionStorage.getItem(EMAIL_SIGN_IN_ANSWER_KEY);
-    if (raw === null) return null;
-    window.sessionStorage.removeItem(EMAIL_SIGN_IN_ANSWER_KEY);
-    return answerOf(raw);
-  } catch {
-    return null;
-  }
-}

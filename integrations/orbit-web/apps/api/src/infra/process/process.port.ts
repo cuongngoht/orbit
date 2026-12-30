@@ -20,6 +20,8 @@ export interface RunOptions {
   timeoutMs: number;
   // Per stream; output beyond it is dropped and `truncated` says so.
   maxOutputBytes?: number;
+  // Aborted, the program is stopped as a timeout stops it: whoever asked no longer wants it.
+  signal?: AbortSignal;
 }
 
 export interface ExitInfo {

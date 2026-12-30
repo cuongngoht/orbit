@@ -4,10 +4,11 @@
 // with what Graph said or the token used), what scopes allow, and no way to end one sign-in from the app.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { retryAfterMs } from "../../../infra/egress/https.js";
 import { EgressError } from "../../../infra/egress/pinned-request.js";
+import { bySecret } from "../../../infra/oauth/oauth.js";
 import { json, scriptedHttp, text, type Scripted } from "../../../testing/scripted-http.js";
 import { EmailProviderError, type EmailProviderProblem } from "../application/email-provider.port.js";
-import { retryAfterMs } from "./answers.js";
 import { GRAPH, MicrosoftMail } from "./microsoft.js";
 
 const CLIENT = { clientId: "11111111-2222-3333-4444-555555555555", clientSecret: "Client-Secret-Value", tenant: "organizations" };
@@ -16,7 +17,7 @@ const TOKEN = "at-graph-token";
 
 const mail = (...answers: Scripted[]) => {
   const http = scriptedHttp(...answers);
-  return { http, ms: new MicrosoftMail(CLIENT, http.port) };
+  return { http, ms: new MicrosoftMail(bySecret(CLIENT), CLIENT.tenant, http.port) };
 };
 
 async function refused(p: Promise<unknown>): Promise<EmailProviderError> {

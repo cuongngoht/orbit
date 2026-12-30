@@ -1,10 +1,11 @@
 // AUTHORITATIVE SOFTWARE FACTORY DELIVERY & REVIEW PROJECTION (Factory context, domain):
-// Derives structured Test Evidence and Pull Request review details strictly from control-plane records
-// (verification receipts, sandbox verification evidence, PR checkpoints, and governed external actions)
-// and formats tamper-proof Markdown/summary sections for handoffs, Needs-me reviews, and Company Records.
+// Derives structured Test Evidence, Pull Request and CI details strictly from control-plane records (verification
+// receipts, sandbox verification evidence, what is kept of its pull requests: pull-request-standing.ts, and of what ran on
+// them: checks.ts) and formats tamper-proof Markdown/summary sections for handoffs, Needs-me reviews, and Company Records.
 import type {
   DeliveryTarget,
   FactoryCheckpointView,
+  FactoryChecksReview,
   FactoryDeliveryReviewView,
   FactoryEvidenceRecordView,
   FactoryPullRequestReview,
@@ -12,18 +13,35 @@ import type {
   FactoryTestCheckEvidence,
   FactoryTestEvidenceSummary,
   FactoryVerificationReceiptView,
+  ProjectRequiredWorkflow,
 } from "@orbit-web/contracts";
+import { checksOf, type CheckRun, type FollowedPullRequest } from "./checks.js";
+import { checksInWords, nextOf, releaseOf, shortOf, stepsOf, type ReleaseFact, type ReleaseStanding } from "./delivery-way.js";
+import { standingOf, type ProposedPullRequest } from "./pull-request-standing.js";
+import { isVerification } from "./workflow.js";
 
 export const FACTORY_HANDOFF_EVIDENCE_HEADING = "### Software Factory Verification & Review Evidence";
 
-interface OrderActionLike {
-  operationKind?: unknown;
-  providerTarget?: unknown;
-  proposalState?: unknown;
-  intentState?: unknown;
-  approvalKey?: unknown;
-  errorDetail?: unknown;
-  resultSummary?: unknown;
+// A pull request of the order's as it is followed at its provider, with every try of every run that was read of it.
+export interface FollowedDelivery extends FollowedPullRequest {
+  readonly proposalId: string;
+  readonly repositoryId: string;
+  // The commit that merged it as it was verified (null: none did, as far as was read).
+  readonly mergedAs: string | null;
+  readonly runs: readonly CheckRun[];
+}
+
+// What its owner accepted, as it stood then: kept with the order once, and changed by nothing that is read later.
+export interface AcceptedDelivery {
+  readonly at: string;
+  readonly deliveryTarget: DeliveryTarget;
+  readonly candidateCommit: string | null;
+  readonly candidateTree: string | null;
+  // Of the project whose checks were asked for (null: the work was of none).
+  readonly bindingRevision: number | null;
+  readonly pullRequest: FactoryPullRequestReview;
+  readonly checks: FactoryChecksReview;
+  readonly release: ReleaseStanding;
 }
 
 export interface DeliveryReviewInput {
@@ -34,20 +52,18 @@ export interface DeliveryReviewInput {
   readonly checkpoints: readonly FactoryCheckpointView[];
   readonly verificationReceipts: readonly FactoryVerificationReceiptView[];
   readonly evidence: readonly FactoryEvidenceRecordView[];
-  readonly actions: readonly unknown[];
-}
-
-export function isValidPullRequestUrl(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  const trimmed = value.trim();
-  return trimmed.startsWith("https://") && !trimmed.endsWith(".git") && /\/(pull|pullrequest)\/\d+(?:$|[/?#])/i.test(trimmed);
-}
-
-export function extractPrNumber(url: string): number | null {
-  const m = /\/(?:pull|pullrequest)\/(\d+)(?:$|[/?#])/i.exec(url);
-  if (!m || !m[1]) return null;
-  const n = Number(m[1]);
-  return Number.isInteger(n) && n > 0 ? n : null;
+  // Whether the work goes on, and every pull request that was proposed for it, the last first.
+  readonly active: boolean;
+  readonly proposed: readonly ProposedPullRequest[];
+  // Those that were opened, as they are followed; and what its project requires of a change, as its binding stands now.
+  readonly followed: readonly FollowedDelivery[];
+  readonly required: readonly ProjectRequiredWorkflow[];
+  // Its releases, the last first.
+  readonly releases: readonly ReleaseFact[];
+  // Whether its hand-in waits for its owner's word; what they accepted; and where the company's record of it stands.
+  readonly handedIn: boolean;
+  readonly accepted: AcceptedDelivery | null;
+  readonly publication: string | null;
 }
 
 function splitOutsideBackticks(text: string): string[] {
@@ -132,12 +148,8 @@ function buildTestEvidence(input: DeliveryReviewInput): FactoryTestEvidenceSumma
   const candidateCp =
     input.checkpoints.find((c) => c.candidateCommit !== null || c.candidateRef !== null) ?? latestCp;
 
-  const verifyEvidence =
-    input.evidence.find(
-      (e) =>
-        e.sourceKind === "control_plane.sandbox_verification" &&
-        (pinnedTree === null || e.summary.includes(pinnedTree.slice(0, 12))),
-    ) ?? input.evidence.find((e) => e.sourceKind === "control_plane.sandbox_verification");
+  // What the verifier ran on that very tree: a note is none of it, and neither is what it ran on another.
+  const verifyEvidence = input.evidence.find((e) => isVerification(e) && (pinnedTree === null || e.summary.includes(pinnedTree.slice(0, 12))));
 
   let checks: FactoryTestCheckEvidence[] = verifyEvidence ? parseSandboxVerificationChecks(verifyEvidence.summary) : [];
   if (checks.length === 0 && primary !== null && primary.executedTests.length > 0) {
@@ -174,246 +186,77 @@ function buildTestEvidence(input: DeliveryReviewInput): FactoryTestEvidenceSumma
   };
 }
 
-function parseBranchesFromText(text: string): { headBranch: string | null; baseBranch: string | null } {
-  const m = /\(([^()\s]+)\s*(?:->|→)\s*([^()\s,]+)/.exec(text);
-  return { headBranch: m?.[1] ?? null, baseBranch: m?.[2] ?? null };
-}
-
-function parseTargetFromText(text: string): string | null {
-  const m = /\bon\s+([A-Za-z0-9._-]+\/[A-Za-z0-9._/-]+)/.exec(text);
-  return m?.[1]?.replace(/[.,;:]+$/, "") ?? null;
-}
-
-function parseTitleFromEvidence(summary: string): string | null {
-  const idx = summary.indexOf(" — ");
-  return idx >= 0 ? summary.slice(idx + 3).trim() || null : null;
-}
-
-function buildPullRequestReview(input: DeliveryReviewInput): FactoryPullRequestReview {
-  const prActions = input.actions
-    .filter((a): a is OrderActionLike => typeof a === "object" && a !== null)
-    .filter((a) => a.operationKind === "pull_request");
-  const prCheckpoints = input.checkpoints.filter((c) => c.stage === "PR_AND_CI");
-  const latestPrCp = prCheckpoints[0] ?? null;
-  const latestCandidateCp = input.checkpoints.find((c) => c.stage === "CANDIDATE" && c.candidateTree !== null) ?? null;
-  const isSupersededPrCp = (cp: FactoryCheckpointView): boolean =>
-    latestCandidateCp !== null &&
-    Date.parse(latestCandidateCp.createdAt) > Date.parse(cp.createdAt) &&
-    (cp.candidateTree === null || cp.candidateTree !== latestCandidateCp.candidateTree);
-  const activePrCp = latestPrCp !== null && !isSupersededPrCp(latestPrCp) ? latestPrCp : null;
-  const prEvidence = input.evidence.find((e) => e.sourceKind === "factory.pull_request" && isValidPullRequestUrl(e.redactedRef));
-  const candidateBranch = input.checkpoints.find((c) => c.candidateRef !== null)?.candidateRef ?? null;
-
-  // If the newest PR_AND_CI checkpoint explicitly represents a newer pending approval or failed attempt
-  // (after any older revision's opened PR and not superseded by a newer verified candidate tree), surface that
-  // live pending/failed state instead of a stale PR link or obsolete error from an earlier candidate.
-  if (activePrCp && !isValidPullRequestUrl(activePrCp.externalOpRef)) {
-    const newerThanPrEvidence = !prEvidence || Date.parse(activePrCp.createdAt) > Date.parse(prEvidence.observedAt);
-    if (newerThanPrEvidence && activePrCp.pendingDecisionKey !== null) {
-      const branches = parseBranchesFromText(activePrCp.completedStep);
-      return {
-        status: "pending_approval",
-        url: null,
-        number: null,
-        title: null,
-        target: parseTargetFromText(activePrCp.waitingReason ?? activePrCp.completedStep),
-        headBranch: branches.headBranch ?? activePrCp.candidateRef ?? candidateBranch,
-        baseBranch: branches.baseBranch,
-        approvalId: activePrCp.pendingDecisionKey,
-        error: null,
-      };
-    }
-    if (newerThanPrEvidence && (/failed/i.test(activePrCp.completedStep) || /failed/i.test(activePrCp.waitingReason ?? ""))) {
-      return {
-        status: "failed",
-        url: null,
-        number: null,
-        title: null,
-        target: parseTargetFromText(activePrCp.waitingReason ?? activePrCp.completedStep),
-        headBranch: activePrCp.candidateRef ?? candidateBranch,
-        baseBranch: null,
-        approvalId: null,
-        error: activePrCp.waitingReason ?? activePrCp.completedStep,
-      };
-    }
-  }
-
-  // 1. Opened PR (authoritative URL from factory.pull_request evidence, PR checkpoint externalOpRef, or completed external action)
-  if (prEvidence && isValidPullRequestUrl(prEvidence.redactedRef)) {
-    const url = prEvidence.redactedRef.trim();
-    const branches = parseBranchesFromText(prEvidence.summary);
-    return {
-      status: "opened",
-      url,
-      number: extractPrNumber(url),
-      title: parseTitleFromEvidence(prEvidence.summary),
-      target: parseTargetFromText(prEvidence.summary),
-      headBranch: branches.headBranch ?? candidateBranch,
-      baseBranch: branches.baseBranch,
-      approvalId: null,
-      error: null,
-    };
-  }
-
-  const cpWithUrl = input.checkpoints.find((c) => isValidPullRequestUrl(c.externalOpRef));
-  if (cpWithUrl && isValidPullRequestUrl(cpWithUrl.externalOpRef)) {
-    const url = cpWithUrl.externalOpRef.trim();
-    const branches = parseBranchesFromText(cpWithUrl.completedStep);
-    return {
-      status: "opened",
-      url,
-      number: extractPrNumber(url),
-      title: null,
-      target: parseTargetFromText(cpWithUrl.completedStep),
-      headBranch: branches.headBranch ?? cpWithUrl.candidateRef ?? candidateBranch,
-      baseBranch: branches.baseBranch,
-      approvalId: null,
-      error: null,
-    };
-  }
-
-  const completedPrAction = prActions.find((a) => {
-    const rs = typeof a.resultSummary === "object" && a.resultSummary !== null ? (a.resultSummary as Record<string, unknown>) : null;
-    return isValidPullRequestUrl(rs?.remoteRef);
+// The candidate its work stands at is the last checkpoint's: a pull request of any other is an earlier one's.
+const buildPullRequestReview = (input: DeliveryReviewInput): FactoryPullRequestReview =>
+  standingOf({
+    deliveryTarget: input.deliveryTarget,
+    tree: input.checkpoints[0]?.candidateTree ?? null,
+    candidateRef: input.checkpoints.find((c) => c.candidateRef !== null)?.candidateRef ?? null,
+    active: input.active,
+    proposed: input.proposed,
   });
-  if (completedPrAction) {
-    const rs = completedPrAction.resultSummary as Record<string, unknown>;
-    const url = String(rs.remoteRef).trim();
-    return {
-      status: "opened",
-      url,
-      number: extractPrNumber(url),
-      title: null,
-      target: typeof completedPrAction.providerTarget === "string" ? completedPrAction.providerTarget : null,
-      headBranch: candidateBranch,
-      baseBranch: null,
-      approvalId: typeof completedPrAction.approvalKey === "string" ? completedPrAction.approvalKey : null,
-      error: null,
-    };
-  }
-
-  // 2. Pending owner approval
-  const pendingCp = prCheckpoints.find((c) => c.pendingDecisionKey !== null && !isSupersededPrCp(c));
-  if (pendingCp) {
-    const branches = parseBranchesFromText(pendingCp.completedStep);
-    return {
-      status: "pending_approval",
-      url: null,
-      number: null,
-      title: null,
-      target: parseTargetFromText(pendingCp.waitingReason ?? pendingCp.completedStep),
-      headBranch: branches.headBranch ?? pendingCp.candidateRef ?? candidateBranch,
-      baseBranch: branches.baseBranch,
-      approvalId: pendingCp.pendingDecisionKey,
-      error: null,
-    };
-  }
-
-  const pendingAction = prActions.find((a) => a.proposalState === "approval_requested" && a.intentState === null);
-  if (pendingAction) {
-    return {
-      status: "pending_approval",
-      url: null,
-      number: null,
-      title: null,
-      target: typeof pendingAction.providerTarget === "string" ? pendingAction.providerTarget : null,
-      headBranch: candidateBranch,
-      baseBranch: null,
-      approvalId: typeof pendingAction.approvalKey === "string" ? pendingAction.approvalKey : null,
-      error: null,
-    };
-  }
-
-  // 3. Failed PR creation (only if not superseded by a newer verified candidate)
-  if (activePrCp && (/failed/i.test(activePrCp.completedStep) || /failed/i.test(activePrCp.waitingReason ?? ""))) {
-    return {
-      status: "failed",
-      url: null,
-      number: null,
-      title: null,
-      target: parseTargetFromText(activePrCp.waitingReason ?? activePrCp.completedStep),
-      headBranch: activePrCp.candidateRef ?? candidateBranch,
-      baseBranch: null,
-      approvalId: null,
-      error: activePrCp.waitingReason ?? activePrCp.completedStep,
-    };
-  }
-
-  const failedAction = prActions.find((a) => a.proposalState === "failed" || a.intentState === "failed" || typeof a.errorDetail === "string");
-  if (failedAction) {
-    return {
-      status: "failed",
-      url: null,
-      number: null,
-      title: null,
-      target: typeof failedAction.providerTarget === "string" ? failedAction.providerTarget : null,
-      headBranch: candidateBranch,
-      baseBranch: null,
-      approvalId: typeof failedAction.approvalKey === "string" ? failedAction.approvalKey : null,
-      error: typeof failedAction.errorDetail === "string" ? failedAction.errorDetail : "Pull request execution failed.",
-    };
-  }
-
-  // 4. Local-only target vs not opened yet
-  if (input.deliveryTarget === "LOCAL_VERIFIED") {
-    return {
-      status: "not_applicable",
-      url: null,
-      number: null,
-      title: null,
-      target: null,
-      headBranch: candidateBranch,
-      baseBranch: null,
-      approvalId: null,
-      error: null,
-    };
-  }
-
-  return {
-    status: "not_opened",
-    url: null,
-    number: null,
-    title: null,
-    target: null,
-    headBranch: candidateBranch,
-    baseBranch: null,
-    approvalId: null,
-    error: null,
-  };
-}
 
 export function buildFactoryDeliveryReview(input: DeliveryReviewInput): FactoryDeliveryReviewView {
-  return {
-    orderId: input.id,
-    deliveryTarget: input.deliveryTarget,
-    stage: input.stage,
-    state: input.state,
-    testEvidence: buildTestEvidence(input),
-    pullRequest: buildPullRequestReview(input),
-  };
+  const { deliveryTarget, accepted } = input;
+  const testEvidence = buildTestEvidence(input);
+  const pullRequest = accepted?.pullRequest ?? buildPullRequestReview(input);
+  const pull = pullRequest.status === "opened" ? (input.followed.find((f) => f.proposalId === pullRequest.proposalId) ?? null) : null;
+  const required = input.required.filter((w) => w.repositoryId === pull?.repositoryId);
+  const checks = accepted?.checks ?? checksOf({ deliveryTarget, pull, required, runs: pull?.runs ?? [] });
+  const release = accepted?.release ?? releaseOf(deliveryTarget, input.releases, [pullRequest.headCommit, pull?.mergedAs ?? null]);
+  const isAccepted = input.state === "ACCEPTED";
+  const way = { deliveryTarget, accepted: isAccepted, over: !input.active && !isAccepted, handedIn: input.handedIn, verdict: testEvidence.verdict, pullRequest, checks, release, publication: input.publication };
+  return { orderId: input.id, deliveryTarget, stage: input.stage, state: input.state, testEvidence, pullRequest, checks, short: shortOf(way), steps: stepsOf(way), next: nextOf(way) };
+}
+
+// A review as it is kept once its owner accepted it. (Accepted, a release its target asks for was verified.)
+export const acceptedAs = (review: FactoryDeliveryReviewView, o: Pick<AcceptedDelivery, "at" | "bindingRevision">): AcceptedDelivery => ({
+  at: o.at,
+  deliveryTarget: review.deliveryTarget,
+  candidateCommit: review.testEvidence.candidateCommit,
+  candidateTree: review.testEvidence.candidateTree,
+  bindingRevision: o.bindingRevision,
+  pullRequest: { ...review.pullRequest, may: [] },
+  checks: { ...review.checks, nextAt: null },
+  release: review.steps.some((s) => s.step === "release" && s.state === "done") ? "verified" : "not_needed",
+});
+
+// GitHub numbers its pull requests with #, Azure DevOps with !.
+export const pullRequestLabel = (pr: Pick<FactoryPullRequestReview, "number" | "url">): string => (pr.number === null ? "Pull Request" : `PR ${pr.url?.startsWith("https://github.com/") === true ? "#" : "!"}${pr.number}`);
+
+// Where the pull request stands, in a line of the hand-in. The person who accepts the work reads it first.
+function pullRequestLine(pr: FactoryPullRequestReview, target: DeliveryTarget): string {
+  const branches = pr.headBranch !== null && pr.baseBranch !== null ? ` (\`${pr.headBranch}\` → \`${pr.baseBranch}\`)` : "";
+  const where = `${branches}${pr.target === null ? "" : ` on \`${pr.target}\``}`;
+  const why = pr.reason === null ? "" : ` — ${pr.reason}`;
+  switch (pr.status) {
+    case "opened":
+      return `[${pullRequestLabel(pr)}](${pr.url})${where}${pr.state === "open" || pr.state === null ? "" : `, ${pr.state}`}${pr.draft ? ", a draft" : ""}`;
+    case "pending_approval":
+      return `Awaiting owner approval (\`${pr.approvalId ?? "pending"}\`)${where}`;
+    case "opening":
+      return `Let go: Orbit Web is opening it${where}${why}`;
+    case "unknown":
+      return `Sent, and whether it arrived is being read back${where}${why}`;
+    case "needs_you":
+      return `Waits for the owner's word in Needs me${where}${why}`;
+    case "outdated":
+      return `Of an earlier candidate${where}${pr.url === null ? "" : `: [${pullRequestLabel(pr)}](${pr.url})`}${why}`;
+    case "failed":
+      return `Not opened${where}${why === "" ? " — see the Factory's timeline" : why}`;
+    case "not_applicable":
+      return `Not applicable (\`LOCAL_VERIFIED\`${pr.headBranch === null ? "" : ` — verified locally on branch \`${pr.headBranch}\``})`;
+    case "not_opened":
+      return `Not opened yet (target \`${target}\`)`;
+  }
 }
 
 export function formatFactoryHandoffAppendix(review: FactoryDeliveryReviewView): string {
-  const { testEvidence: te, pullRequest: pr } = review;
-  const lines: string[] = [FACTORY_HANDOFF_EVIDENCE_HEADING];
-
+  const { testEvidence: te, pullRequest: pr, checks } = review;
   // Pull Request for review first so even truncated snippets immediately surface the PR URL!
-  if (pr.status === "opened" && pr.url !== null) {
-    const label = pr.number !== null ? `PR #${pr.number}` : "Pull Request";
-    const branchPart = pr.headBranch && pr.baseBranch ? ` (\`${pr.headBranch}\` → \`${pr.baseBranch}\`)` : pr.headBranch ? ` (\`${pr.headBranch}\`)` : "";
-    const targetPart = pr.target ? ` on \`${pr.target}\`` : "";
-    lines.push(`- **Pull Request for Review**: [${label}](${pr.url})${branchPart}${targetPart}`);
-    if (pr.title) lines.push(`- **PR Title**: ${pr.title}`);
-  } else if (pr.status === "pending_approval") {
-    const branchPart = pr.headBranch && pr.baseBranch ? ` (\`${pr.headBranch}\` → \`${pr.baseBranch}\`)` : "";
-    lines.push(`- **Pull Request for Review**: Awaiting owner approval (\`${pr.approvalId ?? "pending"}\`)${branchPart}${pr.target ? ` on \`${pr.target}\`` : ""}`);
-  } else if (pr.status === "failed") {
-    lines.push(`- **Pull Request for Review**: Failed — ${pr.error ?? "see Factory timeline"}`);
-  } else if (pr.status === "not_applicable") {
-    lines.push(`- **Pull Request for Review**: Not applicable (\`LOCAL_VERIFIED\`${pr.headBranch ? ` — verified locally on branch \`${pr.headBranch}\`` : ""})`);
-  } else {
-    lines.push(`- **Pull Request for Review**: Not opened yet (target \`${review.deliveryTarget}\`)`);
-  }
+  const lines: string[] = [FACTORY_HANDOFF_EVIDENCE_HEADING, `- **Pull Request for Review**: ${pullRequestLine(pr, review.deliveryTarget)}`];
+  if (pr.status === "opened" && pr.title !== null) lines.push(`- **PR Title**: ${pr.title}`);
+  if (checks.commit !== null) lines.push(`- **Required Checks on \`${checks.commit.slice(0, 12)}\`** (as they stood when it was handed in): ${checksInWords(checks)}`);
 
   // Test & Verification Evidence
   const verdictLine =
@@ -459,11 +302,24 @@ export function enrichFactoryHandoffSummary(rawSummary: string, review: FactoryD
   return combined.length <= 12_000 ? combined : `${trimmed.slice(0, Math.max(0, 12_000 - appendix.length - 4))}\n\n${appendix}`;
 }
 
-export function formatFactoryDecisionReason(review: FactoryDeliveryReviewView, missingNames: readonly string[]): string {
-  const { testEvidence: te, pullRequest: pr } = review;
+// As much of a sentence as its line holds, up to a word's end; what is left out is not passed over in silence.
+function inRoom(text: string, room: number): string {
+  if (text.length <= room) return text;
+  const kept = text.slice(0, room - 1);
+  const end = kept.lastIndexOf(" ");
+  return `${kept.slice(0, end > room / 2 ? end : undefined).trimEnd()}…`;
+}
+
+// Where its pull request and its checks stand is said as it is now: that the hand-in lacked one of them is no news of it.
+const SAID_BY_ITSELF = ["pull_request", "required_checks"];
+
+// `handedInWithout`: what the hand-in lacked.
+export function formatFactoryDecisionReason(review: FactoryDeliveryReviewView, handedInWithout: readonly string[]): string {
+  const { testEvidence: te, pullRequest: pr, checks } = review;
   const parts: string[] = [];
-  if (missingNames.length > 0) {
-    parts.push(`Missing required ${missingNames.join(", ")}`);
+  const missing = handedInWithout.filter((name) => !SAID_BY_ITSELF.includes(name));
+  if (missing.length > 0) {
+    parts.push(`Missing required ${missing.join(", ")}`);
   }
   if (te.verdict === "PASS") {
     parts.push(`Verified PASS (${te.passedCount} pass / ${te.failedCount} fail / ${te.skippedCount} skip)`);
@@ -472,16 +328,32 @@ export function formatFactoryDecisionReason(review: FactoryDeliveryReviewView, m
   } else {
     parts.push("Verification pending");
   }
-  if (pr.status === "opened" && pr.url !== null) {
-    parts.push(`${pr.number !== null ? `PR #${pr.number}` : "PR"} ready for review: ${pr.url}`);
-  } else if (pr.status === "pending_approval") {
-    parts.push(`PR awaiting owner approval (${pr.approvalId ?? "pending"})`);
-  } else if (pr.status === "failed") {
-    parts.push(`PR failed: ${(pr.error ?? "see timeline").slice(0, 140)}`);
-  } else if (pr.status === "not_applicable") {
-    parts.push("Local verified delivery (LOCAL_VERIFIED)");
-  } else {
-    parts.push("PR not opened yet");
+  parts.push(inShort(pr));
+  if (checks.commit !== null) parts.push(`Checks: ${checksInWords(checks)}${checks.problem === null ? "" : ` (not read again since: ${checks.problem.why})`}`);
+  return inRoom(parts.join(" · "), 500);
+}
+
+function inShort(pr: FactoryPullRequestReview): string {
+  const why = inRoom(pr.reason ?? "see the Factory's timeline", 240);
+  const state = pr.state ?? "open";
+  switch (pr.status) {
+    case "opened":
+      return `${pullRequestLabel(pr)} is ${state === "open" && pr.draft ? "open as a draft" : state}: ${pr.url}`;
+    case "pending_approval":
+      return "PR waits for your approval";
+    case "opening":
+      return "PR let go, Orbit Web is opening it";
+    case "unknown":
+      return "PR sent, not known yet whether it arrived";
+    case "needs_you":
+      return `PR waits for your word: ${why}`;
+    case "outdated":
+      return `PR is of an earlier candidate: ${why}`;
+    case "failed":
+      return `PR not opened: ${why}`;
+    case "not_applicable":
+      return "Local verified delivery (LOCAL_VERIFIED)";
+    case "not_opened":
+      return "PR not opened yet";
   }
-  return parts.join(" · ").slice(0, 500);
 }

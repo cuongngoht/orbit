@@ -87,7 +87,7 @@ describe("an employee's connections, decided, logged and recorded", () => {
   const policyWith = (accountId: string, employeeNetwork: EmployeeNetwork): Constitution => ({ ...defaultAccountPolicy(accountId, "governed"), employeeNetwork });
 
   // An account with an employee whose assignment has a run bound to it, and a chat with a run of its own.
-  async function world(): Promise<World> {
+  async function world(confined = false): Promise<World> {
     const accountId = randomUUID();
     const employeeId = randomUUID();
     const missionId = randomUUID();
@@ -105,7 +105,7 @@ describe("an employee's connections, decided, logged and recorded", () => {
     const token = `tok-${randomUUID()}`;
     const chatToken = `tok-${randomUUID()}`;
     const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
-    await bindings.insert({ runId, accountId, kind: "assignment", resourceKind: "employee", resourceId: employeeId, researchSessionId: null, agentId: `employee:${employeeId}`, policyRevision: revision.id, startedBy: "test", workBranch: null, assignmentId, missionId, departmentId: null, departmentRevision: null, createdAt: at, expiresAt, endedAt: null, tokenHash: sha256(token) });
+    await bindings.insert({ runId, accountId, kind: "assignment", resourceKind: "employee", resourceId: employeeId, researchSessionId: null, agentId: `employee:${employeeId}`, policyRevision: revision.id, startedBy: "test", workBranch: null, assignmentId, missionId, departmentId: null, departmentRevision: null, createdAt: at, expiresAt, endedAt: null, tokenHash: sha256(token), confined });
     await bindings.insert({ runId: `chat-${randomUUID()}`, accountId, kind: "chat", resourceKind: "workspace", resourceId: `ws-${accountId}`, researchSessionId: null, agentId: "claude-code", policyRevision: revision.id, startedBy: "test", workBranch: null, createdAt: at, expiresAt, endedAt: null, tokenHash: sha256(chatToken) });
     return { accountId, employeeId, runId, token, chatToken };
   }
@@ -225,6 +225,20 @@ describe("an employee's connections, decided, logged and recorded", () => {
     assert.equal((await ask("example.com", 443, r.token)).allow, true, "any other public host is the policy's to decide");
     const after = (await audit.all(r.accountId)).filter((e) => e.eventType === "policy.decision").length;
     assert.equal(after - before, 1, "only the other host was decided");
+  });
+
+  test("work about something nobody here has approved reaches nothing, whatever its account's policy allows -- and no decision is asked", async () => {
+    const r = await world(true);
+    const before = (await audit.all(r.accountId)).length;
+    for (const [host, port] of [["example.com", 443], ["example.com", 80], ["api.github.com", 443], ["orbit.example.com", 443], ["127.0.0.1", 5432]] as const) {
+      const no = await ask(host, port, r.token);
+      assert.deepEqual([no.allow, no.run], [false, { id: r.runId, accountId: r.accountId, employee: true, limits: null }], host);
+      assert.match(no.reason, /nobody here has approved/);
+    }
+    assert.equal((await audit.all(r.accountId)).length, before);
+    assert.equal((await ask("example.com", 443, r.chatToken)).run?.employee, false, "nobody else's connections are held to it");
+    // Only an assignment's run is ever confined: the database holds that.
+    await assert.rejects(db.query("UPDATE governance.run_bindings SET confined = true WHERE account_id = $1 AND kind = 'chat'", [r.accountId]), /run_binding_confined/);
   });
 
   describe("through the proxy", () => {

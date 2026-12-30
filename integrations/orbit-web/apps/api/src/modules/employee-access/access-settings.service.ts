@@ -1,6 +1,6 @@
 // THE COMPANY'S AND ITS DEPARTMENTS' ACCESS SETTINGS (0.8.2): the repositories the company registered, what the company
 // lets everybody use (its defaults, its ceilings, its mandatory restrictions, the branches it protects), and what each
-// department's employees hold through it (its rules, its mailbox grants). Each change is a person's of the account, the
+// department's employees hold through it (its rules, its grants of mailboxes and of Teams conversations). Each change is a person's of the account, the
 // policy's to allow (`access.manage`, people only), recorded, and -- once committed -- told to whoever keeps live attempts
 // honest (the access hooks). Registering a repository opens company read-write access by default (with its default
 // branch protected) until narrowed in Access; archiving one takes it from everybody.
@@ -17,7 +17,7 @@ import { SourcesService } from "../sources/sources.module.js";
 import { AccessRuleChanges } from "./access-rules.js";
 import { AccessStore, type StoredRule } from "./access.store.js";
 import { EffectiveAccessService, viewsOf } from "./effective-access.service.js";
-import { MAILBOX_ACCESS, type MailboxAccess, type PreparedMailboxChange } from "./mailbox-access.port.js";
+import { CONVERSATION_ACCESS, MAILBOX_ACCESS, type ConversationAccess, type MailboxAccess, type PreparedGrant } from "./granted-access.js";
 
 export const ruleView = (r: StoredRule): AccessRule => ({ kind: r.kind, resourceId: r.resourceId, mode: r.mode, ceiling: r.ceiling, branches: r.branches, setBy: r.setBy, setAt: r.setAt, version: r.version });
 
@@ -33,6 +33,7 @@ export class AccessSettingsService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(AccessHooks) private readonly hooks: AccessHooks,
     @Inject(MAILBOX_ACCESS) private readonly mailboxes: MailboxAccess,
+    @Inject(CONVERSATION_ACCESS) private readonly conversations: ConversationAccess,
   ) {}
 
   // ---- the company ---------------------------------------------------------------------------------------------------
@@ -50,7 +51,9 @@ export class AccessSettingsService {
     await this.rules.check(orbitId, { scope: "company" }, asked.rules);
     const changed = await this.db.tx(async () => {
       await this.audit.holdChain(orbitId);
-      return this.rules.apply(actor, { scope: "company" }, asked.rules);
+      const applied = await this.rules.apply(actor, { scope: "company" }, asked.rules);
+      await this.conversations.lookAgain(orbitId, null);
+      return applied;
     });
     if (changed) this.hooks.changed(orbitId, { cause: "the company's access changed" });
     return this.company(orbitId);
@@ -106,10 +109,11 @@ export class AccessSettingsService {
 
   async department(orbitId: string, departmentId: string): Promise<DepartmentAccess> {
     const d = await this.departmentOf(orbitId, departmentId);
-    const [map, rules, mailboxes] = await Promise.all([this.effective.ofDepartment(orbitId, d.id), this.store.rulesOf(orbitId, { scope: "department", id: d.id }), this.mailboxes.view(orbitId, { kind: "department", id: d.id, name: d.name })]);
+    const holder = { kind: "department" as const, id: d.id, name: d.name };
+    const [map, rules, mailboxes, conversations] = await Promise.all([this.effective.ofDepartment(orbitId, d.id), this.store.rulesOf(orbitId, { scope: "department", id: d.id }), this.mailboxes.view(orbitId, holder), this.conversations.view(orbitId, holder)]);
     const effective = map === null ? [] : viewsOf(map);
     const known = new Set(effective.map((e) => `${e.kind}:${e.resourceId}`));
-    return { departmentId: d.id, name: d.name, rules: rules.filter((r) => known.has(`${r.kind}:${r.resourceId}`)).map(ruleView), effective, mailboxes };
+    return { departmentId: d.id, name: d.name, rules: rules.filter((r) => known.has(`${r.kind}:${r.resourceId}`)).map(ruleView), effective, mailboxes, conversations };
   }
 
   async setDepartment(actor: Actor, departmentId: string, body: unknown): Promise<DepartmentAccess> {
@@ -122,14 +126,17 @@ export class AccessSettingsService {
       await this.decide(actor, `department:${d.id}:access`, `change what ${d.name}'s employees may use`);
       await this.rules.check(orbitId, subject, asked.rules);
     }
-    const writes: PreparedMailboxChange[] = [];
-    for (const m of asked.mailboxes) writes.push(await this.mailboxes.prepare(actor, { kind: "department", id: d.id, name: d.name }, m));
+    const holder = { kind: "department" as const, id: d.id, name: d.name };
+    const writes: PreparedGrant[] = [];
+    for (const m of asked.mailboxes) writes.push(await this.mailboxes.prepare(actor, holder, m));
+    for (const c of asked.conversations) writes.push(await this.conversations.prepare(actor, holder, c));
     await this.db.tx(async () => {
       await this.audit.holdChain(orbitId);
       const row = await this.db.one("SELECT archived_at FROM workforce.departments WHERE account_id = $1 AND id = $2 FOR NO KEY UPDATE", [orbitId, d.id]);
       if (row === null || row.archived_at !== null) throw conflictWith("department_archived", `${d.name} was archived meanwhile: its access is nobody's to change.`);
       await this.rules.apply(actor, subject, asked.rules);
       for (const write of writes) await write();
+      await this.conversations.lookAgain(orbitId, null);
     });
     this.hooks.changed(orbitId, { departmentId: d.id, cause: `${d.name}'s access changed` });
     return this.department(orbitId, d.id);

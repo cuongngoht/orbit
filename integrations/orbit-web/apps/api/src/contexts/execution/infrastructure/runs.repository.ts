@@ -3,7 +3,7 @@
 // every write a worker makes names the run's FENCE (the assignment's at the attempt) and the run's state it expects, so
 // a worker that lost its lease -- or a run replaced by a newer attempt -- changes nothing.
 import { Inject, Injectable } from "@nestjs/common";
-import type { ExecutionProfile, ResourceEvidence, RunPurpose, RunState, SandboxAttestation, SchedulingClass, UsageView } from "@orbit-web/contracts";
+import type { ExecutionProfile, RanCommand, ResourceEvidence, RunPurpose, RunState, SandboxAttestation, SchedulingClass, UsageView } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import type { AttemptHandle } from "../application/sandbox.port.js";
 
@@ -95,6 +95,11 @@ export const TERMINAL_RUN_STATES: readonly RunState[] = ["succeeded", "failed", 
 @Injectable()
 export class RunRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
+
+  // (0.9.0) A command confined work ran, as Orbit Web saw it: its hand-in says what was found, this says what was run.
+  async ran(orbitId: string, runId: string, c: RanCommand): Promise<void> {
+    await this.db.query("INSERT INTO workforce.run_commands (account_id, run_id, command, exit_code, timed_out, seconds, ran_at) VALUES ($1, $2, $3, $4, $5, $6, $7)", [orbitId, runId, c.command.slice(0, 2000), c.exitCode, c.timedOut, c.seconds, c.at]);
+  }
 
   async get(orbitId: string, id: string, lock = false): Promise<RunRecord | null> {
     const row = await this.db.one(`SELECT * FROM workforce.runs WHERE account_id = $1 AND id = $2${lock ? " FOR UPDATE" : ""}`, [orbitId, id]);

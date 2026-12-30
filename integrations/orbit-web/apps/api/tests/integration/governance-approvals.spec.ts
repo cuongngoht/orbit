@@ -24,6 +24,9 @@ describe("an approval is spent with its effect, or not at all", () => {
   let inside: Executor["commitInConsume"] = undefined;
   let why: string | null = null;
   let unworkable = false;
+  // What somebody out there answers when they are asked whether it still fits (undefined: nobody could be asked).
+  let outside: string | null | undefined = null;
+  const askedOutside: { id: string; inTransaction: boolean }[] = [];
   // Whether the action was worked out again inside the transaction that spends its approval.
   const workedOutInside: boolean[] = [];
 
@@ -68,6 +71,11 @@ describe("an approval is spent with its effect, or not at all", () => {
       revalidate: async () => {
         workedOutInside.push(orbitDb.inTransaction());
         return why;
+      },
+      outside: async (a) => {
+        askedOutside.push({ id: a.id, inTransaction: orbitDb.inTransaction() });
+        if (outside === undefined) throw new Error("connect ETIMEDOUT");
+        return outside;
       },
       commitInConsume: async (a) => (inside === undefined ? { ok: true, outcome: "nothing to do" } : inside(a)),
     });
@@ -156,6 +164,50 @@ describe("an approval is spent with its effect, or not at all", () => {
     const findings = ((await b.get("/api/governance/findings")).body as FindingList).findings.filter((f) => f.kind === "APPROVAL_REPLAY");
     assert.deepEqual(findings.map((f) => f.summary.includes(unknown.id)), [true], "only the second presentation is a replay");
     assert.equal(findings.some((f) => f.summary.includes(revoked.id)), false);
+  });
+
+  test("what is outside is asked with no transaction held: what does not fit there spends nothing; who could not be asked is no reason", async () => {
+    inside = undefined;
+    askedOutside.length = 0;
+    outside = "the branch moved since";
+    const moved = await ask("email.send", { outboundId: "out-7" });
+    const r = await grant(moved);
+    assert.deepEqual([r.status, code(r)], [409, "action_not_current"]);
+    assert.match(JSON.stringify(r.body), /the branch moved since/);
+    assert.equal((await view(moved.id)).state, "granted", "it is not spent");
+    // Orbit Web's own word is asked as well, and said first.
+    why = "the grant was revoked";
+    assert.match(JSON.stringify((await b.send("POST", `/api/governance/approvals/${moved.id}/execute`, {})).body), /the grant was revoked/);
+    why = null;
+    outside = undefined;
+    assert.equal((await b.send("POST", `/api/governance/approvals/${moved.id}/execute`, {})).status, 200, "whatever carries it out asks again before it does anything");
+    assert.deepEqual(askedOutside, [1, 2, 3].map(() => ({ id: moved.id, inTransaction: false })));
+    // One that is spent already is not worth a question.
+    outside = null;
+    assert.equal(code(await b.send("POST", `/api/governance/approvals/${moved.id}/execute`, {})), "approval_consumed");
+    assert.equal(askedOutside.length, 3);
+  });
+
+  test("an approval whose action will not happen any more is taken back, saying why -- one that ended stays as it ended", async () => {
+    const settledOf = async (id: string): Promise<string[]> => (await h.sql("SELECT payload FROM workforce.events WHERE type = 'ApprovalSettled' AND payload->>'approvalId' = $1", [id])).map((e) => (e.payload as { state: string }).state);
+    const waiting = await ask("email.send", { outboundId: "out-8" });
+    assert.equal(await approvals.withdraw(accountId, waiting.id, "Its message was called off."), true);
+    const v = await view(waiting.id);
+    assert.deepEqual([v.state, v.outcome, await settledOf(waiting.id)], ["expired", "Its message was called off.", ["expired"]]);
+    assert.notEqual((await grant(waiting)).status, 200, "nobody can let it go after that");
+    assert.equal(await approvals.withdraw(accountId, waiting.id, "again"), false);
+    // Granted and never carried out: what waits on it hears it failed, for its owner did approve it.
+    outside = "the branch moved since";
+    const granted = await ask("email.send", { outboundId: "out-9" });
+    await grant(granted);
+    outside = null;
+    assert.equal(await approvals.withdraw(accountId, granted.id, "Something newer took its place."), true);
+    assert.deepEqual([(await view(granted.id)).state, await settledOf(granted.id)], ["expired", ["failed"]]);
+    const done = await ask("email.send", { outboundId: "out-10" });
+    await grant(done);
+    assert.equal(await approvals.withdraw(accountId, done.id, "too late"), false);
+    assert.deepEqual([(await view(done.id)).state, (await view(done.id)).outcome], ["consumed", "nothing to do"]);
+    assert.equal(await approvals.withdraw("00000000-0000-4000-8000-00000000abcd", waiting.id, "not theirs"), false);
   });
 
   test("a rejected approval is settled for what waits on it: ApprovalSettled, in the rejection's transaction", async () => {

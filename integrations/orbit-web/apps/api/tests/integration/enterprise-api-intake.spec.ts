@@ -301,8 +301,9 @@ describe("the Enterprise API: intake, approvals, holds and reads", () => {
     const read = await h.sql("SELECT principal_id, outcome FROM governance.audit_events WHERE account_id = $1 AND event_type = 'policy.decision' AND data->>'action' = 'enterprise.artifact.read'", [accountId]);
     assert.ok(read.length >= 1 && read.every((d) => d.principal_id === `external:${ticketing.account.id}` && d.outcome === "allow"), "every read of results is decided and recorded");
 
-    // What happened to it, in order, with nothing of who did it; a page goes on from a cursor.
-    const feed = await call("GET", `/api/v1/missions/${id}/events`, ticketing.secret);
+    // What happened to it, in order, with nothing of who did it; a page goes on from a cursor. It is told a moment after it
+    // happened.
+    const feed = await eventually(() => call("GET", `/api/v1/missions/${id}/events`, ticketing.secret), (r) => r.status !== 200 || (r.body as ExternalEventPage).events.length >= 5);
     assert.equal(feed.status, 200, feed.text);
     const page = feed.body as ExternalEventPage;
     assert.deepEqual(

@@ -10,7 +10,8 @@
 //   EXISTING_WORK_CONTINUATION  work already under way: resumed, retried, handed over, an answer in CEO Chat
 //   NEW_WORK                    the first attempt of work given (by a person, a schedule, the Enterprise API, an
 //                               automation, email, an objective, a lead's plan)
-//   BACKGROUND                  what Orbit runs for itself (none yet): always last
+//   BACKGROUND                  what runs by itself and nobody waits for: the CEO's plan of the owner's day (0.9.0).
+//                               Always last
 //
 // Admission orders an account's waiting runs by class first, so a review never queues behind new work whatever path
 // that work came by; and holds back, for every review that can start, the capacity it needs (domain/admission.ts).
@@ -42,6 +43,14 @@ export function schedulingClassOf(o: { purpose: RunPurpose; attemptNo: number })
   };
   return byPurpose[o.purpose];
 }
+
+// WHAT A BOUNDED ANSWER OF THE CEO IS FOR (0.9.0): it has no tool and no assignment, so it is no RunPurpose. A person waits
+// in CEO Chat for the one; the plan of a day is prepared by itself, after every review and all work.
+export const CONVERSATION_PURPOSES = ["answer", "day_plan"] as const;
+export type ConversationPurpose = (typeof CONVERSATION_PURPOSES)[number];
+
+const CONVERSATION_CLASSES: Record<ConversationPurpose, SchedulingClass> = { answer: "EXISTING_WORK_CONTINUATION", day_plan: "BACKGROUND" };
+export const conversationClassOf = (purpose: ConversationPurpose): SchedulingClass => CONVERSATION_CLASSES[purpose];
 
 // The words a person reads for a class.
 export const SCHEDULING_CLASS_TEXT: Record<SchedulingClass, string> = {

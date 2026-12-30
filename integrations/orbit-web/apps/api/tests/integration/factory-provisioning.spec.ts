@@ -6,13 +6,16 @@
 //       forbids duplicate setup, generic hire into Factory, employee move into/out of Factory, delegation grants, and
 //       widening maxAssistants / canDelegate / canHirePermanent / orbitPlugin.
 //   A4. Owner suspend, reconfigure, and explicit resume lifecycle.
+//   A6. Work that was called off or failed is over for its order as well: it says so, and the Factory can be turned off.
 //   O1. A company with CEO + only Software Factory manager has 0 eligible business departments; Factory-only repository
 //       access never contributes to an ordinary CEO repository offer or makes an ordinary CEO mission admissible;
 //       renaming Factory or naming an ordinary department "Software Factory" preserves enforcement.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { DEFAULT_PRESETS, type AiConnectionsView, type Department, type EmployeeDetail, type FactoryReadinessView, type MissionTargetPreview, type Office, type RepositoryCatalogEntry, type Roster } from "@orbit-web/contracts";
-import { eventually, REPOSITORY, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
+import { DEFAULT_PRESETS, type AiConnectionsView, type Department, type EmployeeDetail, type FactoryOperationalMetricsView, type FactoryReadinessView, type MissionTargetPreview, type Office, type RepositoryCatalogEntry, type Roster } from "@orbit-web/contracts";
+import { FactoryOffice, OnGitHub, type Engineer } from "../../src/testing/factory-office.js";
+import { eventually, REPOSITORY, startHarness, type Browser, type Harness, type Reply } from "../../src/testing/harness.js";
+import { ok } from "../../src/testing/today-kit.js";
 
 const codeOf = (r: { body: unknown }): string | undefined => (r.body as { error?: { code?: string } } | null)?.error?.code;
 
@@ -235,6 +238,18 @@ describe("Scenarios A & O: built-in Software Factory department, single engineer
     assert.equal(updated.status, 200, JSON.stringify(updated.body));
     assert.equal((updated.body as FactoryReadinessView).employeeName, "Principal Factory Engineer");
     assert.equal((updated.body as FactoryReadinessView).resourceStrategy, "FIXED");
+
+    // Whether it may search the web is said with the rest of what it runs on, so the form that changes one thing of it
+    // does not send another of its own.
+    assert.equal(before.webSearch, false);
+    const change = async (view: FactoryReadinessView, body: Record<string, unknown>) => {
+      const r = await b.send("PATCH", "/api/factory/engineer", body, { "if-match": `"${view.employeeVersion}"` });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      return r.body as FactoryReadinessView;
+    };
+    const searching = await change(updated.body as FactoryReadinessView, { webSearch: true });
+    assert.equal(searching.webSearch, true);
+    assert.equal((await change(searching, { name: "Factory Engineer" })).webSearch, true, "what is not named is not changed");
   });
 
   test("O1: company with CEO and only Software Factory manager has zero business departments; Factory-only repo never leaks into CEO offers", async () => {
@@ -426,5 +441,52 @@ describe("Scenarios A & O: built-in Software Factory department, single engineer
     } finally {
       await h2.close();
     }
+  });
+});
+
+// 0.8.2 told an order's end only by its own record, which hears of an acceptance and of nothing else: it was shown under way for
+// ever once its work was called off, and the Factory could never be turned off again.
+describe("A6: an order's work is over when it was called off or failed, too", () => {
+  const office = new FactoryOffice();
+  let fae: Engineer;
+  const disabled = (): Promise<Reply> => office.b.send("POST", "/api/factory/disable", { reason: "Not this quarter." });
+  const counted = async (): Promise<number[]> => {
+    const m = ok<FactoryOperationalMetricsView>(await office.b.get("/api/factory/metrics"));
+    return [m.ordersTotal, m.ordersActive, m.ordersDelivered];
+  };
+  before(async () => {
+    await office.open((kit) => new OnGitHub(kit));
+    fae = await office.engineer({ target: "LOCAL_VERIFIED" });
+  });
+  after(() => office.shut());
+
+  test("while it goes on it is counted, and holds the Factory", async () => {
+    assert.deepEqual(await counted(), [1, 1, 0]);
+    const held = await disabled();
+    assert.deepEqual([held.status, codeOf(held)], [409, "factory_has_active_orders"]);
+  });
+
+  test("called off, the order says so, is counted no more, and nothing more is recorded of it", async () => {
+    await office.callsOff(fae.orderId);
+    assert.equal((await office.order(fae.orderId)).state, "CANCELLED");
+    assert.deepEqual(await counted(), [1, 0, 0]);
+    const note = { classification: "OBSERVED", sourceKind: "load.test", environment: "remote", revision: "load-1", observedAt: office.now().toISOString(), redactedRef: "note://load", summary: "It holds." };
+    const late = await office.b.send("POST", `/api/factory/orders/${fae.orderId}/evidence`, note);
+    assert.deepEqual([late.status, codeOf(late)], [409, "order_over"]);
+  });
+
+  test("failed, it says that", async () => {
+    await eventually(() => office.order(fae.orderId), (o) => o.assignmentState === "CANCELLED", 30_000);
+    await office.h.sql("UPDATE workforce.assignments SET state = 'FAILED_FINAL' WHERE id = $1", [fae.assignmentId]);
+    await office.h.sql("UPDATE workforce.missions SET state = 'failed' WHERE id = $1", [(await office.order(fae.orderId)).missionId]);
+    assert.equal((await office.order(fae.orderId)).state, "FAILED");
+    assert.deepEqual(await counted(), [1, 0, 0]);
+  });
+
+  test("the Factory can be turned off, and what it did is there to be read", async () => {
+    const off = await disabled();
+    assert.equal(off.status, 200, JSON.stringify(off.body));
+    assert.equal((off.body as FactoryReadinessView).status, "UNPROVISIONED");
+    assert.equal((await office.order(fae.orderId)).id, fae.orderId);
   });
 });

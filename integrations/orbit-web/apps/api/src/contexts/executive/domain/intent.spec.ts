@@ -10,6 +10,7 @@ const labels: ContextLabels = {
   missions: { M1: { id: "mis-1", title: "Launch plan", state: "open" } },
   departments: { D1: { id: "dep-fin", name: "Finance" }, D2: { id: "dep-eng", name: "Engineering" }, D3: { id: "dep-mkt", name: "Marketing" } },
   repositories: { G1: { request: { source: "github", id: "octo/app", branch: null }, fullName: "octo/app" } },
+  work: { W1: { key: "item:00000000-0000-4000-8000-000000000001" }, W2: { key: "orbit:decision:00000000-0000-4000-8000-000000000002" } },
 };
 
 const block = (o: unknown): string => `\`\`\`orbit-intent\n${JSON.stringify(o)}\n\`\`\``;
@@ -34,6 +35,14 @@ describe("what the CEO decided its answer is (intent.ts)", () => {
     assert.equal(labelOf("D1", "R"), null, "a department's label never names a record");
     assert.equal(labelOf("../etc", "R"), null);
     assert.deepEqual(labelsOf("garbage"), NO_LABELS);
+  });
+
+  test("what waits for the owner is named by its key, never by a title; one the turn did not give is left out", () => {
+    const i = readIntent(JSON.stringify({ intent: "DIRECT_ANSWER", work: ["W1", "[w2]", "W1", "W3"] }), labels);
+    assert.deepEqual(i.work, [{ label: "W1", key: "item:00000000-0000-4000-8000-000000000001" }, { label: "W2", key: "orbit:decision:00000000-0000-4000-8000-000000000002" }]);
+    assert.deepEqual(i.notes, ["W3 is not a part of your day the CEO was given: it was left out."]);
+    assert.deepEqual(readIntent(JSON.stringify({ intent: "DIRECT_ANSWER", work: ["W1"] }), NO_LABELS).work, [], "without the owner's day there is nothing to name");
+    assert.deepEqual(labelsOf({ records: {}, work: { W1: { key: "item:x" } } }).work, { W1: { key: "item:x" } });
   });
 
   test("a follow-up names the mission it follows; an operational change is a person's, on its page; the CEO cannot invent a kind of change", () => {
@@ -73,6 +82,10 @@ describe("what the CEO decided its answer is (intent.ts)", () => {
     assert.ok(planned.proposal !== null);
     assert.deepEqual(planned.proposal.repositories, [{ source: "github", id: "octo/app", branch: null }]);
     assert.ok(planned.intent.notes.some((n) => /G7 is not a repository/.test(n)));
+    // Work found on Orbit Today is handed over from there: a mission written about it is not kept, whatever plan it has.
+    const fromToday = readAnswer(`Engineering could do it.\n${mission()}\n${block({ intent: "SINGLE_DEPARTMENT_MISSION", work: ["W1"], departments: [{ department: "D2", contribution: "Fix it.", deliverable: "fix.md" }] })}`, labels);
+    assert.deepEqual([fromToday.proposal, fromToday.intent.route, fromToday.intent.departments[0]?.name], [null, null, "Engineering"]);
+    assert.match(fromToday.note ?? "", /Orbit Today, so the mission the CEO wrote was not kept/);
     const noMission = readAnswer(`Plan only.\n${block({ intent: "SINGLE_DEPARTMENT_MISSION", departments: [{ department: "D1", contribution: "x", deliverable: "y" }] })}`, labels);
     assert.match(noMission.note ?? "", /wrote no mission/);
     assert.deepEqual(intentBlocks("No block here.").last, null);

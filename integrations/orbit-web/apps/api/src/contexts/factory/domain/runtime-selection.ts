@@ -3,10 +3,7 @@
 // Supports FIXED (default) and owner-authorized AUTO_AUTHORIZED selection across Claude Code, Codex and Antigravity.
 // Unknown subscription quota & cost stay strictly UNKNOWN (never treated as 0); mandatory spend limits block UNKNOWN
 // unless a measurable pre-authorized fallback exists.
-import type { RuntimeKind } from "@orbit-web/contracts";
-
-export type RuntimeSelectionMode = "FIXED" | "AUTO_AUTHORIZED";
-export type CostVisibility = "MEASURED" | "UNKNOWN";
+import type { CostVisibility, ExcludedCandidate, RuntimeKind, RuntimeSelectionMode } from "@orbit-web/contracts";
 
 export interface RuntimeCandidate {
   readonly connectionId: string;
@@ -30,12 +27,6 @@ export interface RuntimeSelectionInput {
   readonly requireIsolation: boolean;
   readonly mandatoryMaxSpendUsd: number | null;
   readonly candidates: readonly RuntimeCandidate[];
-}
-
-export interface ExcludedCandidate {
-  readonly connectionId: string;
-  readonly runtime: RuntimeKind;
-  readonly reason: string;
 }
 
 export type RuntimeSelectionResult =

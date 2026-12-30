@@ -1,11 +1,12 @@
-// THE SIDEBAR, as in Claude Code: Orbit and a collapse button; New session, Search (it filters the recents), Customize
-// (Settings → Skills); the recent sessions of both kinds -- a chat (code icon, its source) or a research session (book
+// THE SIDEBAR, as in Claude Code: Orbit and a collapse button; New session, Today (what waits for the person, with or
+// without a company, and how much of it they were told and have not read), Search (it filters the recents), Customize (Settings → Skills); the recent sessions of both kinds -- a chat (code icon, its source) or a research session (book
 // icon, its workspace), each with a dot while it works or when it failed, a mark when another account shared it, and a
 // menu to rename or delete it -- filtered by kind, kept current by the app stream; and at the bottom the person signed in
 // to Orbit, by their full name, whose menu opens Settings or signs out.
 import {
   Avatar,
   Button,
+  CounterBadge,
   Dialog,
   DialogActions,
   DialogBody,
@@ -38,6 +39,7 @@ import {
   Add20Regular,
   Building20Regular,
   BookOpen16Regular,
+  CalendarCheckmark20Regular,
   ChatSparkle20Regular,
   Desk20Regular,
   ChevronDown12Regular,
@@ -125,6 +127,10 @@ const useStyles = makeStyles({
   filter: { paddingTop: 0, paddingRight: "8px", paddingBottom: "4px", paddingLeft: "8px" },
   kindIcon: { flexShrink: 0, color: tokens.colorNeutralForeground3 },
   shared: { flexShrink: 0, color: tokens.colorNeutralForeground3 },
+  // How much there is to be read: after the word of an entry, or over its icon when the sidebar is folded.
+  navText: { flexGrow: 1, textAlign: "left" },
+  countWrap: { position: "relative", display: "inline-flex" },
+  countOver: { position: "absolute", top: "1px", right: "1px", pointerEvents: "none" },
   srOnly: { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" },
 });
 
@@ -159,7 +165,12 @@ export interface SidebarProps {
   onOpen: (id: string) => void;
   onCustomize: () => void;
   onSettings: () => void;
-  // The office is open (and its entry is the current page).
+  // Orbit Today is open (and its entry is the current page).
+  today?: boolean;
+  // How many reminders and briefings there are to be read.
+  todayCount?: number;
+  onToday?: () => void;
+  // The office is open, on another page than Today (and its entry is the current page).
   office?: boolean;
   onOffice?: () => void;
   // Objectives is open (and its entry is the current page).
@@ -256,7 +267,7 @@ export function Sidebar(p: SidebarProps) {
   const [filter, setFilter] = useState<Filter>("all");
   const hasResearch = (p.research?.length ?? 0) > 0;
   const activeFilter: Filter = hasResearch ? filter : "all";
-  const isNewSession = p.selected === null && !p.governance && !p.office && !p.objectives && !p.ceo && !p.desk;
+  const isNewSession = p.selected === null && !p.today && !p.governance && !p.office && !p.objectives && !p.ceo && !p.desk;
   const { collapsed, onToggle } = p;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -282,6 +293,9 @@ export function Sidebar(p: SidebarProps) {
   }, [allEntries, query, activeFilter]);
   const anyFailed = allEntries.some(isFailed);
   const anyWorking = allEntries.some(isWorking);
+  // What there is to be read of Orbit Today: a number to be seen, and what it counts to be heard.
+  const toRead = p.todayCount ?? 0;
+  const toReadText = toRead === 0 ? null : t(toRead === 1 ? "today.nav.unreadOne" : "today.nav.unread", { n: toRead });
 
   if (p.collapsed)
     return (
@@ -295,6 +309,14 @@ export function Sidebar(p: SidebarProps) {
           <Tooltip content={t("common.sidebar.newSession")} relationship="label">
             <Button appearance="subtle" className={mergeClasses(s.accountCollapsed, isNewSession && s.navSelected)} icon={<Add20Regular />} aria-current={isNewSession ? "page" : undefined} onClick={p.onNew} />
           </Tooltip>
+          {p.onToday && (
+            <span className={s.countWrap}>
+              <Tooltip content={toReadText === null ? t("today.nav") : `${t("today.nav")}, ${toReadText}`} relationship="label">
+                <Button appearance="subtle" className={mergeClasses(s.accountCollapsed, p.today && s.navSelected)} icon={<CalendarCheckmark20Regular />} aria-current={p.today ? "page" : undefined} onClick={p.onToday} />
+              </Tooltip>
+              {toRead > 0 && <CounterBadge aria-hidden count={toRead} size="small" color="brand" className={s.countOver} />}
+            </span>
+          )}
           <Tooltip content={t("common.sidebar.searchShortcut")} relationship="label">
             <Button
               appearance="subtle"
@@ -410,6 +432,15 @@ export function Sidebar(p: SidebarProps) {
         <Button className={mergeClasses(s.navItem, isNewSession && s.navSelected)} appearance="subtle" icon={<Add20Regular />} aria-current={isNewSession ? "page" : undefined} onClick={p.onNew}>
           {t("common.sidebar.newSession")}
         </Button>
+        {p.onToday && (
+          <Button className={mergeClasses(s.navItem, p.today && s.navSelected)} appearance="subtle" icon={<CalendarCheckmark20Regular />} aria-current={p.today ? "page" : undefined} onClick={p.onToday}>
+            <span className={s.navText}>
+              {t("today.nav")}
+              {toReadText !== null && <span className={s.srOnly}>, {toReadText}</span>}
+            </span>
+            {toRead > 0 && <CounterBadge aria-hidden count={toRead} size="small" color="brand" />}
+          </Button>
+        )}
         {searching ? (
           <SearchBox
             autoFocus

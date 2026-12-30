@@ -15,10 +15,13 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import type {
-  AppointmentView,
   AppointmentsView,
+  AppointmentView,
   AssignmentView,
+  CapabilityRecordView,
+  FactoryOperationalMetricsView,
   FactoryOrderView,
+  FactoryPipelineView,
   FactoryReadinessView,
   FactoryRequirementView,
   FactoryTransferResult,
@@ -29,12 +32,9 @@ import type {
 } from "@orbit-web/contracts";
 import { ResourcesService } from "../../src/contexts/execution/application/resources.service.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
-import type { CapabilityRecordView } from "../../src/contexts/factory/application/capability-factory.service.js";
 import type { ExternalProposalRecord } from "../../src/contexts/factory/application/external-effects.service.js";
-import type { FactoryOperationalMetricsView } from "../../src/contexts/factory/application/factory-metrics.service.js";
 import { FactoryOrchestratorService } from "../../src/contexts/factory/application/factory-orchestrator.service.js";
 import { FactoryVerifierService } from "../../src/contexts/factory/application/factory-verifier.service.js";
-import type { PipelineRecord } from "../../src/contexts/factory/application/release-pipeline.service.js";
 import { FactoryRepository } from "../../src/contexts/factory/infrastructure/factory.repository.js";
 import { RecordsRepository } from "../../src/contexts/records/infrastructure/records.repository.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
@@ -56,16 +56,6 @@ let seq = 0;
 const key = () => ({ "idempotency-key": `f10b-${Date.now()}-${(seq += 1)}` });
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const rootOf = (m: MissionDetail): AssignmentView => m.assignments.find((a) => a.parentId === null) as AssignmentView;
-
-const CLEAN_PATCH = [
-  "diff --git a/src/fix.ts b/src/fix.ts",
-  "--- a/src/fix.ts",
-  "+++ b/src/fix.ts",
-  "@@ -1 +1 @@",
-  "-export const a = 1;",
-  "+export const a = 2;",
-  "",
-].join("\n");
 
 describe("F10b + Scenarios L & V: full tenant isolation, learning separation, operational recovery & metrics", () => {
   let h: Harness;
@@ -158,20 +148,12 @@ describe("F10b + Scenarios L & V: full tenant isolation, learning separation, op
         name: "Alpha Secret Binding",
         config: {
           allowedRepositoryIds: [],
-          allowedBranches: ["feat/*"],
+          branchPrefix: "feat/",
           environments: ["staging"],
-          permittedApis: [],
-          mcpServerIds: [],
           databaseConnectionIds: [],
-          observabilityResources: [],
-          dependencySources: [],
-          pipelineIds: [],
-          deploymentTargets: ["staging:alpha"],
           protectedPaths: ["secrets/"],
-          gateDefinitions: ["unit"],
-          rollbackConstraints: [],
+          requiredWorkflows: [],
           dataExportPolicy: { allowedProviders: ["claude"], allowRawDataExport: false },
-          maxDurationMinutes: 30,
           maxSpendUsd: null,
         },
       })
@@ -198,7 +180,7 @@ describe("F10b + Scenarios L & V: full tenant isolation, learning separation, op
         projectBindingId: bindingA.id,
         bindingRevision: bindingA.revision,
         bindingDigest: bindingA.digest,
-        deliveryTarget: "PR_VERIFIED",
+        deliveryTarget: "LOCAL_VERIFIED",
         expectedAssignee: {
           departmentId: readyA.departmentId,
           employeeId: readyA.employeeId,
@@ -281,44 +263,48 @@ describe("F10b + Scenarios L & V: full tenant isolation, learning separation, op
       verifiedAt,
     });
 
-    const propA = (
-      await post(ownerA, `/api/factory/orders/${orderA.id}/proposals`, {
-        operationKind: "pull_request",
-        environment: "development",
-        providerTarget: "github:alpha/secret-repo",
-        payload: { baseCommit, candidateTree: tree, headBranch: "feat/alpha", baseBranch: "main", patch: CLEAN_PATCH },
-      })
-    ).body as { proposal: ExternalProposalRecord; approvalId: string; fingerprint: string };
+    // A deployment is proposed while the order's target lets it be: what matters here is only whose it is.
+    const target = (to: string) => h.sql("UPDATE factory.orders SET delivery_target = $3 WHERE account_id = $1 AND id = $2", [orbitA, orderA.id, to]);
+    await target("STAGING_VERIFIED");
+    const proposed = await post(ownerA, `/api/factory/orders/${orderA.id}/proposals`, {
+      operationKind: "staging_deploy",
+      environment: "staging",
+      providerTarget: "pipeline:alpha-secret",
+      payload: { revision: baseCommit, artifactDigest: sha("alpha-artifact") },
+    });
+    assert.equal(proposed.status, 201, textOf(proposed.body));
+    const propA = proposed.body as { proposal: ExternalProposalRecord; approvalId: string; fingerprint: string };
+    await target("LOCAL_VERIFIED");
 
-    const pipeA = (
-      await post(ownerA, "/api/factory/pipelines", {
-        name: "Alpha Pipeline",
-        provider: "github_actions",
-        repositoryRef: "github:alpha/secret-repo",
-        workflowKey: ".github/workflows/alpha.yml",
-        workflowRevision: "112233445566",
-        environment: "staging",
-        targetKey: "staging:alpha",
-        verifiesPinnedInput: true,
-      })
-    ).body as PipelineRecord;
-
-    const capA = (
-      await post(ownerA, "/api/factory/capabilities/draft", {
-        capabilityKey: "alpha.pg.reader",
-        version: "1.0.0",
-        kind: "adapter",
-        transport: "postgres-wire",
-        commandKey: "alpha_pg_read",
-        description: "Alpha read adapter",
-        effects: ["read_only"],
-        inputSchema: { type: "object" },
-        sourceSpec: { operation: "orbit.state.read" },
-        hasPermission: true,
-        hasCredential: true,
-        hasTrustedPrimitive: true,
-      })
-    ).body as CapabilityRecordView;
+    // (Each of them is there: 0.8.2's test sent a draft no server took, and then looked for `undefined`.)
+    const made = async <T>(path: string, body: Record<string, unknown>): Promise<T> => {
+      const r = await post(ownerA, path, body);
+      assert.equal(r.status, 201, `${path}: ${textOf(r.body)}`);
+      return r.body as T;
+    };
+    const pipeA = await made<FactoryPipelineView>("/api/factory/pipelines", {
+      name: "Alpha Pipeline",
+      provider: "github_actions",
+      repositoryRef: "github:alpha/secret-repo",
+      workflowKey: ".github/workflows/alpha.yml",
+      workflowRevision: "112233445566",
+      environment: "staging",
+      targetKey: "staging:alpha",
+      verifiesPinnedInput: true,
+    });
+    const draft = {
+      capabilityKey: "alpha.pg.reader",
+      version: "1.0.0",
+      kind: "adapter",
+      transport: "postgres-wire",
+      semanticContract: "orbit.state.read",
+      scope: "company",
+      effects: ["read_only"],
+      commandSchemas: [{ name: "alpha_pg_read", version: "1.0.0", description: "Alpha read adapter", operation: "bounded_read", semanticContract: "orbit.state.read" }],
+      sourceManifest: { operation: "orbit.state.read" },
+    };
+    const capA = await made<CapabilityRecordView>("/api/factory/capabilities/draft", draft);
+    assert.deepEqual([capA.state, capA.digest.length], ["draft", 64]);
 
     // ---- Account B attempts cross-account read & mutation on EVERY Alpha resource! ----
     const checks: [string, Promise<{ status: number; body: unknown }>][] = [
@@ -327,12 +313,17 @@ describe("F10b + Scenarios L & V: full tenant isolation, learning separation, op
       ["get requirement", ownerB.get(`/api/factory/requirements/${reqA.id}`)],
       ["accept requirement", post(ownerB, `/api/factory/requirements/${reqA.id}/accept`, { revisionId: reqA.revisionId, digest: reqA.digest, note: "hijack" }, ifMatch(accA.version))],
       ["update binding", patch(ownerB, `/api/factory/bindings/${bindingA.id}`, { name: "Hijacked" }, ifMatch(bindingA.version))],
-      ["propose on order", post(ownerB, `/api/factory/orders/${orderA.id}/proposals`, { operationKind: "pull_request", environment: "development", providerTarget: "github:evil/x", payload: {} })],
+      ["propose on order", post(ownerB, `/api/factory/orders/${orderA.id}/proposals`, { operationKind: "staging_deploy", environment: "staging", providerTarget: "pipeline:evil", payload: {} })],
+      ["read the order's proposals", ownerB.get(`/api/factory/orders/${orderA.id}/proposals`)],
       ["cancel proposal", post(ownerB, `/api/factory/proposals/${propA.proposal.id}/cancel`, { reason: "hijack" })],
+      ["propose it again", post(ownerB, `/api/factory/proposals/${propA.proposal.id}/again`, {})],
       ["read approval", ownerB.get(`/api/governance/approvals/${propA.approvalId}`)],
       ["grant approval", post(ownerB, `/api/governance/approvals/${propA.approvalId}/grant`, { fingerprint: propA.fingerprint })],
       ["activate capability", post(ownerB, `/api/factory/capabilities/${capA.id}/activate`, { expectedDigest: capA.digest })],
       ["revoke capability", post(ownerB, `/api/factory/capabilities/${capA.id}/revoke`, { reason: "hijack" })],
+      ["draft a revision of it", post(ownerB, "/api/factory/capabilities/draft", { ...draft, version: "2.0.0", previousRevisionId: capA.id })],
+      ["draft one for its project", post(ownerB, "/api/factory/capabilities/draft", { ...draft, scope: "project", projectBindingId: bindingA.id })],
+      ["draft one for its engineer", post(ownerB, "/api/factory/capabilities/draft", { ...draft, employeeId: orderA.employeeId })],
     ];
     for (const [label, p] of checks) {
       const r = await p;
@@ -341,7 +332,7 @@ describe("F10b + Scenarios L & V: full tenant isolation, learning separation, op
 
     // Account B's list & metrics endpoints MUST show ZERO of Account A's resources!
     assert.equal(((await ownerB.get("/api/factory/orders")).body as FactoryOrderView[]).length, 0);
-    assert.equal(((await ownerB.get("/api/factory/pipelines")).body as PipelineRecord[]).some((p) => p.id === pipeA.id), false);
+    assert.equal(((await ownerB.get("/api/factory/pipelines")).body as FactoryPipelineView[]).some((p) => p.id === pipeA.id), false);
     assert.equal(((await ownerB.get("/api/factory/capabilities")).body as CapabilityRecordView[]).some((c) => c.id === capA.id), false);
     const metricsB = (await ownerB.get("/api/factory/metrics")).body as FactoryOperationalMetricsView;
     assert.equal(metricsB.ordersTotal, 0);
@@ -430,7 +421,8 @@ describe("F10b + Scenarios L & V: full tenant isolation, learning separation, op
     assert.equal(res.status, 200);
     assert.equal((res.body as FactoryReadinessView).suspended, false);
 
-    // 2. Unsettled/unknown run retains compute reservation (never prematurely released!)
+    // 2. Unsettled/unknown run retains compute reservation (never prematurely released!). Its worker still holds it: one that
+    //    nobody holds is taken up by the recovery, which may settle it before it is looked at here.
     const orders = (await ownerA.get("/api/factory/orders")).body as FactoryOrderView[];
     const existingOrder = orders[0]!;
     const beforeUsage = await resources.summary(orbitA);
@@ -438,8 +430,8 @@ describe("F10b + Scenarios L & V: full tenant isolation, learning separation, op
     await h.sql(
       `INSERT INTO workforce.runs (
          id, account_id, assignment_id, employee_id, attempt_no, state, dispatch_key, fence,
-         purpose, scheduling_class, requested, created_at, updated_at
-       ) VALUES ($1, $2, $3, $4, 99, 'unknown', $5, 99, 'work', 'NEW_WORK', '{}'::jsonb, now(), now())`,
+         purpose, scheduling_class, requested, lease_owner, lease_until, created_at, updated_at
+       ) VALUES ($1, $2, $3, $4, 99, 'unknown', $5, 99, 'work', 'NEW_WORK', '{}'::jsonb, 'another worker', now() + interval '1 hour', now(), now())`,
       [unsettledRunId, orbitA, existingOrder.rootAssignmentId, existingOrder.employeeId, `unsettled-${unsettledRunId}`],
     );
     await h.sql(

@@ -15,7 +15,7 @@ import type { DeliveryState, DeliveryView } from "./delivery.js";
 import type { ProtectionEvidence } from "./runtime-security.js";
 import type { Checked } from "./validate.js";
 import { isRuntimeKind, RUNTIME_KINDS, type RuntimeKind } from "./ai-connections.js";
-import { checkResourceProfile, type ResourceEvidence, type ResourceProfile, type ResourceRevisionView, type SandboxState, type SandboxView, type UsageView } from "./resources.js";
+import { checkResourceProfile, type ResourceEvidence, type ResourceProfile, type ResourceRevisionView, type RunCeiling, type SandboxState, type SandboxView, type UsageView } from "./resources.js";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -743,6 +743,17 @@ export interface CreateMissionRequest {
   execution?: { model?: string; effort?: string | null };
 }
 
+// WORK ON WHAT NOBODY HAS REVIEWED (0.9.0): a mission about code or words from outside may be CONFINED. What it reads could
+// have been written to misuse whoever reads it, so its people work with nothing that lasts and nothing that reaches out: no
+// connector, no repository of the company's, no search of the web. Their work tree starts empty, whatever their desk holds,
+// and nothing of it ever comes to a desk, a cache or a note they keep. What they hand in is all that is left.
+export interface Confinement {
+  // Whether they may run commands in that tree -- where the account's policy lets them run any.
+  commands: boolean;
+  // The most each attempt may use, whatever its employee's own profile allows.
+  run: RunCeiling;
+}
+
 export const MAX_MISSION_REPOSITORIES = 5;
 
 export interface MissionRepositoryRequest {
@@ -1049,6 +1060,8 @@ export interface MissionDetail extends MissionSummary {
   sourceRevisionIds: string[];
   // The repositories it brings in (every attempt gets its employee's own managed copy of each, cloned into /work/repos).
   repositories: MissionRepositoryView[];
+  // What it is confined to (null: it is not).
+  confined: Confinement | null;
   planRevision: number;
   assignments: AssignmentView[];
   handoffs: HandoffView[];
@@ -1176,7 +1189,7 @@ export const INBOX_KIND_TEXT: Record<InboxKind, string> = {
   acceptance: "Review a result",
   information: "Provide information",
   external_action: "Approve an outside action",
-  reconciliation: "Reconcile a run",
+  reconciliation: "Settle an outcome",
   delivery_channel: "Set up delivery",
   unschedulable: "Work that can never start as configured",
   blocked: "Work that is blocked",
@@ -1474,8 +1487,9 @@ export interface UpdateMissionTemplateRequest {
 // `automation` (0.8.2): mission templates, and what automation keeps beside them. `enterprise` (0.8.2): the service
 // accounts of the Enterprise API, their keys, and the requests external systems made. `email` (0.8.2): the account's
 // mailbox connections. `intelligence` (0.8.2): an employee's kept notes. `objectives` (0.8.2): company objectives, key
-// results, evaluations and work proposals.
-export const OFFICE_AREAS = ["roster", "missions", "inbox", "schedules", "connections", "automation", "enterprise", "email", "intelligence", "objectives", "records"] as const;
+// results, evaluations and work proposals. `today` (0.9.0): what a person has to do -- its connections and sources, what
+// was read of them, their plan, briefings and reminders.
+export const OFFICE_AREAS = ["roster", "missions", "inbox", "schedules", "connections", "automation", "enterprise", "email", "teams", "intelligence", "objectives", "records", "today"] as const;
 export type OfficeArea = (typeof OFFICE_AREAS)[number];
 
 // An invalidation, never content: the page reads what it may read again. `version` is the account's office version

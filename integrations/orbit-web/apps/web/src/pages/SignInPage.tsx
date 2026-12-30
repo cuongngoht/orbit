@@ -1,14 +1,19 @@
 // THE FIRST PAGE, before anything of an account opens: Orbit's OWN sign-in -- a username and a password Orbit keeps as a
 // slow hash -- or, on a new installation, the first administrator, made with the one-time code an operator prints in a
-// terminal of the server. Signing in to Orbit never starts a provider's sign-in: Claude Code, Codex and Antigravity are
-// connected later, in Settings → AI Connections, when the owner chooses to.
+// terminal of the server. Signing in to Orbit never starts an AI provider's sign-in: Claude Code, Codex and Antigravity
+// are connected later, in Settings → AI Connections, when the owner chooses to.
+//
+// A person who said that a Microsoft account of theirs signs them in (0.9.0; Settings › Connections) may go through
+// Microsoft instead: this browser goes there and comes back to this page, which finishes it -- at the address they had
+// opened, whatever comes of it.
 import { Button, Field, Input, MessageBar, MessageBarBody, Spinner, Text, makeStyles, tokens } from "@fluentui/react-components";
 import { Checkmark16Regular, Copy16Regular, Eye16Regular, EyeOff16Regular } from "@fluentui/react-icons";
-import { checkSetup, ORBIT_WEB_VERSION, TOO_MANY_ATTEMPTS, type AuthStatus } from "@orbit-web/contracts";
-import { useState } from "react";
+import { checkSetup, MICROSOFT_ANSWER_KEYS, ORBIT_WEB_VERSION, TOO_MANY_ATTEMPTS, type AuthStatus, type SignInAnswer, type StartedMicrosoftSignIn } from "@orbit-web/contracts";
+import { useEffect, useState } from "react";
 import { browserTimeZone, TimeZoneSelect } from "../components/TimeZoneSelect";
 import { PasswordRules } from "../features/auth/PasswordRules";
 import { TrialBar } from "../features/auth/TrialBar";
+import { useKeptSignIn } from "../hooks/useKeptSignIn";
 import { useViewport } from "../hooks/useViewport";
 import { useI18n } from "../i18n";
 import { ApiError, errorText, send } from "../services/api";
@@ -30,6 +35,15 @@ const useLocalStyles = makeStyles({
   },
   forgotSummary: { cursor: "pointer", userSelect: "none", fontWeight: tokens.fontWeightMedium },
   forgotBody: { marginTop: "6px", display: "flex", flexDirection: "column", gap: "6px" },
+  or: {
+    display: "flex",
+    alignItems: "center",
+    gap: "12px",
+    color: tokens.colorNeutralForeground3,
+    fontSize: tokens.fontSizeBase200,
+    "::before": { content: '""', flexGrow: 1, height: "1px", backgroundColor: tokens.colorNeutralStroke2 },
+    "::after": { content: '""', flexGrow: 1, height: "1px", backgroundColor: tokens.colorNeutralStroke2 },
+  },
   cmdRow: { display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", backgroundColor: tokens.colorNeutralBackground2, padding: "6px 8px", borderRadius: "8px" },
 });
 
@@ -72,7 +86,58 @@ export function PasswordInput({
   );
 }
 
-function LoginForm({ onStatus, onReload }: { onStatus: (s: AuthStatus) => void; onReload: () => void }) {
+const OPENED_KEY = "orbit-web.microsoft-sign-in-from";
+const goTo = (url: string): void => window.location.assign(url);
+
+// The address the person had opened before they went to Microsoft, opened again as they come back: the page goes on there
+// once they are signed in.
+function openedAgain(): void {
+  try {
+    const opened = window.sessionStorage.getItem(OPENED_KEY);
+    window.sessionStorage.removeItem(OPENED_KEY);
+    if (opened !== null && opened.startsWith("#/") && window.location.hash === "") window.location.replace(opened);
+  } catch {
+    // A tab that keeps nothing opens Orbit Web as it always does.
+  }
+}
+
+function MicrosoftSignIn({ go }: { go: (url: string) => void }) {
+  const { t } = useI18n();
+  const s = useSignInStyles();
+  const ls = useLocalStyles();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const start = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { authorizationUrl } = await send<StartedMicrosoftSignIn>("POST", "/api/auth/microsoft/start");
+      window.sessionStorage.setItem(OPENED_KEY, window.location.hash);
+      go(authorizationUrl);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <div className={ls.or} aria-hidden>
+        {t("common.signIn.or")}
+      </div>
+      {error !== null && (
+        <MessageBar intent="error">
+          <MessageBarBody>{error}</MessageBarBody>
+        </MessageBar>
+      )}
+      <Button className={s.wide} size="large" disabledFocusable={busy} onClick={() => void start()}>
+        {t("common.signIn.withMicrosoft")}
+      </Button>
+    </>
+  );
+}
+
+function LoginForm({ microsoft, go, onStatus, onReload }: { microsoft: boolean; go: (url: string) => void; onStatus: (s: AuthStatus) => void; onReload: () => void }) {
   const { t } = useI18n();
   const s = useSignInStyles();
   const ls = useLocalStyles();
@@ -83,6 +148,12 @@ function LoginForm({ onStatus, onReload }: { onStatus: (s: AuthStatus) => void; 
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<{ text: string; throttled: boolean } | null>(null);
   const resetCmd = "node dist/cli/governance.js owner reset-password";
+  // What Microsoft sent this browser back with, if that is where it comes from.
+  const back = useKeptSignIn(MICROSOFT_ANSWER_KEYS.sign_in, (answer: SignInAnswer) => send<AuthStatus>("POST", "/api/auth/microsoft/finish", answer), onStatus);
+  const isBack = back !== null;
+  useEffect(() => {
+    if (isBack) openedAgain();
+  }, [isBack]);
   const submit = async () => {
     setBusy(true);
     setError(null);
@@ -98,6 +169,7 @@ function LoginForm({ onStatus, onReload }: { onStatus: (s: AuthStatus) => void; 
       setBusy(false);
     }
   };
+  if (back !== null && (back.kind === "finishing" || back.kind === "done")) return <Spinner label={t("common.signIn.signingIn")} />;
   return (
     <form
       className={s.form}
@@ -108,6 +180,11 @@ function LoginForm({ onStatus, onReload }: { onStatus: (s: AuthStatus) => void; 
         void submit();
       }}
     >
+      {back !== null && error === null && (
+        <MessageBar intent="error" role="status">
+          <MessageBarBody>{back.kind === "failed" ? back.text : t("common.signIn.microsoftUnusable")}</MessageBarBody>
+        </MessageBar>
+      )}
       <Field label={t("common.signIn.usernameLabel")} required>
         <Input value={username} autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus={!isMobile && !isCoarse} onChange={(_, d) => setUsername(d.value)} />
       </Field>
@@ -124,6 +201,7 @@ function LoginForm({ onStatus, onReload }: { onStatus: (s: AuthStatus) => void; 
           {t("common.signIn.signIn")}
         </Button>
       )}
+      {microsoft && <MicrosoftSignIn go={go} />}
       <details className={ls.forgot}>
         <summary className={ls.forgotSummary}>{t("common.signIn.forgotSummary")}</summary>
         <div className={ls.forgotBody}>
@@ -262,7 +340,8 @@ function SetupForm({ onStatus, standing }: { onStatus: (s: AuthStatus) => void; 
   );
 }
 
-export function SignInPage({ status, onStatus, onReload }: { status: AuthStatus; onStatus: (s: AuthStatus) => void; onReload: () => void }) {
+// `go`: where a sign-in at Microsoft takes this browser.
+export function SignInPage({ status, onStatus, onReload, go = goTo }: { status: AuthStatus; onStatus: (s: AuthStatus) => void; onReload: () => void; go?: (url: string) => void }) {
   const { t } = useI18n();
   const s = useSignInStyles();
   const setup = status.state === "setup_required";
@@ -278,7 +357,7 @@ export function SignInPage({ status, onStatus, onReload }: { status: AuthStatus;
           </Text>
         </div>
         <section className={s.card} aria-label={setup ? t("common.signIn.setupAria") : t("common.signIn.signInTitle")}>
-          {setup ? <SetupForm onStatus={onStatus} standing={status.setupCode ?? null} /> : <LoginForm onStatus={onStatus} onReload={onReload} />}
+          {setup ? <SetupForm onStatus={onStatus} standing={status.setupCode ?? null} /> : <LoginForm microsoft={status.microsoft} go={go} onStatus={onStatus} onReload={onReload} />}
         </section>
         <Text size={200} className={s.foot}>
           {t("common.access.footer", { version: ORBIT_WEB_VERSION })}

@@ -38,7 +38,7 @@
 name: orbit-web-governed
 
 x-hardened: &hardened
-  image: ${ORBIT_WEB_IMAGE:-ghcr.io/cuongngoht/orbit-web:0.8.2}
+  image: ${ORBIT_WEB_IMAGE:-ghcr.io/cuongngoht/orbit-web:0.9.0-rc01}
   cap_drop:
     - ALL
   security_opt:
@@ -102,6 +102,26 @@ services:
     environment:
       ORBIT_WEB_DEPLOYMENT: governed
       ORBIT_WEB_DATABASE_URL: postgres://orbit:${ORBIT_WEB_DB_PASSWORD:-orbit-local}@postgres:5432/orbit
+      # A public https address in front of this installation (README, "A public address"): the name people reach it by, its
+      # origin, and cookies kept to https. Microsoft's and Google's sign-ins send a person back there, and providers call
+      # /api/v1/ there. Unset: this machine alone.
+      ORBIT_WEB_ALLOWED_HOSTS: ${ORBIT_WEB_ALLOWED_HOSTS:-}
+      ORBIT_WEB_PUBLIC_ORIGIN: ${ORBIT_WEB_PUBLIC_ORIGIN:-}
+      ORBIT_WEB_COOKIE_SECURE: ${ORBIT_WEB_COOKIE_SECURE:-}
+      ORBIT_WEB_ENTERPRISE_API: ${ORBIT_WEB_ENTERPRISE_API:-}
+      # Mailboxes: Google's registration of this Orbit Web; and Microsoft's, only where mailboxes are to use another app
+      # than the one entered in Settings → Connections.
+      ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID: ${ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID:-}
+      ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET: ${ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET:-}
+      ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID: ${ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID:-}
+      ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET: ${ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET:-}
+      ORBIT_WEB_EMAIL_MICROSOFT_TENANT: ${ORBIT_WEB_EMAIL_MICROSOFT_TENANT:-}
+      # Software Factory: 1 lets a project whose own binding says so open pull requests of verified changes without the
+      # owner's approval (unset: each waits for it). 0 on the others: the shipped Orbit plugin is approved by hand, and
+      # only its engine's commands are offered.
+      ORBIT_WEB_FACTORY_AUTO_PR: ${ORBIT_WEB_FACTORY_AUTO_PR:-}
+      ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN: ${ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN:-}
+      ORBIT_WEB_FACTORY_FULL_PLUGIN: ${ORBIT_WEB_FACTORY_FULL_PLUGIN:-}
       ORBIT_WEB_RUNNER: orbit-agent:7070
       ORBIT_WEB_AGENT_NETWORKS: ${ORBIT_WEB_AGENT_SUBNET:-172.31.250.0/24}
       ORBIT_WEB_AGENT_CONTROL_HOST: orbit-web
@@ -189,7 +209,7 @@ services:
       <<: *employees
       ORBIT_WEB_DOCKER_SOCKET: /var/run/docker.sock
       ORBIT_WEB_ALLOCATOR_STATE_DIR: /var/lib/orbit-allocator
-      ORBIT_WEB_SANDBOX_IMAGE: ${ORBIT_WEB_IMAGE:-ghcr.io/cuongngoht/orbit-web:0.8.2}
+      ORBIT_WEB_SANDBOX_IMAGE: ${ORBIT_WEB_IMAGE:-ghcr.io/cuongngoht/orbit-web:0.9.0-rc01}
       ORBIT_WEB_DATA_VOLUME: ${COMPOSE_PROJECT_NAME}_orbit-web-data
       # This project's Orbit Web container: connected to every attempt's two internal networks, their only other member.
       ORBIT_WEB_CONTROL_CONTAINER: ${COMPOSE_PROJECT_NAME}-orbit-web-1

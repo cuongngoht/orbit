@@ -97,6 +97,11 @@ export class ConnectionStore {
     return (await this.db.query(`SELECT * FROM ai_connections WHERE account_id = $1 AND ${LIVE} ORDER BY runtime, created_at, id`, [accountId])).map(connectionOf);
   }
 
+  // Every live connection currently marked connected, across accounts (oldest check first): for background catalog refresh.
+  async listConnected(): Promise<ConnectionRecord[]> {
+    return (await this.db.query(`SELECT * FROM ai_connections WHERE auth_state = 'connected' AND ${LIVE} ORDER BY runtime, checked_at ASC NULLS FIRST, id`)).map(connectionOf);
+  }
+
   // One of the account's connections (another account's is not found).
   async get(accountId: string, id: string): Promise<ConnectionRecord | null> {
     const row = await this.db.one(`SELECT * FROM ai_connections WHERE account_id = $1 AND id = $2 AND ${LIVE}`, [accountId, id]);

@@ -16,9 +16,9 @@ export const DEFAULT_MODEL: ModelChoice = "sonnet";
 
 // What each fallback alias means today (the CLI's own table); the label is all the web app shows.
 export const MODEL_LABELS: Readonly<Record<string, string>> = {
-  opus: "Opus 5.5",
+  opus: "Opus 5.6",
   fable: "Fable 5.2",
-  sonnet: "Sonnet 5.5",
+  sonnet: "Sonnet 5.6",
   haiku: "Haiku 5.5",
 };
 

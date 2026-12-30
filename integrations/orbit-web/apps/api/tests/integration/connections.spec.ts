@@ -9,11 +9,13 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { CONNECTION_ERRORS, type AiConnectionsView, type RuntimeConnection, type SessionDetail, type SessionSummary } from "@orbit-web/contracts";
+import { CONNECTION_ERRORS, type AiConnectionsView, type ModelCatalog, type RuntimeConnection, type SessionDetail, type SessionSummary } from "@orbit-web/contracts";
+import { CLOCK, type Clock } from "../../src/core/clock.js";
+import { CATALOG_MAX_AGE_MS, ConnectionCatalogKeeper } from "../../src/modules/connections/connection-catalog.keeper.js";
 import { ConnectionHooks, type ConnectionEvent } from "../../src/modules/connections/connection-hooks.js";
 import { NodeProcessPort } from "../../src/infra/process/node-process.js";
 import { FakeProcessPort, program, type Call, type FakeChild } from "../../src/testing/fake-process.js";
-import { claudeIdentities, claudeIdentityOf, claudeModelsProbe, claudeRun, CLAUDE_SIGNED_OUT, eventually, homeOf, signedIn, startHarness, type Browser, type Harness, type Reply } from "../../src/testing/harness.js";
+import { claudeIdentities, claudeIdentityOf, claudeModelsProbe, claudeRun, CLAUDE_SIGNED_OUT, eventually, homeOf, modelsAnswer, signedIn, startHarness, type Browser, type Harness, type Reply } from "../../src/testing/harness.js";
 import { routesOf } from "../../src/testing/routes.js";
 
 const code = (r: Reply): string | undefined => (r.body as { error?: { code?: string } } | null)?.error?.code;
@@ -284,5 +286,79 @@ describe("one provider identity, one Orbit account -- and each account's connect
     const homes = new Set(fake.callsOf(claudeModelsProbe).map((c) => homeOf(c.env.CLAUDE_CONFIG_DIR)?.accountId));
     assert.ok(homes.has(h.accountId as string) && homes.has(bob.accountId as string));
     assert.equal(homes.has(undefined), false, "never outside a connection's home");
+  });
+});
+
+describe("background catalog refresh on CLI upgrade and TTL", () => {
+  let h: Harness;
+  let fake: FakeProcessPort;
+  let now = Date.now();
+  const clock: Clock = { now: () => new Date(now) };
+  let cliVersion = "2.1.328";
+  let catalogStdout = modelsAnswer();
+
+  const MODELS_5_6 = [
+    { value: "default", resolvedModel: "claude-opus-5-6", displayName: "Default (recommended)", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"], supportsAutoMode: true },
+    { value: "opus", resolvedModel: "claude-opus-5-6", displayName: "Opus 5.6", description: "For complex work and everyday tasks", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"], supportsAutoMode: true },
+    { value: "fable", resolvedModel: "claude-fable-5-2", displayName: "Fable 5.2", description: "For your toughest challenges", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"], supportsAutoMode: true },
+    { value: "sonnet", resolvedModel: "claude-sonnet-5-6", displayName: "Sonnet 5.6", description: "Most efficient for simpler tasks", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"], supportsAutoMode: true },
+    { value: "haiku", resolvedModel: "claude-haiku-5-5", displayName: "Haiku 5.5", description: "Fastest for quick answers", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"], supportsAutoMode: true },
+  ];
+
+  before(async () => {
+    fake = signedIn(new FakeProcessPort(new NodeProcessPort()))
+      .on(program("claude", "--version"), { run: () => ({ stdout: `${cliVersion} (Claude Code)\n` }) })
+      .on(claudeModelsProbe, { run: () => ({ stdout: catalogStdout }) });
+    h = await startHarness({ fake, overrides: [[CLOCK, clock]] });
+  });
+  after(() => h.close());
+
+  test("upgrading the installed Claude CLI automatically refreshes an existing connected subscription to 5.6 and broadcasts it", async () => {
+    const initial = ok<ModelCatalog>(await h.get("/api/claude/models"));
+    assert.equal(initial.models.find((m) => m.id === "opus")?.label, "Opus 5.5");
+    assert.equal(initial.models.find((m) => m.id === "sonnet")?.label, "Sonnet 5.5");
+
+    const keeper = h.app.get(ConnectionCatalogKeeper);
+    // First sweep with same version (2.1.328) and fresh catalog does nothing.
+    assert.equal(await keeper.refreshDue(), 0);
+
+    // Simulate deploying an upgraded image with Claude Code 2.1.358 serving Opus 5.6 & Sonnet 5.6.
+    cliVersion = "2.1.358";
+    catalogStdout = modelsAnswer(MODELS_5_6);
+    const app = await h.stream("/api/events");
+    try {
+      assert.equal(await keeper.refreshDue(), 1);
+      await app.until((es) => es.some((e) => e.type === "claude.models") && es.some((e) => e.type === "connections.changed"));
+    } finally {
+      app.close();
+    }
+
+    const upgraded = ok<ModelCatalog>(await h.get("/api/claude/models"));
+    assert.equal(upgraded.source, "account");
+    assert.equal(upgraded.recommended, "opus");
+    assert.equal(upgraded.models.find((m) => m.id === "opus")?.label, "Opus 5.6");
+    assert.equal(upgraded.models.find((m) => m.id === "sonnet")?.label, "Sonnet 5.6");
+  });
+
+  test("after CATALOG_MAX_AGE_MS a fresh server-side model rollout is picked up without a CLI version bump, and transient probe failures never downgrade an account catalog", async () => {
+    const keeper = h.app.get(ConnectionCatalogKeeper);
+    // Still fresh at same version -> skipped.
+    assert.equal(await keeper.refreshDue(), 0);
+
+    // Advance clock past TTL while probe transiently returns nothing: existing account catalog stays intact.
+    now += CATALOG_MAX_AGE_MS + 60_000;
+    catalogStdout = "";
+    assert.equal(await keeper.refreshDue(), 1);
+    const preserved = ok<ModelCatalog>(await h.get("/api/claude/models"));
+    assert.equal(preserved.source, "account");
+    assert.equal(preserved.models.find((m) => m.id === "opus")?.label, "Opus 5.6");
+    assert.equal((await view(h)).connections[0]?.employeeReady.ready, true, "transient fallback never disables employees");
+
+    // Next cycle succeeds with a newly rolled-out model -> picked up automatically, then skipped while fresh.
+    catalogStdout = modelsAnswer([...MODELS_5_6, { value: "claude-opus-5-5", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high"], supportsAutoMode: true }]);
+    assert.equal(await keeper.refreshDue(), 1);
+    const refreshed = ok<ModelCatalog>(await h.get("/api/claude/models"));
+    assert.ok(refreshed.models.some((m) => m.id === "claude-opus-5-5"));
+    assert.equal(await keeper.refreshDue(), 0, "fresh after refresh");
   });
 });

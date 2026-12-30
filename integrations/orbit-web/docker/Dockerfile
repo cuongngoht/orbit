@@ -82,7 +82,7 @@ RUN node /tmp/build-engine-subset.mjs \
 # --- the official CLIs, pinned ---------------------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS tools
 ARG TARGETARCH
-ARG CLAUDE_CODE_VERSION=2.1.328
+ARG CLAUDE_CODE_VERSION=2.1.358
 ARG GH_VERSION=2.89.0
 ARG GH_SHA256_AMD64=d0422caade520530e76c1c558da47daebaa8e1203d6b7ff10ad7d6faba3490d8
 ARG GH_SHA256_ARM64=9e64a623dfc242990aa5d9b3f507111149c4282f66b68eaad1dc79eeb13b9ce5

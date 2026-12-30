@@ -64,7 +64,7 @@ files run the pinned `pgvector/pgvector:0.8.1-pg17` image beside it). The image 
 
 | | version | how it is pinned |
 |---|---|---|
-| Claude Code CLI (`claude`) | 2.1.328 | exact npm version |
+| Claude Code CLI (`claude`) | 2.1.358 | exact npm version |
 | GitHub CLI (`gh`) | 2.89.0 | release tarball, SHA-256 per architecture |
 | Azure CLI (`az`, optional) | 2.91.0 | the plugin's own hash-checked lock (`catalog/locks/`), on CPython 3.13.15 (SHA-256 per architecture) -- exactly as Orbit's catalog pins it |
 | git | 2.39 (Debian 12) | the base image's digest |
@@ -577,7 +577,7 @@ the sidebar.
    starts the chat in an empty repository of its own (`git init`, one empty commit to start from), for a question, a
    prototype or anything that needs no code yet.
 3. **How it runs** -- on the right. **Model · Effort**: *Model · this session* lists the models your account may use
-   (read from its connection, [above](#ai-connections); by default Opus 5.5, Fable 5.2, Sonnet 5.5 and Haiku 5.5 -- the CLI's own
+   (read from its connection, [above](#ai-connections); by default Opus 5.6, Fable 5.2, Sonnet 5.6 and Haiku 5.5 -- the CLI's own
    aliases `opus`, `fable`, `sonnet`, `haiku`), and *Effort* the levels the chosen model takes -- Low, Medium
    (recommended), High, Extra and Max (`--effort low|medium|high|xhigh|max`: higher effort is more thorough, takes longer
    and uses your limits faster). A model auto mode is not available with plans only. **Mode**:
@@ -595,7 +595,7 @@ the sidebar.
    workspace. The line each message starts with says which (*Auto mode*, *no approvals asked*).
 
    A new chat starts with the defaults in Settings → Code, chosen in the same order: the **AI** (Claude Code until you
-   choose another you signed in), then a model of that AI's own, its effort and the mode (Sonnet 5.5, Medium,
+   choose another you signed in), then a model of that AI's own, its effort and the mode (Sonnet 5.6, Medium,
    Autonomous on Claude Code until you change them). With no AI signed in yet, Settings → Code and the new chat offer no
    model at all: they point to Settings → AI Connections, to sign one in with your subscription first.
 4. **Sending the first message creates the chat** and opens it. Orbit Web prepares its workspace, step by step in the

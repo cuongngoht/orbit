@@ -42,7 +42,7 @@ describe("an open chat: the conversation, and the composer always at the bottom"
     expect(within(toolbar).getByText("main → orbit-web/0b6c2f5e")).toBeInTheDocument();
     // The AI it runs on comes first, said and never offered again: a chat on the default connection is Claude Code's.
     expect(within(toolbar).getByRole("button", { name: "AI Claude Code" })).toBeDisabled();
-    expect(within(toolbar).getByRole("button", { name: "Model Sonnet 5.5, effort Medium" })).toBeInTheDocument();
+    expect(within(toolbar).getByRole("button", { name: "Model Sonnet 5.6, effort Medium" })).toBeInTheDocument();
     expect(within(toolbar).getByRole("button", { name: "Mode Autonomous" })).toBeInTheDocument();
   });
 
@@ -131,7 +131,7 @@ describe("an open chat: the conversation, and the composer always at the bottom"
 
   test("a changed model, effort or mode is the chat's from its next message", async () => {
     const { api, updated } = open();
-    await userEvent.click(await screen.findByRole("button", { name: "Model Sonnet 5.5, effort Medium" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Model Sonnet 5.6, effort Medium" }));
     await userEvent.click(await screen.findByRole("menuitemradio", { name: /Haiku 5\.5/ }));
     await waitFor(() => expect(api.calls.find((c) => c.method === "PATCH")?.body).toEqual({ model: "haiku" }));
     expect(updated).toHaveBeenCalledWith(expect.objectContaining({ model: "haiku" }));

@@ -116,13 +116,13 @@ describe("responsive mobile-first layout", () => {
     expect(box).toHaveValue("Line 1\nLine 2");
     expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
 
-    await userEvent.click(screen.getByRole("button", { name: "Model Sonnet 5.5, effort Medium" }));
+    await userEvent.click(screen.getByRole("button", { name: "Model Sonnet 5.6, effort Medium" }));
     expect(await screen.findByText("Model · this session")).toBeInTheDocument();
     expect(await screen.findByRole("menuitemradio", { name: "Max" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("menuitemradio", { name: "Opus 5.5" }));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Opus 5.6" }));
     await userEvent.click(screen.getByRole("menuitemradio", { name: "Max" }));
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(await screen.findByRole("button", { name: "Model Opus 5.5, effort Max" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Model Opus 5.6, effort Max" })).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());

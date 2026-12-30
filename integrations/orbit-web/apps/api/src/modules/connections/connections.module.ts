@@ -12,6 +12,7 @@ import type { ProcessPort } from "../../infra/process/process.port.js";
 import { GovernanceModule } from "../governance/governance.module.js";
 import { ClaudeConnectorsService } from "./claude-connectors.service.js";
 import { ClaudeModelsService } from "./claude-models.service.js";
+import { ConnectionCatalogKeeper } from "./connection-catalog.keeper.js";
 import { ConnectionHooks } from "./connection-hooks.js";
 import { ClaudeController, ConnectionsController } from "./connections.controller.js";
 import { ConnectionSignInService } from "./connection-sign-in.service.js";
@@ -33,9 +34,10 @@ import { RunConnections } from "./run-connections.js";
     ClaudeModelsService,
     ClaudeConnectorsService,
     ConnectionsService,
+    ConnectionCatalogKeeper,
     ConnectionSignInService,
   ],
   controllers: [ConnectionsController, ClaudeController],
-  exports: [CredentialStore, ConnectionProbe, ConnectionHooks, RunConnections, ClaudeModelsService, ClaudeConnectorsService, ConnectionsService],
+  exports: [CredentialStore, ConnectionProbe, ConnectionHooks, RunConnections, ClaudeModelsService, ClaudeConnectorsService, ConnectionsService, ConnectionCatalogKeeper],
 })
 export class ConnectionsModule {}

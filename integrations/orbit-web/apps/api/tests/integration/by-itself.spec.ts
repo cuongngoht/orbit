@@ -16,6 +16,7 @@ import { TodayMicrosoftKeeper } from "../../src/contexts/today/application/micro
 import { TodaySignInService } from "../../src/contexts/today/application/sign-in.service.js";
 import { TodaySyncRunner } from "../../src/contexts/today/application/sync-runner.js";
 import { TeamsSubscriptionsService } from "../../src/contexts/today/application/teams-subscriptions.service.js";
+import { ConnectionCatalogKeeper } from "../../src/modules/connections/connection-catalog.keeper.js";
 import { startHarness, type Harness } from "../../src/testing/harness.js";
 
 const MINUTE = 60_000;
@@ -42,6 +43,7 @@ const KEEPERS: Keeper[] = [
   eachMinute(DeliveryChecks),
   eachMinute(ObjectiveEvaluator, "enqueueDue", false),
   { of: TodaySignInService, looks: "sweep", every: HOUR, first: true },
+  { of: ConnectionCatalogKeeper, looks: "refreshDue", every: HOUR, first: true },
 ];
 
 describe("what is due by the clock", () => {

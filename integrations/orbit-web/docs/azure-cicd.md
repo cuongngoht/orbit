@@ -1,43 +1,26 @@
-# Orbit Web CI/CD and Azure VM Deployment
+# Orbit Unified CI/CD and Azure VM Deployment
 
-Orbit Web publishes its unified multi-arch image (`linux/amd64` + `linux/arm64`) to GHCR and deploys it to a Linux Azure
-VM from `.github/workflows/orbit-web-release.yml`. Because this is a public repository, **zero server addresses,
-subscription IDs, tenant IDs, SSH keys, or passwords live in Git**: every deployment target is stored in GitHub
-Environment secrets/variables and authenticated via **Azure OIDC** + **`az vm run-command invoke`** (no public SSH port
-22 and no static credentials).
+`.github/workflows/orbit-web-release.yml` builds, verifies, publishes, and deploys **both** the **Orbit Engine Plugin**
+and **Orbit Web** under one unified version:
 
-## How a release runs
+- **Release branches (`0.9.0`, `release-*`, `release/*`, `Release-*`):** every push automatically advances the prerelease
+  (`0.9.0-rc01` → `0.9.0-rc02` → `0.9.0-rc03` …), builds the multi-arch GHCR image (`linux/amd64` + `linux/arm64`) and
+  plugin archive (`orbit-<version>.zip` + `.sha256`), publishes GitHub Pre-release `v<version>`, and deploys to the Azure VM.
+- **`main`:** pushing or merging drops `-rcXX`, ships the final release `v<base>` (moves `:latest`, non-prerelease), and
+  deploys to the Azure VM. Subsequent pushes on `main` skip cleanly until `package.json` advances to the next version.
+- **Manual `workflow_dispatch`:** supports optional explicit `version`, `deploy_only: true` (re-deploy an existing GHCR
+  tag without rebuilding), and opt-in `reset_db: true` + `reset_confirm` (backs up PostgreSQL and resets Orbit DB/data
+  volumes while keeping any reverse proxy / Caddy TLS certificates intact).
 
-1. **Tag push (automatic):**
-   ```bash
-   git tag orbit-web-v0.9.0-rc01
-   git push origin orbit-web-v0.9.0-rc01
-   ```
-   - `verify`: validates version consistency (`scripts/release.mjs verify`), branch policy (final releases `x.y.z` must be
-     on `main`; prereleases such as `0.9.0-rc01` may run from release branches), `scripts/ci.mjs`, Orbit's `node --test`,
-     strict Five Lines lint, and archive isolation.
-   - `build` (`environment: orbit-web-release`): natively builds and smoke-tests `linux/amd64` (`ubuntu-24.04`) and
-     `linux/arm64` (`ubuntu-24.04-arm`), then pushes both to `ghcr.io/<owner>/orbit-web:<version>-<arch>`.
-   - `publish` (`environment: orbit-web-release`): creates the multi-arch manifest `ghcr.io/<owner>/orbit-web:<version>`
-     (and `:latest` only for non-prerelease tags), records its immutable `sha256:` digest, and creates/updates the GitHub
-     Release `orbit-web-v<version>` (marked **Pre-release** for prereleases).
-   - `deploy-azure` (`environment: orbit-web-azure`): signs in to Azure via OIDC, invokes `scripts/vm-deploy.sh` on the
-     VM via `az vm run-command invoke`, fetches the commit's `compose.published.yaml` (SHA-256 verified), pulls
-     `ghcr.io/<owner>/orbit-web:<version>` (digest verified), preserves `.env` (updating only `ORBIT_WEB_TAG`), runs
-     `docker compose up -d`, verifies `GET /api/setup/status` reports `<version>`, and prunes old unused images.
+Because this is a public repository, **zero server addresses, subscription IDs, tenant IDs, SSH keys, or passwords live
+in Git**: Azure authentication uses a **User-Assigned Managed Identity** with **OIDC Federated Credentials** (no Entra ID
+admin permissions needed, no static client secrets, no public SSH port).
 
-2. **Manual run (`workflow_dispatch`):**
-   - Run **Actions → Orbit Web release → Run workflow** on `0.9.0` (for `0.9.0-rc01`) or `main` (for final `0.9.0`).
-   - Set `deploy_only: true` to deploy an already-published GHCR image without rebuilding.
-   - Set `reset_db: true` and `reset_confirm: <ORBIT_WEB_NAME>` (for example `orbit-web`) **only** when performing a
-     breaking fresh-database rollout (such as upgrading from `0.8.x` to `0.9.0-rc01`): `vm-deploy.sh` backs up the existing
-     PostgreSQL database into `<deploy_dir>/backups/`, destroys workforce storage, resets volumes, and starts fresh.
+## One-time setup: Azure Managed Identity OIDC and GitHub Environments
 
-## One-time setup: Azure OIDC and GitHub Environments
+### 1. Create the Managed Identity and VM-scoped RBAC
 
-### 1. Run the Azure OIDC bootstrap script
-
-Sign in locally with the Azure account that owns the Orbit Web VM (`az login`), then run:
+Sign in with `az login` to the subscription hosting the VM (Resource Group Owner is enough):
 
 ```bash
 node integrations/orbit-web/scripts/setup-azure-oidc.mjs \
@@ -46,36 +29,27 @@ node integrations/orbit-web/scripts/setup-azure-oidc.mjs \
   --vm-name=<your-vm-name> \
   --repository=cuongngoht/orbit \
   --environment=orbit-web-azure \
-  --deploy-dir=/opt/orbit-web \
-  --runtime-security=false \
+  --deploy-dir=/opt/orbit-web-deploy \
+  --runtime-security=true \
   --apply-gh
 ```
-
-Pass `--runtime-security=true` if your Azure VM runs the Tetragon runtime security sensor (`docker/compose.runtime-security.yaml`). Omit `--apply-gh` if you prefer to set the GitHub Environment secrets/variables manually in the GitHub UI.
-
-What the script configures:
-- Entra ID App Registration + Service Principal (`orbit-web-github-deploy-<vm-name>`) with **zero client secrets**.
-- Federated Identity Credential trusting **only** `repo:cuongngoht/orbit:environment:orbit-web-azure`.
-- Least-privilege RBAC (`Virtual Machine Contributor`) scoped **only** to that single VM resource.
 
 ### 2. Configure GitHub Environments
 
 In **Repository → Settings → Environments**:
 
 - **`orbit-web-release`**
-  - Add yourself as **Required reviewer** (optional, recommended so pushes still require approval before publishing).
-  - Under **Deployment branches and tags**, allow `main`, `0.9.0` (or `release*`), and tag pattern `orbit-web-v*`.
+  - Under **Deployment branches and tags**, allow `main`, `0.9.0` (or `release*`), and tags `v*` / `orbit-web-v*`.
 - **`orbit-web-azure`**
-  - Add yourself as **Required reviewer** (recommended, especially on a public repository).
-  - Under **Deployment branches and tags**, allow `main`, `0.9.0` (or `release*`), and tag pattern `orbit-web-v*`.
+  - Under **Deployment branches and tags**, allow `main`, `0.9.0` (or `release*`), and tags `v*` / `orbit-web-v*`.
   - **Secrets**: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`
-  - **Variables**: `AZURE_RESOURCE_GROUP`, `AZURE_VM_NAME`, `AZURE_VM_DEPLOY_DIR` (default `/opt/orbit-web`), `AZURE_VM_RUNTIME_SECURITY` (`true` or `false`)
+  - **Variables**: `AZURE_RESOURCE_GROUP`, `AZURE_VM_NAME`, `AZURE_VM_DEPLOY_DIR`, `AZURE_VM_RUNTIME_SECURITY`
 
-### 3. One-time VM prerequisites
+Make sure `ghcr.io/cuongngoht/orbit-web` is **Public** so the VM pulls images without storing a registry token.
 
-The Linux Azure VM only needs Docker Engine + Docker Compose v2 (`docker compose version`), `curl`, `sha256sum`, `openssl`, and the Azure Linux VM Agent (installed by default on Azure Ubuntu images).
+### 3. Existing VM compatibility
 
-- On first deploy, `/opt/orbit-web/.env` is created automatically if missing (with generated DB passwords).
-- For an existing VM with HTTPS reverse proxy, keep your existing `.env` (`ORBIT_WEB_ALLOWED_HOSTS`, `ORBIT_WEB_PUBLIC_ORIGIN`, `ORBIT_WEB_COOKIE_SECURE`, `ORBIT_WEB_DB_PASSWORD`, etc.) in `AZURE_VM_DEPLOY_DIR`; CI only updates `ORBIT_WEB_TAG`.
-- Any VM-specific Compose overrides can be placed in `<deploy_dir>/compose.override.yaml` and are automatically picked up by every deploy.
-- Remember to make the GHCR package `ghcr.io/cuongngoht/orbit-web` **public** so the VM can `docker compose pull` without storing a registry token on the VM.
+`scripts/vm-deploy.sh` automatically detects an existing VM-managed `compose.yaml` (for example one running Caddy with
+`Caddyfile`, `orbit-web.env`, `postgres.env`, `allocator.secret`, and `compose.runtime-security.yaml`) and preserves it,
+updating only `ORBIT_WEB_TAG`, `compose.runtime-security.yaml`, and `postgres-init/10-orbit.sh`. On a brand-new VM with
+no `compose.yaml`, it bootstraps from the commit's SHA-256-verified `compose.published.yaml`.

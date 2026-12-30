@@ -69,6 +69,9 @@ export function buildRunCommandArgs(opts, hashes) {
   if (opts.runtimeSecurity === "true" && hashes.runtimeSecuritySha256) {
     params.push(`ORBIT_DEPLOY_RS_SHA256=${hashes.runtimeSecuritySha256}`);
   }
+  if (hashes.pgInitSha256) {
+    params.push(`ORBIT_DEPLOY_PGINIT_SHA256=${hashes.pgInitSha256}`);
+  }
   if (opts.resetDb === "true" && opts.resetConfirm) {
     params.push(`ORBIT_DEPLOY_RESET_CONFIRM=${opts.resetConfirm}`);
   }
@@ -133,6 +136,7 @@ function main() {
   const hashes = {
     composeSha256: sha256File(join(DOCKER_DIR, "compose.published.yaml")),
     runtimeSecuritySha256: normalized.runtimeSecurity === "true" ? sha256File(join(DOCKER_DIR, "compose.runtime-security.yaml")) : null,
+    pgInitSha256: sha256File(join(DOCKER_DIR, "postgres/init/10-orbit.sh")),
   };
   const args = buildRunCommandArgs(normalized, hashes);
   if (process.argv.includes("--dry-run")) {

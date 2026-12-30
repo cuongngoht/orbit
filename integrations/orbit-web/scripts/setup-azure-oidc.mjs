@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// One-time idempotent bootstrap for GitHub Actions OIDC -> Azure VM deployment (no static client secrets, no SSH key).
-// Run from an operator shell signed in with `az login` to the subscription that hosts the Orbit Web Azure VM:
+// One-time idempotent bootstrap for GitHub Actions OIDC -> Azure VM deployment (no static client secrets, no SSH key,
+// and no Entra ID directory admin permissions required). Uses a User-Assigned Managed Identity inside the VM's resource
+// group with a Federated Identity Credential trusting ONLY the repository's GitHub Environment.
 //
 //   node integrations/orbit-web/scripts/setup-azure-oidc.mjs \
 //     --subscription=<subscription-id> \
@@ -8,15 +9,9 @@
 //     --vm-name=<vm> \
 //     --repository=cuongngoht/orbit \
 //     [--environment=orbit-web-azure] \
-//     [--deploy-dir=/opt/orbit-web] \
-//     [--runtime-security=false] \
+//     [--deploy-dir=/opt/orbit-web-deploy] \
+//     [--runtime-security=true] \
 //     [--apply-gh]
-//
-// What it sets up:
-//   1. Entra ID application + service principal `orbit-web-github-deploy-<vm-name>` (reused if it already exists).
-//   2. Federated Identity Credential trusting ONLY `repo:<owner>/<repo>:environment:<environment>`.
-//   3. Least-privilege RBAC (`Virtual Machine Contributor`) scoped ONLY to that single VM resource.
-//   4. With `--apply-gh`: configures the GitHub Environment secrets & variables via `gh`; otherwise prints exact commands.
 import { spawnSync } from "node:child_process";
 
 const opt = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? null;
@@ -55,38 +50,81 @@ const account = azJson(["account", "show", "--subscription", subscription]);
 const tenantId = account.tenantId;
 const vm = azJson(["vm", "show", "--subscription", subscription, "--resource-group", resourceGroup, "--name", vmName]);
 const vmId = vm.id;
-const appName = `orbit-web-github-deploy-${vmName}`;
+const location = vm.location;
+const identityName = `id-orbit-web-deploy-${vmName}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 128);
 const subject = `repo:${repository}:environment:${environment}`;
 const credName = `github-env-${environment}`.replace(/[^A-Za-z0-9_-]/g, "-");
 
-const existingApps = azJson(["ad", "app", "list", "--display-name", appName]);
-const app = existingApps.length > 0 ? existingApps[0] : azJson(["ad", "app", "create", "--display-name", appName]);
-const clientId = app.appId;
-const appObjectId = app.id;
+const identity = azJson([
+  "identity",
+  "create",
+  "--subscription",
+  subscription,
+  "--resource-group",
+  resourceGroup,
+  "--name",
+  identityName,
+  "--location",
+  location,
+]);
+const clientId = identity.clientId;
+const principalId = identity.principalId;
 
-const existingSp = azJson(["ad", "sp", "list", "--filter", `appId eq '${clientId}'`]);
-const sp = existingSp.length > 0 ? existingSp[0] : azJson(["ad", "sp", "create", "--id", clientId]);
-
-const creds = azJson(["ad", "app", "federated-credential", "list", "--id", appObjectId]);
+const creds = azJson([
+  "identity",
+  "federated-credential",
+  "list",
+  "--subscription",
+  subscription,
+  "--resource-group",
+  resourceGroup,
+  "--identity-name",
+  identityName,
+]);
 if (!creds.some((c) => c.subject === subject)) {
-  const payload = JSON.stringify({
-    name: credName,
-    issuer: "https://token.actions.githubusercontent.com",
+  run("az", [
+    "identity",
+    "federated-credential",
+    "create",
+    "--subscription",
+    subscription,
+    "--resource-group",
+    resourceGroup,
+    "--identity-name",
+    identityName,
+    "--name",
+    credName,
+    "--issuer",
+    "https://token.actions.githubusercontent.com",
+    "--subject",
     subject,
-    description: `GitHub Actions OIDC deploy for ${repository} environment ${environment}`,
-    audiences: ["api://AzureADTokenExchange"],
-  });
-  run("az", ["ad", "app", "federated-credential", "create", "--id", appObjectId, "--parameters", payload]);
+    "--audience",
+    "api://AzureADTokenExchange",
+  ]);
 }
 
-const assignments = azJson(["role", "assignment", "list", "--assignee", sp.id, "--scope", vmId, "--role", "Virtual Machine Contributor"]);
+const assignments = azJson([
+  "role",
+  "assignment",
+  "list",
+  "--subscription",
+  subscription,
+  "--assignee",
+  principalId,
+  "--scope",
+  vmId,
+  "--role",
+  "Virtual Machine Contributor",
+]);
 if (assignments.length === 0) {
   run("az", [
     "role",
     "assignment",
     "create",
+    "--subscription",
+    subscription,
     "--assignee-object-id",
-    sp.id,
+    principalId,
     "--assignee-principal-type",
     "ServicePrincipal",
     "--role",
@@ -108,7 +146,8 @@ const variables = {
   AZURE_VM_RUNTIME_SECURITY: runtimeSecurity,
 };
 
-process.stdout.write(`Azure OIDC configured for ${repository} -> VM ${vmName} (${resourceGroup})\n`);
+process.stdout.write(`Azure Managed Identity OIDC configured for ${repository} -> VM ${vmName} (${resourceGroup})\n`);
+process.stdout.write(`  Managed Identity  : ${identityName} (${location})\n`);
 process.stdout.write(`  Federated subject : ${subject}\n`);
 process.stdout.write(`  RBAC scope        : ${vmId} (Virtual Machine Contributor)\n\n`);
 

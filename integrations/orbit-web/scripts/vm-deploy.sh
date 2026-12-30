@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+if [ -z "${BASH_VERSION:-}" ]; then exec /usr/bin/env bash "$0" "$@"; fi
 # Runs ON the target Linux Azure VM via `az vm run-command invoke --command-id RunShellScript` (or locally as root).
 # Supports BOTH:
 #   1. An existing VM-managed compose.yaml (e.g. with Caddy reverse proxy, custom env_file, secrets, 128g pool): keeps

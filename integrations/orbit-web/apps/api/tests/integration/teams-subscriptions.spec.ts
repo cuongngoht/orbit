@@ -146,6 +146,9 @@ describe("Microsoft says when something is written in Teams", () => {
   });
 
   test("written while the conversation was being read: it is looked at once more, as soon as it has rested a little", async () => {
+    // (Only a server that looks round by itself counts the seconds until then.)
+    h = await kit.restart({ byItself: true });
+    leaks.listen();
     const p = await someone();
     const c = teams.chat("group", [lan, p.me]);
     teams.say(c, lan, "Hello");
@@ -165,6 +168,9 @@ describe("Microsoft says when something is written in Teams", () => {
     kit.later(0.45);
     await h.app.get(TodaySyncRunner).tick();
     await eventually(async () => (await waiting(p.b))[0]?.talk?.mention, (m) => m === true);
+    await quiet(p.b);
+    h = await kit.restart();
+    leaks.listen();
   });
 
   test("a call is held to the address and the secret Microsoft was given, and to its shape", async () => {

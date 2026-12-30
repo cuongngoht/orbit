@@ -37,8 +37,6 @@ const takes = { github: number("github-ms", 0), azure: number("azure-ms", 0) };
 
 if (!existsSync(join(SPEC, "src", "testing", "teams-office.js"))) throw new Error("The API's tests are not compiled: npm run test:compile -w @orbit-web/api");
 if (!process.env.ORBIT_WEB_TEST_DATABASE_URL) throw new Error("Set ORBIT_WEB_TEST_DATABASE_URL (node scripts/test-db.mjs starts a server in Docker).");
-// What goes on by the clock goes on here when it is asked to: each round is one that is counted.
-process.env.ORBIT_WEB_DISABLE_TIMERS = "1";
 const load = (rel) => import(pathToFileURL(join(SPEC, rel)).href);
 const { TeamsOffice, employee } = await load("src/testing/teams-office.js");
 const { eventually } = await load("src/testing/harness.js");

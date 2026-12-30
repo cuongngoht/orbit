@@ -168,6 +168,10 @@ export interface HarnessOptions {
   port?: number;
   // Providers replaced for this test (a research URL fetch's address policy, say), as [token, value].
   overrides?: [unknown, unknown][];
+  // Whether it looks round by itself as it starts and each minute after that, as it does in an installation: at what is due
+  // to be read, a briefing, a reminder, a pull request, its checks. By default it does so when a test has it do so (`tick`):
+  // a minute of its own would come in between, on a machine slow enough for one to pass.
+  byItself?: boolean;
   // Whether the harness makes its account and signs a browser in (default true).
   signIn?: boolean;
   // The harness's own user (default `octo`, Octo Cat, octo@example.com verified) and its account's options.
@@ -304,6 +308,8 @@ export async function startHarness(o: HarnessOptions = {}): Promise<Harness> {
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ ...NEST_OPTIONS, logger: false });
   configureApp(app, config);
+  // Those who look round by the minute ask, as the server starts, whether they are to.
+  process.env.ORBIT_WEB_DISABLE_TIMERS = o.byItself === true ? "0" : "1";
   await app.listen(o.port ?? 0, "127.0.0.1");
   const port = (app.getHttpServer().address() as AddressInfo).port;
   // The agent gateway is told where Orbit Web listens: here, the free port it was given.

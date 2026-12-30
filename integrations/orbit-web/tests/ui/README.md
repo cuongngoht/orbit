@@ -137,7 +137,7 @@ throughout.
 
 The repositories are real ones, in a folder of the moment that stands for GitHub (`boot().git`): no flow and no capture
 fetches from github.com. `minute()` lets a minute of the server's clock pass: what is done once a minute is done, and what
-that asked for has run.
+that asked for has run. No such minute passes by itself.
 
 ## A pull request of the Factory's (`flows/pull-requests.mjs`, `lib/factory.mjs`)
 

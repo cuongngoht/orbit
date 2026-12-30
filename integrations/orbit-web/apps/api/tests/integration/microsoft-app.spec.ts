@@ -274,11 +274,11 @@ describe("the installation's Microsoft app", () => {
     await kit.certify(ann, [...microsoft.apps.values()].at(-1) as EntraApp);
     await kit.teams(ann, lan);
     await h.close(true);
-    const db = await kit.another({ dataDir: h.dataDir, database: h.database, env: { ORBIT_WEB_DISABLE_TIMERS: "1" } });
+    const db = await kit.another({ dataDir: h.dataDir, database: h.database });
     leaks.listen();
     await db.sql("UPDATE app.microsoft_app SET client = $1, version = version + 1", [crypto.randomUUID()]);
     await db.close(true);
-    h = await kit.start({ dataDir: h.dataDir, database: h.database });
+    h = await kit.start({ dataDir: h.dataDir, database: h.database, byItself: true });
     leaks.listen();
     ann = await h.signIn("octo");
     bob = await h.signIn("bob");

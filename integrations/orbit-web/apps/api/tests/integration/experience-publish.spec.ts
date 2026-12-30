@@ -22,6 +22,7 @@ import { CONNECTOR_TOOLS, type ConnectorTools } from "../../src/contexts/executi
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { ExperienceBroker } from "../../src/contexts/intelligence/application/experience-broker.js";
 import { ExperienceGrants } from "../../src/contexts/intelligence/application/experience-grants.js";
+import { ExperienceLifecycle } from "../../src/contexts/intelligence/application/experience-lifecycle.js";
 import { ExperiencePublisher } from "../../src/contexts/intelligence/application/experience-publisher.js";
 import { FILE_DIFFERS, FILE_MISSING } from "../../src/contexts/intelligence/domain/publication.js";
 import { ExperienceRepository } from "../../src/contexts/intelligence/infrastructure/experiences.repository.js";
@@ -167,6 +168,8 @@ describe("experience: a note the owner accepted is written into its employee's d
     h = await startHarness({ overrides: [[SANDBOX_PROVIDER, sandbox], [MCP_ADDRESS_POLICY, local]], env: FAST });
     // What waits for a desk -- one that cannot take a note now, or gives no answer -- is asked again soon.
     h.app.get(ExperiencePublisher).notReadyMs = 200;
+    // The sweep that comes each five minutes is not to come in between.
+    await h.app.get(ExperienceLifecycle).onModuleDestroy();
     sandbox.readInput = (p) => h.app.get(AttemptInputs).read(p);
     b = h.owner as Browser;
     assert.equal((await b.send("POST", "/api/office/setup", { name: "Kept notes office" })).status, 200);

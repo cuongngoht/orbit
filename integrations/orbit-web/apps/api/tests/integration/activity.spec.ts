@@ -78,8 +78,6 @@ describe("what goes on by itself is told to its owner", () => {
   }
 
   before(async () => {
-    // (Nothing goes by the servers' own minutes here: the clock is this test's.)
-    process.env.ORBIT_WEB_DISABLE_TIMERS = "1";
     kit.goTo("2038-01-05T02:00:00Z");
     h = await kit.open("Contoso");
     b = kit.b;
@@ -94,7 +92,6 @@ describe("what goes on by itself is told to its owner", () => {
     await kit.hire("Mai", "Engineering", { manages: true });
   });
   after(async () => {
-    delete process.env.ORBIT_WEB_DISABLE_TIMERS;
     await h.close();
     kit.sandbox.disposeRepositories();
   });

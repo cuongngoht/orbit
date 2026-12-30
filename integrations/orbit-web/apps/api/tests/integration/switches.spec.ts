@@ -234,8 +234,6 @@ describe("what goes on by itself, switched off and on again", () => {
   };
 
   before(async () => {
-    // (Nothing goes by the servers' own minutes here: the clock is this test's.)
-    process.env.ORBIT_WEB_DISABLE_TIMERS = "1";
     kit.goTo("2038-01-05T02:00:00Z");
     h = await kit.open("Contoso", { env: { ORBIT_WEB_GITHUB_URL: `file://${git.root}` } });
     b = kit.b;
@@ -252,7 +250,6 @@ describe("what goes on by itself, switched off and on again", () => {
     await pass(1);
   });
   after(async () => {
-    delete process.env.ORBIT_WEB_DISABLE_TIMERS;
     await h.close();
     kit.sandbox.disposeRepositories();
     git.gone();

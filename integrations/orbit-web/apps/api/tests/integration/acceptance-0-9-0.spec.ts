@@ -67,8 +67,6 @@ describe("Orbit Web 0.9.0, accepted: two people on one host, one company, one st
   const count = async (p: Somebody, table: string, where = "true"): Promise<number> => Number((await h.sql(`SELECT count(*) AS n FROM ${table} WHERE account_id = $1 AND ${where}`, [p.b.accountId]))[0]?.n);
 
   before(async () => {
-    // What the servers do by the clock they do when a test says so, and not in between.
-    process.env.ORBIT_WEB_DISABLE_TIMERS = "1";
     h = await office.begins();
     await office.staffed();
     await office.factoryOfAn();
@@ -78,7 +76,6 @@ describe("Orbit Web 0.9.0, accepted: two people on one host, one company, one st
     sources.bao = await office.watches(bao, [office.repo(storefront), office.repo(pricing)], [office.project(fabrikam, logistics), office.project(fabrikam, fiber)]);
   });
   after(async () => {
-    delete process.env.ORBIT_WEB_DISABLE_TIMERS;
     await office.shut();
   });
 

@@ -1,37 +1,61 @@
 # Orbit Web 0.9.0
 
-Orbit's **Governed Agentic Workplace** ([what it is](../../README.md)), self-hosted in Docker: a **virtual office of AI
-employees**, each working in containers of its own under the account's policy, approvals and audit record -- and,
-beside it, a browser-based Claude Code experience with the [Orbit plugin](../../docs/plugin.md).
+This is the manual. **New to Orbit?** The [front page](../../README.md) says what it is, starts a trial in a few commands, and
+has good habits for the first weeks. Come here to install it for real, and to look things up.
 
-Run it (the image beside PostgreSQL and the allocator), open http://localhost:3000 and **sign in to Orbit Web**: its own
-accounts, a username and a password, independent of every AI CLI. The first administrator is set up with a one-time
-code the server's terminal prints ([Sign in](#sign-in-orbit-webs-own-accounts)); a localhost-only trial starts with
-`admin` / `123456`. Then **Settings → AI Connections** connects the CLIs your account works with -- Claude Code, OpenAI
-Codex, Google Antigravity -- each with a login or an API key of its own: never the server's, never another account's
-([AI connections](#ai-connections)). Then:
+Orbit Web runs on a machine of yours, in Docker. You open it in the browser, sign in to an account of its own, and connect the
+AI you have: Claude Code, OpenAI Codex or Google Antigravity. What you make belongs to your account: its connections, its
+company of AI employees, its policy and its record.
 
-- **Chat / Coding**, laid out like Claude Code: a sidebar (New session, Search, Customize, your chats, the Office, your
-  account) and the composer always at the bottom. Start a chat from a repository on **GitHub** or **Azure DevOps** -- or
-  from none, in an empty workspace of its own -- pick the model (Opus 5.5, Fable 5.2, Sonnet 5.5, Haiku 5.5), the effort
-  (Low to Max) and the mode (**Autonomous** or **Plan**), and ask. Claude Code runs with Orbit on your account's Claude
-  Code connection, in that chat's own workspace, with the repository's own skills, commands and agents; the page streams
-  what it writes and every tool it runs, shows the files it changed (read from git) and what Orbit says about the work.
-- **[Research](#research)**: your documents and pages, asked in conversation, every answer cited to a frozen passage.
-- **[The Office](#the-office-ai-employees)**: hire AI employees -- a CLI, a model and an effort each, and a personal
-  sandbox with limits of its own -- give them work, and review what they hand in. Every attempt runs in two containers of
-  its own; you request a revision or accept, and the employee takes its next work. Work may pin research sources, be
-  split across a team, recur on a schedule, arrive through the **Enterprise API** or **event-driven automation** (signed
-  webhooks, internal completions, watched Microsoft/Google mailboxes and [Teams
-  conversations](#employees-and-your-teams-conversations)), deliver accepted results to **external destinations**, capture
-  and recall **employee intelligence** notes on each desk, and track live **employee and department performance**.
-- **Objectives (`#/objectives`)**: company and department OKRs with manual or live-performance key results, scheduled
-  and on-demand evaluations, and governed work proposals that create missions on acceptance.
-- **[CEO Chat](#ceo-chat)**: once your company exists, talk to its AI CEO -- ask about the company and its accepted
-  records, discuss ideas, and give it work, which goes only to the departments it needs.
+![Orbit Today: what needs you, why each thing is there, who waits for it and until when](docs/images/today.png)
+
+## Where to find what
+
+| You want to | Read |
+|---|---|
+| Install it, or try it on this machine | [Run it](#run-it) |
+| Sign in, add people, set a new password | [Sign in](#sign-in-orbit-webs-own-accounts) |
+| Connect an AI | [AI connections](#ai-connections) |
+| Chat with an AI about a repository, and let it change code | [Use it](#use-it) |
+| Ask your documents, and get the passage with the answer | [Research](#research) |
+| Hire AI employees, give them work, review it | [The Office](#the-office-ai-employees) |
+| Talk to your company's AI CEO | [CEO Chat](#ceo-chat) |
+| Decide what may happen without you | [Governance](#governance) |
+| See what needs you today, and have a briefing each morning | [Orbit Today](#orbit-today-what-needs-you-and-why) |
+| Connect your own GitHub, Azure DevOps or Microsoft Teams | [Connections](#connections-who-you-are-at-github-azure-devops-and-microsoft-teams) |
+| Give chats and employees repositories to work on | [Connectors](#connectors-github-and-azure-devops) |
+| Get pull requests that were verified, with their checks | [Software Factory](#governed-autonomous-software-factory-082-adr-0065) |
+| Limit what goes on by itself, or switch it off | [What goes on by itself](#what-goes-on-by-itself-and-switching-it-off) |
+| Know what is protected, and what is not | [Security model](#security-model), [Runtime security](#runtime-security), [The governed deployment](#the-governed-deployment) |
+| Keep a copy, and get it back | [Back up and restore](#back-up-and-restore) |
+| Fix something that does not work | [Troubleshooting](#troubleshooting) |
+| Work on Orbit Web itself | [How it works](#how-it-works), [Develop and test](#develop-and-test) |
+
+## What is in it
+
+- **[Orbit Today](#orbit-today-what-needs-you-and-why)**: your issues, work items and review requests from GitHub and Azure
+  DevOps, what people wrote to you in Microsoft Teams, and what waits for your decision here, in one list. Each says why it is
+  there. A briefing comes at the hour you choose, and what you choose from the list can be given to a department.
+- **[Chat / Coding](#use-it)**, laid out like Claude Code: start from a repository on GitHub or Azure DevOps, or from none;
+  pick the model, the effort and the mode (**Autonomous** or **Plan**), and ask. The AI works in that chat's own workspace; the
+  page streams what it writes and every tool it runs, and shows the files it changed, read from git. A chat on Claude Code
+  runs with the [Orbit plugin](../../docs/plugin.md) and the repository's own skills, commands and agents.
+- **[Research](#research)**: your documents and web pages, asked in conversation. Every answer is cited to a frozen passage.
+- **[The Office](#the-office-ai-employees)**: a company of AI employees, each with an AI, a model and an effort of its own and a
+  personal sandbox with limits. Every attempt runs in two containers made for it. You accept what they hand in, or ask for a
+  revision. Work can be split across a team, come back on a schedule, arrive through the **Enterprise API** or start with an
+  **event** (signed webhooks, internal completions, watched Microsoft and Google mailboxes and [Teams
+  conversations](#employees-and-your-teams-conversations)). Accepted results can go to **external destinations**. Desks keep
+  what employees learned, and performance is shown by employee and department.
+- **[CEO Chat](#ceo-chat)**: ask your company's AI CEO about the company and its accepted records, discuss ideas, and give it
+  work, which goes only to the departments it needs.
+- **Objectives** (`#/objectives`): company and department OKRs with manual or live-performance key results, scheduled and
+  on-demand evaluations, and governed work proposals that create missions on acceptance.
+- **[Software Factory](#governed-autonomous-software-factory-082-adr-0065)**: takes a requirement you accepted to a verified
+  change, opens its pull request once you approved it, and reads its checks on exactly that commit.
 - **[Governance](#governance)**: each account's policy, approvals and hash-chained audit record.
 
-![Orbit Web workspace for Chat / Coding and Research](docs/images/workspace-chat.png)
+## What the image holds
 
 Docker is the only thing to install. Orbit Web keeps its records in **PostgreSQL 17 with pgvector** (the compose
 files run the pinned `pgvector/pgvector:0.8.1-pg17` image beside it). The image holds:
@@ -505,6 +529,8 @@ governed deployment a run reaches no connector. A connector acts as your account
 
 ## Use it
 
+![A new session: a box for what you want, the repository it starts from, the model and the mode](docs/images/workspace-chat.png)
+
 A chat runs on your account's default Claude Code connection: connect one first ([AI connections](#ai-connections));
 until then the composer says so, with a link. With another connection connected (an **OpenAI Codex** one, say), the new
 chat's composer offers *AI connection*: the chat runs on the one chosen for its whole life, with that connection's own
@@ -860,15 +886,18 @@ and read live -- nothing a department says is copied into its employees, so a ne
 from its first attempt, and a change reaches every member at its next ask:
 
 - **Company settings** (*Office → Overview → Company settings*, `#/office/company`): the **repositories** the company
-  registers from what its GitHub and Azure DevOps sign-ins list (**registering one grants nobody anything**; archiving
-  one takes it from everybody), and for each repository, MCP server, mailbox and Teams account what everybody holds unless
-  something below says otherwise (its *default*; none set: nothing), the most anybody may be given (its *ceiling* -- *No
-  access* is a **mandatory restriction** nothing below overrides) and, for a repository, its **protected branches**, which
-  nobody writes to. An MCP server is at most *Read only*; a mailbox and a Teams account are limited there (a ceiling), never
-  given. Its other sections show, as the API says them now: its **integrations** (each AI connection, repository connector,
-  MCP server, mailbox and Teams account, with where each is managed -- connecting one grants nobody anything), its
-  **execution defaults** (changed in the workforce page's own dialog, at the version read), its **resources and budgets**
-  (Compute & storage) and the **policies** it is held to (the revision in effect and what waits on it, kept in Governance).
+  registers from what its GitHub and Azure DevOps sign-ins list (**registering one opens it to every employee, *Read &
+  write* with its default branch protected, until you narrow it here**; archiving one takes it from everybody), and for
+  each repository, MCP server, mailbox and Teams account what everybody holds unless something below says otherwise (its
+  *default*: *Read & write* for a repository from the moment it is registered, *Read only* for an MCP server from the
+  moment it is added; none set: nothing), the most anybody may be given (its *ceiling* -- *No access* is a **mandatory
+  restriction** nothing below overrides) and, for a repository, its **protected branches**, which nobody writes to. An MCP
+  server is at most *Read only*; a mailbox and a Teams account are limited there (a ceiling), never given: nobody holds one
+  until a department or an employee is let. Its other sections show, as the API says them now: its **integrations** (each AI
+  connection, repository connector, MCP server, mailbox and Teams account, with where each is managed -- a connection by
+  itself grants nobody anything, except that a new MCP server is open to every employee), its **execution defaults**
+  (changed in the workforce page's own dialog, at the version read), its **resources and budgets** (Compute & storage) and
+  the **policies** it is held to (the revision in effect and what waits on it, kept in Governance).
 - **Department settings** (a department's menu → *Department settings*, `#/office/department/<id>`): its
   responsibilities, its members, its access to each resource -- *Inherit* (the company's default), *No access*, *Read
   only*, *Read & write*, and for a repository the branches it may use -- capped by the company's ceiling, its **mailbox
@@ -884,8 +913,9 @@ from its first attempt, and a change reaches every member at its next ask:
   (its own grant on a mailbox or a Teams account takes its department's place). A temporary assistant holds at most what
   its engaging lead holds, and its own setting only ever lowers that.
 
-*Read & write* lets an employee **propose** a write -- never push, merge or deploy: each write still waits for the
-account's policy and its approval (below). Every layer is read again at each use, and every use is still decided by the
+*Read & write* lets an employee **propose** a write, which Orbit Web carries out -- the employee itself never pushes, merges
+or deploys -- once the account's policy decided it (below): a new account's policy lets it through at once, and waits for you
+where you say so. Every layer is read again at each use, and every use is still decided by the
 account's policy: a grant and the policy's decision are both needed. A change of the company's, a department's or an
 employee's own access, and an employee's move to another department, stop every live attempt using what is no longer
 its employee's (a heartbeat checks again every minute) and quarantine the experience notes that rested on it; an employee
@@ -904,27 +934,29 @@ enters the employee's sandbox**, and nothing is written (reading only). Each ask
 the account's policy (`tool.connector`, the repository or project its resource) and recorded; its answer is fenced as
 data the employee must not take instructions from, and cut to 256 KiB. Turned off, the next ask is refused.
 
-An employee reads only, unless it holds **Read & write** of the repository: it may then *propose* a comment on a work
-item, an issue or a pull request, or a work item's new state (on GitHub in a repository it may write to, on Azure DevOps
+An employee that holds **Read & write** of the repository (every one does from the moment it is registered, until you
+narrow it) may also *propose* a comment on a work item, an issue or a pull request, or a work item's new state (on GitHub in a repository it may write to, on Azure DevOps
 in a project holding one), or a
 **pull request**: a new branch from a base it names -- the new branch one its access lets it write to and never a
 protected one, the base one it may read --, one commit of a unified diff (at most 512 KiB) and the pull request. Orbit Web checks it first against a one-commit clone of the base -- the base exists, the new branch is
 none of the default, a protected or an existing branch, the patch applies cleanly -- and the approval shows the files
 and lines it changes; Orbit Web then makes the branch, commits, pushes with the installation's sign-in and opens it,
-and the employee is never given a credential. Each write is the account policy's decision (`connector.write`, bound to the item, the operation and a digest
-of the text): by default it **waits for the account owner's approval** of that exact write in *Governance → Approvals*
-(the employee is told so, and nothing is written yet); approved, Orbit Web writes it at once with the installation's
-sign-in -- once: the approval is spent before the write, against a fingerprint taken again from what it would write. A
-policy may allow such writes outright, or deny them.
+and the employee is never given a credential. Each write is the account policy's decision (`connector.write`, bound to the
+item, the operation and a digest of the text). **A new account's policy allows it, and Orbit Web writes it at once with the
+installation's sign-in.** To read each one first, tick *You approve first* beside `connector.write` in *Governance → Policy*:
+it then waits for your approval of that exact write in *Governance → Approvals* (the employee is told so, and nothing is
+written yet) and is written once -- the approval is spent before the write, against a fingerprint taken again from what it
+would write. A policy may also deny such writes.
 
 **Knowledge bases (MCP servers).** **Settings → MCP servers** keeps the account's remote MCP servers (Streamable HTTP):
 a knowledge base, a wiki, a document store. A person adds one with a name, its URL and how Orbit Web signs in to it --
 nothing, a bearer token, or a token in a header they name; a token is typed once, kept in Orbit Web's credential store
 and never shown again, and a server with a token is reached over https only. Orbit Web reads its tools at once (a server
-that cannot be read yet is kept, saying why, so its sign-in can be put right and read again) and **allows only the ones
-the server marks read-only**; any other, and any tool the server adds later, is offered to employees only once a person
-checks it. Each server is then **off for every employee until a person lets them read it** -- the company's default,
-a department's access or an employee's own setting, as above. The employee sees its allowed tools as `kb_<server>_<tool>`; Orbit Web makes
+that cannot be read yet is kept, saying why, so its sign-in can be put right and read again) and **opens it: every tool it
+has by then, for every employee, until a person narrows it** -- which tools, there on the page (one that is not marked
+read-only can change something at the server: take away what nobody needs); who may ask, by the company's default, a
+department's access or an employee's own setting, as above. A tool the server adds later is offered to employees only once a
+person checks it. The employee sees its allowed tools as `kb_<server>_<tool>`; Orbit Web makes
 each ask itself, with the server's credential, on its own side -- **the credential never enters the sandbox**, and the
 employee's CLI keeps its one MCP server (Orbit's tools). Each ask is held to the grant and the tools allowed now, decided
 by the account's policy (`tool.connector`, resource `mcp:<server>/<tool>`) and recorded; its answer is fenced as data,
@@ -1080,11 +1112,14 @@ account owns and nothing of another account's.
   account, or narrowed by an override --, its runs under way, its approvals waiting and its recent activity. A resource
   that was deleted stays listed: what governed it stays on record.
 - **The policy.** Your account starts with a **default policy**, published the moment the account is made, fitting the
-  deployment: in the single deployment what Orbit Web always allowed there (the web tools and connectors allowed,
-  isolation optional); in the governed deployment the strict default. A policy is a document of rules over a closed set
+  deployment. In the single deployment it is **open, so that a first try works**: the web tools, the connectors and what
+  employees write through them, a push of a chat's branch, mail and deliveries are allowed; a message to Microsoft Teams, a
+  release to production and a migration of a production database wait for you; destroying production data and reading a
+  credential are denied; isolation is optional. Tick *You approve first* for what you want to see before it happens. In the
+  governed deployment it is the same with isolation required. A policy is a document of rules over a closed set
   of actions -- run an agent, read and write the workspace, run its commands, the web tools, a connector, network egress
   by `host:port`, credentials, privileged settings, pushes, production -- each `allow`, `require_approval` or `deny`, the
-  default `deny`, the strictest winning; you edit it in its table (one row per action, *Allowed* and *A person approves
+  default `deny`, the strictest winning; you edit it in its table (one row per action, *Allowed* and *You approve
   first*; the hosts the agent may reach as a list; the obligations as boxes).
 - **Inheritance.** The deployment's mandatory limits (what no kind of principal may ever be granted, what nothing here can
   carry out, no credential in the governed deployment, research without tools) ▸ the account's published policy ▸ an
@@ -1768,7 +1803,7 @@ AI connections' homes (each account's Claude Code login), the workspaces, the se
 -- on a read-only root; it has no database, no governance record, no API key and no sign-in of GitHub or Azure to read.
 Its network is internal: it reaches the control plane's agent gateway and proxy and nothing else, and public names do
 not resolve. Every connection it makes leaves through the proxy as a decision of the policy of the account whose run it is
-(each account starts with this deployment's strict default), never to an address off the public internet. A connection's sign-in never runs
+(an account's first policy names Claude's own service there and nothing else), never to an address off the public internet. A connection's sign-in never runs
 there: it runs in the control plane, from the operator's terminal ([AI connections](#ai-connections)). The control plane never writes or runs anything in a directory the
 agent can write. Before every strict run Orbit Web checks the agent's container (Governance → Overview shows what was
 checked) and records it.

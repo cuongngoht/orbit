@@ -1,15 +1,16 @@
-// AN EMPLOYEE'S WRITES THROUGH THE ACCOUNT'S CONNECTORS: a comment on an Azure DevOps work item or a GitHub issue or pull
-// request, a work item's state, or a pull request (branch + commit + push + PR from a validated unified diff patch). The
-// employee only PROPOSES one (it must have been let write on that connector, inside what it may read); the account's
-// policy decides it (`connector.write`, bound to the target, the operation and a digest of what would be written):
-// allowed, Orbit Web carries it out at once; by default it waits for the owner's approval of that exact write
-// (Governance → Approvals), and Orbit Web executes it when the approved action is run -- once, as it was approved: an
-// approval is spent before the write, against a fingerprint taken again from what it would write. Orbit Web writes and
-// pushes with the installation's sign-in (`az rest`, `gh api`, control-plane git), on its own side; the employee is never
-// given any credential. (0.8.2) An approved write runs only while the employee that proposed it may still make it: an
-// archived or suspended employee, a write right taken away, a repository no longer granted, or a policy that now denies
-// it leaves the approval unspent (ACTION_NOT_CURRENT). (0.9.0) A Software Factory work order's pull request is not written
-// here at all: the Factory proposes, opens and reads back its own (contexts/factory/application/pull-request-worker.ts).
+// AN EMPLOYEE'S WRITES THROUGH THE ACCOUNT'S CONNECTORS: a comment on an Azure DevOps work item or a GitHub issue or
+// pull request, a work item's state, or a pull request (branch + commit + push + PR from a validated unified diff
+// patch). The employee only PROPOSES one (it must have been let write on that connector, inside what it may read); the
+// account's policy decides it (`connector.write`, bound to the target, the operation and a digest of what would be
+// written): allowed, as a new account's policy has it, Orbit Web carries it out at once; where the policy asks for a
+// person, it waits for the owner's approval of that exact write (Governance → Approvals), and Orbit Web executes it
+// when the approved action is run -- once, as it was approved: an approval is spent before the write, against a
+// fingerprint taken again from what it would write. Orbit Web writes and pushes with the installation's sign-in (`az
+// rest`, `gh api`, control-plane git), on its own side; the employee is never given any credential. (0.8.2) An approved
+// write runs only while the employee that proposed it may still make it: an archived or suspended employee, a write
+// right taken away, a repository no longer granted, or a policy that now denies it leaves the approval unspent
+// (ACTION_NOT_CURRENT). (0.9.0) A Software Factory work order's pull request is not written here at all: the Factory
+// proposes, opens and reads back its own (contexts/factory/application/pull-request-worker.ts).
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

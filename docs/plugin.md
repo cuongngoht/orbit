@@ -727,7 +727,7 @@ Everything specific to your product lives in your project's data and in what it 
 
 ## Orbit Web
 
-[Orbit Web](../integrations/orbit-web/README.md) (0.8.0) is the Governed Agentic Workplace the repository's
+[Orbit Web](../integrations/orbit-web/README.md) (0.9.0) is the Governed Agentic Workplace the repository's
 [README](../README.md) presents: its own accounts, AI connections, a virtual office of AI employees each working in
 containers of its own, and the account's governance. It runs this plugin in its chats (`claude -p --plugin-dir
 /opt/orbit/plugin`), and an employee uses it where the account's owner grants it. Run it and use it from

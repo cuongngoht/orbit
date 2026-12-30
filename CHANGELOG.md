@@ -281,6 +281,9 @@ at start and left exactly as it is, with how to back up and start afresh.
 - **What you do right after an answer is no longer refused.** Deleting a chat, moving its working branch, asking the next
   research question, or deleting a research session or its workspace the moment an answer had ended could be refused with
   `run_active`, while the last of that run was still being written down. It is waited for now.
+- **The manual says what a new account allows.** It said that registering a repository grants nobody anything, that a new MCP
+  server is off for every employee, and that an employee's write waits for your approval. Since 0.8.2 each of these is open
+  until you narrow it. The manual says so now, with where to narrow it.
 
 ## 0.7.0
 

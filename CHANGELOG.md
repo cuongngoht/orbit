@@ -1,6 +1,6 @@
 # Changelog
 
-## Orbit Web 0.9.0-rc01
+## Orbit Web 0.9.0-rc02
 
 **A prerelease.** `0.9.0-rc01` is the first release candidate of Orbit Web 0.9.0: `latest` stays on the release before
 it, and only a compose file that names `0.9.0-rc01` runs it.

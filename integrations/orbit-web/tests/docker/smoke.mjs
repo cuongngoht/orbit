@@ -22,7 +22,7 @@
 // (screenshots into --out). `--ca-file`: on a network whose proxy looks into TLS, its certificate authority -- for the build,
 // and for the containers in the way README's Troubleshooting says.
 //
-//   node tests/docker/smoke.mjs [--image=orbit-web:0.9.0-rc01] [--build] [--ca-file=<pem>] [--keep] [--browser [--out=<dir>]]
+//   node tests/docker/smoke.mjs [--image=orbit-web:0.9.0-rc02] [--build] [--ca-file=<pem>] [--keep] [--browser [--out=<dir>]]
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";

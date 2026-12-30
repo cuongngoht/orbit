@@ -1,4 +1,4 @@
-# Orbit Web 0.9.0-rc01
+# Orbit Web 0.9.0-rc02
 
 This is the manual. **New to Orbit?** The [front page](../../README.md) says what it is, starts a trial in a few commands, and
 has good habits for the first weeks. Come here to install it for real, and to look things up.
@@ -69,13 +69,13 @@ files run the pinned `pgvector/pgvector:0.8.1-pg17` image beside it). The image 
 | Azure CLI (`az`, optional) | 2.91.0 | the plugin's own hash-checked lock (`catalog/locks/`), on CPython 3.13.15 (SHA-256 per architecture) -- exactly as Orbit's catalog pins it |
 | git | 2.39 (Debian 12) | the base image's digest |
 | Node.js | 24 | the base image's digest (`node:24-bookworm`) |
-| Orbit plugin | the commit the image is built from (0.9.0-rc01 today) | `git archive` of that commit |
-| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.9.0-rc01 | `package-lock.json`, exact versions |
+| Orbit plugin | the commit the image is built from (0.9.0-rc02 today) | `git archive` of that commit |
+| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.9.0-rc02 | `package-lock.json`, exact versions |
 | tini | 0.19.0 | release binary, SHA-256 per architecture |
 
 `GET /api/setup/status` (and Settings → System) reports every one of these versions, the Orbit commit included.
 
-One unified image (`ghcr.io/cuongngoht/orbit-web:0.9.0-rc01`) serves every role -- the Orbit Web API/UI, the allocator,
+One unified image (`ghcr.io/cuongngoht/orbit-web:0.9.0-rc02`) serves every role -- the Orbit Web API/UI, the allocator,
 session sandboxes, an AI employee's **tool plane** (non-root `employee`, uid 20001, no sudo, Python, Node, git, C
 toolchain, jq, read-only Orbit Engine subset), an AI employee's **model plane** (non-root `orbit`, uid 10001, AI CLIs,
 runner and tool bridge, no `/etc/claude-code`, `PATH` restricted to CLIs), and the allocator's **storage helper**
@@ -126,7 +126,7 @@ public origin, no Secure cookie setting -- and names the condition that failed. 
 person can reach.
 
 **The published images, without this repository.** [`docker/compose.published.yaml`](docker/compose.published.yaml) is
-one file that runs `ghcr.io/cuongngoht/orbit-web*:0.9.0-rc01` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
+one file that runs `ghcr.io/cuongngoht/orbit-web*:0.9.0-rc02` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
 Linux) with nothing built: the database's first-start script is written into it, and a one-shot `secret-init` service
 makes the allocator's secret in a volume. Copy it alone into an empty directory as `compose.yaml`, then
 `docker compose pull && docker compose up -d` and the setup code above; its header lists the settings a `.env` may give
@@ -142,7 +142,7 @@ docker run -d --name orbit-web --hostname orbit-web \
   -p 127.0.0.1:3000:3000 -v orbit-web-data:/data \
   -e ORBIT_WEB_DATABASE_URL=postgres://orbit:<password>@<host>:5432/orbit \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/cuongngoht/orbit-web:0.9.0-rc01
+  ghcr.io/cuongngoht/orbit-web:0.9.0-rc02
 ```
 
 | what | command |

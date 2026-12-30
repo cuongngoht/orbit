@@ -30,7 +30,7 @@ export const IMAGES = {
   workstation: UNIFIED,
   storageHelper: UNIFIED,
   modelPlane: process.env.ORBIT_WEB_SANDBOX_TEST_MODEL_PLANE ?? UNIFIED,
-  session: process.env.ORBIT_WEB_SANDBOX_TEST_SESSION ?? process.env.ORBIT_WEB_SANDBOX_TEST_IMAGE ?? "ghcr.io/cuongngoht/orbit-web:0.9.0-rc01",
+  session: process.env.ORBIT_WEB_SANDBOX_TEST_SESSION ?? process.env.ORBIT_WEB_SANDBOX_TEST_IMAGE ?? "ghcr.io/cuongngoht/orbit-web:0.9.0-rc02",
 };
 
 // Null when a runtime answers here; else why the suite is skipped.

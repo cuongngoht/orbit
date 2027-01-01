@@ -2,7 +2,7 @@
 // never guessed; and there is no way to switch anybody on by saving settings.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { AUTONOMY_BOUNDS, AUTONOMY_LIMIT_NAMES, AUTONOMY_MODES, checkAutonomySettings, checkDisableAutonomy, checkNothing, checkPauseAutonomy, checkStopAutonomy, usualAutonomySettings, type AutonomySettings } from "./index.js";
+import { AUTONOMY_BOUNDS, AUTONOMY_LIMIT_NAMES, AUTONOMY_MODES, checkAutonomySettings, checkNothing, checkPauseAutonomy, checkStopAutonomy, usualAutonomySettings, type AutonomySettings } from "./index.js";
 
 const usual = (over: Partial<Record<keyof AutonomySettings, unknown>> = {}): Record<string, unknown> => ({ ...usualAutonomySettings("Asia/Ho_Chi_Minh"), ...over });
 const errorsOf = (body: unknown): string[] => {
@@ -79,11 +79,7 @@ test("a pause ends at a time to come, or when somebody ends it; never years away
   assert.ok(!checkPauseAutonomy({ reason: "x".repeat(301) }, now).ok);
 });
 
-test("switching off says whether its work is stopped too; the emergency stop has to", () => {
-  assert.deepEqual(checkDisableAutonomy(undefined), { ok: true, value: { stopWork: false } });
-  assert.deepEqual(checkDisableAutonomy({ stopWork: true }), { ok: true, value: { stopWork: true } });
-  assert.ok(!checkDisableAutonomy({ stopWork: "yes" }).ok);
-  assert.ok(!checkDisableAutonomy({ enable: true }).ok);
+test("the emergency stop says whether the work going on is stopped too; a command that takes nothing refuses anything", () => {
   assert.ok(!checkStopAutonomy({ reason: "" }).ok);
   assert.deepEqual(checkStopAutonomy({ reason: "", stopWork: false }), { ok: true, value: { reason: "", stopWork: false } });
   assert.deepEqual(checkNothing(undefined), { ok: true, value: {} });

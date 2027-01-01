@@ -88,6 +88,10 @@ export interface AutonomyDecisionView {
   revision: number;
 }
 
+// What a list of them can be narrowed to, besides one state: what is still to be settled (`open`).
+export const AUTONOMY_ACTIVITY_FILTERS = [...AUTONOMY_OCCURRENCE_STATES, "open"] as const;
+export type AutonomyActivityFilter = (typeof AUTONOMY_ACTIVITY_FILTERS)[number];
+
 export interface AutonomyOccurrencePage {
   items: AutonomyOccurrenceView[];
   nextCursor: string | null;

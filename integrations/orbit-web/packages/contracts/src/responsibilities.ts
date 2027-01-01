@@ -215,12 +215,12 @@ export interface ResponsibilityResources {
 }
 
 // WHAT ITS WORK MAY DO, by the names the account's policy knows (governance-core ACTIONS). What is not here is refused to
-// work that began by itself, whatever its employee may do for somebody: a deployment, a merge, a pull request (the
+// work that began by itself, whatever its employee may do for somebody: a deployment, a merge, a push or a pull request (the
 // Software Factory's), a write to a database, an assistant hired.
-export const RESPONSIBILITY_ACTIONS = ["workspace.execute", "repository.read", "tool.connector", "tool.web", "network.egress", "email.read", "teams.read", "work.delegate", "connector.write", "repository.push", "email.send", "teams.send"] as const;
+export const RESPONSIBILITY_ACTIONS = ["workspace.execute", "repository.read", "tool.connector", "tool.web", "network.egress", "email.read", "teams.read", "work.delegate", "connector.write", "email.send", "teams.send"] as const;
 export type ResponsibilityAction = (typeof RESPONSIBILITY_ACTIONS)[number];
 // Those that change something outside Orbit Web: only in the mode governed_external.
-export const OUTSIDE_ACTIONS: readonly ResponsibilityAction[] = ["connector.write", "repository.push", "email.send", "teams.send"];
+export const OUTSIDE_ACTIONS: readonly ResponsibilityAction[] = ["connector.write", "email.send", "teams.send"];
 export const isOutsideAction = (a: ResponsibilityAction): boolean => OUTSIDE_ACTIONS.includes(a);
 
 // ---- what its results are checked by -------------------------------------------------------------------------------
@@ -661,7 +661,6 @@ function agreement(d: ResponsibilityDocument, errors: string[]): void {
   if (t.kind === "condition" && !reachable(STANDING_FROM[t.condition.kind])) errors.push(`trigger.condition: none of its sources can tell ${t.condition.kind}`);
   const needs: [ResponsibilityAction, boolean, string][] = [
     ["repository.read", r.repositories.length > 0, "resources.repositories must name a repository for repository.read"],
-    ["repository.push", r.repositories.length > 0, "resources.repositories must name a repository for repository.push"],
     ["connector.write", r.repositories.length > 0, "resources.repositories must name a repository for connector.write"],
     ["email.read", r.mailboxes.length > 0, "resources.mailboxes must name a mailbox for email.read"],
     ["email.send", r.mailboxes.length > 0 && r.recipients.some(isMailRecipient), "email.send needs a mailbox in resources.mailboxes and a mail address in resources.recipients"],

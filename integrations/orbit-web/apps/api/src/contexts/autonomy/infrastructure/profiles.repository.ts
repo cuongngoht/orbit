@@ -2,7 +2,7 @@
 // act that made it what it is, written with it. What is kept is never believed as it stands: it is read through the check
 // a person's request passes (domain/profile.ts), so a row that says something unknown is a profile that is off.
 import { Inject, Injectable } from "@nestjs/common";
-import type { AutonomyLimitName, AutonomyPause, AutonomySettings, Employment } from "@orbit-web/contracts";
+import { isTimeZone, type AutonomyAct, type AutonomyHistoryEntry, type AutonomyLimitName, type AutonomyPause, type AutonomySettings, type Employment } from "@orbit-web/contracts";
 import { Db, jsonParam, type Param, type Row } from "../../../infra/db/db.js";
 import { stale } from "../../shared/domain.js";
 import { readProfile, type AutonomyProfile, type Holder } from "../domain/profile.js";
@@ -52,7 +52,6 @@ export interface EmployeeOfProfile extends Holder {
   managerId: string | null;
 }
 
-export type ProfileAct = "saved" | "enabled" | "disabled" | "paused" | "resumed" | "left";
 export interface ProfileWrite {
   employeeId: string;
   enabled: boolean;
@@ -60,15 +59,6 @@ export interface ProfileWrite {
   pause: AutonomyPause | null;
   // The version it was read at: 0, there was none.
   version: number;
-}
-export interface ProfileRevision {
-  version: number;
-  act: ProfileAct;
-  enabled: boolean;
-  settings: AutonomySettings;
-  reason: string;
-  by: string;
-  at: string;
 }
 
 @Injectable()
@@ -102,6 +92,12 @@ export class AutonomyProfilesRepository {
     }));
   }
 
+  // The time zone a profile begins with: the account's own.
+  async accountZone(orbitId: string): Promise<string> {
+    const zone = (await this.db.one("SELECT timezone FROM app.accounts WHERE id = $1", [orbitId]))?.timezone;
+    return isTimeZone(zone) ? zone : "UTC";
+  }
+
   // `hold`: nobody else changes it, or begins work of this employee, until the transaction ends.
   async get(orbitId: string, employeeId: string, hold = false): Promise<AutonomyProfile | null> {
     const r = await this.db.one(`SELECT ${COLUMNS} FROM autonomy.profiles WHERE account_id = $1 AND employee_id = $2${hold ? " FOR UPDATE" : ""}`, [orbitId, employeeId]);
@@ -116,7 +112,7 @@ export class AutonomyProfilesRepository {
 
   // The profile as an act leaves it, and the act: both or neither. Whoever read another version is told so, whoever came
   // second among two who read none too.
-  async save(orbitId: string, p: ProfileWrite, act: { act: ProfileAct; reason: string; by: string; at: string }): Promise<AutonomyProfile> {
+  async save(orbitId: string, p: ProfileWrite, act: { act: AutonomyAct; reason: string; by: string; at: string }): Promise<AutonomyProfile> {
     return this.db.tx(async () => {
       const { settings: t } = p;
       const set: Record<string, Param> = {
@@ -148,9 +144,9 @@ export class AutonomyProfilesRepository {
   }
 
   // What was done to it, newest first.
-  async history(orbitId: string, employeeId: string, limit: number): Promise<ProfileRevision[]> {
+  async history(orbitId: string, employeeId: string, limit: number): Promise<AutonomyHistoryEntry[]> {
     const rows = await this.db.query("SELECT * FROM autonomy.profile_revisions WHERE account_id = $1 AND employee_id = $2 ORDER BY version DESC LIMIT $3", [orbitId, employeeId, limit]);
-    return rows.map((r) => ({ version: Number(r.version), act: s(r.act) as ProfileAct, enabled: r.enabled === true, settings: r.settings as AutonomySettings, reason: s(r.reason), by: s(r.changed_by), at: iso(r.changed_at) }));
+    return rows.map((r) => ({ version: Number(r.version), act: s(r.act) as AutonomyAct, enabled: r.enabled === true, settings: r.settings as AutonomySettings, reason: s(r.reason), by: s(r.changed_by), at: iso(r.changed_at) }));
   }
 
   // The company's emergency stop (no row: there is none).

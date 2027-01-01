@@ -374,6 +374,32 @@ test("Orbit Today: a person connects, reads, plans and hands over; Orbit Web's o
   }
 });
 
+// 0.9.1, Employee Autonomy: whether an employee may begin work by itself is a person's to say, and nobody else's; what then
+// begins is Orbit Web's own task for that employee -- never the employee's run, never an external system.
+test("Employee Autonomy: only a person sets it; a start is Orbit Web's to make, may wait for a person, and is narrowed by the department and for the employee alone", () => {
+  const start = (over: Parameters<typeof ask>[0] = {}) => ask({ principalType: "service", principalId: "autonomy:emp-1", workspaceId: null, action: "autonomy.execute", resource: "emp-1", employeeId: "emp-1", ...over });
+  const set = (over: Parameters<typeof ask>[0] = {}) => ask({ principalType: "human", principalId: "owner:acc-1", workspaceId: null, action: "autonomy.configure", resource: "emp-1", ...over });
+  const generous = withRules(["autonomy.configure", "autonomy.execute"].map((action, i): Rule => ({ id: `all-${i}`, action: action as Rule["action"], effect: "allow" })));
+  for (const p of [defaultAccountPolicy(ACCOUNT, "single"), defaultAccountPolicy(ACCOUNT, "governed"), generous]) {
+    assert.equal(evaluate(policy(p), set()).verdict, "allow");
+    assert.equal(evaluate(policy(p), start()).verdict, "allow");
+    // Nobody who works here switches itself, or anybody, on: whatever a rule says.
+    for (const principalType of ["agent", "service", "external"] as const) assert.equal(evaluate(policy(p), set({ principalType, principalId: "p" })).verdict, "deny", principalType);
+    for (const principalType of ["agent", "external"] as const) assert.equal(evaluate(policy(p), start({ principalType, principalId: "p" })).verdict, "deny", principalType);
+  }
+  // Each start may wait for a person; setting it cannot, and the lint says so of a rule that would stop it.
+  assert.deepEqual([approvalSupported("autonomy.execute"), approvalSupported("autonomy.configure")], [true, false]);
+  assert.equal(evaluate(policy(withRules([{ id: "ask", action: "autonomy.execute", effect: "require_approval" }])), start()).verdict, "require_approval");
+  // What was narrowed for one employee narrows its own work, and nobody else's.
+  const only = policy(generous, [overlay("employee", "emp-1", [{ id: "not-this-one", action: "autonomy.execute", effect: "deny" }])]);
+  const held = evaluate(only, start());
+  assert.deepEqual([held.verdict, held.reasonCodes.includes("OVERLAY_NARROWED")], ["deny", true]);
+  assert.equal(evaluate(only, start({ principalId: "autonomy:emp-2", resource: "emp-2", employeeId: "emp-2" })).verdict, "allow");
+  // A policy written before this release names neither: nobody is switched on behind its owner's back.
+  const before = withRules([]);
+  for (const r of [set(), start()]) assert.deepEqual([evaluate(policy(before), r).verdict, evaluate(policy(before), r).reasonCodes], ["deny", ["DEFAULT_DECISION"]]);
+});
+
 test("the upgrade draft: a policy published before 0.8.2 gains the recommended rules for what it does not name, and nothing else", () => {
   const old: Constitution = { ...defaultAccountPolicy("acct-1", "single"), rules: defaultAccountPolicy("acct-1", "single").rules.filter((r) => !UPGRADE_ACTIONS.includes(r.action)) };
   assert.deepEqual(upgradeMissing(old), [...UPGRADE_ACTIONS]);

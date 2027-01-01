@@ -319,6 +319,7 @@ const NO_APPROVAL_FLOW: readonly ActionKind[] = [
   "executive.plan.prepare",
   "executive.today.read",
   "review.prepare",
+  "autonomy.configure",
 ];
 
 // Whether a require_approval verdict on this action can be carried to a person and back.
@@ -346,7 +347,7 @@ export function lintRules(rules: readonly Rule[], overlay = false): PolicyWarnin
   });
 }
 
-// THE ACTIONS A RELEASE ADDED (0.8.2, 0.9.0): a policy written before them names none, so each is decided by its default
+// THE ACTIONS A RELEASE ADDED (0.8.2, 0.9.0, 0.9.1): a policy written before them names none, so each is decided by its default
 // decision (deny, or require_approval) -- never allowed behind the owner's back. The upgrade draft offers the rules the
 // default policy now gives them.
 export const UPGRADE_ACTIONS: readonly ActionKind[] = [
@@ -380,6 +381,8 @@ export const UPGRADE_ACTIONS: readonly ActionKind[] = [
   "executive.plan.prepare",
   "executive.today.read",
   "review.prepare",
+  "autonomy.configure",
+  "autonomy.execute",
 ];
 
 // What an account's policy in effect does not say about the actions a release added: those no rule of it names.
@@ -510,6 +513,10 @@ export function defaultAccountPolicy(accountId: string, deployment: PolicyDeploy
       // of them reads first.
       { id: "teams-read", action: "teams.read", effect: "allow" },
       { id: "teams-send", action: "teams.send", effect: "require_approval" },
+      // 0.9.1, Employee Autonomy: allowed here, and off for everybody all the same. A person switches on one employee, then
+      // one responsibility of it; whether a start is asked about first is theirs to say, for each employee.
+      { id: "autonomy-configure", action: "autonomy.configure", effect: "allow" },
+      { id: "autonomy-execute", action: "autonomy.execute", effect: "allow" },
     ],
   };
 }

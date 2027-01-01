@@ -51,6 +51,9 @@ export interface PolicyAsk {
   // grant's -- for a principal that is no run: that department's CURRENT policy decides with the company's, as it does
   // for an employee of it (departmentContext "grant"). Never taken from what a request says.
   grantDepartmentId?: string | null;
+  // (0.9.1) The employee whose own work Orbit Web asks for, as the server resolved it: an override that narrows that
+  // employee narrows this too. Read for Orbit Web's own tasks only; never taken from what a request says.
+  grantEmployeeId?: string | null;
 }
 
 export interface Decision extends Evaluation {
@@ -172,6 +175,7 @@ export class PolicyService {
         ...(binding?.kind === "executive" ? { employeeId: request.employeeId ?? null } : {}),
         // Whichever department decided with the company's -- an attempt's, an answer's, a grant's -- is named.
         ...(request.departmentId !== undefined ? { departmentId: request.departmentId ?? null, departmentRevision: dept?.record.id ?? null } : {}),
+        ...(binding === null && typeof request.employeeId === "string" ? { employeeId: request.employeeId } : {}),
         ...(ask.grant !== undefined ? { grant: ask.grant } : {}),
       },
     };
@@ -212,6 +216,7 @@ export class PolicyService {
       // An external system or one of Orbit Web's own tasks, under a grant the server resolved: that grant's department. A
       // person never acts under a department's policy.
       ...((principal.kind === "external" || principal.kind === "system") && typeof ask.grantDepartmentId === "string" ? { departmentId: ask.grantDepartmentId, departmentContext: "grant" as const } : {}),
+      ...(principal.kind === "system" && typeof ask.grantEmployeeId === "string" ? { employeeId: ask.grantEmployeeId } : {}),
     };
     const overlays = accountId === null ? [] : await this.overrideList(accountId);
     const dept = accountId !== null && request.departmentId !== undefined && request.departmentId !== null ? await this.departmentEffective(accountId, request.departmentId) : null;

@@ -1492,7 +1492,7 @@ export interface UpdateMissionTemplateRequest {
 // mailbox connections. `intelligence` (0.8.2): an employee's kept notes. `objectives` (0.8.2): company objectives, key
 // results, evaluations and work proposals. `today` (0.9.0): what a person has to do -- its connections and sources, what
 // was read of them, their plan, briefings and reminders.
-export const OFFICE_AREAS = ["roster", "missions", "inbox", "schedules", "connections", "automation", "enterprise", "email", "teams", "intelligence", "objectives", "records", "today"] as const;
+export const OFFICE_AREAS = ["roster", "missions", "inbox", "schedules", "connections", "automation", "enterprise", "email", "teams", "intelligence", "objectives", "records", "today", "autonomy"] as const;
 export type OfficeArea = (typeof OFFICE_AREAS)[number];
 
 // An invalidation, never content: the page reads what it may read again. `version` is the account's office version

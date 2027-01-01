@@ -166,6 +166,11 @@ export const ACTIONS = {
   // Its resource names the AI: a rule can keep one of them from ever being given it (runtime:codex).
   "executive.today.read": { summary: "Give the CEO, on the AI its owner allowed, what waits for the owner on Orbit Today: the work at the providers they chose, and what waits for them inside Orbit.", subject: "resources", enforcement: "control", sensitive: true, ceiling: { agent: "deny", external: "deny" }, fingerprint: ["runtime", "connection"] },
   "review.prepare": { summary: "Have a department prepare the draft of a pull request's review because a rule matched, within an automation grant: never posted.", subject: "execution", enforcement: "control", sensitive: true, ceiling: { agent: "deny", external: "deny" }, fingerprint: ["grant", "rule", "repository", "pullRequest", "headSha"] },
+  // EMPLOYEE AUTONOMY (0.9.1, ADR 0069): an employee begins work by itself. Whether it may at all, and what it looks after,
+  // is a person's to say -- never the CEO's, a manager's or the employee's own; each piece of work it then begins is
+  // decided on its own, by the department's policy too, and this action gives it nothing but that beginning.
+  "autonomy.configure": { summary: "Set an employee's autonomy and its responsibilities: their limits, switching them on or off, pausing them, and the company's emergency stop.", subject: "governance", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["subject"] },
+  "autonomy.execute": { summary: "An employee begins a piece of work by itself, for one of its responsibilities, within what a person said yes to.", subject: "execution", enforcement: "control", sensitive: true, ceiling: { agent: "deny", external: "deny" }, fingerprint: ["occurrence", "employee", "responsibility", "revision", "subject", "round", "workDigest"] },
 } as const satisfies Record<string, ActionSpec>;
 
 export type ActionKind = keyof typeof ACTIONS;

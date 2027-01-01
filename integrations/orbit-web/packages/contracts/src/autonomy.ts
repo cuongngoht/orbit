@@ -8,7 +8,7 @@
 // A MODE IS A CEILING, NEVER A PERMISSION. What an employee may reach and do stays what its access, its department, the
 // account's policy and each responsibility's own grant let it: a wider mode gives none of these.
 import type { EffectiveAccessView } from "./access.js";
-import type { ResponsibilityAction, ResponsibilityCounts } from "./responsibilities.js";
+import { isOutsideAction, type ResponsibilityAction, type ResponsibilityCounts } from "./responsibilities.js";
 import { isLocalDay, isLocalTime, todayInstant } from "./today.js";
 import type { Checked } from "./validate.js";
 import { isTimeZone } from "./workforce.js";
@@ -29,6 +29,9 @@ const NOT_OBJECT: Checked<never> = { ok: false, errors: ["the body must be a JSO
 export const AUTONOMY_MODES = ["observe", "recommend", "internal", "governed_external"] as const;
 export type AutonomyMode = (typeof AUTONOMY_MODES)[number];
 export const isAutonomyMode = (v: unknown): v is AutonomyMode => typeof v === "string" && (AUTONOMY_MODES as readonly string[]).includes(v);
+// Whether work of its own, once begun in a mode, may reach an action at all: where nothing begins, none; outside Orbit Web,
+// only governed_external. (That it is reached allows nothing: the policy, its access and its responsibility's grant do.)
+export const modeReaches = (mode: AutonomyMode | null, a: ResponsibilityAction): boolean => mode !== null && mode !== "observe" && (mode === "governed_external" || !isOutsideAction(a));
 
 // The least, the usual and the most each limit of a profile may be.
 export const AUTONOMY_BOUNDS = {
@@ -45,7 +48,7 @@ export type AutonomyLimitName = keyof typeof AUTONOMY_BOUNDS;
 export const AUTONOMY_LIMIT_NAMES = Object.keys(AUTONOMY_BOUNDS) as AutonomyLimitName[];
 export type AutonomyLimits = Record<AutonomyLimitName, number>;
 
-export const AUTONOMY_LIMITS = { daysOff: 60, reasonLength: 300, pauseDaysMax: 365, activityPage: 50 } as const;
+export const AUTONOMY_LIMITS = { daysOff: 60, reasonLength: 300, pauseDaysMax: 365, historyPage: 100 } as const;
 
 // Local times of a day, "HH:MM". `until` before `from` is the next morning (22:00 until 06:00).
 export interface LocalHours {
@@ -120,10 +123,12 @@ export interface AutonomyPause {
   reason: string;
 }
 
-// What the employee's own work used so far: read from the work itself, never counted beside it.
+// What the employee's own work used so far: read from the work itself, never counted beside it. A day is the employee's.
 export interface AutonomyUse {
-  startedThisHour: number;
+  // In the last 60 minutes, whatever the hour: no more than the limit in any hour there is.
+  startedLastHour: number;
   startedToday: number;
+  // All the attempts of it, the parts it gave its team included: giving work away gives no more time.
   minutesToday: number;
   // Its own work going on now, and its results nobody has looked at.
   atWork: number;
@@ -160,15 +165,20 @@ export interface EmployeeAutonomyView {
   updatedBy: string | null;
 }
 
-// What an employee could do by itself now, and what says so: for each action of its work, whether its mode reaches it and
-// what the account's policy answers for it (asked without recording anything); and what it holds of every resource.
+// What an employee could do by itself now, and what says so: for each action of its work, whether its mode reaches it, whether
+// it holds anything to do it with, and what the account's policy answers for it (asked as its work is, recording nothing);
+// and what it holds of every resource. A responsibility of it can only ever use less.
 export interface AutonomyActionView {
   action: ResponsibilityAction;
   // It reaches outside Orbit Web: only the mode governed_external does.
   external: boolean;
   inMode: boolean;
+  // Null: it needs nothing of the kind.
+  holds: boolean | null;
   policy: "allow" | "require_approval" | "deny";
   reasonCodes: string[];
+  // The policy has rules of its own for particular resources: what is said here is what it says of any other.
+  byResource: boolean;
 }
 
 export interface EffectiveAutonomyView {
@@ -190,6 +200,24 @@ export interface AutonomyStopView {
   version: number;
 }
 
+// What was done to an employee's autonomy: who did it, when, and what it was set to from then on.
+export const AUTONOMY_ACTS = ["saved", "enabled", "disabled", "paused", "resumed", "left"] as const;
+export type AutonomyAct = (typeof AUTONOMY_ACTS)[number];
+export interface AutonomyHistoryEntry {
+  version: number;
+  act: AutonomyAct;
+  enabled: boolean;
+  settings: AutonomySettings;
+  reason: string;
+  by: string;
+  at: string;
+}
+export interface AutonomyHistory {
+  employeeId: string;
+  // Newest first.
+  items: AutonomyHistoryEntry[];
+}
+
 // PUT /api/employees/:id/autonomy (If-Match, "0" while none is kept): all of an employee's settings. Never switches it on.
 export type SaveAutonomyRequest = AutonomySettings;
 
@@ -198,11 +226,6 @@ export interface PauseAutonomyRequest {
   // Null or absent: until it is resumed.
   until: string | null;
   reason: string;
-}
-
-// POST .../autonomy/disable (If-Match): whether what it began by itself and has not handed in is stopped too.
-export interface DisableAutonomyRequest {
-  stopWork: boolean;
 }
 
 // POST /api/autonomy/stop
@@ -288,14 +311,6 @@ export function checkPauseAutonomy(body: unknown, now: number): Checked<PauseAut
   else if (until !== null && (Date.parse(until) <= now || Date.parse(until) > now + AUTONOMY_LIMITS.pauseDaysMax * 86_400_000)) errors.push(`until must be a time to come, at most ${AUTONOMY_LIMITS.pauseDaysMax} days from now`);
   if (reason === null) errors.push(`reason must be at most ${AUTONOMY_LIMITS.reasonLength} printable characters`);
   return checked(errors, () => ({ until, reason: reason as string }));
-}
-
-export function checkDisableAutonomy(body: unknown): Checked<DisableAutonomyRequest> {
-  const b = body === undefined || body === null ? {} : body;
-  if (!isRecord(b)) return NOT_OBJECT;
-  const errors = unknownFields(b, ["stopWork"]);
-  if (b.stopWork !== undefined && typeof b.stopWork !== "boolean") errors.push("stopWork must be true or false");
-  return checked(errors, () => ({ stopWork: b.stopWork === true }));
 }
 
 // A command that takes nothing but its version: no body, or an empty one.

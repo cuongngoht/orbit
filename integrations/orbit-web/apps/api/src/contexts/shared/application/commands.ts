@@ -7,7 +7,7 @@ import { currentCorrelation, viewer } from "../../../common/request-scope.js";
 import { Db } from "../../../infra/db/db.js";
 import { contextOf, labelOf, type GovernanceContext, type Owner, type Principal } from "../../../modules/auth/principal.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
-import { PolicyService, type Decision } from "../../../modules/governance/policy.service.js";
+import { PolicyService, type Decision, type PolicyAsk } from "../../../modules/governance/policy.service.js";
 import { DomainError, refused } from "../domain.js";
 import { companyDeleting, entered } from "../infrastructure/company-gate.js";
 import type { CommandContext } from "../infrastructure/outbox.js";
@@ -20,6 +20,9 @@ export interface Actor {
   // (0.8.2) The department a grant the server resolved scopes this actor to -- a service account's: what it asks is
   // decided with that department's policy too. Never what a request says.
   grantDepartmentId?: string | null;
+  // (0.9.1) The employee whose own work this is: what was narrowed for that employee decides it too, as it does for its
+  // attempts.
+  grantEmployeeId?: string | null;
 }
 
 // The person whose browser asked.
@@ -56,6 +59,13 @@ export function automationActor(orbitId: string, grantId: string, departmentId: 
   return { ...systemActor(orbitId, `automation:${grantId}`, correlationId, causationId), grantDepartmentId: departmentId };
 }
 
+// (0.9.1, ADR 0069) AN EMPLOYEE'S OWN WORK, begun by Orbit Web for a responsibility a person said yes to: Orbit Web's task,
+// named by the employee it is for -- never the owner, and never the employee's run, which begins nothing. Its department's
+// policy decides with the company's (`departmentId` null: the CEO has none), and so does what was narrowed for it alone.
+export function autonomyActor(orbitId: string, e: { id: string; departmentId: string | null }, correlationId: string, causationId: string | null = null): Actor {
+  return { ...systemActor(orbitId, `autonomy:${e.id}`, correlationId, causationId), grantDepartmentId: e.departmentId, grantEmployeeId: e.id };
+}
+
 // AN EMPLOYEE'S ATTEMPT as the actor of what it asks through its tools -- a plan, a review of a part, a question, a
 // hand-in: its OWN principal (the run's binding names the employee, its assignment and its department), never a service
 // standing in for it, and decided at the employee's scope. The run is its correlation, so every record says which attempt.
@@ -87,6 +97,9 @@ const REFUSED_ON = new WeakMap<DomainError, Decision>();
 // The scope a principal's decisions are at: a run's (an employee's assignment, a chat, research), else the account.
 const scopeOf = (p: Principal): EnforcementScope => (p.kind === "agent" ? RUN_SCOPES[p.binding.kind] : "ACCOUNT");
 
+// Whom a grant the server resolved has an actor's requests decided as: a department's, one employee's.
+export const grantOf = (actor: Actor): Pick<PolicyAsk, "grantDepartmentId" | "grantEmployeeId"> => ({ grantDepartmentId: actor.grantDepartmentId ?? null, grantEmployeeId: actor.grantEmployeeId ?? null });
+
 @Injectable()
 export class OfficeGovernance {
   constructor(
@@ -99,7 +112,7 @@ export class OfficeGovernance {
   // whether the actor holds what the action needs beyond the rules (a lead's room in its quota of assistants), established
   // by the caller -- one not held is a deny the decision records as NO_GRANT, whatever the rules say.
   async authorize(actor: Actor, action: string, resource: string, params: Record<string, unknown> = {}, scope: EnforcementScope = scopeOf(actor.principal), grant?: "held" | "not_held"): Promise<Decision> {
-    const decision = await this.policy.decide(actor.governance, { action, resource, scope, params, ...(grant !== undefined ? { grant } : {}), grantDepartmentId: actor.grantDepartmentId ?? null });
+    const decision = await this.policy.decide(actor.governance, { action, resource, scope, params, ...(grant !== undefined ? { grant } : {}), ...grantOf(actor) });
     if (decision.verdict === "allow") return decision;
     const why = decision.verdict === "require_approval" ? "needs an approval the office does not ask for yet" : `is not allowed (${decision.reasonCodes.join(", ")})`;
     throw this.refusedOn(decision, refused("policy_denied", `The account's policy ${why}: ${action}. Decision ${decision.decisionId}.`, { decisionId: decision.decisionId, action, reasonCodes: decision.reasonCodes }));
@@ -122,7 +135,7 @@ export class OfficeGovernance {
   // Whether the policy in effect lets it be read, for a page that leaves out what it does not: nothing is refused, so
   // nothing is recorded.
   async mayRead(actor: Actor, action: string, resource: string): Promise<boolean> {
-    const asked = await this.policy.preview(actor.governance, { action, resource, scope: scopeOf(actor.principal), grantDepartmentId: actor.grantDepartmentId ?? null });
+    const asked = await this.policy.preview(actor.governance, { action, resource, scope: scopeOf(actor.principal), ...grantOf(actor) });
     return asked.verdict === "allow";
   }
 

@@ -4,91 +4,37 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import { noResources, usualAutonomySettings, type AutonomySettings, type ResponsibilityDocument } from "@orbit-web/contracts";
+import { usualAutonomySettings, type AutonomySettings } from "@orbit-web/contracts";
 import { digestOf } from "../../src/contexts/autonomy/application/digest.js";
-import type { Found, Occurrence } from "../../src/contexts/autonomy/domain/occurrence.js";
 import { standingOf } from "../../src/contexts/autonomy/domain/profile.js";
 import type { Responsibility } from "../../src/contexts/autonomy/domain/responsibility.js";
-import { ClaimsRepository } from "../../src/contexts/autonomy/infrastructure/claims.repository.js";
-import { OccurrencesRepository } from "../../src/contexts/autonomy/infrastructure/occurrences.repository.js";
-import { AutonomyProfilesRepository, type ProfileAct, type ProfileWrite } from "../../src/contexts/autonomy/infrastructure/profiles.repository.js";
-import { ResponsibilitiesRepository } from "../../src/contexts/autonomy/infrastructure/responsibilities.repository.js";
+import type { ClaimsRepository } from "../../src/contexts/autonomy/infrastructure/claims.repository.js";
+import type { OccurrencesRepository } from "../../src/contexts/autonomy/infrastructure/occurrences.repository.js";
+import type { AutonomyProfilesRepository } from "../../src/contexts/autonomy/infrastructure/profiles.repository.js";
+import type { ResponsibilitiesRepository } from "../../src/contexts/autonomy/infrastructure/responsibilities.repository.js";
 import { DomainError } from "../../src/contexts/shared/domain.js";
 import { CompanyDeletionRepository } from "../../src/contexts/workforce/infrastructure/company-deletion.repository.js";
 import { COMPANY_TABLES } from "../../src/contexts/workforce/domain/company-tables.js";
-import { Db, pgCode } from "../../src/infra/db/db.js";
-import { migrate } from "../../src/infra/db/migrate.js";
-import { createTestDatabase, type TestDatabase } from "../../src/testing/database.js";
+import { pgCode, type Db } from "../../src/infra/db/db.js";
+import { act, AN, at, AutonomyRows, document, finding, NOW, write } from "../../src/testing/autonomy-rows.js";
 
-// Friday, 09:00 in Hanoi.
-const NOW = "2027-01-01T02:00:00.000Z";
-const at = (minutes: number): string => new Date(Date.parse(NOW) + minutes * 60_000).toISOString();
-const AN = "user:an";
 const stale = (err: unknown): boolean => err instanceof DomainError && err.kind === "stale";
 const refusedBy = (constraint: string) => (err: unknown): boolean => (err as { constraint?: string }).constraint === constraint;
 
-const document = (over: Partial<ResponsibilityDocument> = {}): ResponsibilityDocument => ({
-  name: "Look into new bugs", description: "", objective: "No bug waits a day.", kind: "investigate",
-  trigger: { kind: "event", events: ["github.issue_assigned"] }, sources: [{ kind: "event_source", sourceId: randomUUID(), repositories: [] }], workTypes: ["issue"], conditions: { all: [] }, triage: { ai: false, question: "" },
-  work: { instructions: "Find the cause.", deliverables: [{ name: "analysis.md", required: true }], acceptanceCriteria: ["The cause is named"] },
-  actions: ["workspace.execute"], resources: noResources(), verification: { by: "nobody", reviewerId: null, evidence: [] },
-  limits: { startsPerDay: 5, minutesPerAttempt: 60, openResults: 3 }, askBeforeStart: false, escalation: { to: "owner", afterHours: 24 }, notify: { findings: true, problems: true },
-  priority: 5, critical: false, independent: false, expiry: { at: null, afterStarts: null }, ...over,
-});
-const finding = (n: number, over: Partial<Found> = {}): Found => ({ subject: `github:issue:7:${n}`, round: "1", what: "github.issue_assigned", workType: "issue", title: `Issue ${n}`, url: null, facts: { labels: ["bug"] }, source: "event_source:1", entry: null, correlationId: "c", causalDepth: 0, ...over });
-
 describe("an employee's autonomy, as the database keeps it", () => {
-  let t: TestDatabase;
+  const rows = new AutonomyRows();
+  const { account, employee, mission, responsibility, yes, found } = rows;
   let db: Db;
   let profiles: AutonomyProfilesRepository;
   let responsibilities: ResponsibilitiesRepository;
   let occurrences: OccurrencesRepository;
   let claims: ClaimsRepository;
 
-  const account = async (): Promise<string> => {
-    const id = randomUUID();
-    await db.query("INSERT INTO app.accounts (id, kind, display_name, company_name, contact_email, timezone, locale, status, created_at, updated_at) VALUES ($1, 'customer', 'Somebody', '', NULL, 'UTC', 'en', 'active', $2, $2)", [id, NOW]);
-    await db.query("INSERT INTO workforce.offices (id, account_id, name, created_by, created_at, updated_at) VALUES (gen_random_uuid(), $1, 'Octo', 'owner:x', $2, $2)", [id, NOW]);
-    return id;
-  };
-  const employee = async (orbitId: string, name = "David"): Promise<string> => {
-    const id = randomUUID();
-    await db.query("INSERT INTO workforce.employees (id, account_id, name, kind, employment, profile_revision, resource_revision, created_by, created_at, updated_at) VALUES ($1, $2, $3, 'permanent', 'active', 1, 1, 'owner:x', $4, $4)", [id, orbitId, name, NOW]);
-    return id;
-  };
-  const mission = async (orbitId: string): Promise<string> => {
-    const id = randomUUID();
-    await db.query("INSERT INTO workforce.missions (id, account_id, title, goal, state, created_by, acceptance_mode, acceptance_criteria, deliverables, source_revision_ids, created_at, updated_at) VALUES ($1, $2, 'M', 'G', 'open', 'owner:x', 'owner_review', '[]', '[]', '[]', $3, $3)", [id, orbitId, NOW]);
-    return id;
-  };
-  const write = (employeeId: string, over: Partial<ProfileWrite> = {}, settings: Partial<AutonomySettings> = {}): ProfileWrite => ({ employeeId, enabled: false, settings: { ...usualAutonomySettings("Asia/Ho_Chi_Minh"), ...settings }, pause: null, version: 0, ...over });
-  const act = (what: ProfileAct, minutes = 0) => ({ act: what, reason: "", by: AN, at: at(minutes) });
-  const responsibility = async (orbitId: string, employeeId: string, over: Partial<Responsibility> = {}, d = document()): Promise<Responsibility> => {
-    const r: Responsibility = { id: randomUUID(), employeeId, state: "draft", pause: null, revision: 1, document: d, problems: [], digest: digestOf(employeeId, d), copiedFrom: null, template: null, nextLookAt: null, lookedAt: null, createdBy: AN, createdAt: NOW, updatedBy: AN, updatedAt: NOW, retiredAt: null, version: 1, ...over };
-    await responsibilities.insert(orbitId, { ...r, state: "draft" });
-    return r.state === "draft" ? r : responsibilities.save(orbitId, r);
-  };
-  const yes = (orbitId: string, r: Responsibility, over: { expiresAt?: string | null; id?: string } = {}) =>
-    responsibilities.authorize(orbitId, { id: over.id ?? randomUUID(), responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision, digest: r.digest, actions: r.document.actions, scope: { sources: r.document.sources, resources: r.document.resources, limits: r.document.limits }, grantedBy: AN, grantedAt: NOW, expiresAt: over.expiresAt ?? null });
-  const found = async (orbitId: string, r: Responsibility, f: Found, minutes = 0): Promise<Occurrence> => {
-    const o = await occurrences.found(orbitId, { responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision }, f, at(minutes));
-    assert.ok(o !== null);
-    return o;
-  };
-
   before(async () => {
-    t = await createTestDatabase();
-    db = new Db({ url: t.url, poolMax: 12, connectTimeoutMs: 5_000, statementTimeoutMs: 30_000, searchPath: ["app", "research", "governance", "workforce", "public"] });
-    await migrate(db);
-    profiles = new AutonomyProfilesRepository(db);
-    responsibilities = new ResponsibilitiesRepository(db);
-    occurrences = new OccurrencesRepository(db);
-    claims = new ClaimsRepository(db);
+    await rows.open();
+    ({ db, profiles, responsibilities, occurrences, claims } = rows);
   });
-  after(async () => {
-    await db.close();
-    await t.drop();
-  });
+  after(() => rows.shut());
 
   // ---- profiles ----------------------------------------------------------------------------------------------------
 
@@ -283,7 +229,8 @@ describe("an employee's autonomy, as the database keeps it", () => {
     await yes(a, r);
     const grant = await responsibilities.authorization(a, r.id);
     const o = await found(a, r, finding(1));
-    const taken = await Promise.all([1, 2, 3].map((i) => occurrences.take(a, o.id, "EVALUATING", randomUUID(), at(i), at(i + 2))));
+    // (At one instant: whoever came once the first one's time had run out would be right to take it.)
+    const taken = await Promise.all([1, 2, 3].map(() => occurrences.take(a, o.id, "EVALUATING", randomUUID(), at(1), at(3))));
     const mine = taken.find((x) => x !== null);
     assert.ok(mine !== undefined && mine !== null);
     assert.equal(taken.filter((x) => x !== null).length, 1);

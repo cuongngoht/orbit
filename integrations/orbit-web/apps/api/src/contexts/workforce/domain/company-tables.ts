@@ -30,8 +30,7 @@ const COMPANY_INCIDENT = "(employee_id IS NOT NULL OR assignment_id IS NOT NULL 
 const COMPANY_SUBJECT = "subject LIKE 'orbit:%' AND NOT EXISTS (SELECT 1 FROM governance.approvals a WHERE a.account_id = $1 AND subject = 'orbit:approval:' || a.id)";
 
 export const COMPANY_TABLES: readonly Removal[] = [
-  ...pieces("autonomy.decisions", "autonomy.claims", "autonomy.outside_writes", "autonomy.occurrences", "autonomy.readings", "autonomy.authorizations", "autonomy.responsibility_revisions", "autonomy.source_reads", "autonomy.moments"),
-  together("autonomy.responsibilities"),
+  ...pieces("autonomy.decisions", "autonomy.claims", "autonomy.outside_writes", "autonomy.occurrences", "autonomy.readings", "autonomy.source_reads", "autonomy.moments"),
   ...pieces(
     "autonomy.profile_revisions",
     "autonomy.profiles",
@@ -106,6 +105,12 @@ export const COMPANY_TABLES: readonly Removal[] = [
     // Every approval names the workspace it was asked from, or none: the company's are asked by its employees and by itself.
     { table: "governance.approvals", rows: "workspace_id IS NULL" },
     { table: "governance.run_bindings", rows: "kind IN ('assignment', 'executive')" },
+    // (What a run was held to goes after the run.)
+    "autonomy.authorizations",
+    "autonomy.responsibility_revisions",
+  ),
+  together("autonomy.responsibilities"),
+  ...pieces(
     "governance.department_policy_revisions",
     "today.links",
     { table: "today.personal_states", rows: COMPANY_SUBJECT },

@@ -207,6 +207,31 @@ describe("what employees find at GitHub, at Azure DevOps and on Orbit Today", ()
     assert.deepEqual([now?.state, now?.reason?.code, await office.begun(r.id)], ["NO_ACTION", "no_longer_so", []]);
   });
 
+  test("GitHub: nobody is asked any more about what is over, and about what is still so they are asked on, just as they were", async () => {
+    const r = await office.looksAfter("Tam", waits(["github.issue_assigned"], [from("github", "tools")], { conditions: isTams, askBeforeStart: true }));
+    await office.sweep();
+    const [over, still] = [github.work.issue(tools, "Doors stick", { by: cara, assignees: [tam] }), github.work.issue(tools, "Doors creak", { by: cara, assignees: [tam] })];
+    for (const t of [over, still]) await office.tells(of.github, ofIssue("assigned", t));
+    for (let i = 0; i < 3; i += 1) await office.sweep();
+    const asked = new Map((await found(r.id, "WAITING_APPROVAL")).map((o) => [o.title, o]));
+    assert.deepEqual([...asked.keys()].sort(), ["Doors creak", "Doors stick"]);
+    github.work.close(over);
+    await office.tells(of.github, ofIssue("closed", over));
+    // (Something its responsibility says is not what it was, and no yes is about that.)
+    await office.changes(r.id, { priority: 7 });
+    office.later(61);
+    await office.sweep();
+    await office.delivered();
+    const now = new Map((await found(r.id)).map((o) => [o.title, o]));
+    const requestOf = async (title: string): Promise<string> => (await office.approval(asked.get(title)?.approvalId as string)).state;
+    assert.deepEqual(["Doors stick", "Doors creak"].map((t) => [now.get(t)?.state, now.get(t)?.reason?.code]), [["NO_ACTION", "no_longer_so"], ["WAITING_APPROVAL", "asks_first"]]);
+    assert.deepEqual([await requestOf("Doors stick"), await requestOf("Doors creak")], ["expired", "pending"]);
+    assert.deepEqual([now.get("Doors creak")?.version, now.get("Doors creak")?.approvalId], [asked.get("Doors creak")?.version, asked.get("Doors creak")?.approvalId], "nothing of the question moved");
+    ok(await office.decides(asked.get("Doors creak")?.approvalId as string, "grant"));
+    await office.sweep();
+    await comesTo(await only(r.id, "LINKED"));
+  });
+
   test("GitHub: what fails again and again is found once it did so often enough, and once more only after it passed", async () => {
     const r = await office.looksAfter("Tam", looks([from("github", "tools")], { trigger: { kind: "condition", condition: { kind: "failing_repeatedly", times: 3, hours: 24 }, everyMinutes: 5 } }));
     const fails = async (id: number, conclusion = "failure"): Promise<void> => {

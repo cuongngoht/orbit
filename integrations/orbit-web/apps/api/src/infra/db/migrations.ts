@@ -6637,6 +6637,18 @@ ALTER TABLE workforce.runs
   ADD CONSTRAINT runs_scheduling_class_check CHECK (scheduling_class IN ('SECURITY_RECOVERY', 'CRITICAL_INCIDENT', 'REVIEW', 'REVISION_UNBLOCK', 'FINALIZATION_PUBLICATION', 'EXISTING_WORK_CONTINUATION', 'NEW_WORK', 'BACKGROUND'));
 `;
 
+// THE YES A RUN IS HELD TO (Orbit Web 0.9.1, ADR 0069): an attempt at work an employee began by itself -- whoever in the
+// company works at it -- and the question one's AI is asked about what was found are bound to the person's yes they run
+// under. What that yes says is asked each time such a run asks for anything, so one that was taken back reaches what goes on
+// already. A run of work that somebody gave is bound to none.
+const AUTONOMY_AUTHORITY = String.raw`
+ALTER TABLE governance.run_bindings
+  ADD COLUMN authorization_id uuid,
+  ADD CONSTRAINT run_binding_of_own_work CHECK (authorization_id IS NULL OR kind IN ('assignment', 'executive')),
+  ADD FOREIGN KEY (account_id, authorization_id) REFERENCES autonomy.authorizations (account_id, id);
+CREATE INDEX run_bindings_of_own_work ON governance.run_bindings (account_id, authorization_id) WHERE authorization_id IS NOT NULL;
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -6866,5 +6878,10 @@ ALTER TABLE workforce.assignments
     version: 39,
     name: "autonomy_precedence",
     sql: AUTONOMY_PRECEDENCE,
+  },
+  {
+    version: 40,
+    name: "autonomy_authority",
+    sql: AUTONOMY_AUTHORITY,
   },
 ];

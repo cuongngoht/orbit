@@ -45,6 +45,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import { Db } from "../../../infra/db/db.js";
+import { OwnWorkSlot } from "../../../modules/governance/own-work.port.js";
 import { RunRequests } from "../../execution/application/run-requests.js";
 import type { AttemptContext, DelegatedUnit, ResolvedChildArtifact, RunEnd, RunOutcomes, SubmittedHandoff, TeamRoom } from "../../execution/application/run-outcomes.port.js";
 import { canDelegate } from "../domain/assistants.js";
@@ -52,7 +53,7 @@ import { scopeIsEmpty } from "../domain/authority.js";
 import { guardFactoryCreation, guardFactoryHandover, isFactoryDestination } from "../domain/factory-guard.js";
 import { CEO_NEEDS_DEPARTMENTS, resolveMissionTarget, sameAssignee, type ResolvedMissionTarget } from "../domain/target.js";
 import { currentFactoryTransfer } from "./factory-transfer-context.js";
-import { confinedRules, handInRefusal, ownRules, rulesOf } from "../domain/roles.js";
+import { confinedRules, handInRefusal, heldRules, ownRules, rulesOf } from "../domain/roles.js";
 import { allEnded, DONE } from "../domain/team.js";
 import { retryPurpose, runPurposeIn } from "../domain/run-purpose.js";
 import { OrgReader } from "../infrastructure/org.reader.js";
@@ -150,6 +151,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     @Optional() @Inject(SECURITY_HOLDS) private readonly holds: SecurityHolds | null = null,
     @Optional() @Inject(FACTORY_VERIFICATION_GATE) private readonly factoryGate: FactoryVerificationGate | null = null,
     @Optional() @Inject(CONFINED_WORK) private readonly confined: ConfinedWork | null = null,
+    @Optional() @Inject(OwnWorkSlot) private readonly ownWork: OwnWorkSlot | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -712,9 +714,13 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     const data = await this.attemptData.of(orbitId, a.id);
     const { scope, role, facts, assistants: quota } = await this.team.standing(orbitId, a);
     const confined = m?.data.confined ?? null;
-    const assistants = confined === null ? quota : null;
+    const lets = m?.data.origin.kind !== "responsibility" || this.ownWork === null ? null : ((await this.ownWork.behind(orbitId, a.data.missionId))?.actions ?? null);
+    // (Nobody is engaged for what nobody here has approved, or asked for.)
+    const assistants = confined === null && lets === null ? quota : null;
+    const givesParts = lets === null || lets.includes("work.delegate");
     const ordinary = a.data.apart ? ownRules(rulesOf(role, true)) : rulesOf(role, a.data.parentId === null);
-    const rules = confined === null ? ordinary : confinedRules(ordinary);
+    const held = lets === null ? ordinary : heldRules(ordinary, lets);
+    const rules = confined === null ? held : confinedRules(held);
     const stopped = confined === null || this.confined === null ? null : await this.confined.standing(orbitId, a.data.missionId);
     const lead = a.data.parentId === null ? null : await this.assignments.get(orbitId, a.data.parentId);
     const leadName = lead === null ? null : await this.employeeName(orbitId, lead.data.employeeId);
@@ -732,6 +738,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       data: { handoffs: data?.handoffs ?? [], withheld: data?.withheld ?? [], input: data?.input ?? null, files: data?.files ?? [] },
       confined,
       own: a.data.apart,
+      lets,
       // The mission's repositories come to the root and to delegated parts whose lead shared them (each attempt held again to what its own employee may read).
       repositories: data?.repositories === true && this.repositories !== null ? await this.repositories.of(orbitId, a.data.missionId) : [],
       team: {
@@ -739,7 +746,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         role,
         denied: rules.denied,
         connectorsDenied: rules.connectorsDenied,
-        canDelegate: canDelegate(scope, facts.appointment, assistants),
+        canDelegate: givesParts && canDelegate(scope, facts.appointment, assistants),
         assistants,
         scope: { employees: scope.employees.map((e) => ({ id: e.id, name: e.name, title: e.title, departmentName: e.departmentName, via: e.via })), departments: scope.departments.map((d) => ({ id: d.id, name: d.name, managerName: d.manager?.name ?? null, via: d.via, plan: d.plan ?? null })) },
         units: await this.team.units(orbitId, a.id),

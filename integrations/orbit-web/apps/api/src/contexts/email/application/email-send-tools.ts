@@ -93,6 +93,10 @@ export class EmailSendTools implements ConnectorTools {
     return NAMES.has(name);
   }
 
+  namedBy(): readonly string[] {
+    return ["email.send"];
+  }
+
   async call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
     const uses = new Set<string>();
     const said = await this.answered(ctx, orbitId, employeeId, name, args, uses);

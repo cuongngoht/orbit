@@ -28,6 +28,7 @@ import { READING_SYSTEM_PROMPT, readingPrompt } from "../domain/reading-prompt.j
 import { TODAY } from "../domain/today-findings.js";
 import { OccurrencesRepository } from "../infrastructure/occurrences.repository.js";
 import { ReadingsRepository, type Reading } from "../infrastructure/readings.repository.js";
+import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
 import { TodayFindings } from "../infrastructure/today-findings.repository.js";
 import { readingKeyOf } from "./digest.js";
 import { FindingText } from "./finding-text.js";
@@ -82,6 +83,7 @@ export class ReadingRunner implements ConversationDispatch {
     @Inject(ConversationRunRepository) private readonly runs: ConversationRunRepository,
     @Inject(ReadingsRepository) private readonly readings: ReadingsRepository,
     @Inject(OccurrencesRepository) private readonly occurrences: OccurrencesRepository,
+    @Inject(ResponsibilitiesRepository) private readonly responsibilities: ResponsibilitiesRepository,
     @Inject(EmployeeEligibility) private readonly eligibility: EmployeeEligibility,
     @Inject(Standings) private readonly standings: Standings,
     @Inject(Judging) private readonly judging: Judging,
@@ -120,6 +122,7 @@ export class ReadingRunner implements ConversationDispatch {
     return {
       who: { employeeId, name: (await this.eligibility.of(orbitId, employeeId, false))?.name ?? "The employee" },
       stands: () => this.stands(a),
+      under: () => this.yesOf(a),
       script: READING_SCRIPT,
       minutes: MINUTES,
       askedBy: "autonomy-reading",
@@ -146,6 +149,13 @@ export class ReadingRunner implements ConversationDispatch {
     const el = await this.eligibility.of(orbitId, employeeId, false);
     if (el === null || !el.eligible) throw new NotStarted("ceo_unavailable", el?.reason ?? null);
     return el;
+  }
+
+  // What it is asked is part of looking after this, and it is held to the yes that is looked after by.
+  private async yesOf(a: Asked): Promise<string> {
+    const yes = await this.responsibilities.authorization(a.run.orbitId, (a.c as Case).r.id);
+    if (yes === null) throw new NotStarted("stopped");
+    return yes.id;
   }
 
   private async firstOf(orbitId: string, waiting: readonly Occurrence[], key: string): Promise<Case | null> {

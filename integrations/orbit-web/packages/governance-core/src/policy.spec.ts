@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { approvalSupported, checkConstitution, checkOverlay, defaultAccountPolicy, lintDelegation, lintRules, UPGRADE_ACTIONS, upgradeMissing, upgradeOf, type Constitution, type PolicyOverlay, type Rule } from "./constitution.js";
 import { evaluate, resourceMatches } from "./evaluate.js";
 import { impactOf } from "./risk.js";
-import { ACTION_KINDS, ACTIONS, CLAUDE_ACCOUNT_HOSTS, isClaudeAccountHost, strictest } from "./vocabulary.js";
+import { ACTION_KINDS, ACTIONS, CLAUDE_ACCOUNT_HOSTS, isClaudeAccountHost, OWN_WORK_REASONS, REASON_CODES, strictest } from "./vocabulary.js";
 import { ACCOUNT, ask } from "./testing.spec-helpers.js";
 
 const base = (): Constitution => defaultAccountPolicy(ACCOUNT, "governed");
@@ -151,6 +151,30 @@ test("a lead engages a temporary assistant within its quota (a grant it holds or
   assert.equal(evaluate(generous, ask({ principalType: "human", principalId: "owner:acc-1", action: "employee.hire", resource: "emp-9" })).verdict, "allow");
   assert.equal(evaluate(generous, ask({ ...lead, action: "employee.hire_assistant", resource: "emp-9" }), { grant: "held" }).verdict, "deny", "the policy may refuse assistants altogether");
   assert.deepEqual(ACTIONS["employee.hire_assistant"].fingerprint, ["mission", "employee"]);
+});
+
+test("an employee's own work is held to the yes it runs under: it narrows whatever the rules say, and never widens it", () => {
+  const own = { principalType: "agent", principalId: "employee:tam", runKind: "assignment", employeeId: "tam" } as const;
+  const rules = withRules([
+    { id: "read", action: "tool.connector", effect: "allow" },
+    { id: "write", action: "connector.write", effect: "require_approval" },
+    { id: "mail", action: "email.send", effect: "deny" },
+    { id: "ship", action: "deployment.production", effect: "allow" },
+  ]);
+  const of = (action: string, facts?: Parameters<typeof evaluate>[2]) => evaluate(policy(rules), ask({ ...own, action, resource: "x" }), facts);
+  const said = ["tool.connector", "connector.write", "email.send", "deployment.production"];
+  // A yes that lets it: what the rules say stands as it is -- an approval is still asked for, a refusal stays one.
+  for (const action of said) assert.deepEqual(of(action, { yes: "held" }), of(action), action);
+  assert.deepEqual(said.map((a) => of(a, { yes: "held" }).verdict), ["allow", "require_approval", "deny", "require_approval"]);
+  // One that does not: denied, and the decision says why. What was denied already keeps the reason it had.
+  for (const why of OWN_WORK_REASONS) {
+    for (const action of ["tool.connector", "connector.write", "deployment.production"]) assert.deepEqual([of(action, { yes: why }).verdict, of(action, { yes: why }).reasonCodes.at(-1)], ["deny", why], `${action} ${why}`);
+    assert.deepEqual(of("email.send", { yes: why }), of("email.send"), why);
+  }
+  // Both are asked: what is not held stays refused, whatever that yes says.
+  assert.deepEqual(of("tool.connector", { grant: "not_held", yes: "held" }).reasonCodes, ["RULE_MATCHED", "NO_GRANT"]);
+  assert.deepEqual(of("tool.connector", { grant: "held", yes: "RESPONSIBILITY_RESOURCE_NOT_NAMED" }).reasonCodes, ["RULE_MATCHED", "RESPONSIBILITY_RESOURCE_NOT_NAMED"]);
+  for (const why of OWN_WORK_REASONS) assert.ok((REASON_CODES as readonly string[]).includes(why), why);
 });
 
 test("a production action is never simply allowed to an agent: the most it gets is one approval", () => {

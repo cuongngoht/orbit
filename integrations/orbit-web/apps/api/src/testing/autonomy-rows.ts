@@ -10,7 +10,7 @@ import type { Responsibility } from "../contexts/autonomy/domain/responsibility.
 import { ClaimsRepository } from "../contexts/autonomy/infrastructure/claims.repository.js";
 import { OccurrencesRepository } from "../contexts/autonomy/infrastructure/occurrences.repository.js";
 import { AutonomyProfilesRepository, type ProfileWrite } from "../contexts/autonomy/infrastructure/profiles.repository.js";
-import { ResponsibilitiesRepository } from "../contexts/autonomy/infrastructure/responsibilities.repository.js";
+import { ResponsibilitiesRepository, scopeOf } from "../contexts/autonomy/infrastructure/responsibilities.repository.js";
 import { Db } from "../infra/db/db.js";
 import { migrate } from "../infra/db/migrate.js";
 import { createTestDatabase, type TestDatabase } from "./database.js";
@@ -42,12 +42,19 @@ export class AutonomyRows {
 
   async open(): Promise<void> {
     this.t = await createTestDatabase();
-    this.db = new Db({ url: this.t.url, poolMax: 12, connectTimeoutMs: 5_000, statementTimeoutMs: 30_000, searchPath: ["app", "research", "governance", "workforce", "public"] });
-    await migrate(this.db);
-    this.profiles = new AutonomyProfilesRepository(this.db);
-    this.responsibilities = new ResponsibilitiesRepository(this.db);
-    this.occurrences = new OccurrencesRepository(this.db);
-    this.claims = new ClaimsRepository(this.db);
+    const db = new Db({ url: this.t.url, poolMax: 12, connectTimeoutMs: 5_000, statementTimeoutMs: 30_000, searchPath: ["app", "research", "governance", "workforce", "public"] });
+    await migrate(db);
+    this.on(db);
+  }
+
+  // Written into the database of an application that runs (whose it is to close).
+  on(db: Db): this {
+    this.db = db;
+    this.profiles = new AutonomyProfilesRepository(db);
+    this.responsibilities = new ResponsibilitiesRepository(db);
+    this.occurrences = new OccurrencesRepository(db);
+    this.claims = new ClaimsRepository(db);
+    return this;
   }
 
   async shut(): Promise<void> {
@@ -117,7 +124,7 @@ export class AutonomyRows {
   // Somebody's yes to it as it is now. Returns which yes that is.
   readonly yes = async (orbitId: string, r: Responsibility, over: { expiresAt?: string | null; id?: string; once?: boolean } = {}): Promise<string> => {
     const id = over.id ?? randomUUID();
-    await this.responsibilities.authorize(orbitId, { id, once: over.once ?? false, responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision, digest: r.digest, actions: r.document.actions, scope: { sources: r.document.sources, resources: r.document.resources, limits: r.document.limits }, grantedBy: AN, grantedAt: NOW, expiresAt: over.expiresAt ?? null });
+    await this.responsibilities.authorize(orbitId, { id, once: over.once ?? false, responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision, digest: r.digest, actions: r.document.actions, scope: scopeOf(r.document), grantedBy: AN, grantedAt: NOW, expiresAt: over.expiresAt ?? null });
     return id;
   };
 
@@ -128,9 +135,12 @@ export class AutonomyRows {
   };
 
   // Found, and a mission begun for it at that minute.
-  readonly began = async (orbitId: string, r: Responsibility, authorizationId: string, f: Found, minutes: number, missionId: string): Promise<Occurrence> => {
+  readonly began = async (orbitId: string, r: Responsibility, authorizationId: string, f: Found, minutes: number, missionId: string): Promise<Occurrence> => this.begun(orbitId, await this.found(orbitId, r, f, minutes), authorizationId, minutes, missionId);
+
+  // A mission begun for something that was found.
+  readonly begun = async (orbitId: string, { id }: Pick<Occurrence, "id">, authorizationId: string, minutes: number, missionId: string): Promise<Occurrence> => {
     const [hand, until] = [randomUUID(), at(minutes + 1)];
-    const o = await this.occurrences.take(orbitId, (await this.found(orbitId, r, f, minutes)).id, "EVALUATING", hand, at(minutes), until);
+    const o = await this.occurrences.take(orbitId, id, "EVALUATING", hand, at(minutes), until);
     assert.ok(o !== null);
     const ready = await this.occurrences.step(orbitId, o, "READY", "sweep", { decision: "CREATE_NEW_WORK", authorizationId }, at(minutes));
     const dispatching = await this.occurrences.take(orbitId, ready.id, "DISPATCHING", hand, at(minutes), until);

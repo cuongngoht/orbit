@@ -191,7 +191,8 @@ export interface EffectiveAutonomyView {
 }
 
 // THE EMERGENCY STOP of a company: while it holds, no employee looks for work or begins any by itself, whatever its own
-// profile says. It switches nobody on when it is lifted: everybody is as they were.
+// profile says -- and what one began before does nothing more that is decided about: it may hand in what it has. It switches
+// nobody on when it is lifted: everybody is as they were.
 export interface AutonomyStopView {
   stopped: boolean;
   since: string | null;

@@ -63,6 +63,10 @@ export class KnowledgeBroker implements ConnectorTools {
     return name.startsWith(PREFIX);
   }
 
+  namedBy(): readonly string[] {
+    return ["tool.connector"];
+  }
+
   async call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
     const found = (await this.registry.servers(orbitId)).flatMap((s) => s.tools.map((t) => ({ s, t }))).find(({ s, t }) => employeeToolName(s.slug, t.name) === name);
     if (found === undefined) return answer(`${name} is not a tool of the account's knowledge bases.`, true);

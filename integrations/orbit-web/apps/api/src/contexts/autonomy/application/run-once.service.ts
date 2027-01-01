@@ -30,7 +30,7 @@ import { pressingOf } from "../domain/work.js";
 import { AutonomyReader } from "../infrastructure/autonomy.reader.js";
 import { OccurrencesRepository, type StepNote } from "../infrastructure/occurrences.repository.js";
 import { AutonomyProfilesRepository } from "../infrastructure/profiles.repository.js";
-import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
+import { ResponsibilitiesRepository, scopeOf } from "../infrastructure/responsibilities.repository.js";
 import { Judging } from "./judging.js";
 import { ResponsibilityViews } from "./responsibility-views.js";
 import { Standings, type Stand } from "./standings.js";
@@ -136,8 +136,7 @@ export class RunOnce {
     const kept = await this.responsibilities.authorization(orbitId, r.id);
     if (kept !== null && covers(kept, r.digest, Date.parse(at))) return kept.id;
     const id = randomUUID();
-    const { actions, sources, resources, limits } = r.document;
-    await this.responsibilities.authorize(orbitId, { id, once: true, responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision, digest: r.digest, actions, scope: { sources, resources, limits }, grantedBy: who, grantedAt: at, expiresAt: new Date(Date.parse(at) + YES_MS).toISOString() });
+    await this.responsibilities.authorize(orbitId, { id, once: true, responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision, digest: r.digest, actions: r.document.actions, scope: scopeOf(r.document), grantedBy: who, grantedAt: at, expiresAt: new Date(Date.parse(at) + YES_MS).toISOString() });
     return id;
   }
 

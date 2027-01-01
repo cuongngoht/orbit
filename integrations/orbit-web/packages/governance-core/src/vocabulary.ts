@@ -222,8 +222,22 @@ export const REASON_CODES = [
   "DEPARTMENT_NARROWED",
   "DELEGATION_CAPPED",
   "NO_GRANT",
+  // (0.9.1) What an employee's own work asks for, held to the yes a person gave what it began for (EvaluationFacts.yes):
+  // that yes was taken back; it ran out; it was given anew and no longer lets this; it says no such action; it names no such
+  // place, or nobody of that address; its employee's mode does nothing outside Orbit Web; the company stopped all such work.
+  "RESPONSIBILITY_GRANT_ENDED",
+  "RESPONSIBILITY_GRANT_EXPIRED",
+  "RESPONSIBILITY_GRANT_CHANGED",
+  "RESPONSIBILITY_ACTION_NOT_NAMED",
+  "RESPONSIBILITY_RESOURCE_NOT_NAMED",
+  "AUTONOMY_MODE_INTERNAL",
+  "AUTONOMY_STOPPED",
 ] as const;
 export type ReasonCode = (typeof REASON_CODES)[number];
+
+// Why a person's yes to an employee's own work does not let something: each a deny, and the decision names it.
+export const OWN_WORK_REASONS = ["RESPONSIBILITY_GRANT_ENDED", "RESPONSIBILITY_GRANT_EXPIRED", "RESPONSIBILITY_GRANT_CHANGED", "RESPONSIBILITY_ACTION_NOT_NAMED", "RESPONSIBILITY_RESOURCE_NOT_NAMED", "AUTONOMY_MODE_INTERNAL", "AUTONOMY_STOPPED"] as const satisfies readonly ReasonCode[];
+export type OwnWorkReason = (typeof OWN_WORK_REASONS)[number];
 
 // What a decision is about, inside one account: the account itself (its settings, its policy), one of its chats
 // (Claude Code workspaces), one of its research workspaces, or one of its employees (an assignment's run). Every run is

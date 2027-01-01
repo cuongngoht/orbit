@@ -135,6 +135,10 @@ export class TeamsTools implements ConnectorTools {
     return NAMES.has(name);
   }
 
+  namedBy(): readonly string[] {
+    return ["teams.read"];
+  }
+
   async call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
     const c: TeamsCallOf = { ctx, orbitId, employeeId, args, uses: new Set() };
     const said = await this.answered(c, name);

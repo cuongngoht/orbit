@@ -272,6 +272,11 @@ const OWN_ROLE_TEXT: Record<NonNullable<TeamPrompt["role"]>, string> = {
   manager_alone: "You manage your department, and nobody else in it works now: do the work yourself.",
   employee: "",
 };
+// ... and where nobody else may be given a part of it.
+const OWN_ALONE_TEXT: Partial<typeof OWN_ROLE_TEXT> = {
+  ceo: "You are the CEO. Do this yourself from what you were given to read, and hand it in. No part of it is yours to give to anybody: what a department should do about it, say in your hand-in. You run no command and read none of the company's systems.",
+  manager_with_team: "You manage your department. Do this yourself, and hand it in. No part of it is yours to give to anybody: what a teammate should do about it, say in your hand-in.",
+};
 
 // Its temporary assistants, in one paragraph: how many more it may engage for this mission, and how (nothing when its
 // quota is 0, or it is no appointee in force).
@@ -318,7 +323,7 @@ function teamText(t: TeamPrompt | undefined): string {
   const out: string[] = [];
   const role = t.role ?? "employee";
   const decides = role !== "employee";
-  const text = (t.own === true ? OWN_ROLE_TEXT : ROLE_TEXT)[role];
+  const text = t.own !== true ? ROLE_TEXT[role] : ((t.canDelegate ? undefined : OWN_ALONE_TEXT[role]) ?? OWN_ROLE_TEXT[role]);
   if (text !== "") out.push(text);
   if (t.own === true) out.push(role === "employee" || role === "ceo" ? "ask_question asks the owner of this office, who also reviews what you hand in: ask only what you cannot go on without." : "The owner of this office reviews what you hand in.");
   else if (role === "ceo") out.push(t.lead === null ? "While you plan, ask_question asks the person who gave you the work what only they can decide." : `You report to ${t.lead.name}, who reviews what you hand in.`);

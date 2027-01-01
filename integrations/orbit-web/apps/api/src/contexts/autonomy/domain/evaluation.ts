@@ -121,6 +121,10 @@ export type Now = { so: false; why?: string } | { so: true; is?: Fresh; later?: 
 // How long it waits before somebody is asked again who could not say.
 const CANNOT_SAY = 10 * 60_000;
 
+// How often what its owner is asked about is looked at while they have not answered: nobody is left with a question about
+// something that is over.
+export const ASKED_STILL = HOUR;
+
 // Question 5.
 export function stillSo(n: Now, now: number): Verdict | null {
   if ("barred" in n) return { to: "BLOCKED", reason: reasonOf("no_access", n.barred), failure: "AUTHORIZATION", until: null };

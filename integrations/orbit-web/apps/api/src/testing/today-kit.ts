@@ -230,7 +230,10 @@ export class TodayKit {
   over = (b: Browser, id: string): Promise<TodaySyncRunView> => eventually(() => this.run(b, id), (r) => r.finishedAt !== null, 20_000);
 
   // Publishes the account's policy with this effect for an action. Returns what puts it back.
-  async policy(b: Browser, action: ActionKind, effect: "allow" | "deny" | "require_approval"): Promise<() => Promise<void>> {
+  policy = (b: Browser, action: ActionKind, effect: "allow" | "deny" | "require_approval"): Promise<() => Promise<void>> =>
+    this.publishes(b, (c) => ({ ...c, rules: [...c.rules.filter((r) => r.action !== action), { id: `test-${action.replace(/[^a-z0-9]+/g, "-")}`, action, effect }] }));
+  // Publishes it changed in any way.
+  async publishes(b: Browser, change: (c: Constitution) => Constitution): Promise<() => Promise<void>> {
     const effective = async (): Promise<RevisionView> => ok<PolicyOverview>(await b.get("/api/governance/policy")).effective as RevisionView;
     const publish = async (document: Constitution): Promise<void> => {
       const base = (await effective()).id;
@@ -240,7 +243,7 @@ export class TodayKit {
       ok(await b.send("POST", `/api/governance/revisions/${id}/publish`, { digest: made.digest, base, acknowledgedRisk: made.impact?.risk ?? "high" }));
     };
     const before = (await effective()).document as Constitution;
-    await publish({ ...before, rules: [...before.rules.filter((r) => r.action !== action), { id: "test-rule", action, effect }] });
+    await publish(change(before));
     return () => publish(before);
   }
 

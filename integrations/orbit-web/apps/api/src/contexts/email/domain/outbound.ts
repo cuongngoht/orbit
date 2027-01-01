@@ -160,3 +160,8 @@ export const contentOf = (m: { to: readonly string[]; cc: readonly string[]; sub
 
 // Its recipients as one value an approval binds: "to:a@x,b@y;cc:c@z".
 export const recipientsParam = (to: readonly string[], cc: readonly string[]): string => `to:${to.join(",")};cc:${cc.join(",")}`;
+// The same, read back (null: it is nothing this wrote).
+export function recipientsIn(param: string): string[] | null {
+  const m = /^to:([^;]*);cc:([^;]*)$/.exec(param);
+  return m === null ? null : [m[1], m[2]].flatMap((list) => (list === undefined || list === "" ? [] : list.split(",")));
+}

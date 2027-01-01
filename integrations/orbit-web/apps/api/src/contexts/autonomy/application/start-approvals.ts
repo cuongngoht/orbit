@@ -113,14 +113,17 @@ export class StartApprovals implements OnModuleInit, Executor {
     return "missionId" in made ? { ok: true, outcome: `mission ${made.missionId} begun` } : { ok: false, outcome: `it could not be begun: ${made.why}` };
   }
 
-  // The approval ended without its work begun: so did the work.
+  // The approval ended without its work begun, and so did the work -- but for what was found, and nobody answered about: that
+  // is asked again.
   private async ended(orbitId: string, approvalId: string, why: (typeof ENDED)[keyof typeof ENDED], by: string): Promise<void> {
     const seen = await this.occurrences.ofApproval(orbitId, approvalId);
     if (seen !== null) await this.profiles.get(orbitId, seen.employeeId, true);
     const o = await this.occurrences.ofApproval(orbitId, approvalId, true);
     if (o === null) return;
     const at = this.clock.now().toISOString();
-    await this.findings.over({ orbitId, by: { kind: why === "declined" ? "person" : "system", id: by }, at }, o, "NO_ACTION", reasonOf(why));
+    const since = { orbitId, by: { kind: why === "declined" ? ("person" as const) : ("system" as const), id: by }, at };
+    if (why === "not_approved" && !isByHand(o)) await this.findings.unanswered(since, o);
+    else await this.findings.over(since, o, "NO_ACTION", reasonOf(why));
     await this.mayAsk(orbitId, o, at);
     await this.outbox.touched(orbitId, ["autonomy"]);
   }

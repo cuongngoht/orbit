@@ -258,7 +258,8 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     const requester: Principal = { kind: "agent", binding };
     const ctx = contextOf(requester);
     const resource = resourceOf(w);
-    const read = await this.policy.decide(ctx, { action: "tool.connector", resource, scope: "ACCOUNT_EMPLOYEE", params: { connector: resource }, grant: "held" }, requester);
+    const of = w.connector === "azure" && w.operation === "pull_request" ? { repository: w.repository } : {};
+    const read = await this.policy.decide(ctx, { action: "tool.connector", resource, scope: "ACCOUNT_EMPLOYEE", params: { connector: resource, ...of }, grant: "held" }, requester);
     if (read.verdict !== "allow") return `the account's policy in effect no longer lets the employee use ${resource} (decision ${read.decisionId})`;
     const p = paramsOf(w, typeof approval.params.repoId === "string" ? approval.params.repoId : undefined);
     const write = await this.policy.decide(ctx, { action: "connector.write", resource, environment: ENVIRONMENT, scope: "ACCOUNT_EMPLOYEE", params: { connector: p.connector, target: p.target, operation: p.operation, digest: p.digest } }, requester);

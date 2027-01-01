@@ -1,19 +1,23 @@
 // WORK AN EMPLOYEE BEGINS BY ITSELF, on the whole application (0.9.1, ADR 0069): a mission one of its responsibilities began is
 // done beside what people give it. It holds its employee from nothing and is held by nothing they hold, it is done on a copy of
 // their desk and gives that desk nothing back, and what anybody gives them goes before it. What begins such work is
-// responsibilities.spec.ts'; here it is begun as the application itself begins it.
+// responsibilities.spec.ts'; here it is begun as the application itself begins it, for something found and under somebody's yes.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import type { MissionAccepted, MissionDetail } from "@orbit-web/contracts";
+import type { Occurrence } from "../../src/contexts/autonomy/domain/occurrence.js";
+import type { Responsibility } from "../../src/contexts/autonomy/domain/responsibility.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
 import { MissionsService } from "../../src/contexts/work/application/missions.service.js";
+import { Db } from "../../src/infra/db/db.js";
 import { AcceptanceOffice } from "../../src/testing/acceptance-office.js";
+import { AutonomyRows, document, finding } from "../../src/testing/autonomy-rows.js";
 import { eventually, type Reply } from "../../src/testing/harness.js";
 import { codeOf, ifMatch, ok } from "../../src/testing/today-kit.js";
 
 const office = new AcceptanceOffice();
-const RESPONSIBILITY = randomUUID();
+const rows = new AutonomyRows();
 
 const gate = (): { opened: Promise<void>; open: () => void } => {
   let open = (): void => undefined;
@@ -23,17 +27,37 @@ const gate = (): { opened: Promise<void>; open: () => void } => {
 
 describe("work an employee begins by itself", () => {
   const sql = (q: string, params: unknown[] = []): Promise<Record<string, unknown>[]> => office.h.sql(q, params as never);
+  // What each of them looks after, with somebody's yes to it.
+  const looked = new Map<string, { r: Responsibility; yes: string }>();
+  const looksAfter = async (who: string): Promise<{ r: Responsibility; yes: string }> => {
+    const orbitId = office.an.b.accountId as string;
+    const known = looked.get(who);
+    if (known !== undefined) return known;
+    const r = await rows.responsibility(orbitId, office.who[who] as string, { state: "enabled" }, document({ actions: ["workspace.execute", "work.delegate"] }));
+    const made = { r, yes: await rows.yes(orbitId, r) };
+    looked.set(who, made);
+    return made;
+  };
+  let things = 0;
+  const finds = async (who: string): Promise<Occurrence> => rows.found(office.an.b.accountId as string, (await looksAfter(who)).r, finding((things += 1)));
   // Begun as the application begins it: for one thing its responsibility found.
-  const begins = async (who: string, title: string, goal = title, o: { occurrence?: string; minutes?: number } = {}): Promise<string> => {
-    const r = await office.h.app.get(MissionsService).create(
-      systemActor(office.an.b.accountId as string, "autonomy", randomUUID()),
-      { title, goal, targetEmployeeId: office.who[who], whenBusy: "reject", deliverables: [{ name: "summary.md", required: true }], acceptanceCriteria: [] },
-      randomUUID(),
-      { kind: "responsibility", responsibilityId: RESPONSIBILITY, occurrenceId: o.occurrence ?? randomUUID(), causalDepth: 0 },
-      { template: null, input: {}, runCeiling: { timeoutMinutes: o.minutes ?? 60 } },
-    );
-    assert.equal(r.status, 201, JSON.stringify(r.body));
-    return (r.body as MissionAccepted).missionId;
+  const begins = async (who: string, title: string, goal = title, o: { found?: Occurrence; minutes?: number } = {}): Promise<string> => {
+    const orbitId = office.an.b.accountId as string;
+    const { r, yes } = await looksAfter(who);
+    const found = o.found ?? (await finds(who));
+    return office.h.app.get(Db).tx(async () => {
+      const made = await office.h.app.get(MissionsService).create(
+        systemActor(orbitId, "autonomy", randomUUID()),
+        { title, goal, targetEmployeeId: office.who[who], whenBusy: "reject", deliverables: [{ name: "summary.md", required: true }], acceptanceCriteria: [] },
+        randomUUID(),
+        { kind: "responsibility", responsibilityId: r.id, occurrenceId: found.id, causalDepth: 0 },
+        { template: null, input: {}, runCeiling: { timeoutMinutes: o.minutes ?? 60 } },
+      );
+      assert.equal(made.status, 201, JSON.stringify(made.body));
+      const { missionId } = made.body as MissionAccepted;
+      await rows.begun(orbitId, found, yes, 0, missionId);
+      return missionId;
+    });
   };
   const rootOf = async (missionId: string): Promise<Record<string, unknown>> => (await sql("SELECT * FROM workforce.assignments WHERE mission_id = $1 AND parent_id IS NULL", [missionId]))[0] as Record<string, unknown>;
   const runsOf = async (missionId: string): Promise<Record<string, unknown>[]> => sql("SELECT r.* FROM workforce.runs r JOIN workforce.assignments a ON a.id = r.assignment_id WHERE a.mission_id = $1 ORDER BY r.attempt_no", [missionId]);
@@ -50,6 +74,7 @@ describe("work an employee begins by itself", () => {
   before(async () => {
     await office.begins();
     await office.staffed();
+    rows.on(office.h.app.get(Db));
     for (const r of await sql("SELECT employee_id, id FROM workforce.sandboxes")) sandbox[Object.keys(office.who).find((n) => office.who[n] === r.employee_id) as string] = String(r.id);
   });
   after(() => office.shut());
@@ -60,7 +85,7 @@ describe("work an employee begins by itself", () => {
     assert.deepEqual(await holds("Tam"), [given]);
     const own = await begins("Tam", "Look at the failing build", undefined, { minutes: 25 });
     const waiting = await office.rootWhen(own, "AWAITING_ACCEPTANCE");
-    assert.deepEqual([waiting.origin.kind, waiting.origin.ref], ["responsibility", RESPONSIBILITY]);
+    assert.deepEqual([waiting.origin.kind, waiting.origin.ref], ["responsibility", looked.get("Tam")?.r.id]);
     assert.deepEqual(await holds("Tam"), [given], "it holds nobody");
     const [run] = await runsOf(own);
     assert.deepEqual([run?.scheduling_class, run?.purpose, (run?.resources as { requested: { timeoutMinutes: number } }).requested.timeoutMinutes], ["BACKGROUND", "work", 25]);
@@ -162,10 +187,10 @@ describe("work an employee begins by itself", () => {
   });
 
   test("one thing its responsibility found begins one mission, however often it is begun", async () => {
-    const occurrence = randomUUID();
-    const own = await begins("Binh", "Once", "Once", { occurrence });
-    await assert.rejects(begins("Binh", "Once", "Once", { occurrence }));
-    assert.equal((await sql("SELECT count(*)::int AS n FROM workforce.missions WHERE origin_kind = 'responsibility' AND external_ref = $1", [occurrence]))[0]?.n, 1);
+    const found = await finds("Binh");
+    const own = await begins("Binh", "Once", "Once", { found });
+    await assert.rejects(begins("Binh", "Once", "Once", { found }));
+    assert.equal((await sql("SELECT count(*)::int AS n FROM workforce.missions WHERE origin_kind = 'responsibility' AND external_ref = $1", [found.id]))[0]?.n, 1);
     await accept(own);
   });
 

@@ -438,15 +438,22 @@ describe("what employees find, and when they begin", () => {
     await office.delivered();
     assert.deepEqual((await of(r.id, "NO_ACTION")).map((o) => [o.id, o.reason?.code]), [[second?.id, "declined"]]);
 
-    // The third nobody answers: when its request is over, so is it, and a yes that comes then begins nothing.
+    // The third nobody answers: a yes that comes too late begins nothing. But nobody said no, and it is still so: they are
+    // asked again, by a new request.
     const [third] = await of(r.id, "WAITING_APPROVAL");
     await sql("UPDATE governance.approvals SET expires_at = now() - interval '1 minute' WHERE id = $1", [third?.approvalId]);
     assert.equal((await office.decides(third?.approvalId as string, "grant")).status, 409);
     await office.delivered();
-    await eventually(async () => (await office.activity(r.id)).find((o) => o.id === third?.id), (o) => o?.state === "NO_ACTION", 10_000);
-    assert.deepEqual((await of(r.id, "NO_ACTION")).map((o) => o.reason?.code).sort(), ["declined", "not_approved"]);
+    const late = await eventually(async () => (await office.activity(r.id)).find((o) => o.id === third?.id), (o) => o?.reason?.code === "not_answered", 10_000);
+    assert.equal(late?.state, "DEFERRED");
     await settle(r.id);
+    const [again] = await of(r.id, "WAITING_APPROVAL");
+    assert.deepEqual([again?.id, again?.reason?.code, again?.approvalId === third?.approvalId], [third?.id, "asks_first", false]);
     assert.equal(await count("workforce.missions"), made + 1);
+    ok(await office.decides(again?.approvalId as string, "reject"));
+    await office.delivered();
+    await settle(r.id);
+    assert.deepEqual((await of(r.id, "NO_ACTION")).map((o) => o.reason?.code), ["declined", "declined"], "a no is one");
 
     // Its employee may begin by itself, and this responsibility asks all the same.
     await office.sets("Mai", { mode: "internal" });

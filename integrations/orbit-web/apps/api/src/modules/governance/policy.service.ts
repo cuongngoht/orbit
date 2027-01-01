@@ -4,7 +4,10 @@
 // names an action, a resource and an environment, never a role; a run's request is also said to be a chat's, a research
 // session's or an employee's assignment's -- by its binding, never by the run. Every decision is an audit record on the
 // account's chain, written BEFORE the caller acts on it, so an action whose decision could not be recorded does not happen.
-import { Inject, Injectable } from "@nestjs/common";
+//
+// (0.9.1) A run of work an employee began by itself is bound to the yes that was given to it: what that says of exactly this,
+// now, is a fact of the decision (own-work.port.ts), asked here and nowhere else, so nothing such a run asks for goes past it.
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import {
   ACTIONS,
   checkConstitution,
@@ -21,14 +24,16 @@ import {
   type EnforcementScope,
   type Environment,
   type Evaluation,
+  type EvaluationFacts,
   type GovernanceRequest,
   type Policy,
   type PolicyOverlay,
 } from "@orbit-web/governance-core";
 import { randomUUID } from "node:crypto";
-import { DepartmentRevisionStore, OverrideStore, RevisionStore, sha256, type DepartmentRevisionRecord, type RevisionRecord } from "../../infra/governance/stores.js";
+import { DepartmentRevisionStore, OverrideStore, RevisionStore, sha256, type DepartmentRevisionRecord, type RevisionRecord, type RunBinding } from "../../infra/governance/stores.js";
 import { accountOf, type GovernanceContext, type Principal } from "../auth/principal.js";
 import { AuditService, type AuditInput } from "./audit.service.js";
+import { OwnWorkSlot, type OwnWorkAnswer } from "./own-work.port.js";
 
 // The record each decision was written as, kept BESIDE the decision (never on it: a decision is handed to callers that
 // show it), so a refusal whose transaction rolled back can write the very same record again in its own.
@@ -104,6 +109,7 @@ export class PolicyService {
     @Inject(DepartmentRevisionStore) private readonly departments: DepartmentRevisionStore,
     @Inject(OverrideStore) private readonly overrides: OverrideStore,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Optional() @Inject(OwnWorkSlot) private readonly ownWork: OwnWorkSlot = new OwnWorkSlot(),
   ) {}
 
   // The account's revision in effect. It was valid when it was published; one that no longer reads as valid governs
@@ -148,7 +154,7 @@ export class PolicyService {
   // A decision of the account's policy in effect, recorded on its chain. `principal` defaults to the context's; the
   // account is the principal's own (an anonymous caller's request is decided under no policy: denied).
   async decide(ctx: GovernanceContext, ask: PolicyAsk, principal: Principal = ctx.principal): Promise<Decision> {
-    const { accountId, effective, binding, request, dept, evaluation } = await this.evaluated(ctx, ask, principal);
+    const { accountId, effective, binding, request, dept, own, evaluation } = await this.evaluated(ctx, ask, principal);
     const fingerprint = isActionKind(ask.action) ? fingerprintOf(ask.action, request.environment, ask.params ?? { [ACTIONS[ask.action].fingerprint[0] as string]: ask.resource }, sha256) : null;
     const decisionId = `dec-${randomUUID()}`;
     const policyRevision = effective?.record.id ?? null;
@@ -177,9 +183,10 @@ export class PolicyService {
         ...(request.departmentId !== undefined ? { departmentId: request.departmentId ?? null, departmentRevision: dept?.record.id ?? null } : {}),
         ...(binding === null && typeof request.employeeId === "string" ? { employeeId: request.employeeId } : {}),
         ...(ask.grant !== undefined ? { grant: ask.grant } : {}),
+        ...(own !== null ? { responsibilityId: own.responsibilityId, responsibilityRevision: own.responsibilityRevision, authorizationId: own.authorizationId } : {}),
       },
     };
-    const event = this.mustRecord(effective, evaluation, ask.action, principal) ? await this.audit.record(recordCtx, input) : null;
+    const event = own !== null || this.mustRecord(effective, evaluation, ask.action, principal) ? await this.audit.record(recordCtx, input) : null;
     const employeeNetwork = effective === null ? null : composeEmployeeNetwork(effective.constitution, dept?.policy ?? null);
     const decision: Decision = { ...evaluation, decisionId, eventId: event?.eventId ?? null, policyRevision, revision: effective?.record.revision ?? null, fingerprint, employeeNetwork, departmentRevision: dept?.record.id ?? null };
     if (event !== null) RECORDS.set(decision, { ctx: recordCtx, input });
@@ -220,8 +227,16 @@ export class PolicyService {
     };
     const overlays = accountId === null ? [] : await this.overrideList(accountId);
     const dept = accountId !== null && request.departmentId !== undefined && request.departmentId !== null ? await this.departmentEffective(accountId, request.departmentId) : null;
-    const evaluation = evaluate({ constitution: effective?.constitution ?? null, overlays, departments: dept === null ? [] : [dept.policy] }, request, ask.grant === undefined ? {} : { grant: ask.grant });
-    return { accountId, effective, binding, request, dept, evaluation };
+    const own = await this.ownWorkSays(binding, ask);
+    const facts: EvaluationFacts = { ...(ask.grant !== undefined ? { grant: ask.grant } : {}), ...(own !== null ? { yes: own.yes } : {}) };
+    const evaluation = evaluate({ constitution: effective?.constitution ?? null, overlays, departments: dept === null ? [] : [dept.policy] }, request, facts);
+    return { accountId, effective, binding, request, dept, own, evaluation };
+  }
+
+  // What the yes a run is bound to says of this (null: it is bound to none). Whose yes it is is the binding's to say.
+  private async ownWorkSays(binding: RunBinding | null, ask: PolicyAsk): Promise<OwnWorkAnswer | null> {
+    const id = binding?.authorizationId ?? null;
+    return binding === null || id === null ? null : this.ownWork.says(binding.accountId, id, { action: ask.action, resource: ask.resource, params: ask.params ?? {}, runKind: binding.kind });
   }
 
   // A decision whose record went with a transaction that rolled back -- a refused office command's -- written again as
@@ -234,7 +249,8 @@ export class PolicyService {
 
   // A policy may let decisions that simply allow an ordinary action go unrecorded (obligations.auditDecisions
   // "non_allow"); a refusal, an approval asked for, and anything sensitive are always recorded.
-  // (0.8.2) Whatever an external system is decided is recorded: what it did is told from those records alone.
+  // (0.8.2) Whatever an external system is decided is recorded: what it did is told from those records alone. (So is
+  // whatever an employee's own work asks for: nobody was there when it was done.)
   private mustRecord(effective: Effective | null, evaluation: Evaluation, action: string, principal: Principal): boolean {
     if (effective === null || principal.kind === "external" || effective.constitution.obligations.auditDecisions === "all") return true;
     return evaluation.verdict !== "allow" || !isActionKind(action) || ACTIONS[action].sensitive;

@@ -60,12 +60,15 @@ export interface Revised {
   reason?: string;
 }
 
-// What a yes is to, beyond its actions: the responsibility's own sources, resources and limits as they were then.
+// What a yes is to, beyond its actions: the responsibility's own sources, resources and limits as they were then, and when it
+// was to end by itself (null: never), which no yes outlasts.
 export interface AuthorizationScope {
   sources: ResponsibilitySource[];
   resources: ResponsibilityResources;
   limits: ResponsibilityDocument["limits"];
+  until: string | null;
 }
+export const scopeOf = ({ sources, resources, limits, expiry }: ResponsibilityDocument): AuthorizationScope => ({ sources, resources, limits, until: expiry.at });
 export interface Authorization {
   id: string;
   // For one piece of work alone: a person had it run once.
@@ -202,16 +205,6 @@ export class ResponsibilitiesRepository {
     return rows.map(revisionOf);
   }
 
-  // What the responsibility said that this mission was begun for, when it was (null: none began it).
-  async behind(orbitId: string, missionId: string): Promise<ResponsibilityRevision | null> {
-    const r = await this.db.one(
-      `SELECT v.* FROM autonomy.occurrences o JOIN autonomy.responsibility_revisions v ON v.account_id = o.account_id AND v.responsibility_id = o.responsibility_id AND v.revision = o.revision
-        WHERE o.account_id = $1 AND o.mission_id = $2 AND o.began_at IS NOT NULL`,
-      [orbitId, missionId],
-    );
-    return r === null ? null : revisionOf(r);
-  }
-
   // ---- a person's yes ----------------------------------------------------------------------------------------------
 
   // One it looks for work by is in force at a time: whoever gives another ends the one before first. (One for a single
@@ -236,6 +229,29 @@ export class ResponsibilitiesRepository {
   async authorizationOf(orbitId: string, id: string): Promise<Authorization | null> {
     const r = await this.db.one("SELECT * FROM autonomy.authorizations WHERE account_id = $1 AND id = $2", [orbitId, id]);
     return r === null ? null : authorizationOf(r);
+  }
+
+  // What a mission is held to that an employee began by itself, whoever works at it: the yes it began under (null: it is
+  // known no more). Null: somebody gave it -- or took it over since, and it is work like any other.
+  async heldTo(orbitId: string, missionId: string): Promise<{ yes: Authorization | null } | null> {
+    const r = await this.db.one(
+      `SELECT y.* FROM workforce.missions m JOIN workforce.assignments a ON a.account_id = m.account_id AND a.mission_id = m.id AND a.parent_id IS NULL AND a.apart
+         LEFT JOIN autonomy.occurrences o ON o.account_id = m.account_id AND o.mission_id = m.id AND o.began_at IS NOT NULL
+         LEFT JOIN autonomy.authorizations y ON y.account_id = o.account_id AND y.id = o.authorization_id
+        WHERE m.account_id = $1 AND m.id = $2 AND m.origin_kind = 'responsibility'`,
+      [orbitId, missionId],
+    );
+    return r === null ? null : { yes: r.id === null ? null : authorizationOf(r) };
+  }
+  // One that work began under, and the one its responsibility looks for work by now (null each: there is none).
+  async thenAndNow(orbitId: string, id: string): Promise<{ began: Authorization | null; standing: Authorization | null }> {
+    const rows = await this.db.query(
+      `SELECT * FROM autonomy.authorizations WHERE account_id = $1 AND responsibility_id = (SELECT responsibility_id FROM autonomy.authorizations WHERE account_id = $1 AND id = $2)
+          AND (id = $2 OR (ended_at IS NULL AND NOT once))`,
+      [orbitId, id],
+    );
+    const all = rows.map(authorizationOf);
+    return { began: all.find((a) => a.id === id) ?? null, standing: all.find((a) => a.endedAt === null && !a.once) ?? null };
   }
 
   async authorizations(orbitId: string, responsibilityId: string): Promise<Authorization[]> {

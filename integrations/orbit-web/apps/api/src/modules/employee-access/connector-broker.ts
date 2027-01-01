@@ -192,6 +192,11 @@ export class ConnectorBroker implements ConnectorTools {
     return NAMES.has(name);
   }
 
+  // (Whoever may write to something looks at it first.)
+  namedBy(name: string): readonly string[] {
+    return WRITE_NAMES.has(name) ? ["connector.write"] : ["tool.connector", "connector.write"];
+  }
+
   // What was used is told (ToolAnswer.uses) only when its provider was asked (provider-asks.ts): a call refused before the
   // ask -- a bad argument, nothing held, the policy's word -- was answered without it. A call on one repository used that
   // repository (repository:<catalog entry>); a call on an Azure DevOps project, the connector.
@@ -217,7 +222,9 @@ export class ConnectorBroker implements ConnectorTools {
     if (read.refusal !== null) refuse(read.refusal);
     if (read.repository !== null) used.scope = `repository:${read.repository.entry.id}`;
     const resource = connector === "github" ? `github:${target.owner}/${target.name ?? ""}` : `azure-devops:${target.owner}/${target.project ?? ""}`;
-    const decision = await this.policy.decide(ctx, { action: "tool.connector", resource, scope: "ACCOUNT_EMPLOYEE", params: { connector: resource }, grant: "held" });
+    // (Of an Azure DevOps project, the repository a call is about is said beside it: its files are not its neighbour's.)
+    const params = { connector: resource, ...(connector === "azure" && target.name !== undefined ? { repository: target.name } : {}) };
+    const decision = await this.policy.decide(ctx, { action: "tool.connector", resource, scope: "ACCOUNT_EMPLOYEE", params, grant: "held" });
     if (decision.verdict !== "allow") refuse(`The account's policy in effect does not let you use ${resource} (${decision.reasonCodes.join(", ") || decision.verdict}; decision ${decision.decisionId}).`);
     // A write passes every gate a read does first (above: what is held, the policy's word on this resource), then its
     // own: what it may write (a branch it may write, never a protected one), the item its project's, and the write's own

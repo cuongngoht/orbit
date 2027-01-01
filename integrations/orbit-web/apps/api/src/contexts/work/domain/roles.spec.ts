@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { AuthorityFacts } from "./authority.js";
-import { confinedRules, handInRefusal, ownRules, roleFrom, roleOf, rulesOf, toolRefusal } from "./roles.js";
+import { confinedRules, handInRefusal, heldRules, ownRules, roleFrom, roleOf, rulesOf, toolRefusal } from "./roles.js";
 
 describe("roles in the AI workforce: the CEO plans, managers run their departments", () => {
   test("the role comes from the appointment in force and the department's working members, never a title", () => {
@@ -73,6 +73,18 @@ describe("roles in the AI workforce: the CEO plans, managers run their departmen
       const [given, own] = [rulesOf(role, true), ownRules(rulesOf(role, true))];
       assert.equal(handInRefusal(own, 0), null, role);
       assert.deepEqual([own.denied, own.connectorsDenied, own.escalates], [given.denied, given.connectorsDenied, given.escalates], role);
+    }
+  });
+
+  test("whoever works at it is offered no more than what it began for lets: parts of it are given only where that says so, and no policy is proposed", () => {
+    for (const role of ["ceo", "manager_with_team", "manager_alone", "employee"] as const) {
+      const [own, without, with_] = [ownRules(rulesOf(role, true)), heldRules(ownRules(rulesOf(role, true)), ["workspace.execute"]), heldRules(ownRules(rulesOf(role, true)), ["work.delegate"])];
+      assert.match(toolRefusal(without, "delegate", false) ?? "", /does not let it give parts/, role);
+      assert.equal(toolRefusal(with_, "delegate", false), toolRefusal(own, "delegate", false), role);
+      for (const held of [without, with_]) {
+        assert.notEqual(toolRefusal(held, "propose_policy", false), null, role);
+        for (const name of ["read_file", "shell", "submit_handoff", "ask_question", "review_unit"]) assert.equal(toolRefusal(held, name, false), toolRefusal(own, name, false), `${role}: ${name}`);
+      }
     }
   });
 });

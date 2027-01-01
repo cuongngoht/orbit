@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { AuditEvent } from "@orbit-web/governance-core";
-import { humanActionLabel, humanAuditSummary, humanEnforcement, humanEventTitle, humanReasonSummary, humanSystemError } from "./humanize";
+import { OWN_WORK_REASONS, type AuditEvent } from "@orbit-web/governance-core";
+import { humanActionLabel, humanAuditSummary, humanEnforcement, humanEventTitle, humanReasonCode, humanReasonSummary, humanSystemError } from "./humanize";
 
 function mockEvent(overrides: Partial<AuditEvent>): AuditEvent {
   return {
@@ -48,6 +48,11 @@ describe("governance humanize helpers", () => {
         }),
       ),
     ).toBe("Allowed: Read an employee's or a department's performance measures — Matched company rule.");
+  });
+
+  it("says in words why an employee's own work may not do something", () => {
+    expect(humanReasonSummary(["RULE_MATCHED", "RESPONSIBILITY_RESOURCE_NOT_NAMED"])).toBe("Matched company rule · Outside what the responsibility names");
+    for (const code of OWN_WORK_REASONS) expect(humanReasonCode(code).toLowerCase(), code).not.toBe(code.toLowerCase().replaceAll("_", " "));
   });
 
   it("explains succeeded run.finished with exit code 1 cleanly", () => {

@@ -56,6 +56,10 @@ export class TeamsSendTools implements ConnectorTools {
     return name === PROPOSE.name;
   }
 
+  namedBy(): readonly string[] {
+    return ["teams.send"];
+  }
+
   async call(ctx: GovernanceContext, orbitId: string, employeeId: string, _name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
     const c: TeamsCallOf = { ctx, orbitId, employeeId, args, uses: new Set() };
     const said = await this.proposed(c).catch((err: unknown): ToolAnswer => {

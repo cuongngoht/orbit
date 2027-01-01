@@ -20,6 +20,7 @@ import { ConnectionsModule } from "../modules/connections/connections.module.js"
 import { MissionRepositoryGrants } from "../modules/employee-access/mission-repositories.js";
 import { EmployeeTools } from "../modules/employee-access/employee-tools.js";
 import { EmployeeAccessModule } from "../modules/employee-access/employee-access.module.js";
+import { McpServersModule } from "../modules/mcp-servers/mcp-servers.module.js";
 import { DbIntelligenceController } from "../modules/db-intelligence/db-intelligence.controller.js";
 import { DATABASES_GIVEN } from "../modules/db-intelligence/databases-given.port.js";
 import { PgBrokerService } from "../modules/db-intelligence/pg-broker.service.js";
@@ -866,7 +867,7 @@ export class OfficeModule {
     ];
     return {
       module: OfficeModule,
-      imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, MicrosoftModule, SourcesModule],
+      imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, McpServersModule, MicrosoftModule, SourcesModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
       controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController, EmployeeAutonomyController, OccurrencesController, EmployeeResponsibilitiesController, ResponsibilitiesController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],

@@ -24,6 +24,10 @@ export class EmployeeTools implements ConnectorTools {
     return this.parts.owns(name);
   }
 
+  namedBy(name: string): readonly string[] {
+    return this.parts.namedBy?.(name) ?? [];
+  }
+
   call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>, scope?: RunToolScope): Promise<ToolAnswer> {
     return this.parts.call(ctx, orbitId, employeeId, name, args, scope);
   }

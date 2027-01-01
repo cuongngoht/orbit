@@ -6,6 +6,7 @@
 // written in it: nothing a person changes, and nothing that would wake what waits, passes between the two. Something that is
 // looked at again and is just where it was, for the same reason, is not written down a second time.
 import { Inject, Injectable } from "@nestjs/common";
+import { isSettledOccurrence } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { CLOCK, type Clock } from "../../../core/clock.js";
 import { Db } from "../../../infra/db/db.js";
@@ -13,8 +14,8 @@ import type { DomainError } from "../../shared/domain.js";
 import { entered } from "../../shared/infrastructure/company-gate.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { alreadyOf, leftOutOf } from "../domain/already.js";
-import { anythingToDo, firstLook, isItsBusiness, lastDay, mayBegin, stillSo, tooOften, triedAgainAt, type Fresh, type Gathered, type Permission, type Verdict } from "../domain/evaluation.js";
-import type { Gathering, Occurrence, Shows } from "../domain/occurrence.js";
+import { anythingToDo, ASKED_STILL, firstLook, isItsBusiness, lastDay, mayBegin, stillSo, tooOften, triedAgainAt, type Fresh, type Gathered, type Permission, type Verdict } from "../domain/evaluation.js";
+import { isByHand, type Gathering, type Occurrence, type Shows } from "../domain/occurrence.js";
 import { doesEach } from "../domain/purpose.js";
 import { reasonOf } from "../domain/reasons.js";
 import { covers, type Responsibility } from "../domain/responsibility.js";
@@ -23,6 +24,7 @@ import { OccurrencesRepository, type StepNote } from "../infrastructure/occurren
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
 import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
 import { ExistingWork } from "./existing-work.js";
+import { OpenFindings } from "./open-findings.js";
 import { ResponsibilityViews } from "./responsibility-views.js";
 import { Standings, type Stand } from "./standings.js";
 import { Watching } from "./watching.js";
@@ -60,6 +62,7 @@ export class Judging {
     @Inject(Standings) private readonly standings: Standings,
     @Inject(Watching) private readonly watching: Watching,
     @Inject(ExistingWork) private readonly existing: ExistingWork,
+    @Inject(OpenFindings) private readonly findings: OpenFindings,
     @Inject(WorkStarts) private readonly starts: WorkStarts,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -71,6 +74,7 @@ export class Judging {
       await this.db.tx(async () => {
         const held = await this.held(orbitId, id, now);
         if (held === null) return;
+        if (held.before.state === "WAITING_APPROVAL") return this.stillAsked(held.c, held.before);
         const { c, verdict, gathered } = await this.asked(held.c);
         await this.say(c, held.before, verdict, gathered);
       });
@@ -156,17 +160,32 @@ export class Judging {
     return { c, verdict: anythingToDo(g) ?? (await this.permitted(c)), gathered: g === null || "failing" in g ? null : g };
   }
 
+  // One its owner is asked about, and has not answered: whether there is anything left to ask. Where it is over -- or done by
+  // somebody else, or nobody's to look after -- it is settled, and they are asked no more. Else they are asked still, about just
+  // what they were asked about: that it could not begin at this moment is no reason to take the question back.
+  private async stillAsked(was: Case, before: Occurrence): Promise<void> {
+    const { c, nothing } = isByHand(before) ? { c: was, nothing: null } : await this.nothing(was, true);
+    const at = iso(c.now);
+    if (nothing !== null && isSettledOccurrence(nothing.to)) {
+      await this.say(c, before, nothing);
+      return this.findings.askNoMore({ orbitId: c.orbitId, at }, before);
+    }
+    const shows: Shows = { decision: before.decision ?? undefined, reason: before.reason ?? undefined, approvalId: before.approvalId ?? undefined, missionId: before.missionId ?? undefined, dueAt: iso(c.now + ASKED_STILL) };
+    await this.occurrences.step(c.orbitId, { ...was.o, revision: before.revision }, "WAITING_APPROVAL", "sweep", shows, at, { by: { kind: "system", id: null }, again: true });
+  }
+
   // Questions 1 to 7. What is asked from the sixth on is asked of it as it stands now (and whether it is the responsibility's
-  // business is asked of that once more).
-  private async nothing(c: Case): Promise<{ c: Case; nothing: Verdict | null }> {
+  // business is asked of that once more). (`asked`: its owner is being asked about it, and may be whether or not it could begin
+  // now.)
+  private async nothing(c: Case, asked = false): Promise<{ c: Case; nothing: Verdict | null }> {
     const { o, r, s, started, now } = c;
     const first = firstLook({ o, r, employee: s.state, started, now });
-    if (first !== null || o.what === TIME) return { c, nothing: first };
+    if ((first !== null && !(asked && first.to === "DEFERRED")) || o.what === TIME) return { c, nothing: first };
     if (!this.watching.watches(r.document, o)) return { c, nothing: { to: "SUPERSEDED", reason: reasonOf("changed", "Its responsibility does not watch where it was found any more.") } };
     const said = await this.watching.now(this.watch(c), o);
     const over = stillSo(said, now);
     // (What they put off among their own things, and said yes to all the same, is not put off for its employee.)
-    if (over !== null && !(over.to === "DEFERRED" && "so" in said && (await this.approved(c)))) return { c, nothing: over };
+    if (over !== null && !(over.to === "DEFERRED" && "so" in said && (asked || (await this.approved(c))))) return { c, nothing: over };
     const is = "is" in said && said.is !== undefined ? await this.asItIs(c, said.is) : c;
     return { c: is, nothing: isItsBusiness(r.document, is.o) ? await this.again(is) : { to: "NO_ACTION", reason: reasonOf("not_matching"), decision: "NO_ACTION" } };
   }

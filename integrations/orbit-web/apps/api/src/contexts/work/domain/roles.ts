@@ -67,6 +67,12 @@ export function confinedRules(r: RoleRules): RoleRules {
 // WHAT AN EMPLOYEE BEGAN BY ITSELF (0.9.1) is its own to do: a manager's report of its team's week is not the team's to write.
 // Nobody is made to give it away first; whatever else its role withholds stays withheld.
 export const ownRules = (r: RoleRules): RoleRules => ({ ...r, delegatesFirst: null });
+// ... and it is held to the yes it began under, whoever works at it: what that does not name (`lets`, by the policy's words)
+// is not offered. (Whatever is asked anyway is decided where everything is, and refused there.)
+export function heldRules(r: RoleRules, lets: readonly string[]): RoleRules {
+  const given = lets.includes("work.delegate") ? [] : [{ name: "delegate", why: "What this work began for does not let it give parts of it to anybody: do it yourself." }];
+  return { ...r, denied: [...r.denied, ...given, { name: "propose_policy", why: "Work that an employee began by itself proposes no policy." }] };
+}
 
 // `isRoot`: the work was given to it by a person (it has no lead in this mission).
 export function rulesOf(role: WorkRole, isRoot: boolean): RoleRules {

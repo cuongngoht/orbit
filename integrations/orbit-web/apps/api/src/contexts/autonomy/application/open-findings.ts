@@ -4,9 +4,9 @@
 // any other.
 //
 // A yes to one piece of work (a person had it run once) is its own, and ends with that piece. Nobody is asked any more for an
-// approval of what was put aside: the end of the request cannot be one transaction with this (a decision takes an approval
-// first and the account's audit chain after it, and this goes the other way round), so a job left behind here does it. Until
-// then, an approval of what waits no more is refused when it is presented.
+// approval of what was put aside, or of what is over: the end of the request cannot be one transaction with this (a decision
+// takes an approval first and the account's audit chain after it, and this goes the other way round), so a job left behind
+// here does it. Until then, an approval of what waits no more is refused when it is presented.
 //
 // And what a person says becomes of one of them, whatever its rules would: not now, now after all, never, or somebody else
 // does it (finding-moves.ts).
@@ -89,6 +89,12 @@ export class OpenFindings implements OnModuleInit {
     await this.askNoMore(s, o);
   }
 
+  // Its owner did not answer in time. A question nobody answered is no "no": it is looked at again, and asked again in its
+  // turn if it is still so.
+  async unanswered(s: Since, o: Occurrence): Promise<void> {
+    await this.occurrences.step(s.orbitId, o, "DEFERRED", "system", { decision: "DEFER", reason: reasonOf("not_answered"), dueAt: s.at }, s.at, { by: s.by, evidence: { approval: o.approvalId } });
+  }
+
   // Something else stands in the place of one of them.
   giveWay(s: Since, o: Occurrence, why: "newer" | "later_time"): Promise<void> {
     return this.putAside(s, o, "SUPERSEDED", why);
@@ -115,8 +121,9 @@ export class OpenFindings implements OnModuleInit {
     await this.askNoMore(s, o);
   }
 
-  // (`o`: as it was. What was ready, and waited for room among what is asked about, may have it now.)
-  private async askNoMore({ orbitId, at }: Since, o: Occurrence): Promise<void> {
+  // Its owner is not asked about it any more, where they were. (`o`: as it was. What was ready, and waited for room among what
+  // is asked about, may have it now.)
+  async askNoMore({ orbitId, at }: Pick<Since, "orbitId" | "at">, o: Occurrence): Promise<void> {
     if (o.state !== "WAITING_APPROVAL" || o.approvalId === null) return;
     await this.jobs.enqueue(orbitId, WITHDRAW_JOB, o.approvalId, { occurrenceId: o.id, approvalId: o.approvalId });
     await this.occurrences.wake(orbitId, { responsibilityId: o.responsibilityId, reason: "approvals_waiting" }, ["READY"], at);

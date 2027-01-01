@@ -15,6 +15,7 @@ import { GovernanceController } from "./governance.controller.js";
 import { GovernanceHooks } from "./hooks.service.js";
 import { IsolationService } from "./isolation.service.js";
 import { OverridesService } from "./overrides.service.js";
+import { OwnWorkSlot } from "./own-work.port.js";
 import { PolicyService } from "./policy.service.js";
 import { ResourcesController } from "./resources.controller.js";
 import { GovernedResources } from "./resources.service.js";
@@ -27,8 +28,8 @@ import { PrivilegedSettingsGate } from "./settings-gate.js";
 
 @Module({
   imports: [HealthModule],
-  providers: [AuditService, PolicyService, PrivilegedSettingsGate, RevisionsService, DepartmentPoliciesService, AccessHooks, OverridesService, GovernedResources, ApprovalService, FindingsService, IsolationService, EgressService, RunGovernanceService, GovernanceHooks],
+  providers: [AuditService, PolicyService, PrivilegedSettingsGate, RevisionsService, DepartmentPoliciesService, AccessHooks, OwnWorkSlot, OverridesService, GovernedResources, ApprovalService, FindingsService, IsolationService, EgressService, RunGovernanceService, GovernanceHooks],
   controllers: [GovernanceController, DepartmentPoliciesController, ResourcesController, AuditController, AuditorController],
-  exports: [AuditService, PolicyService, PrivilegedSettingsGate, RevisionsService, DepartmentPoliciesService, AccessHooks, OverridesService, GovernedResources, ApprovalService, FindingsService, IsolationService, RunGovernanceService],
+  exports: [AuditService, PolicyService, PrivilegedSettingsGate, RevisionsService, DepartmentPoliciesService, AccessHooks, OwnWorkSlot, OverridesService, GovernedResources, ApprovalService, FindingsService, IsolationService, RunGovernanceService],
 })
 export class GovernanceModule {}

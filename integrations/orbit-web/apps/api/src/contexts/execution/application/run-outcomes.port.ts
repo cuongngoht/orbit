@@ -125,6 +125,9 @@ export interface AttemptContext {
   confined: Confinement | null;
   // Its employee began it by itself (0.9.1): done on a copy of their desk, and nothing of it comes back there.
   own: boolean;
+  // What the yes such work began under lets it do, by the policy's words -- of a colleague's part of it too (null: somebody
+  // gave the work, or took it over since).
+  lets: readonly string[] | null;
   // The repositories the mission brings in (the root assignment's attempts only).
   repositories: AttemptRepository[];
   // Its team: whether this employee may give parts of the work to colleagues (and who they are), the parts it gave and

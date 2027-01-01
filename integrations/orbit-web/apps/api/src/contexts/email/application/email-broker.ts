@@ -171,6 +171,10 @@ export class EmailBroker implements ConnectorTools {
     return NAMES.has(name);
   }
 
+  namedBy(): readonly string[] {
+    return ["email.read"];
+  }
+
   async call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
     const c: Call = { ctx, orbitId, employeeId, name, args, uses: new Set() };
     const said = await this.answered(c);

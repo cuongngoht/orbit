@@ -15,6 +15,10 @@
 // Every decision, the start and the end are records on the account's chain. The agent runtime is never asked anything:
 // what it runs as is a fixed profile (`claude-code` for a chat, `claude-research` for research), not a registration.
 // A research run's token opens the egress proxy alone: the agent gateway refuses it (auth/principals.ts).
+//
+// (0.9.1) An employee's attempt at work that began by itself is bound to the yes it began under as well (own-work.port.ts),
+// and with none it starts nothing. What that yes never named is not asked about when the attempt starts: it is not
+// offered. What it named is decided like everything else, then and each time it is used.
 import { Inject, Injectable, type OnApplicationBootstrap } from "@nestjs/common";
 import { composeEmployeeModels, composeEmployeeNetwork, composeRuntimeSecurity, modelAllowed, RUN_SCOPES, type EffectiveRuntimeSecurity, type EnforcementScope, type RuntimeMode } from "@orbit-web/governance-core";
 import { loadSandboxConfig } from "../../config/sandbox-config.js";
@@ -31,6 +35,7 @@ import type { RunConnector } from "../connections/claude-connectors.service.js";
 import { ToolchainService } from "../health/toolchain.service.js";
 import { AuditService } from "./audit.service.js";
 import { IsolationService } from "./isolation.service.js";
+import { OwnWorkSlot, type OwnWorkGiven } from "./own-work.port.js";
 import { PolicyService, type Decision } from "./policy.service.js";
 import { GovernedResources } from "./resources.service.js";
 import type { RuntimeKind } from "@orbit-web/contracts";
@@ -67,6 +72,8 @@ export interface RunPlan {
   isolation: IsolationState | "not_applicable";
   // The number of the account's revision in effect the run is bound to.
   revision: number | null;
+  // (0.9.1) An employee's attempt at work that began by itself: what it began under (absent: somebody gave the work).
+  own?: OwnWorkGiven;
 }
 
 export type Refusal = { ok: false; message: string; reasonCodes: string[] };
@@ -100,7 +107,25 @@ interface Bound {
   departmentId?: string | null;
   departmentRevision?: string | null;
   confined?: boolean;
+  authorizationId?: string | null;
 }
+
+// What a person is told of work that began by itself and may not start, by why not.
+const NOT_LET: Partial<Record<string, string>> = {
+  RESPONSIBILITY_GRANT_ENDED: "What this work began for has nobody's yes any more: it goes on once somebody switches that on again, or hands the work over as any other.",
+  RESPONSIBILITY_GRANT_EXPIRED: "The yes this work began under has run out: it goes on once somebody says yes again to what it began for, or hands the work over as any other.",
+  AUTONOMY_STOPPED: "All that employees do by themselves is stopped in this company: this goes on once that is lifted.",
+};
+const notLet = (codes: readonly string[]): string | undefined => codes.map((c) => NOT_LET[c]).find((w) => w !== undefined);
+// Whether an attempt is offered something at all: somebody's work, whatever there is; its employee's own, what its yes names.
+const named = (own: OwnWorkGiven | null, action: string): boolean => own === null || own.actions.includes(action);
+
+// One of the repositories of a mission, and why an attempt at it does not bring it along (null: it does).
+export interface Brought<R> {
+  repository: R;
+  why: string | null;
+}
+type RepositoryNamed = { source: "github" | "azure"; owner: string; project: string | null; name: string };
 
 export const gatewayNote = (isolated: boolean, revision: number | null): string =>
   [
@@ -126,6 +151,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(GovernedResources) private readonly resources: GovernedResources,
     @Inject(ToolchainService) private readonly toolchain: ToolchainService,
+    @Inject(OwnWorkSlot) private readonly ownWork: OwnWorkSlot,
   ) {}
 
   private floorOf: RuntimeMode | null = null;
@@ -232,11 +258,13 @@ export class RunGovernanceService implements OnApplicationBootstrap {
     const models = composeEmployeeModels(effective.constitution, dept?.policy ?? null).allow;
     const runtime = o.runtime ?? "claude";
     if (o.model !== undefined && o.model !== "" && !modelAllowed(models, runtime, o.model)) return this.refused(ctx, scope, employeeId, runId, `The policy does not let this employee run on ${runtime}:${o.model} (it allows ${models?.join(", ") || "none"}): choose another model, or change the policy.`, ["RULE_MATCHED"]);
+    const own = subject.missionId === undefined ? null : await this.ownWork.behind(accountId, subject.missionId);
+    if (own !== null && own.authorizationId === null) return this.refused(ctx, scope, employeeId, runId, NOT_LET.RESPONSIBILITY_GRANT_ENDED as string, ["RESPONSIBILITY_GRANT_ENDED"]);
     await this.resources.ensure("employee", { accountId, id: employeeId, title: subject.title });
     const runtimeVersion = await this.versionOf(runtime);
     return this.db.tx(async () => {
       const { binding, token } = await this.mint(
-        { kind: "assignment", accountId, resourceKind: "employee", resourceId: employeeId, researchSessionId: null, agentId: employeeAgent(employeeId), policyRevision: effective.record.id, startedBy: o.startedByLabel ?? labelOf(o.startedBy), workBranch: null, assignmentId: subject.assignmentId, missionId: subject.missionId ?? null, departmentId, departmentRevision: dept?.record.id ?? null, confined: subject.confined === true },
+        { kind: "assignment", accountId, resourceKind: "employee", resourceId: employeeId, researchSessionId: null, agentId: employeeAgent(employeeId), policyRevision: effective.record.id, startedBy: o.startedByLabel ?? labelOf(o.startedBy), workBranch: null, assignmentId: subject.assignmentId, missionId: subject.missionId ?? null, departmentId, departmentRevision: dept?.record.id ?? null, confined: subject.confined === true, authorizationId: own?.authorizationId ?? null },
         runId,
       );
       const agent: Principal = { kind: "agent", binding };
@@ -249,31 +277,54 @@ export class RunGovernanceService implements OnApplicationBootstrap {
         scope,
         binding,
         env: {},
-        webTools: o.webSearch && subject.confined !== true ? (await decide("tool.web", { workspace: employeeId })).verdict === "allow" : false,
-        execute: (await decide("workspace.execute", { workspace: employeeId })).verdict === "allow",
+        webTools: o.webSearch && subject.confined !== true && named(own, "tool.web") ? (await decide("tool.web", { workspace: employeeId })).verdict === "allow" : false,
+        execute: named(own, "workspace.execute") ? (await decide("workspace.execute", { workspace: employeeId })).verdict === "allow" : false,
         connectors: [],
         isolated: true,
         note: null,
         isolation: "not_applicable",
         revision: effective.record.revision,
+        ...(own !== null ? { own } : {}),
       };
       await this.audit.record(actx, {
         type: "run.started",
         outcome: "started",
         workspaceId: employeeId,
-        data: { scope, runtime: AUDIT_RUNTIME[runtime], runtimeVersion, mode: "employee", isolation: "per-attempt sandbox", startedBy: binding.startedBy, employeeId, assignmentId: subject.assignmentId, missionId: subject.missionId ?? null, departmentId },
+        data: { scope, runtime: AUDIT_RUNTIME[runtime], runtimeVersion, mode: "employee", isolation: "per-attempt sandbox", startedBy: binding.startedBy, employeeId, assignmentId: subject.assignmentId, missionId: subject.missionId ?? null, departmentId, ...(own !== null ? { responsibilityId: own.responsibilityId, responsibilityRevision: own.responsibilityRevision, authorizationId: own.authorizationId } : {}) },
       });
-      const network: EmployeeNetwork = subject.confined === true ? { mode: "RESTRICTED", allow: [] } : composeEmployeeNetwork(effective.constitution, dept?.policy ?? null);
+      const network: EmployeeNetwork = subject.confined === true || !named(own, "network.egress") ? { mode: "RESTRICTED", allow: [] } : composeEmployeeNetwork(effective.constitution, dept?.policy ?? null);
       const runtimeSecurity = composeRuntimeSecurity(effective.constitution, dept?.policy ?? null, this.runtimeFloor());
       return { ok: true as const, plan, token, isolationRequired: effective.constitution.obligations.isolation === "required", network: { mode: network.mode, allow: network.allow }, runtimeSecurity };
     });
+  }
+
+  // Which of its mission's repositories an attempt brings along. Of work somebody gave, every one: what its employee may
+  // read is all there is to ask, and whoever brings them in asks it. Of its employee's own, those the yes it runs under and
+  // the policy in effect let it read now -- asked about each, at each attempt, as the run.
+  async mayBring<R extends RepositoryNamed>({ own, binding, scope }: RunPlan, repositories: readonly R[]): Promise<Brought<R>[]> {
+    if (own === undefined) return repositories.map((repository) => ({ repository, why: null }));
+    const agent: Principal = { kind: "agent", binding };
+    const out: Brought<R>[] = [];
+    for (const repository of repositories) {
+      const { source, owner, project, name } = repository;
+      const resource = source === "azure" ? `azure-devops:${owner}/${project ?? ""}` : `github:${owner}/${name}`;
+      const d = await this.policy.decide(contextOf(agent), { action: "repository.read", resource, scope, params: { workspace: binding.resourceId, repository: name } }, agent);
+      const reason = d.reasonCodes.join(", ") || d.verdict;
+      out.push({ repository, why: d.verdict === "allow" ? null : d.reasonCodes.some((c) => c.startsWith("RESPONSIBILITY_")) ? `what this work began for does not let it be read now (${reason})` : `the account's policy in effect does not let it be read (${reason})` });
+    }
+    return out;
   }
 
   // An EMPLOYEE'S ANSWER IN CEO CHAT (ADR 0062), held the same way: decided under its account's policy AS the employee
   // (its overrides apply, and its department's policy when it has one), its model held to the models the company lets
   // employees run on -- refused, never switched -- and bound to the employee. It has no tool, no gateway and no tool
   // door; in the governed deployment its only way out is the egress proxy (its token is the proxy's credential).
-  async prepareExecutive(subject: { accountId: string; employeeId: string; title: string; departmentId: string | null }, runId: string, o: { startedBy: Principal; startedByLabel?: string; runtime: RuntimeKind; model: string }): Promise<Prepared> {
+  // (`authorizationId`: what it is asked is part of what an employee looks after, and it is held to that yes like its work.)
+  async prepareExecutive(
+    subject: { accountId: string; employeeId: string; title: string; departmentId: string | null; authorizationId?: string | null },
+    runId: string,
+    o: { startedBy: Principal; startedByLabel?: string; runtime: RuntimeKind; model: string },
+  ): Promise<Prepared> {
     const { accountId, employeeId, departmentId } = subject;
     const ctx = contextOf({ kind: "system", id: "run-start", accountId });
     const scope: EnforcementScope = RUN_SCOPES.executive;
@@ -286,7 +337,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
     if (!modelAllowed(models, o.runtime, o.model)) return this.refused(ctx, scope, employeeId, runId, `The policy does not let ${subject.title} run on ${o.runtime}:${o.model} (it allows ${models?.join(", ") || "none"}): choose another model on its profile, or change the policy.`, ["RULE_MATCHED"]);
     await this.resources.ensure("employee", { accountId, id: employeeId, title: subject.title });
     return this.db.tx(async () => {
-      const { binding, token } = await this.mint({ kind: "executive", accountId, resourceKind: "employee", resourceId: employeeId, researchSessionId: null, agentId: employeeAgent(employeeId), policyRevision: checked.revisionId, startedBy: o.startedByLabel ?? labelOf(o.startedBy), workBranch: null, departmentId, departmentRevision: dept?.record.id ?? null }, runId);
+      const { binding, token } = await this.mint({ kind: "executive", accountId, resourceKind: "employee", resourceId: employeeId, researchSessionId: null, agentId: employeeAgent(employeeId), policyRevision: checked.revisionId, startedBy: o.startedByLabel ?? labelOf(o.startedBy), workBranch: null, departmentId, departmentRevision: dept?.record.id ?? null, authorizationId: subject.authorizationId ?? null }, runId);
       const agent: Principal = { kind: "agent", binding };
       const actx: GovernanceContext = { ...ctx, principal: agent, accountId };
       const start = await this.policy.decide(actx, { action: "agent.run.start", resource: employeeId, scope, params: { workspace: employeeId, agent: binding.agentId } }, agent);
@@ -341,10 +392,11 @@ export class RunGovernanceService implements OnApplicationBootstrap {
     return { ok: false, message, reasonCodes };
   }
 
-  // The policy does not let this agent start a run here: the binding ends at once, and the refusal is recorded.
+  // The policy does not let this agent start a run here (or nobody's yes does any more, where it began by itself): the
+  // binding ends at once, and the refusal is recorded.
   private async refusedStart(ctx: GovernanceContext, scope: EnforcementScope, binding: RunBinding, start: Decision): Promise<Refusal> {
     await this.bindings.end(binding.runId, new Date().toISOString());
-    return this.refused(ctx, scope, binding.resourceId, binding.runId, `The account's policy in effect does not let this agent start a run here (${start.reasonCodes.join(", ")}).`, start.reasonCodes);
+    return this.refused(ctx, scope, binding.resourceId, binding.runId, notLet(start.reasonCodes) ?? `The account's policy in effect does not let this agent start a run here (${start.reasonCodes.join(", ")}).`, start.reasonCodes);
   }
 
   private async allowed(connectors: readonly RunConnector[], decide: (c: RunConnector) => Promise<Decision>): Promise<RunConnector[]> {

@@ -15,6 +15,8 @@
 //      `departmentContext: "grant"`) is decided with the grant's department the same way.
 //      A chat's, a research question's and a person's requests never read a department's policy;
 //   2b. a grant the decision needs that the principal does not hold (a connector it was not granted) is a deny;
+//   2c. an employee's own work -- begun for what it looks after, and not because somebody asked -- is held to the yes a
+//      person gave that: what it does not let is a deny. It lets nothing the rules do not;
 //   3. each override that applies to this chat, research workspace or employee -- the strictest wins again (an override
 //      narrows, never widens);
 //   4. the action's ceiling for this kind of principal;
@@ -23,7 +25,7 @@
 import type { Constitution, PolicyOverlay, Rule } from "./constitution.js";
 import { composeEmployeeNetwork, delegatedCap, type DepartmentPolicy } from "./department.js";
 import { allowListed, egressTargetOf, EMPLOYEE_PORTS, type EmployeeNetwork } from "./network.js";
-import { ACTIONS, isActionKind, rankOf, strictest, type ActionKind, type Effect, type EnforcementPoint, type Environment, type PrincipalType, type ReasonCode, type RunKind } from "./vocabulary.js";
+import { ACTIONS, isActionKind, rankOf, strictest, type ActionKind, type Effect, type EnforcementPoint, type Environment, type OwnWorkReason, type PrincipalType, type ReasonCode, type RunKind } from "./vocabulary.js";
 
 export interface GovernanceRequest {
   // Null when nobody was verified: such a request is never granted anything.
@@ -65,6 +67,9 @@ export interface Policy {
 // action needs (a connector granted to this employee, say). Absent: no grant is part of this decision.
 export interface EvaluationFacts {
   grant?: "held" | "not_held";
+  // (0.9.1) An employee's own work asks: what the yes it runs under says of exactly this, as the caller established it just
+  // now -- held, or why it is not. Absent: somebody gave this work, and no such yes is part of the decision.
+  yes?: "held" | OwnWorkReason;
 }
 
 export interface Evaluation {
@@ -207,6 +212,13 @@ function grantStep(step: Step, facts: EvaluationFacts): Step {
   return { ...step, verdict: "deny", reasonCodes: [...step.reasonCodes, "NO_GRANT"] };
 }
 
+// What a person's yes to an employee's own work does not let: denied, whatever the rules said. (One that holds changes
+// nothing: what the rules ask a person about, they still do.)
+function yesStep(step: Step, { yes }: EvaluationFacts): Step {
+  if (yes === undefined || yes === "held" || step.verdict === "deny") return step;
+  return { ...step, verdict: "deny", reasonCodes: [...step.reasonCodes, yes] };
+}
+
 function overlayStep(step: Step, overlays: readonly PolicyOverlay[], request: GovernanceRequest): Step {
   let verdict = step.verdict;
   const matchedRules = [...step.matchedRules];
@@ -237,7 +249,7 @@ export function evaluate(policy: Policy, request: GovernanceRequest, facts: Eval
   const action = request.action as ActionKind;
   const enforcement = ACTIONS[action].enforcement;
   const base = accountStep(policy.constitution as Constitution, departmentOf(policy, request), request);
-  const layered = grantStep(overlayStep(base, policy.overlays, request), facts);
+  const layered = yesStep(grantStep(overlayStep(base, policy.overlays, request), facts), facts);
   const step = executorStep(ceilingStep(layered, action, request.principalType), enforcement);
   return { ...step, enforcement };
 }

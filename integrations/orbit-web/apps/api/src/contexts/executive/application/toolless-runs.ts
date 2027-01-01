@@ -94,6 +94,8 @@ export interface ToollessErrand {
   // Whom it is asked of: nobody else answers for them. Whether they may, as it is now (NotStarted: why not).
   readonly who: { employeeId: string; name: string };
   stands(): Promise<Eligibility>;
+  // The yes it is asked under (absent: it is not about anything an employee looks after by themselves), once it stands.
+  under?(): Promise<string>;
   // What they are told first, and how long they may take before they are stopped where they are.
   readonly script: ToollessScript;
   readonly minutes: number;
@@ -280,7 +282,8 @@ export class ToollessRuns implements BeforeApplicationShutdown {
     if (model.efforts.length > 0 && requested.effort !== null && effort === null) throw new NotStarted("ceo_unavailable", `${requested.model} takes no effort ${requested.effort}: choose another on the profile.`);
     const proof = await rt.toolless(this.probe, rc, requested.model, errand.script);
     if (!proof.ok) throw new NotStarted("runtime_unsupported", `${rt.label} cannot answer with ${requested.model} holding no tool: ${proof.reason}.`);
-    const prepared = await this.governance.prepareExecutive({ accountId: orbitId, employeeId: who.employeeId, title: who.name, departmentId: el.departmentId }, run.id, { startedBy: { kind: "system", id: errand.askedBy, accountId: orbitId }, startedByLabel: errand.startedBy, runtime: rt.kind, model: requested.model });
+    const authorizationId = (await errand.under?.()) ?? null;
+    const prepared = await this.governance.prepareExecutive({ accountId: orbitId, employeeId: who.employeeId, title: who.name, departmentId: el.departmentId, authorizationId }, run.id, { startedBy: { kind: "system", id: errand.askedBy, accountId: orbitId }, startedByLabel: errand.startedBy, runtime: rt.kind, model: requested.model });
     if (!prepared.ok) throw new NotStarted("governance", prepared.message);
     const atWork: AtWork = { name: el.name, title: el.profile.title, duties: el.profile.duties, instructions: el.profile.instructions, runtime: rt.kind, connectionId: rc.connection.id };
     return { rt, plan: prepared.plan, who: atWork, connectionHome: rc.configDir, env: { ...rt.env(this.config, rc), ...prepared.plan.env }, effort, modelFile: modelFileOf(rc, proof.modelEntry) };

@@ -153,6 +153,8 @@ const notWanted = (requested: string | null): RunEnd["stoppedFor"] => {
   return why === "pause" ? "pause" : why === "handed_over" ? "handed_over" : "cancel";
 };
 
+// (An employee's own work, whose responsibility names no commands.)
+const NO_COMMANDS = "What this work began for does not name running commands: file tools only.";
 const NETWORK_TEXT = (n: EmployeeNetwork): string => {
   if (n.mode === "RESTRICTED" && n.allow.length === 0) return "nothing outside your sandbox is reachable from it: every connection is refused.";
   return n.mode === "RESTRICTED"
@@ -441,11 +443,12 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     // pinned -- mounted read-only as the attempt starts and cloned into its work tree before it does (never a copy of the
     // whole repositories area, never writable).
     const at: AttemptAt = { orbitId: run.orbitId, employeeId: run.employeeId, sandboxId: ids.sandboxId, assignmentId: run.assignmentId, runId: run.id, own: ctx.own };
-    const repositories = await this.repositoryInputs(at, ctx.repositories, ctx.team.connectorsDenied);
+    const asked = await this.governance.mayBring(prep.plan, ctx.repositories);
+    const repositories = await this.repositoryInputs(at, asked.flatMap(({ repository, why }) => (why === null ? [repository] : [])), ctx.team.connectorsDenied);
     // What it may read (ADR 0061 §9): staged from its grant alone, written down with why each, recorded -- before it starts.
     // A repository is a row of the manifest the access watch holds the attempt to; its bytes are the mount, never /input.
     const staged: StagedInput[] = [...this.inputs.stagedOf(run.orbitId, { sources: ctx.sources, handoffs: ctx.data.handoffs, input: ctx.data.input, files: ctx.data.files }), ...repositories.inputs.map((i) => ({ name: i.name, storePath: i.storePath, origin: "repository" as const, ref: repositoryRef(i.repositoryId, i.branch), why: "a repository of the mission, the employee's own managed copy (mounted read-only)" }))];
-    const told = [...repositories.lines];
+    const told = [...asked.flatMap(({ repository, why }) => (why === null ? [] : [`- ${repository.fullName}: not brought along -- ${why}.`])), ...repositories.lines];
     let attemptSpec: AttemptSpec;
     let room: TeamRoom | null = null;
     try {
@@ -477,7 +480,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: `The sandbox could not be attested: ${this.messageOf(err)}`, stoppedFor: null });
     }
     if (prep.isolationRequired && attestation.state !== "attested") return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: `The account's policy requires the agent to run isolated, and this attempt's sandbox was not attested: ${attestation.detail}`, stoppedFor: "refused" });
-    if (attestation.shell && !prep.plan.execute) attestation = { ...attestation, shell: false, detail: "The account's policy does not allow running commands in the workspace (workspace.execute): file tools only." };
+    if (attestation.shell && !prep.plan.execute) attestation = { ...attestation, shell: false, detail: prep.plan.own?.actions.includes("workspace.execute") === false ? NO_COMMANDS : "The account's policy does not allow running commands in the workspace (workspace.execute): file tools only." };
     if (attestation.shell && ctx.confined?.commands === false) attestation = { ...attestation, shell: false, detail: "this work is about something nobody here has approved, and may run no command: it is read" };
     // What the allocator proved before anything the employee runs may start, and the gate that opens the attempt.
     const protection = handle.protection ?? null;

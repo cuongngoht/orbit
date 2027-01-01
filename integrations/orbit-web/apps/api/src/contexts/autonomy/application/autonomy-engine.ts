@@ -25,9 +25,8 @@ const LOOKS = 50;
 const JUDGED = 100;
 const TURNS = 50;
 const AT_ONCE = 4;
-// What is judged when it is due. (What waits for an approval is ended by the approval's own end; what is ready begins in its
-// employee's turn.)
-const JUDGEABLE = ["DISCOVERED", "DEFERRED", "BLOCKED", "EVALUATING", "DISPATCHING"] as const;
+// What is judged when it is due. (What is ready begins in its employee's turn.)
+const JUDGEABLE = ["DISCOVERED", "DEFERRED", "BLOCKED", "EVALUATING", "DISPATCHING", "WAITING_APPROVAL"] as const;
 
 @Injectable()
 export class AutonomyEngine implements OnApplicationBootstrap, OnModuleDestroy {

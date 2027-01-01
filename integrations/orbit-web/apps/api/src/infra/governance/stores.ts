@@ -543,6 +543,8 @@ export interface RunBinding {
   // An employee's attempt at work about something nobody here has approved (0.9.0): what runs in its sandbox reaches nothing
   // outside it, whatever the policy allows.
   confined?: boolean;
+  // A run of work an employee began by itself (0.9.1): the person's yes it is held to. Null: of work that somebody gave.
+  authorizationId?: string | null;
   createdAt: string;
   expiresAt: string;
   endedAt: string | null;
@@ -564,6 +566,7 @@ const bindingOf = (r: Row): RunBinding => ({
   departmentId: strOrNull(r.department_id),
   departmentRevision: strOrNull(r.department_revision),
   confined: r.confined === true,
+  authorizationId: strOrNull(r.authorization_id),
   createdAt: str(r.created_at),
   expiresAt: str(r.expires_at),
   endedAt: strOrNull(r.ended_at),
@@ -574,8 +577,8 @@ export class RunBindingStore {
 
   async insert(b: RunBinding & { tokenHash: string }): Promise<void> {
     await this.db.query(
-      "INSERT INTO run_bindings (run_id, token_hash, account_id, kind, resource_kind, resource_id, research_session_id, agent_id, policy_revision, started_by, work_branch, created_at, expires_at, ended_at, assignment_id, mission_id, department_id, department_revision, confined) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, $14, $15, $16, $17, $18)",
-      [b.runId, b.tokenHash, b.accountId, b.kind, b.resourceKind, b.resourceId, b.researchSessionId, b.agentId, b.policyRevision, b.startedBy, b.workBranch, b.createdAt, b.expiresAt, b.assignmentId ?? null, b.missionId ?? null, b.departmentId ?? null, b.departmentRevision ?? null, b.confined === true],
+      "INSERT INTO run_bindings (run_id, token_hash, account_id, kind, resource_kind, resource_id, research_session_id, agent_id, policy_revision, started_by, work_branch, created_at, expires_at, ended_at, assignment_id, mission_id, department_id, department_revision, confined, authorization_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, $14, $15, $16, $17, $18, $19)",
+      [b.runId, b.tokenHash, b.accountId, b.kind, b.resourceKind, b.resourceId, b.researchSessionId, b.agentId, b.policyRevision, b.startedBy, b.workBranch, b.createdAt, b.expiresAt, b.assignmentId ?? null, b.missionId ?? null, b.departmentId ?? null, b.departmentRevision ?? null, b.confined === true, b.authorizationId ?? null],
     );
   }
 

@@ -33,6 +33,10 @@ export interface ConnectorTools {
   // Whether a tool reads nothing but what the employee itself keeps (its kept notes) -- no system of the company's: a
   // role whose connectors are withheld is still offered it. Absent: every tool of the set reads one.
   ownOnly?(name: string): boolean;
+  // The policy's actions of which one at least has to be named in the yes an employee's own work runs under, for a tool to be
+  // offered to it (0.9.1). Absent or none: its set says by itself what is there for which work. (Whatever a tool then asks
+  // for is decided when it is called.)
+  namedBy?(name: string): readonly string[];
   call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>, scope?: RunToolScope): Promise<ToolAnswer>;
   // Optional extra environment variables injected into `shell` calls for this run (used strictly by Software Factory
   // to pre-configure ORBIT_PLUGIN_DIR / ORBIT_STORE_DIR / ORBIT_HOST / ORBIT_SESSION without altering other departments).
@@ -69,6 +73,7 @@ export function composeTools(parts: readonly ConnectorTools[]): ConnectorTools {
       const owners = parts.filter((p) => p.owns(name));
       return owners.length === 1 && owners[0]?.ownOnly?.(name) === true;
     },
+    namedBy: (name) => parts.find((p) => p.owns(name))?.namedBy?.(name) ?? [],
     call(ctx, orbitId, employeeId, name, args, scope) {
       const owners = parts.filter((p) => p.owns(name));
       if (owners.length === 0) return Promise.resolve({ text: `${name} is not a tool of the account's connectors.`, isError: true });

@@ -27,7 +27,7 @@ import { lineOf } from "../../shared/domain.js";
 import { entered } from "../../shared/infrastructure/company-gate.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import type { ConnectorRefusals } from "../../work/application/mission-repositories.port.js";
-import { asksFirst, triedAgainAt } from "../domain/evaluation.js";
+import { ASKED_STILL, asksFirst, triedAgainAt } from "../domain/evaluation.js";
 import type { Held } from "../domain/limits.js";
 import type { Occurrence } from "../domain/occurrence.js";
 import { cameFirst, goesBefore, inOrder, isOverdue, otherWorkFirst, placed, type Commitment, type Placed } from "../domain/precedence.js";
@@ -228,7 +228,7 @@ export class Turns {
       const beside = its.named === null ? "" : ` The mission "${lineOf(its.named.title, 120)}" names it, and may be about it already.`;
       const approval = await this.starts.ask(s, d, `${s.e.name} would begin one piece of work for its responsibility "${s.document.name}"${o.reference === "" ? "" : `: ${o.reference}`}.${beside}`);
       const about = its.named === null ? { decision: "CREATE_NEW_WORK" as const } : { decision: "ESCALATE_CONFLICT" as const, missionId: its.named.id };
-      return this.occurrences.step(orbitId, o, "WAITING_APPROVAL", "sweep", { ...about, reason: asks, authorizationId, approvalId: approval.id, dueAt: approval.expiresAt }, at, note);
+      return this.occurrences.step(orbitId, o, "WAITING_APPROVAL", "sweep", { ...about, reason: asks, authorizationId, approvalId: approval.id, dueAt: iso(now + ASKED_STILL) }, at, note);
     }
     const made = await this.starts.tried(s, against);
     if ("missionId" in made) return this.occurrences.step(orbitId, o, "LINKED", "sweep", { decision: "CREATE_NEW_WORK", reason: reasonOf("started", `${REASONS.started} ${cameFirst(p, after, passed)}`), authorizationId, missionId: made.missionId, began: true }, at, note);

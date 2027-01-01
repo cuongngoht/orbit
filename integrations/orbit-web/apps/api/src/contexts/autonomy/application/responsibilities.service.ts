@@ -33,7 +33,7 @@ import { cannotHave, CANNOT_WORDS } from "../domain/profile.js";
 import { assertMay, changedParts, covers, type Responsibility, type ResponsibilityAct } from "../domain/responsibility.js";
 import { OccurrencesRepository } from "../infrastructure/occurrences.repository.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
-import { ResponsibilitiesRepository, type Revised } from "../infrastructure/responsibilities.repository.js";
+import { ResponsibilitiesRepository, scopeOf, type Revised } from "../infrastructure/responsibilities.repository.js";
 import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
 import { digestOf } from "./digest.js";
 import { ResponsibilityFitness } from "./fitness.service.js";
@@ -294,7 +294,6 @@ export class ResponsibilitiesService {
   }
 
   private yes(h: Held, r: Responsibility, expiresAt: string | null): Promise<void> {
-    const { actions, sources, resources, limits } = r.document;
-    return this.responsibilities.authorize(h.orbitId, { id: randomUUID(), once: false, responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision, digest: r.digest, actions, scope: { sources, resources, limits }, grantedBy: h.by.id, grantedAt: h.at, expiresAt });
+    return this.responsibilities.authorize(h.orbitId, { id: randomUUID(), once: false, responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision, digest: r.digest, actions: r.document.actions, scope: scopeOf(r.document), grantedBy: h.by.id, grantedAt: h.at, expiresAt });
   }
 }

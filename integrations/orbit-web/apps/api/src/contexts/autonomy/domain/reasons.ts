@@ -32,6 +32,7 @@ export const REASONS = {
   // ---- not now
   not_now: "Its employee does not begin anything now.",
   paused: "Its responsibility is paused.",
+  not_answered: "Nobody answered in time: you are asked again, if it is still so.",
   put_off: "You put it off.",
   taken_up: "You took it up again: it is looked at now.",
   prioritized: "You gave it another priority.",

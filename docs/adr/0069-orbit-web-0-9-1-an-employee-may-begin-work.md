@@ -74,11 +74,30 @@ waits for a person to give it to somebody.
 
 ### A grant is asked at the act, not only at the start
 
-The attempt's own binding, which Orbit Web writes and no agent can, says which responsibility it is for. Every act that
+The attempt's own binding, which Orbit Web writes and no agent can, says which grant it runs under. Every act that
 reaches outside already passes one function, `PolicyService.evaluated`. There, and nowhere else, the grant is asked too: an
-act it does not hold is denied (`NO_GRANT`). So a grant taken back stops the next act of work that is already running, and
-no tool has to know about autonomy. It can only make less possible: a "deny" of the company, the department or the
+act it does not hold is denied, and the record says why. So a grant taken back stops the next act of work that is already
+running, and no tool has to know about autonomy. It can only make less possible: a "deny" of the company, the department or the
 employee's access stands, and so does "ask first".
+
+**The grant is read, not copied.** A copy in the attempt would have been simpler, and would have said for an hour what a person
+took back a minute ago. So the binding holds its id alone, and what it lets is asked of the rows at each act.
+
+**What was narrowed is gone at once, and what was widened is not there yet.** A person who changes a responsibility says yes to
+what it says now. They were not shown the work that began before, with other words for its goal and other limits. So that work is
+held to both grants. The other two answers were worse: to stop it loses what is half done for every small change, and to let it go
+on as before makes "take this repository out" mean "from tomorrow".
+
+**Work whose grant ended hands in what it has.** To stop it at once would hide what it did from the person who has to know.
+Nothing it can still do is decided about by anybody: it has its own files, and it hands in. Whether it is stopped as well is a
+second question, and a person's (the controls of a later phase).
+
+**Everybody who works at it is held to it**, or a manager could give away in parts what the grant does not let them do themselves.
+Handed over by a person, it is that person's to answer for, and ordinary work.
+
+**An answer that never came is no "no".** An owner who is away for a week has refused nothing. What was asked and not answered is
+looked at again and, while it is so, asked again. It costs one look an hour and one question a day, and at no time are more
+questions open than before. The other way round nobody is asked about what is over.
 
 ### One occurrence, one claim, whoever looks
 

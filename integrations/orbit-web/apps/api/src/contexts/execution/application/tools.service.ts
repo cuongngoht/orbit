@@ -274,6 +274,13 @@ export class ToolsService {
     return ctx.confined === null && this.ownOnly(name) ? null : ctx.team.connectorsDenied;
   }
 
+  // Whether a connector's tool is for work its employee began by itself: one of what it takes is named in the yes that runs
+  // under (and in work somebody gave, every one is).
+  private named(ctx: AttemptContext, name: string): boolean {
+    const by = ctx.lets === null ? [] : (this.connectors?.namedBy?.(name) ?? []);
+    return by.length === 0 || by.some((action) => ctx.lets?.includes(action));
+  }
+
   private scopeOf(run: RunRecord, ctx: AttemptContext): RunToolScope {
     return {
       runId: run.id,
@@ -298,7 +305,7 @@ export class ToolsService {
     const team = ctx.team;
     const scope = this.scopeOf(run, ctx);
     // What its role withholds (Work's roles): never offered -- and refused at the door below.
-    const rawConnectors = this.connectors === null ? [] : (await this.connectors.tools(run.orbitId, run.employeeId, scope)).filter((t) => this.connectorWithheld(ctx, t.name) === null);
+    const rawConnectors = this.connectors === null ? [] : (await this.connectors.tools(run.orbitId, run.employeeId, scope)).filter((t) => this.connectorWithheld(ctx, t.name) === null && this.named(ctx, t.name));
     const counts = new Map<string, number>();
     for (const t of rawConnectors) counts.set(t.name, (counts.get(t.name) ?? 0) + 1);
     const connectors = rawConnectors.filter((t) => !BUILTIN_TOOL_NAMES.has(t.name) && (counts.get(t.name) ?? 0) === 1);
@@ -369,6 +376,8 @@ export class ToolsService {
         return { text: `Edited ${p}.`, isError: false };
       }
       case "shell":
+        // What an employee began by itself is asked about at each command: the yes it runs under may have been taken back since.
+        if (cur.lets !== null && run.sandbox?.shell === true) await this.governance.authorizeRead(this.actorOf(run, governance), "workspace.execute", run.employeeId);
         return this.shell(run, h, args, scope, cur.confined !== null);
       case "submit_handoff":
         return this.submit(run, h, args, this.actorOf(run, governance));

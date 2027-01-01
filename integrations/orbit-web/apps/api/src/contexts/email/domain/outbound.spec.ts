@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EMAIL_LIMITS } from "@orbit-web/contracts";
-import { contentOf, messageIdsIn, NOT_PLAIN, notAllowed, recipientsParam, referencesOf, replyRecipients, replySubjectOf, sendRecipients, subjectProblem, textProblem } from "./outbound.js";
+import { contentOf, messageIdsIn, NOT_PLAIN, notAllowed, recipientsIn, recipientsParam, referencesOf, replyRecipients, replySubjectOf, sendRecipients, subjectProblem, textProblem } from "./outbound.js";
 import { REFERENCES_KEPT } from "./mime-builder.js";
 
 test("a text is said in words, as long as a mail's text may be, with no control character and nothing that reorders how it reads", () => {
@@ -102,4 +102,6 @@ test("what an approval is given for is one canonical form of the addresses, the 
   assert.notEqual(contentOf(m), contentOf({ ...m, cc: [] }));
   assert.equal(recipientsParam(["a@x.example", "c@x.example"], ["b@x.example"]), "to:a@x.example,c@x.example;cc:b@x.example");
   assert.equal(recipientsParam(["a@x.example"], []), "to:a@x.example;cc:");
+  for (const [to, cc] of [[["a@x.example", "c@x.example"], ["b@x.example"]], [["a@x.example"], []], [[], []]] as [string[], string[]][]) assert.deepEqual(recipientsIn(recipientsParam(to, cc)), [...to, ...cc]);
+  for (const other of ["", "a@x.example", "to:a@x.example", "to:a@x.example;cc:b@x.example;bcc:c@x.example", " to:a@x.example;cc:"]) assert.equal(recipientsIn(other), null, other);
 });

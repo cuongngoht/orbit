@@ -98,6 +98,13 @@ const REASON_LABELS: Record<string, string> = {
   DEPARTMENT_NARROWED: "Restricted by department policy",
   DELEGATION_CAPPED: "Capped by company policy limit",
   NO_GRANT: "Permission not granted",
+  RESPONSIBILITY_GRANT_ENDED: "The responsibility's permission was withdrawn",
+  RESPONSIBILITY_GRANT_EXPIRED: "The responsibility's permission ran out",
+  RESPONSIBILITY_GRANT_CHANGED: "No longer part of the responsibility",
+  RESPONSIBILITY_ACTION_NOT_NAMED: "Not an action of the responsibility",
+  RESPONSIBILITY_RESOURCE_NOT_NAMED: "Outside what the responsibility names",
+  AUTONOMY_MODE_INTERNAL: "Its own work stays inside Orbit Web",
+  AUTONOMY_STOPPED: "Employee autonomy is stopped",
 };
 
 const ENFORCEMENT_LABELS: Record<string, string> = {

@@ -350,7 +350,8 @@ describe("what goes first", () => {
     const r = await office.looksAfter("Vy", looksInto("a lamp"));
     await office.sweep();
     const sorts = office.heldBack("Sort the mail");
-    await office.rootWhen(await office.gives("Vy", "Mail", "Sort the mail."), "RUNNING");
+    const mail = await office.gives("Vy", "Mail", "Sort the mail.");
+    await office.rootWhen(mail, "RUNNING");
     const called: Record<string, string> = {};
     for (const room of ["one", "two", "three"]) {
       called[room] = about("a lamp", await opens(`a lamp in room ${room}`));
@@ -371,6 +372,7 @@ describe("what goes first", () => {
     const late = await says(third, "priority", { priority: 9 }, third.version);
     assert.deepEqual([late.status, (await says(third, "priority", { priority: 10 })).status, (await says(third, "priority", {})).status], [412, 400, 400]);
     sorts();
+    await office.rootWhen(mail, "AWAITING_ACCEPTANCE");
     await settles(4, r);
     assert.deepEqual(await ran("Vy", ...(await office.begun(r.id))), ["three", "one", "two"].map((room) => `${called[room]}: work`));
     // (Begun, it is a mission, and a person does with that what they do with any.)

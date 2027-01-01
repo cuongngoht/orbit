@@ -1,7 +1,12 @@
-// A RESPONSIBILITY RUN ONCE, because a person says so (0.9.1, ADR 0069): one piece of its work, now, whatever it watches and
-// whenever it looks, and whether or not it or its employee is switched on. It is a yes to this one piece -- to exactly what
-// the responsibility says now, named by its digest -- and switches nothing on: where no yes of somebody's covers that
-// already, one is kept for this piece alone, and ends with it.
+// A RESPONSIBILITY RUN ONCE, because a person says so (0.9.1, ADR 0069): one piece of its work, now, whenever it looks for it
+// by itself, and whether or not it or its employee is switched on. It is a yes to this one piece -- to exactly what the
+// responsibility says now, named by its digest -- and switches nothing on: where no yes of somebody's covers that already,
+// one is kept for this piece alone, and ends with it.
+//
+// What it is about is whatever there is to do about, where its work is that: by the hour, or whenever a person says so. It is
+// gathered as every time's is -- since the last of them; where there never was one, of the day before -- and where nothing is
+// there, nothing begins; where a source cannot be read, that is the answer. What waits for one thing to happen is about that
+// thing, and nobody here knows which the person means: their having it run says what they want by its words alone.
 //
 // It goes the way everything an employee begins by itself goes: the account's policy decides it as the employee's own work
 // (and where the policy asks for an approval, it waits for one), its mission is done apart from what the employee is given,
@@ -17,14 +22,16 @@ import { conflictWith, invalid, missing, refused } from "../../shared/domain.js"
 import { Idempotency, type IdempotencyScope, type StoredAnswer } from "../../shared/infrastructure/idempotency.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import type { ConnectorRefusals } from "../../work/application/mission-repositories.port.js";
-import { BY_HAND, type Occurrence } from "../domain/occurrence.js";
+import { BY_HAND, type Gathering, type Occurrence } from "../domain/occurrence.js";
 import { reasonOf } from "../domain/reasons.js";
 import { assertMay, covers, type Responsibility } from "../domain/responsibility.js";
 import { AutonomyReader } from "../infrastructure/autonomy.reader.js";
 import { OccurrencesRepository, type StepNote } from "../infrastructure/occurrences.repository.js";
 import { AutonomyProfilesRepository } from "../infrastructure/profiles.repository.js";
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
+import { Judging } from "./judging.js";
 import { ResponsibilityViews } from "./responsibility-views.js";
+import { Standings, type Stand } from "./standings.js";
 import { WorkStarts, type Start } from "./work-starts.js";
 
 const COMMAND = "responsibility.run_once";
@@ -32,6 +39,13 @@ const COMMAND = "responsibility.run_once";
 const YES_MS = 30 * 86_400_000;
 // How long it is in hand here: one transaction.
 const IN_HAND_MS = 60_000;
+// (A person says what they want done by the responsibility itself: nothing was found anywhere.)
+const NOWHERE = { repositories: [] };
+
+function saidOf({ state, missionId }: Occurrence, name: string): string {
+  if (state === "LINKED") return `mission ${missionId} begun for ${name}`;
+  return state === "NO_ACTION" ? `there was nothing for ${name} to do` : `${name} waits for an approval to begin`;
+}
 
 @Injectable()
 export class RunOnce {
@@ -42,6 +56,8 @@ export class RunOnce {
     @Inject(OccurrencesRepository) private readonly occurrences: OccurrencesRepository,
     @Inject(AutonomyReader) private readonly reader: AutonomyReader,
     @Inject(ResponsibilityViews) private readonly views: ResponsibilityViews,
+    @Inject(Standings) private readonly standings: Standings,
+    @Inject(Judging) private readonly judging: Judging,
     @Inject(WorkStarts) private readonly starts: WorkStarts,
     @Inject(Idempotency) private readonly idempotency: Idempotency,
     @Inject(Outbox) private readonly outbox: Outbox,
@@ -55,7 +71,7 @@ export class RunOnce {
     const { orbitId, actor: who } = actor.command;
     const seen = await this.views.known(orbitId, id);
     const scope: IdempotencyScope = { orbitId, actor: who, operation: "responsibilities.run", key };
-    const repositories = await this.starts.repositories(orbitId, seen.document);
+    const repositories = await this.starts.repositories(orbitId, seen.document, NOWHERE);
     const against = await this.starts.refusals(scope, repositories);
     return this.governance.command(actor, COMMAND, seen.id, async () => {
       const request = { id: seen.id, digest };
@@ -64,14 +80,18 @@ export class RunOnce {
       await this.governance.authorize(actor, "autonomy.configure", seen.employeeId, { subject: seen.id });
       const r = await this.held(orbitId, seen, digest);
       const e = await this.views.employee(orbitId, r.employeeId);
-      const barred = await this.starts.barred(orbitId, r, e, await this.views.started(orbitId, r.id));
+      const barred = await this.starts.barred(orbitId, r, e, NOWHERE, await this.views.started(orbitId, r.id));
       if (barred !== null) throw barred;
       const at = this.clock.now().toISOString();
       const by: StepNote["by"] = { kind: "person", id: who };
-      const o = await this.asked(actor, r, at, by);
-      const after = await this.begin({ orbitId, o, e, document: r.document, digest: r.digest, repositories }, await this.yes(orbitId, r, who, at), against, at, by);
+      const gathered = await this.toDo(orbitId, r, Date.parse(at));
+      const o = await this.asked(actor, r, gathered, at, by);
+      const after =
+        gathered?.items.length === 0
+          ? await this.occurrences.step(orbitId, o, "NO_ACTION", "sweep", { decision: "NO_ACTION", reason: reasonOf("nothing_found") }, at, { by })
+          : await this.begin({ orbitId, o, e, document: r.document, digest: r.digest, repositories }, await this.yes(orbitId, r, who, at), against, at, by);
       await this.outbox.touched(orbitId, ["autonomy"]);
-      await this.governance.recorded(actor, COMMAND, "responsibility", r.id, r.version, after.state === "LINKED" ? `mission ${after.missionId} begun for ${e.name}` : `${e.name} waits for an approval to begin`);
+      await this.governance.recorded(actor, COMMAND, "responsibility", r.id, r.version, saidOf(after, e.name));
       const answer: StoredAnswer = { status: 201, body: await this.reader.occurrence(orbitId, o.id) };
       await this.idempotency.complete(scope, request, answer);
       return answer;
@@ -90,11 +110,21 @@ export class RunOnce {
     return r;
   }
 
+  // What there is to do about (null: it looks nowhere, or waits for one thing at a time).
+  private async toDo(orbitId: string, r: Responsibility, now: number): Promise<Gathering | null> {
+    const { trigger, sources } = r.document;
+    if (sources.length === 0 || (trigger.kind !== "time" && trigger.kind !== "manual")) return null;
+    const s = (await this.standings.of(orbitId, r.employeeId, now)) as Stand;
+    const g = await this.judging.gather({ orbitId, r, s, now });
+    if ("failing" in g) throw conflictWith("source_unavailable", `What there is to do is not known: ${g.failing}`);
+    return g;
+  }
+
   // What the person asked for, as everything found is kept -- and in hand here until it is decided.
-  private async asked(actor: Actor, r: Responsibility, at: string, by: StepNote["by"]): Promise<Occurrence> {
+  private async asked(actor: Actor, r: Responsibility, gathered: Gathering | null, at: string, by: StepNote["by"]): Promise<Occurrence> {
     const { orbitId, correlationId } = actor.command;
-    const o = await this.occurrences.found(orbitId, { responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision }, { subject: `run:${randomUUID()}`, round: "1", what: BY_HAND, workType: null, title: r.document.name, url: null, facts: {}, source: "person", entry: null, correlationId, causalDepth: 0, reference: "" }, at, { by });
-    return this.occurrences.step(orbitId, o as Occurrence, "EVALUATING", "sweep", { hand: randomUUID(), dueAt: new Date(Date.parse(at) + IN_HAND_MS).toISOString() }, at);
+    const o = await this.occurrences.found(orbitId, { responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision }, { subject: `run:${randomUUID()}`, round: "1", what: BY_HAND, workType: null, title: r.document.name, url: null, facts: {}, source: "person", entry: null, correlationId, causalDepth: 0, reference: "", repositories: [] }, at, { by });
+    return this.occurrences.step(orbitId, o as Occurrence, "EVALUATING", "sweep", { hand: randomUUID(), dueAt: new Date(Date.parse(at) + IN_HAND_MS).toISOString(), ...(gathered === null ? {} : { gathered }) }, at);
   }
 
   // The yes it rests on: the one in force, where that is to what it says now, else this person's to this one piece.

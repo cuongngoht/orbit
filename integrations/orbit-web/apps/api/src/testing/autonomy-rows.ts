@@ -28,7 +28,7 @@ export const document = (over: Partial<ResponsibilityDocument> = {}): Responsibi
   limits: { startsPerDay: 5, minutesPerAttempt: 60, openResults: 3 }, askBeforeStart: false, escalation: { to: "owner", afterHours: 24 }, notify: { findings: true, problems: true },
   priority: 5, critical: false, independent: false, expiry: { at: null, afterStarts: null }, ...over,
 });
-export const finding = (n: number, over: Partial<Found> = {}): Found => ({ subject: `github:issue:7:${n}`, round: "1", what: "github.issue_assigned", workType: "issue", title: `Issue ${n}`, url: null, facts: { labels: ["bug"] }, source: "event_source:1", entry: null, correlationId: "c", causalDepth: 0, reference: `issue ${n}`, ...over });
+export const finding = (n: number, over: Partial<Found> = {}): Found => ({ subject: `github:issue:7:${n}`, round: "1", what: "github.issue_assigned", workType: "issue", title: `Issue ${n}`, url: null, facts: { labels: ["bug"] }, source: "event_source:1", entry: null, correlationId: "c", causalDepth: 0, reference: `issue ${n}`, repositories: [], ...over });
 export const act = (what: AutonomyAct, minutes = 0): { act: AutonomyAct; reason: string; by: string; at: string } => ({ act: what, reason: "", by: AN, at: at(minutes) });
 export const write = (employeeId: string, over: Partial<ProfileWrite> = {}, settings: Partial<AutonomySettings> = {}): ProfileWrite => ({ employeeId, enabled: false, settings: { ...usualAutonomySettings("Asia/Ho_Chi_Minh"), ...settings }, pause: null, version: 0, ...over });
 

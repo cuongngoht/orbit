@@ -17,6 +17,7 @@
 // depends on what they said here too: that they are done with it up to a time, or that they keep it on their list whatever
 // becomes of it. So the provider's answer is brought as it was given, and is concluded beside what is known.
 import type { TodayEventType, TodayItemKind, TodayItemStatus, TodayReason, TodayRoundBasis, TodayRoundEnding, TodayTrouble } from "@orbit-web/contracts";
+import { lineOf } from "../../shared/domain.js";
 import { answeredIn, endedAs, whatWaits, type Said, type Talk, type Waits } from "./conversation.js";
 
 // The object as an answer had it.
@@ -54,22 +55,12 @@ export interface Facts {
 // What every other thing says of being a conversation.
 export const NO_CONVERSATION = { messages: null, lastMessageAt: null, mention: null, excerpt: null } as const;
 
-// How much of each text is kept (the CHECKs of today.items).
+// How much of each text is kept, whoever wrote it (the CHECKs of today.items).
 export const FACT_LENGTHS = { label: 40, title: 500, url: 1000, place: 400, itemType: 80, providerState: 80, author: 200, assignee: 200, dueFrom: 200, baseRef: 255, excerpt: 200, revision: 200 } as const;
-
-// Anybody writes a title: it is one line, holds no character a database or a page would trip over, and has an end.
-// eslint-disable-next-line no-control-regex -- finding control characters is the point
-const UNSHOWABLE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
-// Half of a character that is written in two.
-const HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
-const line = (s: string, max: number): string => {
-  const clean = s.replace(HALF, "\ufffd").replace(UNSHOWABLE, " ").replace(/ {2,}/g, " ").trim();
-  return clean.length <= max ? clean : `${clean.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "")}…`;
-};
 
 // The facts as they are kept, so that what was kept and what is read again are compared as the same thing.
 export function factsOf(f: Facts): Facts {
-  const kept = Object.entries(FACT_LENGTHS).map(([k, max]) => [k, typeof f[k as keyof Facts] === "string" ? line(f[k as keyof Facts] as string, max) : f[k as keyof Facts]]);
+  const kept = Object.entries(FACT_LENGTHS).map(([k, max]) => [k, typeof f[k as keyof Facts] === "string" ? lineOf(f[k as keyof Facts] as string, max) : f[k as keyof Facts]]);
   return { ...f, ...(Object.fromEntries(kept) as Partial<Facts>) };
 }
 
@@ -168,7 +159,7 @@ export function isStale(known: KnownItem, f: Facts, askedAt: string): boolean {
   return order < known.facts.order || (order === known.facts.order && Date.parse(askedAt) < Date.parse(known.askedAt));
 }
 
-const short = (v: string | boolean | null): string | boolean | null => (typeof v === "string" ? line(v, 200) : v);
+const short = (v: string | boolean | null): string | boolean | null => (typeof v === "string" ? lineOf(v, 200) : v);
 
 // What of an object is said when it changes, and by which word.
 const TOLD: readonly [TodayEventType, keyof Facts][] = [

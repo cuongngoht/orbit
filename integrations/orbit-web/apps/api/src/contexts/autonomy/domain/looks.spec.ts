@@ -56,9 +56,12 @@ describe("when it is looked at next", () => {
     assert.equal(next(timed(), { from: day(6, "10:00") }), day(6, "10:00"), "not before it may be");
   });
 
-  test("what waits for an event is looked at when one comes, and by itself only where something was left", () => {
+  test("what waits for an event is looked at when one comes -- and about once an hour all the same, while its employee works", () => {
     const event: ResponsibilityTrigger = { kind: "event", events: ["orbit.work_blocked"] };
-    assert.equal(next(event), null, "an idle one is nobody's business");
+    const anyway = next(event) as number;
+    assert.ok(anyway >= MON + HOUR && anyway < MON + HOUR + 5 * MINUTE, "nobody says so when a source it watches is paused, or taken from it");
+    const night = day(4, "17:30");
+    assert.equal(next(event, { now: night, from: night }), day(5, "08:00"), "an idle one is nobody's business at night");
     assert.equal(next(event, { retryAt: MON + 7 * MINUTE }), MON + 7 * MINUTE, "a source that could not be read");
     assert.equal(next(event, { moreAt: MON + MINUTE, retryAt: MON + 7 * MINUTE }), MON + MINUTE, "more than one look takes");
     assert.equal(next({ kind: "manual" }, { moreAt: MON }), null);

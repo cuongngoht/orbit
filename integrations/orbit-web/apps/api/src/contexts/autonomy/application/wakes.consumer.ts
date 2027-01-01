@@ -3,14 +3,17 @@
 // is kept -- so a hundred events at once are one look, an event that comes twice is nothing new, and one nobody listens to
 // wakes nobody. (Waking is one statement: whose employee is switched off is not woken.)
 //
-// And what may have room again: an employee whose own work moved on may begin the next of it, and what waited for a desk, a
-// container or a connection is tried again when one is there.
+// And what may have room again: an employee whose own work moved on may begin the next of it, what waited for a desk, a
+// container or a connection is tried again when one is there, and what its employee might not do when it may.
 import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
 import { isWorkforceId, type FailureClass, type IntegrationEvent, type IntegrationEventType } from "@orbit-web/contracts";
 import { CLOCK, type Clock } from "../../../core/clock.js";
+import { AccessHooks, type AccessChange } from "../../../modules/governance/access-hooks.js";
 import { EventListeners } from "../../automation/application/event-listeners.js";
 import { EventDispatcher } from "../../shared/infrastructure/consumers.js";
+import { TodaySyncRunner } from "../../today/application/sync-runner.js";
 import { HEARD_TYPES, heardAs } from "../domain/orbit-findings.js";
+import { TODAY } from "../domain/today-findings.js";
 import { OccurrencesRepository } from "../infrastructure/occurrences.repository.js";
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
 
@@ -29,6 +32,8 @@ export class AutonomyWakes implements OnModuleInit {
   constructor(
     @Inject(EventDispatcher) private readonly dispatcher: EventDispatcher,
     @Inject(EventListeners) private readonly events: EventListeners,
+    @Inject(TodaySyncRunner) private readonly today: TodaySyncRunner,
+    @Inject(AccessHooks) private readonly access: AccessHooks,
     @Inject(ResponsibilitiesRepository) private readonly responsibilities: ResponsibilitiesRepository,
     @Inject(OccurrencesRepository) private readonly occurrences: OccurrencesRepository,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -38,6 +43,10 @@ export class AutonomyWakes implements OnModuleInit {
     this.events.on(async ({ orbitId, sourceId }) => {
       await this.responsibilities.stir(orbitId, [`event_source:${sourceId}`], this.at(TOGETHER_MS));
     });
+    this.today.onChanged(async (orbitId) => {
+      await this.responsibilities.stir(orbitId, [TODAY], this.at(TOGETHER_MS));
+    });
+    this.access.on((orbitId, change) => this.allowed(orbitId, change));
     // (Two, each with a transaction of its own: one holds what is listened with, the other what waits.)
     this.dispatcher.register({ id: "autonomy.heard", types: HEARD_TYPES, handle: (e) => this.heard(e) });
     this.dispatcher.register({ id: "autonomy.room", types: [...MOVED, ...READY_AGAIN], handle: (e) => this.room(e) });
@@ -52,6 +61,12 @@ export class AutonomyWakes implements OnModuleInit {
     if (MOVED.includes(type)) return this.occurrences.wakeAfter(orbitId, e.id, this.at(0));
     const whose = type === "ConnectionChanged" ? null : employeeOf(e);
     if (type === "ConnectionChanged" || whose !== null) await this.occurrences.wake(orbitId, { employeeId: whose ?? undefined, failures: MAY_GO_ON }, ["BLOCKED"], this.at(0), true);
+  }
+
+  // What is taken away needs nobody woken: it is asked for again before anything is read, and before anything begins.
+  private async allowed(orbitId: string, { employeeId, departmentId }: AccessChange): Promise<void> {
+    await this.responsibilities.stirBehind(orbitId, { employeeId, departmentId }, this.at(TOGETHER_MS));
+    await this.occurrences.wake(orbitId, { employeeId, departmentId, failures: ["AUTHORIZATION"] }, ["BLOCKED"], this.at(0), true);
   }
 
   private at(later: number): string {

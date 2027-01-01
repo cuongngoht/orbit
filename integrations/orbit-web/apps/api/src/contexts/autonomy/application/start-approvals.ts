@@ -89,7 +89,7 @@ export class StartApprovals implements OnModuleInit, Executor {
     if (found && (stand.state.state === "off" || stand.state.state === "expired")) return "its employee's autonomy is not switched on any more";
     const yes = s.o.authorizationId === null ? null : await this.responsibilities.authorizationOf(orbitId, s.o.authorizationId);
     if (!covers(yes, r.digest, now)) return "the yes it rests on holds no more";
-    const barred = await this.starts.barred(orbitId, r, s.e, await this.views.started(orbitId, r.id));
+    const barred = await this.starts.barred(orbitId, r, s.e, s.o, await this.views.started(orbitId, r.id));
     if (barred !== null && !(found && isOnlyNotNow(barred))) return clause(barred.message);
     const d = await this.starts.decide(s);
     return d.verdict === "deny" ? `the account's policy in effect denies it now (decision ${d.decisionId})` : null;

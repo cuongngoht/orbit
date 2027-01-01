@@ -115,6 +115,23 @@ that was down for a week begins one piece of work for it, not two thousand.
 An employee who is OFF is in no index. Rules decide first, AI is asked only where a responsibility says so, for what
 passed the rules, once per revision of it.
 
+### What a source says is asked, never believed
+
+A webhook is a message that somebody sent, late, twice, or in the wrong order. So an event is not work. It says which thing it
+is about, and everything else is asked of the whole that is known of that thing: whether what it says is still so, how the thing
+stands now, whether this is another life of it or the same. Two sources that see one thing call it by one name, so a webhook and
+a reading of Orbit Today are one piece of work. And before work begins, in its employee's turn, the question is asked once more.
+
+Whether its employee may read it is not written down with a finding: it is asked where access lives, at the look, at the
+judgement, at the start, and by each tool during the work. So access that is taken away counts at once, and given back it does
+too. What a person sees for themselves (their Orbit Today) is not the company's to work on until that person says so, in each
+employee's own settings. What somebody wrote to a person or in a conversation never travels with a finding: who, when and where
+does, and the employee reads the rest with the tools it was let have.
+
+A source that cannot be read says so, and one that does not show everything says what it does not show. Neither is ever "nothing
+to do": the difference between a quiet day and a broken connection is the one thing an owner who is away cannot see for
+themselves.
+
 ### A place of its own for self-started work
 
 An employee holds one assignment until a person accepts it. This is a promise the database keeps, and much rests on it.
@@ -144,6 +161,8 @@ decides, and never their decision.
 | Turn schedules and trigger rules into responsibilities | They do what their owners set them up for. An upgrade that changes who may begin what is not an upgrade. |
 | A grant the employee's tools check | Each tool would have to remember. One place that every act passes already exists. |
 | Budgets as counters that are reserved and released | Right only while nothing crashes. |
+| Ask GitHub and Azure DevOps themselves, for each responsibility | A second synchronization beside Orbit Today's, with a sign-in that is somebody's own, and a request each time nothing happened. What arrives by webhook and what Today has read anyway is enough, and what neither knows is said. |
+| Keep the text of a message with what was found | It would be in the database, in the mission and in every list of both, for whoever may see those. Its employee can read it where it is. |
 | Let self-started work go through the one lane, and let the employee go when it hands in (as reviews do) | It blocks what its owner gives while it works, and a revision waits in the queue. Kept as the way back if the lane of its own had not held. |
 | Let an employee take results in, when verification passes | The word "accepted" would then mean something else for half of the work. |
 | Let the software engineer of the Factory own responsibilities | The Factory takes work only from a requirement a person accepted. This is how it stays so. |

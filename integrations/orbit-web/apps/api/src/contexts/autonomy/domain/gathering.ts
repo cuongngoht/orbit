@@ -5,43 +5,33 @@
 // was is said with it.
 import type { ResponsibilityDocument } from "@orbit-web/contracts";
 import { isItsBusiness, isTooDeep } from "./evaluation.js";
-import type { Gathering, Item, OccurrenceFacts } from "./occurrence.js";
+import { factsWithin, sizeOf } from "./facts.js";
+import type { Gathering, Item } from "./occurrence.js";
 
 // One thing there is to do about. News says when it was written down; what simply is there does not.
 export interface ToDo {
   item: Item;
   newsAt: string | null;
 }
-// What one source says, up to when, and whether that is all of it.
+// What one source says, and up to when that is (as it writes things down).
 export interface Said {
+  source: string;
   found: readonly ToDo[];
   until: string;
-  cut: boolean;
 }
 
 // How many things one piece of work is about at most, and how much may be said of them together (bytes).
 export const AT_ONCE = 100;
 const ROOM = 45_000;
-const utf8 = new TextEncoder();
-const sizeOf = (v: unknown): number => utf8.encode(JSON.stringify(v)).length;
 
 const keyOf = (i: Item): string => `${i.subject}\n${i.round}`;
 const earliest = (at: readonly string[]): string => at.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a));
 
 // As much of what is known of it as there is room for, the first of its facts first.
-function within(i: Item, room: number): Item {
-  const facts: OccurrenceFacts = {};
-  let left = room - sizeOf({ ...i, facts });
-  for (const [name, value] of Object.entries(i.facts)) {
-    const size = sizeOf([name, value]);
-    if (size > left) continue;
-    left -= size;
-    facts[name] = value;
-  }
-  return { ...i, facts };
-}
+const within = (i: Item, room: number): Item => ({ ...i, facts: factsWithin(i.facts, room - sizeOf({ ...i, facts: {} })) });
 
-// `had`: what was handed over the times before; `until`: when it is read.
+// `had`: what was handed over the times before; `until`: when it is read. (Where there was more than was read, or than there is
+// room for, that source is read on from there.)
 export function gatheringOf(d: Pick<ResponsibilityDocument, "workTypes" | "conditions">, said: readonly Said[], had: readonly Item[], until: string): Gathering {
   const before = new Set(had.map(keyOf));
   const seen = new Set<string>();
@@ -62,6 +52,7 @@ export function gatheringOf(d: Pick<ResponsibilityDocument, "workTypes" | "condi
     if (items.length === AT_ONCE || room < 0) break;
     items.push(given);
   }
-  const waits = all.slice(items.length).flatMap((t) => (t.newsAt === null ? [] : [t.newsAt]));
-  return { items, leftOut: all.length - items.length, until: earliest([until, ...waits, ...said.filter((s) => s.cut).map((s) => s.until)]) };
+  const waits = all.slice(items.length);
+  const next = said.map((s) => [s.source, earliest([s.until, ...waits.flatMap((t) => (t.newsAt === null || t.item.source !== s.source ? [] : [t.newsAt]))])] as const);
+  return { items, leftOut: all.length - items.length, until, next: Object.fromEntries(next) };
 }

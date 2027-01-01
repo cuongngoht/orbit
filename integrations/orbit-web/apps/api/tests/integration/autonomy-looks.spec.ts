@@ -202,32 +202,44 @@ describe("what the sweep reads and keeps", () => {
       david = await rows.employee(orbitId);
       r = await rows.responsibility(orbitId, david);
     });
+    const now = (minutes: number): { clock: string; computer: string } => ({ clock: at(minutes), computer: at(minutes) });
     const kept = async (): Promise<(string | number | boolean | null)[][]> => ((await reads.of(orbitId, [r.id])).get(r.id) ?? []).map((x) => [x.source, x.readFrom, x.readUntil, x.cut, x.failing === null ? null : x.failing.times]);
 
     test("each keeps its own place; one that fails keeps it, and says since when and how often", async () => {
-      await reads.watch(orbitId, r.id, ["orbit", "today"], at(0), false);
-      await reads.read(orbitId, r.id, "orbit", { until: at(10), cut: true, trueSince: at(9) }, at(10));
+      await reads.watch(orbitId, r.id, ["orbit", "today"], now(0), false);
+      await reads.read(orbitId, r.id, "orbit", { until: at(10), cut: true, trueSince: at(9), missing: "m".repeat(400) }, at(10));
       for (const n of [1, 2]) await reads.failed(orbitId, r.id, "today", "x".repeat(400), at(10 + n), at(n));
       assert.deepEqual(await kept(), [["orbit", at(0), at(10), true, null], ["today", at(0), at(0), false, 2]]);
-      const [, today] = (await reads.of(orbitId, [r.id])).get(r.id) ?? [];
-      assert.deepEqual([today?.failing?.since, today?.failing?.retryAt, today?.failing?.words.length], [at(1), at(12), 300]);
-      await reads.read(orbitId, r.id, "today", { until: at(5), cut: false, trueSince: null }, at(13));
+      const [orbit, today] = (await reads.of(orbitId, [r.id])).get(r.id) ?? [];
+      assert.deepEqual([today?.failing?.since, today?.failing?.retryAt, today?.failing?.words.length, today?.missing], [at(1), at(12), 300, null]);
+      assert.deepEqual([orbit?.failing, orbit?.missing?.length], [null, 300], "one that was read in part says what of it was not");
+      await reads.read(orbitId, r.id, "today", { until: at(5), cut: false, trueSince: null, missing: null }, at(13));
       assert.deepEqual((await kept())[1], ["today", at(0), at(5), false, null], "it can be read again, and goes on where it was");
       // Nothing before it was watched is ever read.
-      await reads.read(orbitId, r.id, "today", { until: at(-60), cut: false, trueSince: null }, at(14));
+      await reads.read(orbitId, r.id, "today", { until: at(-60), cut: false, trueSince: null, missing: null }, at(14));
       assert.equal((await kept())[1]?.[2], at(0));
     });
 
     test("what it watches changed: those that stay keep their place, and after it was off everything begins anew", async () => {
-      await reads.watch(orbitId, r.id, ["orbit", "today"], at(0), false);
-      await reads.read(orbitId, r.id, "orbit", { until: at(10), cut: false, trueSince: at(9) }, at(10));
-      await reads.watch(orbitId, r.id, ["orbit", "event_source:1"], at(20), false);
+      await reads.watch(orbitId, r.id, ["orbit", "today"], now(0), false);
+      await reads.read(orbitId, r.id, "orbit", { until: at(10), cut: false, trueSince: at(9), missing: "One repository." }, at(10));
+      await reads.watch(orbitId, r.id, ["orbit", "event_source:1"], now(20), false);
       assert.deepEqual(await kept(), [["event_source:1", at(20), at(20), false, null], ["orbit", at(0), at(10), false, null]]);
-      await reads.watch(orbitId, r.id, ["orbit"], at(30), true);
-      assert.deepEqual(await kept(), [["orbit", at(30), at(30), false, null]]);
+      assert.equal((await reads.of(orbitId, [r.id])).get(r.id)?.[1]?.missing, "One repository.");
+      await reads.watch(orbitId, r.id, ["orbit"], now(30), true);
+      assert.deepEqual([await kept(), (await reads.of(orbitId, [r.id])).get(r.id)?.[0]?.missing], [[["orbit", at(30), at(30), false, null]], null]);
       await reads.failed(orbitId, r.id, "orbit", "Away.", at(50), at(40));
-      await reads.beginAnew(orbitId, david, at(60));
+      await reads.beginAnew(orbitId, david, now(60));
       assert.deepEqual(await kept(), [["orbit", at(60), at(60), false, null]]);
+    });
+
+    test("each source's place is in the time that source writes by: Orbit Today's the clock everybody's day goes by, the others' the computer's", async () => {
+      const sources = ["event_source:1", "orbit", "today"];
+      const from = async (): Promise<unknown[]> => (await kept()).map((x) => x[1]);
+      await reads.watch(orbitId, r.id, sources, { clock: at(500), computer: at(5) }, false);
+      assert.deepEqual(await from(), [at(5), at(5), at(500)]);
+      await reads.beginAnew(orbitId, david, { clock: at(900), computer: at(9) });
+      assert.deepEqual([await from(), (await kept()).map((x) => x[2])], [[at(9), at(9), at(900)], [at(9), at(9), at(900)]]);
     });
 
     test("a page ends with its last moment, whole: whoever reads on reads on after it, and nothing falls between two pages", async () => {
@@ -255,7 +267,7 @@ describe("what the sweep reads and keeps", () => {
       for (const [name, read] of Object.entries(sources)) {
         const pages: number[] = [];
         const ids = new Set<string>();
-        for (let b = { from: NOW, until: at(1) }, cut = true; cut; ) {
+        for (let b = { from: NOW, until: at(1), since: NOW }, cut = true; cut; ) {
           const page = await read(b.from);
           const to = readTo(page.map((x) => x.at), 100, b);
           pages.push(page.length);

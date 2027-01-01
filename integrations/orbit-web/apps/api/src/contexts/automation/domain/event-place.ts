@@ -11,7 +11,8 @@ export interface EventPlace {
 const NOWHERE: EventPlace = { repositoryId: null, projectId: null };
 const GUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-const inside = (v: unknown, ...path: string[]): unknown => path.reduce<unknown>((at, key) => (typeof at === "object" && at !== null && !Array.isArray(at) && Object.hasOwn(at, key) ? (at as Record<string, unknown>)[key] : undefined), v);
+// What a body says at a path (undefined: nothing).
+export const inside = (v: unknown, ...path: string[]): unknown => path.reduce<unknown>((at, key) => (typeof at === "object" && at !== null && !Array.isArray(at) && Object.hasOwn(at, key) ? (at as Record<string, unknown>)[key] : undefined), v);
 
 function guidOf(v: unknown): string | null {
   const id = typeof v === "string" ? v.toLowerCase() : "";

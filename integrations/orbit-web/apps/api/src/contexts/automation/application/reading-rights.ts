@@ -28,4 +28,13 @@ export class ReadingRights {
     const [what, gap] = source.kind === "email" ? (["mail", await mailboxGap(this.mail, orbitId, source.id, target)] as const) : (["messages", await this.teams.gap(orbitId, source.id, target)] as const);
     return gap === null ? null : { ...gap, what };
   }
+
+  // Why one employee may not read what a source hears of, as a clause that names them (null: they may, or there is nothing
+  // of anybody's to read).
+  async unread(orbitId: string, source: { id: string; kind: EventSourceKind }, e: { id: string; name: string }): Promise<string | null> {
+    if (source.kind === "microsoft_teams") return (await this.teams.gap(orbitId, source.id, { kind: "employee", employeeId: e.id }))?.words ?? null;
+    const w = source.kind === "email" ? await this.mail.standing(orbitId, source.id, e.id) : undefined;
+    if (w === undefined || w?.granted === true) return null;
+    return w === null ? "the event source watches no mailbox folder" : `${e.name} may not read ${JSON.stringify(w.folderName)} of ${w.mailbox} (a person lets them, on their Access page)`;
+  }
 }

@@ -38,7 +38,8 @@
 // its source is paused (as it stands when the event is kept: an owner's change and an event being kept wait for each
 // other), it is larger than the source takes (`too_large`: its digest and size, nothing of what it said), it is not a
 // JSON object (`unparseable`), or it comes from a chain of automation already as deep as one may go (`too_deep`: no
-// mission may come of it). Its body is never kept, logged or shown: a digest, a size, a bounded projection of its fields.
+// mission may come of it). Its body is never kept, logged or shown: a digest, a size, a bounded projection of its fields --
+// and of a GitHub or an Azure DevOps event what it says of the one thing it is about (0.9.1, domain/provider-news.ts).
 import { HttpStatus, Inject, Injectable, Logger } from "@nestjs/common";
 import { AUTOMATION_LIMITS, isWebhookKind, isWorkforceId, type EventProjection, type HookAnswer, type IgnoredReason } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
@@ -51,7 +52,8 @@ import { SecretBox, SecretBoxError } from "../../../infra/security/secret-box.js
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { placeOf, type EventPlace } from "../domain/event-place.js";
 import { projectPayload } from "../domain/projection.js";
-import { IncomingEventRepository, type PriorEvent } from "../infrastructure/events.repository.js";
+import { areaOf, newsOf } from "../domain/provider-news.js";
+import { IncomingEventRepository, type NewEvent, type PriorEvent } from "../infrastructure/events.repository.js";
 import { readBody, tooLarge, type BodyReading, type HookRequest } from "../infrastructure/hook-body.js";
 import { azureEventOf, MAX_DEPTH, readHeaders, sameHex, sameSecret, withinTolerance, type HeaderReading } from "../infrastructure/signatures.js";
 import { sourceSecretBinding } from "../infrastructure/source-secrets.js";
@@ -83,6 +85,8 @@ interface EventRead {
   ignored: IgnoredReason | null;
   // The provider it is of, and where it happened there (null: another kind of source).
   place: (EventPlace & { provider: ProviderSignal["provider"] }) | null;
+  // What it says of one of that provider's things.
+  about: NewEvent["about"];
 }
 
 const mediaTypeOf = (headers: IncomingHttpHeaders): string => String(headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
@@ -195,6 +199,7 @@ export class HookIntakeService {
         causalDepth: e.causalDepth,
         state: ignored === null ? "received" : "ignored",
         ignoredReason: ignored,
+        about: e.about,
       });
       if (!created) {
         const prior = await this.events.prior(src.accountId, src.id, e.externalEventId, e.bodyKey);
@@ -231,9 +236,11 @@ function eventOf(src: HookSource, h: HeaderReading, body: BodyReading, form: boo
   const azure = src.kind === "azure_devops" && parsed !== undefined ? azureEventOf(parsed) : null;
   const projection: EventProjection | null = parsed === undefined ? null : projectPayload(parsed);
   const provider = src.kind === "github" || src.kind === "azure_devops" ? src.kind : null;
+  const eventType = src.kind === "azure_devops" ? (azure?.eventType ?? "unknown") : (h.eventType as string);
+  const news = provider === null || projection === null ? null : newsOf(provider, eventType, parsed);
   return {
     externalEventId: src.kind === "azure_devops" ? (azure?.externalEventId ?? `sha256:${body.digest}`) : (h.externalEventId as string),
-    eventType: src.kind === "azure_devops" ? (azure?.eventType ?? "unknown") : (h.eventType as string),
+    eventType,
     occurredAt: azure?.occurredAt ?? null,
     bodyKey: src.kind === "github" ? body.digest : null,
     projection,
@@ -241,6 +248,7 @@ function eventOf(src: HookSource, h: HeaderReading, body: BodyReading, form: boo
     causalDepth: h.causalDepth,
     ignored: body.kept === null ? "too_large" : projection === null ? "unparseable" : h.causalDepth > MAX_DEPTH ? "too_deep" : null,
     place: provider === null ? null : { provider, ...placeOf(provider, parsed) },
+    about: provider === null || news === null ? null : { news, area: areaOf(provider, news) },
   };
 }
 

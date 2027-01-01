@@ -5,10 +5,10 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, test } from "node:test";
 import { noResources, type AutonomyOccurrenceView, type EventSourceWithSecret, type FactoryRequirementView, type ObjectiveDetail, type ResponsibilityDocument, type ResponsibilityTrigger } from "@orbit-web/contracts";
-import { AutonomyOffice, report, timed } from "../../src/testing/autonomy-office.js";
+import { AutonomyOffice, fresh, report, timed } from "../../src/testing/autonomy-office.js";
 import { document } from "../../src/testing/autonomy-rows.js";
-import { eventually, type Harness } from "../../src/testing/harness.js";
-import { ifMatch, ok } from "../../src/testing/today-kit.js";
+import { eventually, type Harness, type Reply } from "../../src/testing/harness.js";
+import { codeOf, ifMatch, ok } from "../../src/testing/today-kit.js";
 
 const MANY = { startsPerDay: 50, minutesPerAttempt: 60, openResults: 20 };
 const work = (instructions: string): ResponsibilityDocument["work"] => ({ instructions, deliverables: [{ name: "summary.md", required: true }], acceptanceCriteria: ["Somebody can tell"] });
@@ -191,7 +191,7 @@ describe("what employees find, and when they begin", () => {
     assert.deepEqual([second.found.some((f) => f.title.startsWith("The company")), second.found.some((f) => f.title.startsWith("Follow up"))], [false, true]);
   });
 
-  test("the account's policy is asked each time: a no is said as what it is, and a yes may be asked of its owner", async () => {
+  test("the account's policy is asked each time: a no is said as what it is and holds for as long as it is one, and a yes may be asked of its owner", async () => {
     const shop = await office.hook("Shop of Binh");
     const r = await office.looksAfter("Binh", watching(shop));
     await office.sweep();
@@ -203,7 +203,14 @@ describe("what employees find, and when they begin", () => {
     assert.deepEqual([denied.reason?.code, denied.failure], ["not_ready", "AUTHORIZATION"]);
     assert.match(denied.reason?.words ?? "", /The account's policy lets no work of its employee begin by itself/);
     assert.equal(await count("workforce.missions"), made);
+    // What stood in its way is gone: nobody has to bring it up again.
     await undo();
+    await eventually(async () => {
+      await office.sweep();
+      return of(r.id, "LINKED");
+    }, (begun) => begun.length === 1, 30_000);
+    await settle(r.id);
+    assert.equal((await only(r.id, "LINKED")).id, denied.id);
     undo = await office.policy(office.b, "autonomy.execute", "require_approval");
     await office.sends(shop, "d-2", { order: "D-2" });
     await settle(r.id);
@@ -211,7 +218,7 @@ describe("what employees find, and when they begin", () => {
     assert.equal(asked.reason?.code, "policy_asks");
     ok(await office.decides(asked.approvalId as string, "grant"));
     await settle(r.id);
-    assert.equal((await only(r.id, "LINKED")).id, asked.id);
+    assert.deepEqual((await of(r.id, "LINKED")).map((o) => o.id), [denied.id, asked.id]);
     await undo();
   });
 
@@ -491,6 +498,57 @@ describe("what employees find, and when they begin", () => {
     assert.deepEqual([await office.stands(daily.id), await office.stands(watches.id)], [["LINKED started"], ["LINKED started"]]);
     for (const id of [daily.id, watches.id]) assert.deepEqual((await office.view(id)).sources.map((s) => s.failing), [null]);
     assert.deepEqual(((await office.request((await office.begun(daily.id))[0] as string)) as { found: { facts: Record<string, unknown> }[] }).found.map((f) => f.facts["event.order"]), ["C-1"]);
+  });
+
+  test("a person has it run: what there is to do about goes along, once -- with nothing there nothing begins, and what cannot be read is said", async () => {
+    office.goTo(at(25));
+    const shop = await office.hook("Shop by hand");
+    const runs = async (id: string): Promise<Reply> => office.b.send("POST", `/api/responsibilities/${id}/run`, { digest: (await office.view(id)).digest }, fresh());
+    const ran = async (id: string): Promise<AutonomyOccurrenceView> => ok(await runs(id), 201);
+    const orders = async (o: AutonomyOccurrenceView): Promise<unknown[]> => ((await office.request(o.missionId as string)) as { found: { facts: Record<string, unknown> }[] }).found.map((f) => f.facts["event.order"]);
+    // A draft nobody switched on, that works by a person's word alone: what came in the day before is there to do about.
+    await office.sends(shop, "h-1", { order: "H-1", days: 5 });
+    await office.sends(shop, "h-2", { order: "H-2", days: 1 });
+    await office.delivered();
+    office.later(1);
+    const byHand = await office.drafted("Vy", watching(shop, { name: "Orders, when asked", trigger: { kind: "manual" }, conditions: { all: [{ field: "event.days", op: "gt", value: 3 }] } }));
+    const first = await ran(byHand.id);
+    assert.deepEqual([first.state, await orders(first), ((await office.request(first.missionId as string)) as Record<string, unknown>).when], ["LINKED", ["H-1"], undefined]);
+    await office.accepts(first.missionId as string);
+    // What was handed over once is no news: nothing is there, nobody is set to work, and nobody's yes is kept for it.
+    office.later(1);
+    const nothing = await ran(byHand.id);
+    assert.deepEqual([nothing.state, nothing.reason?.code, nothing.decision, nothing.missionId, nothing.began], ["NO_ACTION", "nothing_found", "NO_ACTION", null, false]);
+    await office.sends(shop, "h-3", { order: "H-3", days: 9 });
+    await office.delivered();
+    office.later(1);
+    const next = await ran(byHand.id);
+    assert.deepEqual(await orders(next), ["H-3"]);
+    await office.accepts(next.missionId as string);
+    const grants = ok<{ grants: { once: boolean; endedAt: string | null }[] }>(await office.b.get(`/api/responsibilities/${byHand.id}/history`)).grants;
+    assert.equal(grants.length, 2, "one yes for each piece that was begun");
+    // One that works by the hour is given the same by hand -- and its next time what came after that.
+    const daily = await office.looksAfter("Tam", report({ name: "What came today", trigger: timed({ kind: "daily", at: "15:00" }), sources: [{ kind: "event_source", sourceId: shop.source.id, repositories: [] }], limits: MANY }));
+    office.later(1);
+    await office.sends(shop, "h-4", { order: "H-4", days: 1 });
+    await office.delivered();
+    office.later(1);
+    const early = await ran(daily.id);
+    assert.deepEqual(await orders(early), ["H-4"]);
+    await office.accepts(early.missionId as string);
+    await office.sends(shop, "h-5", { order: "H-5", days: 1 });
+    await office.sweptAt(at(25, "15:00"));
+    await settle(daily.id);
+    const [timely] = await of(daily.id, "LINKED").then((all) => all.filter((o) => o.what === "time"));
+    assert.deepEqual(await orders(timely as AutonomyOccurrenceView), ["H-5"]);
+    // What waits for one thing to happen is about that thing: a person who has it run says what they want by its words.
+    const waits = await ran((await office.drafted("Binh", watching(shop))).id);
+    assert.deepEqual([waits.state, await sql("SELECT mission_id FROM workforce.mission_inputs WHERE mission_id = $1", [waits.missionId])], ["LINKED", []]);
+    // And a source that takes nothing has said nothing.
+    await office.turn(shop.source.id, "paused");
+    const unknown = await runs(byHand.id);
+    assert.deepEqual([unknown.status, codeOf(unknown), (unknown.body as { error: { message: string } }).error.message], [409, "source_unavailable", "What there is to do is not known: The event source Shop by hand is paused: what is sent to it is not taken."]);
+    assert.equal((await office.activity(byHand.id)).length, 3, "what was refused is not among what it did");
   });
 
   test("with nothing new, nobody thinks and nothing is made, however often everything is looked at", async () => {

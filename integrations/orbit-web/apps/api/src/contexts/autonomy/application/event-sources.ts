@@ -1,26 +1,47 @@
 // AN EVENT SOURCE OF AUTOMATION, AS SOMETHING A RESPONSIBILITY WATCHES (0.9.1, ADR 0069). Automation takes the events, checks
-// who sent them and keeps each once; here they are only read, from where the last look left off. A source that is paused or
-// gone takes nothing, and that is said as what it is: nobody would hear of anything there.
+// who sent them and keeps each once; here they are only read, from where the last look left off, by whoever knows what that
+// kind of source says. A source that is paused or gone takes nothing, and that is said as what it is: nobody would hear of
+// anything there.
 import { Inject, Injectable } from "@nestjs/common";
-import type { EventSourceKind, ResponsibilitySource } from "@orbit-web/contracts";
-import { IncomingEventRepository, type EventHeard } from "../../automation/infrastructure/events.repository.js";
+import type { EventSourceKind, EventSourceState, ResponsibilitySource } from "@orbit-web/contracts";
 import { EventSourceRepository } from "../../automation/infrastructure/sources.repository.js";
-import { askedFields, ofWebhook } from "../domain/event-findings.js";
+import type { Now } from "../domain/evaluation.js";
 import type { ToDo } from "../domain/gathering.js";
-import type { Found } from "../domain/occurrence.js";
-import { readTo, type Between, type Read, type Watch, type WorkSource } from "./work-sources.js";
+import type { Found, Occurrence } from "../domain/occurrence.js";
+import type { Between, Read, Watch, WorkSource } from "./work-sources.js";
 
-type OfAutomation = Extract<ResponsibilitySource, { kind: "event_source" }>;
-interface Named {
+export type OfAutomation = Extract<ResponsibilitySource, { kind: "event_source" }>;
+export interface SourceNamed {
   id: string;
   name: string;
   kind: EventSourceKind;
+  state: EventSourceState;
 }
 
 // What one look takes at most, and what is read at once for a piece of work that is about everything since the last.
-const EVENTS = 100;
-const SINCE_THE_LAST = 1_000;
-const NOTHING_BECOMES_SO = (b: Between): Read<Found> => ({ found: [], until: b.until, cut: false });
+export const EVENTS = 100;
+export const SINCE_THE_LAST = 1_000;
+
+// Who reads one kind of them. What there is to find is asked of a source that takes what it is sent; how what was found
+// stands now is asked whatever its source does by now.
+export interface EventReader {
+  readonly kinds: readonly EventSourceKind[];
+  happened(w: Watch, source: SourceNamed, s: OfAutomation, b: Between): Promise<Read<Found>>;
+  standing(w: Watch, source: SourceNamed, s: OfAutomation, b: Between): Promise<Read<Found>>;
+  gathered(w: Watch, source: SourceNamed, s: OfAutomation, b: Between): Promise<Read<ToDo>>;
+  now(w: Watch, source: SourceNamed, s: OfAutomation, o: Occurrence): Promise<Now>;
+}
+export const EVENT_READERS = Symbol("EVENT_READERS");
+
+// (An event is a piece of news: nothing becomes so by it that was not so before.)
+export const nothingBecomesSo = (b: Between): Promise<Read<Found>> => Promise.resolve({ found: [], until: b.until, cut: false });
+
+const GONE = "An event source it watches is not there any more.";
+// Why nothing is heard of a source (null: it takes what it is sent).
+export function deaf(source: SourceNamed | undefined): string | null {
+  if (source === undefined || source.state === "retired") return GONE;
+  return source.state === "paused" ? `The event source ${source.name} is paused: what is sent to it is not taken.` : null;
+}
 
 @Injectable()
 export class EventSourceSource implements WorkSource<OfAutomation> {
@@ -28,39 +49,37 @@ export class EventSourceSource implements WorkSource<OfAutomation> {
 
   constructor(
     @Inject(EventSourceRepository) private readonly sources: EventSourceRepository,
-    @Inject(IncomingEventRepository) private readonly events: IncomingEventRepository,
+    @Inject(EVENT_READERS) private readonly readers: readonly EventReader[],
   ) {}
 
-  async happened(w: Watch, s: OfAutomation, b: Between): Promise<Read<Found>> {
-    const read = await this.taken(w, s, b, EVENTS);
-    return "failing" in read ? read : { ...read.to, found: read.found.map((f) => f.found) };
+  happened(w: Watch, s: OfAutomation, b: Between): Promise<Read<Found>> {
+    return this.ask(w, s, (reader, source) => reader.happened(w, source, s, b));
+  }
+  standing(w: Watch, s: OfAutomation, b: Between): Promise<Read<Found>> {
+    return this.ask(w, s, (reader, source) => reader.standing(w, source, s, b));
+  }
+  gathered(w: Watch, s: OfAutomation, b: Between): Promise<Read<ToDo>> {
+    return this.ask(w, s, (reader, source) => reader.gathered(w, source, s, b));
   }
 
-  // (An event is a piece of news: nothing becomes so by it that was not so before.)
-  standing(_w: Watch, _s: OfAutomation, b: Between): Promise<Read<Found>> {
-    return Promise.resolve(NOTHING_BECOMES_SO(b));
+  async now(w: Watch, s: OfAutomation, o: Occurrence): Promise<Now> {
+    const source = await this.source(w, s);
+    const reader = source === undefined ? undefined : this.reader(source);
+    return source === undefined || reader === undefined ? { failing: GONE } : reader.now(w, source, s, o);
   }
 
-  async gathered(w: Watch, s: OfAutomation, b: Between): Promise<Read<ToDo>> {
-    const read = await this.taken(w, s, b, SINCE_THE_LAST);
-    return "failing" in read ? read : { ...read.to, found: read.found.map(({ found: { entry: _e, correlationId: _c, ...item }, at }) => ({ item, newsAt: at })) };
+  private async ask<T>(w: Watch, s: OfAutomation, question: (reader: EventReader, source: SourceNamed) => Promise<Read<T>>): Promise<Read<T>> {
+    const source = await this.source(w, s);
+    const words = deaf(source);
+    if (source === undefined || words !== null) return { failing: words ?? GONE };
+    const reader = this.reader(source);
+    return reader === undefined ? { failing: `Orbit Web does not read ${source.name} for responsibilities.` } : question(reader, source);
   }
 
-  still(): Promise<boolean> {
-    return Promise.resolve(true);
+  private async source(w: Watch, s: OfAutomation): Promise<SourceNamed | undefined> {
+    return (await this.sources.named(w.orbitId, [s.sourceId]))[0];
   }
-
-  private async taken(w: Watch, s: OfAutomation, b: Between, page: number): Promise<{ found: { found: Found; at: string }[]; to: ReturnType<typeof readTo> } | { failing: string }> {
-    const [source] = await this.sources.named(w.orbitId, [s.sourceId]);
-    if (source === undefined || source.state === "retired") return { failing: "An event source it watches is not there any more." };
-    if (source.state === "paused") return { failing: `The event source ${source.name} is paused: what is sent to it is not taken.` };
-    if (source.kind !== "generic_webhook") return { failing: `Orbit Web does not read ${source.name} for responsibilities yet.` };
-    const taken = await this.events.heard(w.orbitId, s.sourceId, b.from, b.until, page);
-    return { found: this.found(w, source, taken), to: readTo(taken.map((e) => e.receivedAt), page, b) };
-  }
-
-  private found(w: Watch, source: Named, taken: readonly EventHeard[]): { found: Found; at: string }[] {
-    const asked = askedFields(w.r.document.conditions);
-    return taken.map((e) => ({ found: ofWebhook(e, source, asked), at: e.receivedAt }));
+  private reader(source: SourceNamed): EventReader | undefined {
+    return this.readers.find((r) => r.kinds.includes(source.kind));
   }
 }

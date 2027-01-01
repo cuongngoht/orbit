@@ -159,6 +159,22 @@ describe("maintenance", () => {
         [accountId, source, id, daysAgo, state, said],
       );
     }
+    // What a provider's event says of one of its things (0.9.1) goes with that -- but for the newest word on an issue that is
+    // open: how long it has been is asked of it.
+    for (const [id, thing, daysAgo, open] of [
+      ["opened", "github:issue:1:1", 40, true],
+      ["its newest word", "github:issue:1:1", 35, true],
+      ["opened and closed", "github:issue:1:2", 40, true],
+      ["closed", "github:issue:1:2", 35, false],
+      ["a pull request", "github:pull:1:3", 35, true],
+      ["lately", "github:issue:1:4", 2, false],
+    ] as const) {
+      await h.sql(
+        `INSERT INTO automation.incoming_events (id, account_id, source_id, source_revision, external_event_id, event_type, received_at, payload_digest, payload_bytes, projection, state, evaluated_at, news, thing, thing_at, says)
+         VALUES (gen_random_uuid(), $1, $2, 1, $3, 'issues', now() - make_interval(days => $5), repeat('a', 64), 2, '{"a": 1}', 'evaluated', now(), jsonb_build_object('kind', CASE WHEN $4 LIKE '%issue%' THEN 'issue' ELSE 'pull_request' END, 'open', $6::boolean), $4, now() - make_interval(days => $5), '{opened}')`,
+        [accountId, source, id, thing, daysAgo, open],
+      );
+    }
     // Mailbox sign-ins (0.8.2): one nobody finished goes once it ran out; one still under way is kept.
     for (const [digit, ranOut] of [["a", true], ["b", false]] as const) {
       await h.sql(
@@ -232,7 +248,7 @@ describe("maintenance", () => {
     }
     const eventsBefore = Number((await h.sql("SELECT count(*) AS n FROM workforce.events"))[0]?.n);
 
-    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2, rateWindows: 1, eventFields: 1, events: 1, signIns: 2, outboundDrafts: 0, outboundTexts: 0, teamsTexts: 0, teamsHeard: 1, grantUses: 0, todayRuns: 1, todayEvents: 3, todayItems: 2, todayBriefings: 2, todayReminders: 2, todayPlans: 1, ceoPlans: 1 });
+    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2, rateWindows: 1, eventFields: 6, events: 1, signIns: 2, outboundDrafts: 0, outboundTexts: 0, teamsTexts: 0, teamsHeard: 1, grantUses: 0, todayRuns: 1, todayEvents: 3, todayItems: 2, todayBriefings: 2, todayReminders: 2, todayPlans: 1, ceoPlans: 1 });
     assert.deepEqual((await h.sql("SELECT period FROM executive.day_plans ORDER BY period")).map((r) => r.period), ["2026-01-03", "2026-02-02"]);
     assert.equal(Number((await h.sql("SELECT count(*) AS n FROM executive.messages"))[0]?.n), 2, "an answer outlives its plan");
     assert.deepEqual((await h.sql("SELECT account_id = $1 AS own, period FROM today.briefings ORDER BY own DESC, period", [accountId])).map((r) => [r.own, r.period]), [[true, "2026-01-03"], [false, "2026-01-01"]], "an account's newest is what its next one is counted from");
@@ -246,7 +262,7 @@ describe("maintenance", () => {
     assert.deepEqual((await h.sql("SELECT object_key FROM teams.heard ORDER BY object_key")).map((r) => r.object_key), ["teams:thread:t:g:c:asked", "teams:thread:t:g:c:lately"]);
     assert.deepEqual((await h.sql("SELECT state_digest FROM email.sign_ins WHERE account_id = $1", [accountId])).map((r) => String(r.state_digest)[0]), ["b"], "a sign-in still under way is kept");
     assert.deepEqual((await h.sql("SELECT state_digest FROM today.sign_ins WHERE account_id = $1", [accountId])).map((r) => String(r.state_digest)[0]), ["d"]);
-    const incoming = await h.sql("SELECT external_event_id, projection IS NOT NULL AS said, projection_cleared_at IS NOT NULL AS cleared FROM automation.incoming_events WHERE source_id = $1 ORDER BY external_event_id", [source]);
+    const incoming = await h.sql("SELECT external_event_id, projection IS NOT NULL AS said, projection_cleared_at IS NOT NULL AS cleared FROM automation.incoming_events WHERE source_id = $1 AND thing IS NULL ORDER BY external_event_id", [source]);
     assert.deepEqual(
       incoming.map((r) => [r.external_event_id, r.said, r.cleared]),
       [
@@ -256,6 +272,12 @@ describe("maintenance", () => {
         ["said-young", true, false],
       ],
       "what an old event said is cleared, its row kept until its replay window passes; an event still to be evaluated is kept whole",
+    );
+    const told = await h.sql("SELECT external_event_id, projection IS NOT NULL AS said, news IS NOT NULL AS word, thing FROM automation.incoming_events WHERE source_id = $1 AND thing IS NOT NULL ORDER BY thing, thing_at", [source]);
+    assert.deepEqual(
+      told.map((r) => [r.external_event_id, r.said, r.word]),
+      [["opened", false, false], ["its newest word", false, true], ["opened and closed", false, false], ["closed", false, false], ["lately", true, true], ["a pull request", false, false]],
+      "the newest word on an issue that is open stays as long as it is that",
     );
     assert.deepEqual((await h.sql("SELECT key FROM enterprise.rate_windows WHERE account_id = $1", [SYSTEM_ACCOUNT_ID])).map((r) => r.key), ["account"], "the current minute's window is kept");
     const kept = (await h.sql("SELECT event_id FROM workforce.consumer_inbox WHERE consumer_id = 'test.retention'")).map((r) => String(r.event_id)).sort();
@@ -268,7 +290,7 @@ describe("maintenance", () => {
     assert.equal(said.length, 1, "on the deployment's chain");
     assert.equal(said[0]?.principal_type, "system");
     const data = said[0]?.data as Record<string, unknown>;
-    assert.deepEqual([data.inbox, data.idempotencyKeys, data.jobs, data.rateWindows, data.eventFields, data.events, data.signIns, data.grantUses, data.todayRuns, data.todayEvents, data.todayItems, data.todayBriefings, data.todayReminders, data.todayPlans, data.ceoPlans], [2, 1, 2, 1, 1, 1, 2, 0, 1, 3, 2, 2, 2, 1, 1]);
+    assert.deepEqual([data.inbox, data.idempotencyKeys, data.jobs, data.rateWindows, data.eventFields, data.events, data.signIns, data.grantUses, data.todayRuns, data.todayEvents, data.todayItems, data.todayBriefings, data.todayReminders, data.todayPlans, data.ceoPlans], [2, 1, 2, 1, 6, 1, 2, 0, 1, 3, 2, 2, 2, 1, 1]);
     assert.equal(typeof data.inboxBefore, "string");
 
     assert.deepEqual(await maintenance.retention(), { inbox: 0, idempotencyKeys: 0, jobs: 0, rateWindows: 0, eventFields: 0, events: 0, signIns: 0, outboundDrafts: 0, outboundTexts: 0, teamsTexts: 0, teamsHeard: 0, grantUses: 0, todayRuns: 0, todayEvents: 0, todayItems: 0, todayBriefings: 0, todayReminders: 0, todayPlans: 0, ceoPlans: 0 });

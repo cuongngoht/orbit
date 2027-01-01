@@ -27,6 +27,7 @@ import type { ConnectorTools, RunToolScope } from "../../contexts/execution/appl
 import type { ToolAnswer, ToolSpec } from "../../contexts/execution/application/tools.service.js";
 import type { CompanyFiles } from "../../contexts/workforce/application/company-files.port.js";
 import { FactoryRepository } from "../../contexts/factory/infrastructure/factory.repository.js";
+import { DATABASES_GIVEN, type DatabasesGiven } from "./databases-given.port.js";
 import { attestPostgresReadRole, pgSslConfig } from "./pg-attestation.js";
 import { functionsAllowed, relationsAllowed, validateReadOnlySql, type ReadStatement, type SqlAllowlistPolicy } from "./sql-allowlist.js";
 
@@ -173,6 +174,7 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(FactoryRepository) private readonly factory: FactoryRepository,
+    @Inject(DATABASES_GIVEN) private readonly given: DatabasesGiven,
   ) {}
 
   onModuleInit(): void {
@@ -750,25 +752,27 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
     return called.includes(own.name) ? `${what}. PostgreSQL's own is pg_catalog.${own.name}(...).` : `${what}, and PostgreSQL may call it by ".${own.name}". Write the name of the column without its table's before it.`;
   }
 
-  // ---- ConnectorTools implementation (Factory read-only DB tools over the broker) -----------------------------------
+  // ---- ConnectorTools implementation (read-only DB tools over the broker, for the Factory's orders and for work that was
+  // given a database to read) -----------------------------------------------------------------------------------------
 
   owns(name: string): boolean {
     return OWNED_DB_TOOLS.has(name);
   }
 
   async tools(orbitId: string, employeeId: string, scope?: RunToolScope): Promise<ToolSpec[]> {
-    if (scope === undefined) return [];
-    const order = await this.factory.orderForAssignment(orbitId, scope.assignmentId);
-    if (order === null || order.employeeId !== employeeId) return [];
-    const dbs = (await this.access.databasesOf(orbitId, employeeId)).filter((d) => readable(d.access));
+    const asks = scope === undefined ? null : await this.mayAsk(orbitId, employeeId, scope);
+    if (asks === null) return [];
+    const dbs = (await this.access.databasesOf(orbitId, employeeId)).filter((d) => readable(d.access) && (asks.only === null || asks.only.includes(d.database.id)));
     if (dbs.length === 0) return [];
+    // (An order says which databases are its project's; whoever was given some by name is told here what they are.)
+    const connection = { type: "string", ...(asks.only === null ? {} : { description: `One of: ${dbs.map((d) => `${d.database.id} (${d.database.name})`).join(", ")}.` }) };
     return [
       {
         name: DB_DISCOVER_TOOL,
         description: "Discover authorized PostgreSQL schemas, tables, columns, relations, indexes and statistics through the governed broker. Of a large database it tells some tables and names the others; name those you want in `tables`.",
         inputSchema: {
           type: "object",
-          properties: { connection_id: { type: "string" }, tables: { type: "array", items: { type: "string" }, description: "Only these: a table's name, or schema.name." } },
+          properties: { connection_id: connection, tables: { type: "array", items: { type: "string" }, description: "Only these: a table's name, or schema.name." } },
           required: ["connection_id"],
           additionalProperties: false,
         },
@@ -779,7 +783,7 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
         inputSchema: {
           type: "object",
           properties: {
-            connection_id: { type: "string" },
+            connection_id: connection,
             sql: { type: "string" },
             params: { type: "array", items: {} },
           },
@@ -793,7 +797,7 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
         inputSchema: {
           type: "object",
           properties: {
-            connection_id: { type: "string" },
+            connection_id: connection,
             sql: { type: "string" },
             params: { type: "array", items: {} },
           },
@@ -813,15 +817,16 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
     scope?: RunToolScope,
   ): Promise<ToolAnswer> {
     if (scope === undefined) return { text: "Database broker tools require a live Software Factory run scope.", isError: true };
-    const order = await this.factory.orderForAssignment(orbitId, scope.assignmentId);
-    if (order === null || order.employeeId !== employeeId) {
-      return { text: "Database intelligence tools are restricted to authorized Software Factory work orders.", isError: true };
+    const asks = await this.mayAsk(orbitId, employeeId, scope);
+    if (asks === null) {
+      return { text: "Database intelligence tools are restricted to authorized Software Factory work orders, and to work that was given a database to read.", isError: true };
     }
     const connectionId = typeof args.connection_id === "string" ? args.connection_id.trim() : "";
     if (!connectionId) return { text: "connection_id is required.", isError: true };
+    if (asks.only !== null && !asks.only.includes(connectionId)) return { text: "This work was not given that database to read.", isError: true };
 
     try {
-      const { projectAllowsRawExport } = await this.ofProject(orbitId, order, connectionId);
+      const { projectAllowsRawExport } = await this.ofProject(orbitId, asks, connectionId);
       if (name === DB_DISCOVER_TOOL) {
         const res = await this.discoverSchema(orbitId, employeeId, connectionId, scope.runId, tablesOf(args));
         return { text: JSON.stringify(res, null, 2), isError: false, uses: [`database:${connectionId}`] };
@@ -846,6 +851,15 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
     } catch (err) {
       return { text: databaseWords(err), isError: true };
     }
+  }
+
+  // Which databases this attempt may ask, of those its employee holds: a work order's (`only` null: its project says which),
+  // or those its work was given by name. Null: any other work asks none.
+  private async mayAsk(orbitId: string, employeeId: string, scope: RunToolScope): Promise<{ projectBindingId: string | null; only: readonly string[] | null } | null> {
+    const order = await this.factory.orderForAssignment(orbitId, scope.assignmentId);
+    if (order !== null) return order.employeeId === employeeId ? { projectBindingId: order.projectBindingId, only: null } : null;
+    const only = await this.given.databasesOf(orbitId, scope);
+    return only.length === 0 ? null : { projectBindingId: null, only };
   }
 
   // What the project of a work order adds to that: which databases are its own, and whether a model may be shown their

@@ -214,7 +214,7 @@ export class EmployeeAutonomyService {
       return this.responsibilities.lookAgain(orbitId, employeeId, null);
     }
     if (was?.enabled !== true) {
-      await this.reads.beginAnew(orbitId, employeeId, new Date().toISOString());
+      await this.reads.beginAnew(orbitId, employeeId, { clock: at, computer: new Date().toISOString() });
       return this.responsibilities.lookAgain(orbitId, employeeId, at, at);
     }
     await this.responsibilities.lookAgain(orbitId, employeeId, at);

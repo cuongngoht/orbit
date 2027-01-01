@@ -4,6 +4,7 @@
 // nobody any more is told nothing about anybody.
 import { Inject, Injectable } from "@nestjs/common";
 import { STANDING_FROM, type OrbitReach, type ResponsibilitySource, type StandingCondition, type WorkType } from "@orbit-web/contracts";
+import type { Now } from "../domain/evaluation.js";
 import type { ToDo } from "../domain/gathering.js";
 import type { Found, Occurrence } from "../domain/occurrence.js";
 import {
@@ -80,9 +81,12 @@ export class OrbitSource implements WorkSource<Orbit> {
     return { found, until: b.until, cut: false };
   }
 
-  async still(w: Watch, s: Orbit, o: Occurrence): Promise<boolean> {
+  async now(w: Watch, s: Orbit, o: Occurrence): Promise<Now> {
     const whose = reaches(w, s.reach);
-    if (whose === null) return false;
+    return whose === null ? { barred: TOO_FAR } : { so: await this.stillSo(w, whose, o) };
+  }
+
+  private async stillSo(w: Watch, whose: Within, o: Occurrence): Promise<boolean> {
     const id = idOf(o.subject);
     if (o.subject.startsWith("orbit:question:")) return (await this.facts.questions(w.orbitId, whose, [id], 1)).some((q) => q.open);
     if (o.subject.startsWith("orbit:assignment:")) return (await this.facts.work(w.orbitId, whose, { assignments: [id] })).some((x) => (o.round.startsWith("hand-in-") ? waitsForAcceptance(x) && `hand-in-${x.handedIn?.revision}` === o.round : isBlocked(x)));

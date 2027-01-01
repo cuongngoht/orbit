@@ -9,6 +9,13 @@ import { WORKFORCE_LIMITS, type CreateMissionRequest, type MissionRepositoryRequ
 import { isByHand, type Item, type Occurrence } from "./occurrence.js";
 import { TIME } from "./time-findings.js";
 
+// Which of the repositories its responsibility names one piece of work is about: where what was found says which, those;
+// else any of them may be.
+export function workedOn(d: Pick<ResponsibilityDocument, "resources">, o: Pick<Occurrence, "repositories">): string[] {
+  const about = d.resources.repositories.filter((id) => o.repositories.includes(id));
+  return about.length > 0 ? about : d.resources.repositories;
+}
+
 export function workOf(employeeId: string, d: ResponsibilityDocument, repositories: readonly MissionRepositoryRequest[]): CreateMissionRequest {
   const { instructions, deliverables, acceptanceCriteria } = d.work;
   return { title: d.name, goal: `${d.objective}\n\n${instructions}`, target: { kind: "employee", employeeId }, whenBusy: "reject", repositories: [...repositories], deliverables, acceptanceCriteria, priority: d.priority };
@@ -22,12 +29,13 @@ export function titleOf(d: Pick<ResponsibilityDocument, "name">, o: Pick<Occurre
 
 const itemOf = ({ what, workType, title, reference, url, facts }: Item): Record<string, unknown> => ({ what, type: workType, title, reference, url, facts });
 
-// What goes along with its words (null: a person had it run, and nothing was found).
+// What goes along with its words (null: a person had it run, and it looks nowhere).
 export function inputOf(d: Pick<ResponsibilityDocument, "name">, o: Occurrence): Readonly<Record<string, unknown>> | null {
-  if (isByHand(o)) return null;
-  if (o.what !== TIME) return { responsibility: d.name, found: [itemOf(o)] };
+  const byHand = isByHand(o);
+  if (byHand && o.gathered === null) return null;
+  if (!byHand && o.what !== TIME) return { responsibility: d.name, found: [itemOf(o)] };
   const { items, leftOut, until } = o.gathered ?? { items: [], leftOut: 0, until: null };
-  return { responsibility: d.name, when: o.title, ...(until === null ? {} : { asOf: until, leftOut }), found: items.map(itemOf) };
+  return { responsibility: d.name, ...(byHand ? {} : { when: o.title }), ...(until === null ? {} : { asOf: until, leftOut }), found: items.map(itemOf) };
 }
 
 // How far it is from anything a person did: as far as the furthest of what it is about.

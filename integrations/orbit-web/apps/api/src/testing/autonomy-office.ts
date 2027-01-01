@@ -12,6 +12,7 @@ import {
   type EmployeeAutonomyView,
   type EmployeeDetail,
   type EventSourceWithSecret,
+  type RepositoryCatalogEntry,
   type ResponsibilityDocument,
   type ResponsibilityHistory,
   type ResponsibilityList,
@@ -20,9 +21,13 @@ import {
 import { AutonomyEngine } from "../contexts/autonomy/application/autonomy-engine.js";
 import { EventDispatcher } from "../contexts/shared/infrastructure/consumers.js";
 import { JobQueue } from "../contexts/shared/infrastructure/jobs.js";
+import { AzureAuthService } from "../modules/azure-auth/azure-auth.service.js";
 import { AcceptanceOffice, HCM } from "./acceptance-office.js";
 import { document } from "./autonomy-rows.js";
-import { eventually, type Browser, type Harness, type Reply } from "./harness.js";
+import type { GitHubRepo } from "./fake-github.js";
+import { GitRepository } from "./git-repository.js";
+import { AZURE_REPOSITORY, eventually, ghApi, type Browser, type Harness, type Reply } from "./harness.js";
+import type { Said } from "./provider-events.js";
 import { ifMatch, ok } from "./today-kit.js";
 
 export const fresh = (): Record<string, string> => ({ "idempotency-key": `r-${randomUUID()}` });
@@ -123,7 +128,7 @@ export class AutonomyOffice extends AcceptanceOffice {
 
   // ---- an event source -------------------------------------------------------------------------------------------------------
 
-  hook = async (name: string): Promise<EventSourceWithSecret> => ok(await this.b.send("POST", "/api/automation/sources", { name, kind: "generic_webhook" }), 201);
+  hook = async (name: string, kind: "generic_webhook" | "github" | "azure_devops" = "generic_webhook"): Promise<EventSourceWithSecret> => ok(await this.b.send("POST", "/api/automation/sources", { name, kind }), 201);
   // What an outside system sends it, signed as Orbit Web asks.
   async sends(s: EventSourceWithSecret, id: string, said: Record<string, unknown>, type = "order.late"): Promise<Reply> {
     const body = JSON.stringify(said);
@@ -134,6 +139,42 @@ export class AutonomyOffice extends AcceptanceOffice {
     assert.ok(r.status === 202 || r.status === 200, JSON.stringify(answer.body));
     return answer;
   }
+
+  // What GitHub or Azure DevOps sends one of its own, as each of them signs it (`id`: the same once more is the same event).
+  async tells(s: EventSourceWithSecret, said: Said, id: string = randomUUID()): Promise<Reply> {
+    const github = s.source.kind === "github";
+    const body = JSON.stringify(github ? said.body : { id, eventType: said.event, publisherId: "tfs", ...said.body });
+    const signed: Record<string, string> = github
+      ? { "x-github-event": said.event, "x-github-delivery": id, "x-hub-signature-256": `sha256=${createHmac("sha256", s.secret as string).update(body).digest("hex")}` }
+      : { authorization: `Basic ${Buffer.from(`orbit:${s.secret}`).toString("base64")}` };
+    const r = await fetch(`${this.h.url}${s.source.hookPath}`, { method: "POST", headers: { "content-type": "application/json", ...signed }, body });
+    const answer = { status: r.status, body: (await r.json().catch(() => ({}))) as unknown } as Reply;
+    assert.ok(r.status === 202 || r.status === 200, JSON.stringify(answer.body));
+    return answer;
+  }
+
+  // ---- the company's repositories --------------------------------------------------------------------------------------------
+
+  // These of GitHub's and the one at Azure Repos are the company's from here on, each a real one with a commit: everybody in
+  // it may read them, until a person says otherwise. Returns what each is to the company.
+  async registers(...of: GitHubRepo[]): Promise<RepositoryCatalogEntry[]> {
+    const lines = (rows: unknown[]): { run: { stdout: string } } => ({ run: { stdout: rows.map((r) => JSON.stringify(r)).join("\n") } });
+    for (const r of of) {
+      const git = r === this.tools.there ? this.tools.git : new GitRepository(`${r.owner}/${r.name}`, this.tools.git.root);
+      const sha = git.commit(r.defaultBranch, { "README.md": `# ${r.name}\n` });
+      this.fake.on(ghApi(`repos/${r.owner}/${r.name}/branches`), lines([{ name: r.defaultBranch, protected: false, sha }]));
+    }
+    this.fake.on(ghApi("user/repos"), lines(of.map((r) => ({ full_name: `${r.owner}/${r.name}`, name: r.name, owner: r.owner, private: r.private, default_branch: r.defaultBranch, updated_at: "2026-10-01T00:00:00Z", archived: false, fork: false }))));
+    this.web.git.commit(this.web.base, { "README.md": "# Web\n" });
+    this.web.install();
+    this.web.signIn(this.h);
+    await this.h.app.get(AzureAuthService).connection(true);
+    const named = [...of.map((r) => ({ source: "github", id: `${r.owner}/${r.name}` })), { source: "azure", id: AZURE_REPOSITORY }];
+    const made: RepositoryCatalogEntry[] = [];
+    for (const r of named) made.push(ok(await this.b.send("POST", "/api/company/repositories", r), 201));
+    return made;
+  }
+  may = async (name: string, kind: "repository" | "mcp_server" | "database", resourceId: string, mode: "READ_ONLY" | "READ_WRITE" | "NO_ACCESS" | "INHERIT"): Promise<void> => void ok(await this.b.send("PUT", `${this.of(name)}/access`, { rules: [{ kind, resourceId, mode }] }));
 
   // An employee whose work has these words in it stays at it until `go`.
   private readonly staying: (() => void)[] = [];

@@ -6473,6 +6473,50 @@ CREATE INDEX missions_open ON workforce.missions (account_id, id) WHERE state = 
 CREATE INDEX events_heard ON workforce.events (account_id, occurred_at, seq) WHERE type IN ('MissionCompleted', 'HandoffSubmitted', 'ClarificationRequested', 'ClarificationEscalated', 'AssignmentBlocked', 'ApprovalGranted', 'ObjectiveChanged', 'FactoryRequirementAccepted', 'FactoryVerificationSettled');
 `;
 
+// WHERE RESPONSIBILITIES FIND WORK (0.9.1, ADR 0069).
+//
+// - automation.incoming_events.news, thing, thing_at, area, says: what a provider's event says of one thing of its, in words that
+//   are the same for every provider, and where that is. Read from the event's body as it is taken, since the body is not kept.
+//   What somebody wrote goes with the event's fields; which thing it was, when, and what happened (one of a few words) stays as
+//   long as the event does: that is how long something fails or is open.
+// - autonomy.moments: something that happened to one of those things, told exactly, or as between two moments. Two who tell of
+//   the same mean one, and it is called by what was told first.
+// - autonomy.occurrences.repositories: which of the company's repositories something found is about (none: that is not known).
+// - autonomy.source_reads.missing: what of a source could not be read although the rest of it was.
+const AUTONOMY_SOURCES = String.raw`
+ALTER TABLE automation.incoming_events
+  ADD COLUMN news jsonb CONSTRAINT event_news CHECK (jsonb_typeof(news) = 'object' AND octet_length(news::text) <= 65536),
+  ADD COLUMN thing text CONSTRAINT event_thing CHECK (length(thing) BETWEEN 1 AND 300),
+  ADD COLUMN thing_at timestamptz,
+  ADD COLUMN area text CONSTRAINT event_area CHECK (length(area) BETWEEN 1 AND 500),
+  ADD COLUMN says text[] CONSTRAINT event_says CHECK (cardinality(says) <= 10),
+  ADD CONSTRAINT event_of_a_thing CHECK (CASE WHEN thing IS NULL THEN thing_at IS NULL AND says IS NULL AND news IS NULL AND area IS NULL ELSE thing_at IS NOT NULL AND says IS NOT NULL END);
+CREATE INDEX incoming_events_by_thing ON automation.incoming_events (account_id, source_id, thing, thing_at DESC, received_at DESC, id) INCLUDE (says) WHERE thing IS NOT NULL;
+CREATE INDEX incoming_events_failed ON automation.incoming_events (account_id, source_id, thing_at) WHERE says @> '{failed}';
+
+CREATE TABLE autonomy.moments (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 300),
+  -- What happened: reopened, or state:<the state it came to>.
+  what text NOT NULL CHECK (length(what) BETWEEN 1 AND 250),
+  -- After the one and not later than the other.
+  after timestamptz NOT NULL,
+  at timestamptz NOT NULL,
+  told_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, subject, what, at),
+  CONSTRAINT moment_is_between CHECK (after < at)
+);
+CREATE TRIGGER moments_account_fixed BEFORE UPDATE ON autonomy.moments FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+ALTER TABLE autonomy.occurrences
+  ADD COLUMN repositories uuid[] NOT NULL DEFAULT '{}' CONSTRAINT occurrence_repositories CHECK (cardinality(repositories) <= 50);
+-- What was found of a person's own list, by what it is there: it is forgotten here when it is forgotten there.
+CREATE INDEX occurrences_of_today ON autonomy.occurrences (account_id, entry) WHERE source = 'today';
+
+ALTER TABLE autonomy.source_reads
+  ADD COLUMN missing text CONSTRAINT source_read_missing CHECK (length(missing) BETWEEN 1 AND 300);
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -6682,5 +6726,10 @@ ALTER TABLE workforce.assignments
     version: 35,
     name: "autonomy_looks",
     sql: AUTONOMY_LOOKS,
+  },
+  {
+    version: 36,
+    name: "autonomy_sources",
+    sql: AUTONOMY_SOURCES,
   },
 ];

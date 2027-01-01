@@ -48,6 +48,17 @@ export function instantOf(v: unknown): string | null {
   return year >= 1970 && year <= 9999 ? new Date(ms).toISOString() : null;
 }
 
+// What somebody outside wrote -- a title, a label, a name -- as it is kept and shown: one line, with no character in it that a
+// database or a page would trip over, and an end.
+// eslint-disable-next-line no-control-regex -- finding control characters is the point
+const UNSHOWABLE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
+// Half of a character that is written in two.
+const HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+export function lineOf(s: string, max: number): string {
+  const clean = s.replace(HALF, "\ufffd").replace(UNSHOWABLE, " ").replace(/ {2,}/g, " ").trim();
+  return clean.length <= max ? clean : `${clean.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "")}…`;
+}
+
 // An event an aggregate raised, before the outbox gives it an id, an actor and a correlation.
 export interface RaisedEvent {
   type: IntegrationEventType;

@@ -21,6 +21,7 @@ import { MissionRepositoryGrants } from "../modules/employee-access/mission-repo
 import { EmployeeTools } from "../modules/employee-access/employee-tools.js";
 import { EmployeeAccessModule } from "../modules/employee-access/employee-access.module.js";
 import { DbIntelligenceController } from "../modules/db-intelligence/db-intelligence.controller.js";
+import { DATABASES_GIVEN } from "../modules/db-intelligence/databases-given.port.js";
 import { PgBrokerService } from "../modules/db-intelligence/pg-broker.service.js";
 import { RepositoryMirror } from "../modules/employee-access/repository-mirror.js";
 import { PgWriteBrokerService } from "../modules/db-intelligence/pg-write-broker.service.js";
@@ -267,29 +268,38 @@ import { AutonomyEngine } from "./autonomy/application/autonomy-engine.js";
 import { EmployeeAutonomyService } from "./autonomy/application/employee-autonomy.service.js";
 import { EmployeePolicy } from "./autonomy/application/employee-policy.js";
 import { AutonomyEmployment } from "./autonomy/application/employment.consumer.js";
-import { EventSourceSource } from "./autonomy/application/event-sources.js";
+import { EVENT_READERS, EventSourceSource, type EventReader } from "./autonomy/application/event-sources.js";
 import { ResponsibilityFitness } from "./autonomy/application/fitness.service.js";
 import { Judging } from "./autonomy/application/judging.js";
 import { Looking } from "./autonomy/application/looking.js";
+import { MessageEvents } from "./autonomy/application/message-events.js";
 import { OpenFindings } from "./autonomy/application/open-findings.js";
 import { OrbitSource } from "./autonomy/application/orbit-source.js";
+import { OwnWork } from "./autonomy/application/own-work.js";
+import { Places } from "./autonomy/application/places.js";
+import { ProviderEvents } from "./autonomy/application/provider-events.js";
 import { ResponsibilitiesService } from "./autonomy/application/responsibilities.service.js";
 import { ResponsibilityViews } from "./autonomy/application/responsibility-views.js";
 import { RunOnce } from "./autonomy/application/run-once.service.js";
 import { Standings } from "./autonomy/application/standings.js";
 import { StartApprovals } from "./autonomy/application/start-approvals.js";
+import { TodaySource } from "./autonomy/application/today-source.js";
 import { Turns } from "./autonomy/application/turns.js";
 import { AutonomyWakes } from "./autonomy/application/wakes.consumer.js";
 import { Watching } from "./autonomy/application/watching.js";
+import { WebhookEvents } from "./autonomy/application/webhook-events.js";
 import { WORK_SOURCES, type WorkSource } from "./autonomy/application/work-sources.js";
 import { WorkStarts } from "./autonomy/application/work-starts.js";
 import { AutonomyReader } from "./autonomy/infrastructure/autonomy.reader.js";
 import { ClaimsRepository } from "./autonomy/infrastructure/claims.repository.js";
+import { MomentsRepository } from "./autonomy/infrastructure/moments.repository.js";
 import { OccurrencesRepository } from "./autonomy/infrastructure/occurrences.repository.js";
 import { OrbitFactsReader } from "./autonomy/infrastructure/orbit-facts.reader.js";
 import { AutonomyProfilesRepository } from "./autonomy/infrastructure/profiles.repository.js";
 import { ResponsibilitiesRepository } from "./autonomy/infrastructure/responsibilities.repository.js";
 import { SourceReadsRepository } from "./autonomy/infrastructure/source-reads.repository.js";
+import { TodayFindings } from "./autonomy/infrastructure/today-findings.repository.js";
+import { TodayToldReader } from "./autonomy/infrastructure/today-told.reader.js";
 import { EmployeeAutonomyController } from "./autonomy/presentation/employee-autonomy.controller.js";
 import { EmployeeResponsibilitiesController, ResponsibilitiesController } from "./autonomy/presentation/responsibilities.controller.js";
 import { ReviewStanding } from "./pull-reviews/application/review-standing.js";
@@ -575,7 +585,9 @@ const PROVIDERS: Provider[] = [
   DayService,
   DayKeepings,
   // ... and whoever else keeps what was made from a thing on Today is told when that is let go of.
-  { provide: TODAY_WRITINGS, useFactory: (...all: TodayWritings[]) => everyWriting(all), inject: [DayKeepings, ReviewRepository] },
+  // What work that began by itself was given by name, for the broker that lets it ask.
+  { provide: DATABASES_GIVEN, useExisting: OwnWork },
+  { provide: TODAY_WRITINGS, useFactory: (...all: TodayWritings[]) => everyWriting(all), inject: [DayKeepings, ReviewRepository, TodayFindings] },
   CeoDispatch,
   { provide: CONVERSATION_DISPATCH, useExisting: CeoDispatch },
   // employee intelligence (0.8.2): the notes a hand-in takes, what its mission's end makes of them, the grants an
@@ -600,6 +612,9 @@ const PROVIDERS: Provider[] = [
   ClaimsRepository,
   AutonomyReader,
   OrbitFactsReader,
+  MomentsRepository,
+  TodayToldReader,
+  TodayFindings,
   EmployeePolicy,
   EmployeeAutonomyService,
   AutonomyEmployment,
@@ -608,11 +623,19 @@ const PROVIDERS: Provider[] = [
   OpenFindings,
   ResponsibilitiesService,
   WorkStarts,
+  OwnWork,
   RunOnce,
   StartApprovals,
+  // (where they look: Orbit Web itself, what Automation's sources are sent, and the owner's Orbit Today where they let it)
+  Places,
+  WebhookEvents,
+  ProviderEvents,
+  MessageEvents,
+  { provide: EVENT_READERS, useFactory: (...readers: EventReader[]) => readers, inject: [WebhookEvents, ProviderEvents, MessageEvents] },
   OrbitSource,
   EventSourceSource,
-  { provide: WORK_SOURCES, useFactory: (...sources: WorkSource[]) => sources, inject: [OrbitSource, EventSourceSource] },
+  TodaySource,
+  { provide: WORK_SOURCES, useFactory: (...sources: WorkSource[]) => sources, inject: [OrbitSource, EventSourceSource, TodaySource] },
   Watching,
   Standings,
   Looking,

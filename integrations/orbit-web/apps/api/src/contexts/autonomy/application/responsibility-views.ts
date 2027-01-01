@@ -96,7 +96,7 @@ export class ResponsibilityViews {
       const grant = grants.get(r.id) ?? null;
       const granted = covers(grant, r.digest, now);
       // (Of one that is off nothing is read, and so nothing fails.)
-      const sources = r.state === "enabled" || r.state === "paused" ? (reads.get(r.id) ?? []).map(({ source, readAt, failing }) => ({ source, readAt, failing })) : [];
+      const sources = r.state === "enabled" || r.state === "paused" ? (reads.get(r.id) ?? []).map(({ source, readAt, failing, missing }) => ({ source, readAt, failing, missing })) : [];
       return {
         id: r.id, employeeId: e.id, employeeName: e.name, state: r.state,
         standing: responsibilityStanding(r, standing, { ...use, granted, failing: sources.some((x) => x.failing !== null) }, now),

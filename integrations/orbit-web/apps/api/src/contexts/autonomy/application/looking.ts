@@ -18,9 +18,11 @@ import { inTurn, looksFrom, nextLook, owed } from "../domain/looks.js";
 import { isByHand, type Found, type Occurrence } from "../domain/occurrence.js";
 import { covers } from "../domain/responsibility.js";
 import { missedOf, TIME, timeFound, timesMissed } from "../domain/time-findings.js";
+import { TODAY } from "../domain/today-findings.js";
 import { OccurrencesRepository } from "../infrastructure/occurrences.repository.js";
 import { ResponsibilitiesRepository, type Look } from "../infrastructure/responsibilities.repository.js";
 import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
+import { TodayFindings } from "../infrastructure/today-findings.repository.js";
 import { OpenFindings, type Since } from "./open-findings.js";
 import { ResponsibilityViews } from "./responsibility-views.js";
 import { Standings, type Stand } from "./standings.js";
@@ -60,6 +62,7 @@ export class Looking {
     @Inject(ResponsibilitiesRepository) private readonly responsibilities: ResponsibilitiesRepository,
     @Inject(OccurrencesRepository) private readonly occurrences: OccurrencesRepository,
     @Inject(SourceReadsRepository) private readonly reads: SourceReadsRepository,
+    @Inject(TodayFindings) private readonly today: TodayFindings,
     @Inject(ResponsibilityViews) private readonly views: ResponsibilityViews,
     @Inject(Standings) private readonly standings: Standings,
     @Inject(Watching) private readonly watching: Watching,
@@ -119,7 +122,7 @@ export class Looking {
     // (What it does not get to is not read, and so not lost: it is there when there is room for it.)
     if ((await this.occurrences.openCount(orbitId, r.id)) >= MAX_OPEN) return this.over(orbitId, look, now + LATER_MS, now);
     const kept = (await this.reads.of(orbitId, [r.id])).get(r.id) ?? [];
-    const seen = await this.watching.look({ orbitId, r, e: s.e, works: s.settings, now }, kept, Date.now());
+    const seen = await this.watching.look({ orbitId, r, e: s.e, works: s.settings, readsToday: s.settings.readsToday, now }, kept);
     await this.db.tx(() => this.keep(taken, seen));
   }
 
@@ -134,16 +137,24 @@ export class Looking {
     await this.watching.keep(orbitId, r.id, seen.sources, at);
     // (What has become so is looked at again and again: what is none of its business now may be later, and is not written
     // down before it is.)
-    const found = r.document.trigger.kind === "condition" ? seen.found.filter((f) => isItsBusiness(r.document, f)) : seen.found;
+    const found = await this.stillKept(orbitId, r.document.trigger.kind === "condition" ? seen.found.filter((f) => isItsBusiness(r.document, f)) : seen.found);
     if ((await this.news(orbitId, look, found, now)) > 0) await this.outbox.touched(orbitId, ["autonomy"]);
   }
 
-  // What was not found before, written down; what was found about the same thing before, and is open, gives way to it.
+  // (What Orbit Today let go of since it was read is not written down here.)
+  private async stillKept(orbitId: string, found: readonly Found[]): Promise<Found[]> {
+    const kept = await this.today.kept(orbitId, found.flatMap((f) => (f.source === TODAY && f.entry !== null ? [f.entry] : [])));
+    return found.filter((f) => f.source !== TODAY || (f.entry !== null && kept.has(f.entry)));
+  }
+
+  // What was not found before, written down; what was found about the same thing before, and is open, gives way to it. (That
+  // nothing was to be done about it holds only for as long as it stands as it did.)
   private async news(orbitId: string, look: Look, found: readonly Found[], now: number): Promise<number> {
     if (found.length === 0) return 0;
-    const { id } = look.responsibility;
+    const { id, document } = look.responsibility;
     const since: Since = { orbitId, by: BY_ITSELF, at: iso(now) };
-    const old = new Set((await this.occurrences.gaveWay(orbitId, id, [...new Set(found.map((f) => f.subject))], iso(now - OVER_AGAIN_MS))).map((x) => `${x.subject}\n${x.round}`));
+    const old = await this.outdone(orbitId, id, found, now);
+    await this.occurrences.foundAgain(orbitId, id, found.filter((f) => isItsBusiness(document, f)), since.at, BY_ITSELF);
     const open = await this.occurrences.open(orbitId, id);
     let n = 0;
     for (const f of found) {
@@ -152,6 +163,13 @@ export class Looking {
       for (const o of open.filter((x) => x.subject === f.subject && x.round !== f.round && !isByHand(x))) await this.findings.giveWay(since, o, "newer");
     }
     return n;
+  }
+
+  // What gave way to something newer already. (Only Orbit Web's own journal is read line by line, and some of its lines
+  // twice: whatever else is found is found as it stands now, also where it is again what it was before.)
+  private async outdone(orbitId: string, id: string, found: readonly Found[], now: number): Promise<Set<string>> {
+    const lines = found.filter((f) => f.source === "orbit").map((f) => f.subject);
+    return new Set(lines.length === 0 ? [] : (await this.occurrences.gaveWay(orbitId, id, [...new Set(lines)], iso(now - OVER_AGAIN_MS))).map((x) => `${x.subject}\n${x.round}`));
   }
 
   private found(orbitId: string, { responsibility: r }: Look, f: Found, at: string): Promise<Occurrence | null> {

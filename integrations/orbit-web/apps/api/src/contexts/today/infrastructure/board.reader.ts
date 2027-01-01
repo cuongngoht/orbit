@@ -28,6 +28,8 @@ const NOT_OF_THE_ITEM = "('access_lost', 'access_back')";
 // Beside what the list shows of an item, what only its own page does.
 export interface ItemRecord {
   found: FoundItem;
+  // What it is at its provider, whatever it is called (domain/scopes.ts).
+  objectKey: string;
   baseRef: string | null;
   headSha: string | null;
   fork: boolean;
@@ -77,6 +79,7 @@ const recordOf = (r: Row): ItemRecord => ({
     mission: null,
     prepared: maybe(r.prepared) as TodayPrepared | null,
   },
+  objectKey: String(r.object_key),
   baseRef: maybe(r.base_ref),
   headSha: maybe(r.head_sha),
   fork: r.is_fork === true,

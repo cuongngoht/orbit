@@ -147,7 +147,7 @@ export class Turns {
       await this.governance.holdChain(actor);
       const c = await this.held(s, now);
       if (c === null) return;
-      const after = (await this.notNow(c, s)) ?? (await this.decided(c, s, against));
+      const after = await this.goesOn(c, s, against);
       await this.outbox.touched(s.orbitId, ["autonomy"]);
       if (after.state === "LINKED" || after.state === "WAITING_APPROVAL") await this.governance.recorded(actor, COMMAND, "occurrence", after.id, after.version, after.state === "LINKED" ? `mission ${after.missionId} begun` : "waits for an approval to begin");
     });
@@ -162,15 +162,16 @@ export class Turns {
     return { orbitId, o, r, s: stand, started: await this.views.started(orbitId, r.id), now };
   }
 
-  // Why it does not begin after all, written down (null: it may).
-  private async notNow(c: Case, s: Start): Promise<Occurrence | null> {
-    const { orbitId, o, now } = c;
-    if (s.digest !== c.r.digest) return this.occurrences.step(orbitId, o, "DEFERRED", "sweep", { decision: "DEFER", reason: reasonOf("changed", "What its responsibility says changed meanwhile."), dueAt: iso(now) }, iso(now), BY_ITSELF);
-    const v = await this.judging.still(c);
-    if (v.to !== "READY") return this.judging.say(c, o, v);
-    const held = (await this.employeeHeld(orbitId, c.s, now)) ?? (await this.responsibilityHeld(orbitId, c.s, o));
+  // It begins, as it stands now -- or why it does not after all is written down.
+  private async goesOn(taken: Case, s: Start, against: ConnectorRefusals): Promise<Occurrence> {
+    const { orbitId, now } = taken;
+    if (s.digest !== taken.r.digest) return this.occurrences.step(orbitId, taken.o, "DEFERRED", "sweep", { decision: "DEFER", reason: reasonOf("changed", "What its responsibility says changed meanwhile."), dueAt: iso(now) }, iso(now), BY_ITSELF);
+    const { c, verdict } = await this.judging.still(taken);
+    if (verdict.to !== "READY") return this.judging.say(c, taken.o, verdict);
+    const held = (await this.employeeHeld(orbitId, c.s, now)) ?? (await this.responsibilityHeld(orbitId, c.s, c.o));
     // (Something was before it after all: it waits for its turn again, like everything that is ready.)
-    return held === null ? null : this.occurrences.step(orbitId, o, "READY", "sweep", { decision: "CREATE_NEW_WORK", reason: held.reason, dueAt: iso(held.until ?? now + LATER_MS) }, iso(now), { ...BY_ITSELF, again: true });
+    if (held !== null) return this.occurrences.step(orbitId, c.o, "READY", "sweep", { decision: "CREATE_NEW_WORK", reason: held.reason, dueAt: iso(held.until ?? now + LATER_MS) }, iso(now), { ...BY_ITSELF, again: true });
+    return this.decided(c, { ...s, o: c.o }, against);
   }
 
   // What the policy says of it, and whoever has to be asked first -- or its mission.

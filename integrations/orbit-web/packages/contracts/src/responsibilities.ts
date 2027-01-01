@@ -352,11 +352,13 @@ export interface ResponsibilityStandingView {
   until: string | null;
 }
 
-// How one of its sources stands: `failing` is not "nothing found".
+// How one of its sources stands: `failing` is not "nothing found", and neither is `missing` -- what of it was not read the
+// last time although the rest was, in words (null: nothing).
 export interface ResponsibilitySourceHealth {
   source: string;
   readAt: string | null;
   failing: { since: string; times: number; words: string; retryAt: string | null } | null;
+  missing: string | null;
 }
 
 export interface ResponsibilityView {

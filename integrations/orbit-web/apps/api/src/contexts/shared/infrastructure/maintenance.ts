@@ -8,7 +8,8 @@
 //                               those below their consumer's cursor, which is never read again), idempotency keys past
 //                               their expiry, finished jobs after 14 days, the Enterprise API's rate windows an hour
 //                               past their minute, what an incoming event said (its fields) 30 days after it came --
-//                               once nothing still to be carried out reads it -- and the event's row itself (with what
+//                               once nothing still to be carried out reads it, and but for the newest word on an issue
+//                               or a work item that is open (0.9.1) -- and the event's row itself (with what
 //                               its rules made of it) after 400 days: until then the row is what keeps the same event
 //                               sent again from being taken twice (a GitHub delivery carries no time its signature
 //                               covers). An event whose execution still waits, or whose mission is still open, is kept
@@ -158,13 +159,19 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
       [new Date(now.getTime() - RATE_WINDOWS_KEPT_MS).toISOString()],
     );
     // What an incoming event said, once no execution still to be carried out (nor its evaluation) reads it: an execution
-    // waiting for the owner keeps its own input.
+    // waiting for the owner keeps its own input. The newest word on an issue or a work item that is open stays as long as
+    // it is that: how long something has been open is asked of it (0.9.1).
     const eventFields = await this.batched(
-      `UPDATE automation.incoming_events SET projection = NULL, projection_cleared_at = $2 WHERE (account_id, id) IN (
-         SELECT e.account_id, e.id FROM automation.incoming_events e
-          WHERE e.received_at < $1 AND e.projection IS NOT NULL AND e.state <> 'received'
-            AND NOT EXISTS (SELECT 1 FROM automation.trigger_executions x WHERE x.account_id = e.account_id AND x.incoming_event_id = e.id AND x.state = 'pending')
-          LIMIT ${BATCH})`,
+      `UPDATE automation.incoming_events x SET projection = NULL, projection_cleared_at = COALESCE(x.projection_cleared_at, $2), news = CASE WHEN o.stays THEN x.news END
+         FROM (SELECT * FROM (
+                 SELECT e.account_id, e.id, e.projection IS NOT NULL AS fields, e.news IS NOT NULL AS word,
+                        e.news IS NOT NULL AND (e.news->>'open')::boolean AND e.news->>'kind' IN ('issue', 'work_item')
+                          AND NOT EXISTS (SELECT 1 FROM automation.incoming_events n WHERE n.account_id = e.account_id AND n.source_id = e.source_id AND n.thing = e.thing AND n.news IS NOT NULL AND (n.thing_at, n.received_at, n.id) > (e.thing_at, e.received_at, e.id)) AS stays
+                   FROM automation.incoming_events e
+                  WHERE e.received_at < $1 AND (e.projection IS NOT NULL OR e.news IS NOT NULL) AND e.state <> 'received'
+                    AND NOT EXISTS (SELECT 1 FROM automation.trigger_executions x WHERE x.account_id = e.account_id AND x.incoming_event_id = e.id AND x.state = 'pending')) old
+                WHERE fields OR (word AND NOT stays) LIMIT ${BATCH}) o
+        WHERE x.account_id = o.account_id AND x.id = o.id`,
       [new Date(now.getTime() - EVENT_FIELDS_KEPT_DAYS * DAY_MS).toISOString(), now.toISOString()],
     );
     // The event's row (and what its rules made of it) once it is past the time a sender might send it again -- and once

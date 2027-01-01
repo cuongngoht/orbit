@@ -5,10 +5,10 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { AutonomyOccurrenceState, FailureClass, WorkDecision } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { notDeleting } from "../../../infra/db/company-fence.js";
-import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
+import { Db, jsonParam, type Param, type Row } from "../../../infra/db/db.js";
 import { stale } from "../../shared/domain.js";
 import { moved, STEPS, type Found, type Gathering, type Mover, type Occurrence, type OccurrenceFacts, type Shows } from "../domain/occurrence.js";
-import type { Reason } from "../domain/reasons.js";
+import { reasonOf, type Reason } from "../domain/reasons.js";
 
 const s = (v: unknown): string => String(v);
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : s(v));
@@ -32,6 +32,7 @@ const occurrenceOf = (r: Row): Occurrence => ({
   correlationId: s(r.correlation_id),
   causalDepth: Number(r.causal_depth),
   reference: s(r.reference),
+  repositories: r.repositories as string[],
   gathered: (r.gathered ?? null) as Gathering | null,
   failures: Number(r.failures),
   state: s(r.state) as AutonomyOccurrenceState,
@@ -132,7 +133,7 @@ export class OccurrencesRepository {
   async gatherings(orbitId: string, responsibilityId: string, limit: number): Promise<Gathering[]> {
     const rows = await this.db.query(
       `SELECT gathered FROM autonomy.occurrences
-        WHERE account_id = $1 AND responsibility_id = $2 AND what = 'time' AND gathered IS NOT NULL AND (state = 'LINKED' OR (state = 'NO_ACTION' AND reason_code IN ('nothing_found', 'observed', 'declined')))
+        WHERE account_id = $1 AND responsibility_id = $2 AND what IN ('time', 'manual') AND gathered IS NOT NULL AND (state = 'LINKED' OR (state = 'NO_ACTION' AND reason_code IN ('nothing_found', 'observed', 'declined')))
         ORDER BY found_at DESC, settled_at DESC, id LIMIT $3`,
       [orbitId, responsibilityId, limit],
     );
@@ -149,10 +150,10 @@ export class OccurrencesRepository {
   async found(orbitId: string, of: { responsibilityId: string; employeeId: string; revision: number }, f: Found, at: string, note: StepNote = BY_ITSELF): Promise<Occurrence | null> {
     return this.db.tx(async () => {
       const r = await this.db.one(
-        `INSERT INTO autonomy.occurrences (id, account_id, responsibility_id, employee_id, revision, subject, round, what, work_type, title, url, facts, source, entry, correlation_id, causal_depth, reference, state, due_at, found_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'DISCOVERED', $18, $18, $18)
+        `INSERT INTO autonomy.occurrences (id, account_id, responsibility_id, employee_id, revision, subject, round, what, work_type, title, url, facts, source, entry, correlation_id, causal_depth, reference, repositories, state, due_at, found_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'DISCOVERED', $19, $19, $19)
          ON CONFLICT (account_id, responsibility_id, subject, round) WHERE state <> 'SUPERSEDED' DO NOTHING RETURNING *`,
-        [randomUUID(), orbitId, of.responsibilityId, of.employeeId, of.revision, f.subject, f.round, f.what, f.workType, f.title, f.url, jsonParam(f.facts), f.source, f.entry, f.correlationId, f.causalDepth, f.reference, at],
+        [randomUUID(), orbitId, of.responsibilityId, of.employeeId, of.revision, f.subject, f.round, f.what, f.workType, f.title, f.url, jsonParam(f.facts), f.source, f.entry, f.correlationId, f.causalDepth, f.reference, f.repositories, at],
       );
       if (r === null) return null;
       const o = occurrenceOf(r);
@@ -168,9 +169,9 @@ export class OccurrencesRepository {
     return this.db.tx(async () => {
       const r = await this.db.one(
         `UPDATE autonomy.occurrences SET state = $4, decision = $5, reason_code = $6, reason = $7, failure = $8, due_at = $9, taken_by = $10, tries = $11, authorization_id = $12, approval_id = $13, mission_id = $14, began_at = $15,
-                settled_at = $16, updated_at = $17, revision = $18, gathered = $19, failures = $20, version = version + 1
+                settled_at = $16, updated_at = $17, revision = $18, gathered = $19, failures = $20, title = $21, url = $22, facts = $23, version = version + 1
           WHERE account_id = $1 AND id = $2 AND version = $3 RETURNING *`,
-        [orbitId, o.id, o.version, n.state, n.decision, n.reason?.code ?? null, n.reason?.words ?? null, n.failure, n.dueAt, n.takenBy, n.tries, n.authorizationId, n.approvalId, n.missionId, n.beganAt, n.settledAt, at, n.revision, n.gathered === null ? null : jsonParam(n.gathered), n.failures],
+        [orbitId, o.id, o.version, n.state, n.decision, n.reason?.code ?? null, n.reason?.words ?? null, n.failure, n.dueAt, n.takenBy, n.tries, n.authorizationId, n.approvalId, n.missionId, n.beganAt, n.settledAt, at, n.revision, n.gathered === null ? null : jsonParam(n.gathered), n.failures, n.title, n.url, jsonParam(n.facts)],
       );
       if (r === null) throw stale("What was found has moved on meanwhile.", { id: o.id });
       const after = occurrenceOf(r);
@@ -258,26 +259,28 @@ export class OccurrencesRepository {
   }
 
   // Something changed that what waits may have waited for: it is looked at again now. `of`: whose -- an employee's, a
-  // responsibility's, or the whole account's -- and, of what could not go on, for a failure of which kind; `afresh`: what
+  // department's, a responsibility's, or the whole account's -- and, of what could not go on, for a failure of which kind; `afresh`: what
   // failed before is no reason to wait longer. (Rows are held in one order, whoever wakes what.)
   //
   // Whoever decides that something of an employee waits holds its profile from before it asks until that is written, and
   // whoever wakes it holds the same: so what changed is either seen by who decides, or finds it waiting. It is never
   // missed between the two.
-  async wake(orbitId: string, of: { employeeId?: string; responsibilityId?: string; failures?: readonly FailureClass[] }, states: readonly AutonomyOccurrenceState[], at: string, afresh = false): Promise<number> {
+  async wake(orbitId: string, of: { employeeId?: string; departmentId?: string; responsibilityId?: string; failures?: readonly FailureClass[] }, states: readonly AutonomyOccurrenceState[], at: string, afresh = false): Promise<number> {
     return this.db.tx(async () => {
-      await this.db.query(
-        `SELECT 1 FROM autonomy.profiles
-          WHERE account_id = $1 AND ($2::uuid IS NULL OR employee_id = $2) AND ($3::uuid IS NULL OR employee_id = (SELECT employee_id FROM autonomy.responsibilities WHERE account_id = $1 AND id = $3)) ORDER BY employee_id FOR UPDATE`,
-        [orbitId, of.employeeId ?? null, of.responsibilityId ?? null],
+      const held = await this.db.query(
+        `SELECT employee_id FROM autonomy.profiles
+          WHERE account_id = $1 AND ($2::uuid IS NULL OR employee_id = $2) AND ($3::uuid IS NULL OR employee_id = (SELECT employee_id FROM autonomy.responsibilities WHERE account_id = $1 AND id = $3))
+            AND ($4::uuid IS NULL OR employee_id IN (SELECT id FROM workforce.employees WHERE account_id = $1 AND department_id = $4)) ORDER BY employee_id FOR UPDATE`,
+        [orbitId, of.employeeId ?? null, of.responsibilityId ?? null, of.departmentId ?? null],
       );
+      if (held.length === 0) return 0;
       return this.db.run(
         `UPDATE autonomy.occurrences SET due_at = $5, failures = CASE WHEN $6::boolean THEN 0 ELSE failures END
           WHERE account_id = $1 AND id IN (
             SELECT id FROM autonomy.occurrences
-             WHERE account_id = $1 AND settled_at IS NULL AND state = ANY($4) AND (due_at IS NULL OR due_at > $5)
-               AND ($2::uuid IS NULL OR employee_id = $2) AND ($3::uuid IS NULL OR responsibility_id = $3) AND ($7::text[] IS NULL OR failure = ANY($7)) ORDER BY id FOR NO KEY UPDATE)`,
-        [orbitId, of.employeeId ?? null, of.responsibilityId ?? null, states, at, afresh, of.failures ?? null],
+             WHERE account_id = $1 AND settled_at IS NULL AND state = ANY($3) AND (due_at IS NULL OR due_at > $5)
+               AND employee_id = ANY($2::uuid[]) AND ($4::uuid IS NULL OR responsibility_id = $4) AND ($7::text[] IS NULL OR failure = ANY($7)) ORDER BY id FOR NO KEY UPDATE)`,
+        [orbitId, held.map((r) => s(r.employee_id)), states, of.responsibilityId ?? null, at, afresh, of.failures ?? null],
       );
     });
   }
@@ -292,14 +295,27 @@ export class OccurrencesRepository {
   // What an employee only observed of what may still be so: it may begin work from now on, so that is found again (what
   // happened stays what it was).
   async observedNoMore(orbitId: string, employeeId: string, at: string, by: StepNote["by"]): Promise<void> {
-    const why = "Its employee may begin work now: what is still so is found again.";
+    const why = reasonOf("changed", "Its employee may begin work now: what is still so is found again.");
+    await this.nothingNoMore(orbitId, { sql: "employee_id = $7 AND reason_code = 'observed' AND what = 'condition'", params: [employeeId] }, why, at, by);
+  }
+
+  // What was none of its responsibility's business, or was not so any more, and is found again as something that is: what was
+  // said of it then is no answer to how it stands now.
+  async foundAgain(orbitId: string, responsibilityId: string, found: readonly Pick<Found, "subject" | "round">[], at: string, by: StepNote["by"]): Promise<void> {
+    if (found.length === 0) return;
+    const which = "responsibility_id = $7 AND reason_code IN ('not_matching', 'no_longer_so') AND (subject, round) IN (SELECT * FROM unnest($8::text[], $9::text[]))";
+    await this.nothingNoMore(orbitId, { sql: which, params: [responsibilityId, found.map((f) => f.subject), found.map((f) => f.round)] }, reasonOf("found_again"), at, by);
+  }
+
+  // Nothing was done about these, and that is not the last word on them after all.
+  private async nothingNoMore(orbitId: string, which: { sql: string; params: readonly Param[] }, why: Reason, at: string, by: StepNote["by"]): Promise<void> {
     await this.db.query(
       `WITH past AS (
-         UPDATE autonomy.occurrences SET state = 'SUPERSEDED', decision = NULL, reason_code = 'changed', reason = $4, updated_at = $3, version = version + 1
-          WHERE account_id = $1 AND employee_id = $2 AND state = 'NO_ACTION' AND reason_code = 'observed' AND what = 'condition' RETURNING *)
+         UPDATE autonomy.occurrences SET state = 'SUPERSEDED', decision = NULL, reason_code = $3, reason = $4, updated_at = $2, version = version + 1
+          WHERE account_id = $1 AND state = 'NO_ACTION' AND ${which.sql} RETURNING *)
        INSERT INTO autonomy.decisions (account_id, occurrence_id, responsibility_id, employee_id, revision, from_state, to_state, decision, reason_code, reason, evidence, by_kind, by_id, at)
-       SELECT account_id, id, responsibility_id, employee_id, revision, 'NO_ACTION', state, NULL, reason_code, reason, '{}', $5, $6, $3 FROM past`,
-      [orbitId, employeeId, at, why, by.kind, by.id],
+       SELECT account_id, id, responsibility_id, employee_id, revision, 'NO_ACTION', state, NULL, reason_code, reason, '{}', $5, $6, $2 FROM past`,
+      [orbitId, at, why.code, why.words, by.kind, by.id, ...which.params],
     );
   }
 

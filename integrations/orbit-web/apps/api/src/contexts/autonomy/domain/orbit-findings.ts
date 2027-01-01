@@ -94,7 +94,7 @@ const cut = (text: string, max = 300): string => {
 };
 const known = (f: Record<string, OccurrenceFacts[string] | undefined>): OccurrenceFacts => Object.fromEntries(Object.entries(f).filter((e): e is [string, OccurrenceFacts[string]] => e[1] !== undefined && e[1] !== null));
 
-const ORBIT = { url: null, source: "orbit" } as const;
+const ORBIT = { url: null, source: "orbit" as const, repositories: [] as string[] };
 
 const factsOf = (w: WorkFact, f: For, since: string): OccurrenceFacts => known({
   state: w.root && w.missionState !== "open" ? w.missionState : w.state.toLowerCase(), priority: w.priority, employee: w.employee, department: w.department ?? undefined, hours: hoursOf(since, f.now),

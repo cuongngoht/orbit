@@ -1,8 +1,9 @@
 // WHEN A RESPONSIBILITY IS LOOKED AT NEXT, AND WHICH OF ITS TIMES ARE OWED (pure: every instant is given, none is read).
 //
 // Nothing is looked at that could find nothing: what waits for an event is looked at when one comes, what comes by the hour
-// at its next time, and only what has to become true by itself is looked at again and again -- while its employee works. What
-// nobody may look at now has no next time at all, until a person changes what is in its way.
+// at its next time, and only what has to become true by itself is looked at again and again -- while its employee works. (An
+// event's sources are asked now and then although nothing came: that there is no news is only known of somebody who is
+// there to tell it.) What nobody may look at now has no next time at all, until a person changes what is in its way.
 import type { AutonomyStandingView, ResponsibilityTrigger, TimeRule } from "@orbit-web/contracts";
 import { looksAgain } from "./profile.js";
 import { hasEnded, type Responsibility } from "./responsibility.js";
@@ -11,6 +12,8 @@ import { worksFrom, type WorkingTime } from "./working-time.js";
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
+// How often the sources of events are asked whether they are there (minutes).
+const ANYWAY = 60;
 
 // From when on it may be looked at, as things are: now, or later by itself (null: a person has to change something first).
 export function looksFrom(r: Pick<Responsibility, "state" | "pause" | "document" | "problems">, f: { granted: boolean; started: number }, employee: AutonomyStandingView, now: number): number | null {
@@ -57,10 +60,8 @@ export function nextLook(t: ResponsibilityTrigger, n: Next): number | null {
   if (n.from === null || t.kind === "manual") return null;
   const wanted = (): number | null => {
     if (t.kind === "time") return nextDues(t.rule, t.timezone, n.works, n.since, 1)[0]?.at ?? null;
-    const again = sooner(n.retryAt, n.moreAt);
-    if (t.kind === "event") return again;
-    const every = t.everyMinutes * MINUTE;
-    return sooner(again, worksFrom(n.works, n.now + every + apart(n.id, Math.min(every / 10, 5 * MINUTE))));
+    const every = (t.kind === "event" ? ANYWAY : t.everyMinutes) * MINUTE;
+    return sooner(sooner(n.retryAt, n.moreAt), worksFrom(n.works, n.now + every + apart(n.id, Math.min(every / 10, 5 * MINUTE))));
   };
   const at = wanted();
   return at === null ? null : Math.max(at, n.from);

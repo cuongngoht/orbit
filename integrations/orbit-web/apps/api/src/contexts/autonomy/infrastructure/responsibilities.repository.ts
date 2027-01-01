@@ -100,6 +100,17 @@ const authorizationOf = (r: Row): Authorization => ({
   endReason: text(r.end_reason),
 });
 
+const revisionOf = (r: Row): ResponsibilityRevision => ({
+  revision: Number(r.revision),
+  employeeId: s(r.employee_id),
+  document: r.document as ResponsibilityDocument,
+  digest: s(r.digest),
+  material: r.material === true,
+  reason: s(r.reason),
+  by: s(r.created_by),
+  at: iso(r.created_at),
+});
+
 // A lease on one responsibility's look.
 export interface Look {
   responsibility: Responsibility;
@@ -183,7 +194,17 @@ export class ResponsibilitiesRepository {
   // What it said, newest first.
   async revisions(orbitId: string, id: string, only: number | null = null): Promise<ResponsibilityRevision[]> {
     const rows = await this.db.query("SELECT * FROM autonomy.responsibility_revisions WHERE account_id = $1 AND responsibility_id = $2 AND ($3::int IS NULL OR revision = $3) ORDER BY revision DESC LIMIT 200", [orbitId, id, only]);
-    return rows.map((r) => ({ revision: Number(r.revision), employeeId: s(r.employee_id), document: r.document as ResponsibilityDocument, digest: s(r.digest), material: r.material === true, reason: s(r.reason), by: s(r.created_by), at: iso(r.created_at) }));
+    return rows.map(revisionOf);
+  }
+
+  // What the responsibility said that this mission was begun for, when it was (null: none began it).
+  async behind(orbitId: string, missionId: string): Promise<ResponsibilityRevision | null> {
+    const r = await this.db.one(
+      `SELECT v.* FROM autonomy.occurrences o JOIN autonomy.responsibility_revisions v ON v.account_id = o.account_id AND v.responsibility_id = o.responsibility_id AND v.revision = o.revision
+        WHERE o.account_id = $1 AND o.mission_id = $2 AND o.began_at IS NOT NULL`,
+      [orbitId, missionId],
+    );
+    return r === null ? null : revisionOf(r);
   }
 
   // ---- a person's yes ----------------------------------------------------------------------------------------------
@@ -273,6 +294,20 @@ export class ResponsibilitiesRepository {
           SELECT r.id FROM autonomy.responsibilities r JOIN autonomy.profiles p ON p.account_id = r.account_id AND p.employee_id = r.employee_id AND p.enabled
            WHERE r.account_id = $1 AND r.listens && $2::text[] AND (r.state = 'enabled' OR (r.state = 'paused' AND r.paused_until IS NOT NULL)) AND (r.expires_at IS NULL OR r.expires_at > $3) ORDER BY r.id FOR NO KEY UPDATE OF r)`,
       [orbitId, names, at],
+    );
+  }
+
+  // What employees may know is not what it was -- one's, a department's, everybody's: whoever could not read all it watches is
+  // looked at again soon.
+  async stirBehind(orbitId: string, whose: { employeeId?: string; departmentId?: string }, at: string): Promise<number> {
+    return this.db.run(
+      `UPDATE autonomy.responsibilities SET wakes = wakes + 1, next_look_at = GREATEST(LEAST(next_look_at, $2::timestamptz), not_before)
+        WHERE account_id = $1 AND next_look_at IS NOT NULL AND id IN (
+          SELECT r.id FROM autonomy.responsibilities r JOIN workforce.employees e ON e.account_id = r.account_id AND e.id = r.employee_id
+           WHERE r.account_id = $1 AND ($3::uuid IS NULL OR e.id = $3) AND ($4::uuid IS NULL OR e.department_id = $4)
+             AND EXISTS (SELECT 1 FROM autonomy.source_reads x WHERE x.account_id = r.account_id AND x.responsibility_id = r.id AND (x.failing_since IS NOT NULL OR x.missing IS NOT NULL))
+           ORDER BY r.id FOR NO KEY UPDATE OF r)`,
+      [orbitId, at, whose.employeeId ?? null, whose.departmentId ?? null],
     );
   }
 

@@ -6,8 +6,9 @@
 //   2  would it go round in a circle: its own work, or the end of a long chain of work that began by itself
 //   3  is it what the responsibility is for: its kinds of work, its conditions
 //   4  is it not the time: a pause, its employee's hours
-//   5  is there anything to do: what its sources say there is, where it is about several things
-//   6  may it begin: its employee only observes, nobody said yes, something it needs is not there
+//   5  is it still so: it is closed since, or somebody else's, or its employee may not know of it any more
+//   6  is there anything to do: what its sources say there is, where it is about several things
+//   7  may it begin: its employee only observes, nobody said yes, something it needs is not there
 import { AUTOMATION_LIMITS, type AutonomyStandingView, type FailureClass, type ResponsibilityDocument, type WorkDecision, type WorkType } from "@orbit-web/contracts";
 import { evaluateConditions } from "../../automation/domain/conditions.js";
 import { backoff } from "./looks.js";
@@ -80,10 +81,25 @@ export function firstLook(s: Seen): Verdict | null {
   return null;
 }
 
+// What where it was found says of it now: it is not so any more; it is, and how it stands now where that can be said; its
+// employee may not know of it any more; or nobody can say.
+export type Fresh = Pick<Occurrence, "title" | "url" | "facts">;
+export type Now = { so: false; why?: string } | { so: true; is?: Fresh } | { barred: string } | { failing: string };
+
+// How long it waits before somebody is asked again who could not say.
+const CANNOT_SAY = 10 * 60_000;
+
+// Question 5.
+export function stillSo(n: Now, now: number): Verdict | null {
+  if ("barred" in n) return { to: "BLOCKED", reason: reasonOf("no_access", n.barred), failure: "AUTHORIZATION", until: null };
+  if ("failing" in n) return { to: "DEFERRED", reason: reasonOf("source_unavailable", n.failing), until: now + CANNOT_SAY };
+  return n.so ? null : nothing(reasonOf("no_longer_so", n.why));
+}
+
 // What its sources say there is to do (null: it is about what was found, and nothing else), or that one of them cannot say.
 export type Gathered = Gathering | { failing: string; retryAt: number } | null;
 
-// Question 5.
+// Question 6.
 export function anythingToDo(g: Gathered): Verdict | null {
   if (g === null) return null;
   if ("failing" in g) return { to: "DEFERRED", reason: reasonOf("source_unavailable", g.failing), until: g.retryAt };
@@ -107,7 +123,7 @@ const PERMANENT = ["autonomy_not_possible", "responsibility_unreadable", "too_ma
 const PASSES = ["autonomy_stopped", "employee_away"];
 export const isOnlyNotNow = (barred: { code: string }): boolean => PASSES.includes(barred.code);
 
-// Question 6.
+// Question 7.
 export function mayBegin(p: Permission, now: number): Verdict {
   if (p.mode === "observe" || p.mode === null) return nothing(reasonOf("observed"));
   if (p.yes === null) return { to: "BLOCKED", reason: reasonOf("no_grant"), failure: "AUTHORIZATION", until: null };

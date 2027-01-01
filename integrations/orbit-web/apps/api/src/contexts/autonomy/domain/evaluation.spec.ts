@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { AutonomyStandingView } from "@orbit-web/contracts";
 import { document, finding } from "../../../testing/autonomy-rows.js";
-import { anythingToDo, asksFirst, failureOf, firstLook, isItsBusiness, isOnlyNotNow, mayBegin, triedAgainAt, type Permission, type Seen, type Verdict } from "./evaluation.js";
+import { anythingToDo, asksFirst, failureOf, firstLook, isItsBusiness, isOnlyNotNow, mayBegin, stillSo, triedAgainAt, type Permission, type Seen, type Verdict } from "./evaluation.js";
 import type { Found, Occurrence } from "./occurrence.js";
 import type { Responsibility } from "./responsibility.js";
 
@@ -66,8 +66,16 @@ test("its conditions ask about what it is and what it is called too", () => {
   assert.deepEqual([all("type", "issue"), all("title", "Issue 1"), all("type", "bug"), all("severity", "high")], [true, true, false, false], "what is not known of it is not so");
 });
 
+test("whether it is still so: what is over ends it, what its employee may not know waits for a person, and who cannot say is asked again", () => {
+  assert.equal(stillSo({ so: true }, NOW), null);
+  assert.equal(stillSo({ so: true, is: finding(2) }, NOW), null);
+  assert.deepEqual([stillSo({ so: false }, NOW), (stillSo({ so: false, why: "Nobody watches it any more." }, NOW) as { reason: { words: string } }).reason.words].map((x) => (typeof x === "string" ? x : code(x))), ["NO_ACTION no_longer_so", "Nobody watches it any more."]);
+  assert.deepEqual(stillSo({ barred: "Mai may not read acme/web." }, NOW), { to: "BLOCKED", reason: { code: "no_access", words: "Mai may not read acme/web." }, failure: "AUTHORIZATION", until: null });
+  assert.deepEqual(stillSo({ failing: "It is paused." }, NOW), { to: "DEFERRED", reason: { code: "source_unavailable", words: "It is paused." }, until: NOW + HOUR / 6 });
+});
+
 describe("whether there is anything to do", () => {
-  const g = (n: number) => ({ items: Array.from({ length: n }, (_, i) => finding(i)), leftOut: 0, until: at(0) });
+  const g = (n: number) => ({ items: Array.from({ length: n }, (_, i) => finding(i)), leftOut: 0, until: at(0), next: {} });
   test("nothing there ends it; a source that cannot be read is not the same as nothing", () => {
     assert.equal(anythingToDo(null), null);
     assert.equal(anythingToDo(g(1)), null);

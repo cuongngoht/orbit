@@ -29,16 +29,19 @@ export interface Found {
   // What its work is called, beside its responsibility's own name: ids, and names Orbit Web checked -- never what somebody
   // outside wrote.
   reference: string;
+  // Which of the company's repositories it is about, by their ids (none: it is about none, or nobody can say).
+  repositories: string[];
 }
 
 // One thing a piece of work is about, where it is about several.
 export type Item = Omit<Found, "entry" | "correlationId">;
-// What was there when its time came: those things, how many more there were than one piece of work is given, and up to when
-// that was read.
+// What was there when its time came (`until`): those things, how many more there were than one piece of work is given, and from
+// where each of its sources is read on the next time.
 export interface Gathering {
   items: Item[];
   leftOut: number;
   until: string;
+  next: Record<string, string>;
 }
 
 export interface Occurrence extends Found {

@@ -31,6 +31,7 @@ export const REASONS = {
   other_work_first: "Something else of its employee's goes first.",
   too_old: "What there is to do was read a while ago: it is read again before it begins.",
   // ---- it cannot go on
+  no_access: "Its employee may not know of it any more.",
   no_grant: "Nobody has said yes to what its responsibility says now.",
   not_ready: "Something it needs is not there.",
   policy_denies: "The account's policy does not let it begin.",
@@ -39,6 +40,7 @@ export const REASONS = {
   ended: "Its responsibility has ended.",
   later_time: "A later time of it came before it began.",
   newer: "Something newer about the same thing was found.",
+  found_again: "It was found again, as it stands now.",
   switched_off: "It was switched off.",
   changed: "What its responsibility may reach or do changed.",
   handed_over: "Its responsibility was handed over to somebody else.",

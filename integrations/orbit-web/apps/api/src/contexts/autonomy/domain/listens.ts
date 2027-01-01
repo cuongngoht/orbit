@@ -9,6 +9,15 @@ import type { ResponsibilityDocument, ResponsibilityEvent, ResponsibilitySource 
 // One of its sources, as it is named wherever something is kept of it.
 export const nameOf = (s: ResponsibilitySource): string => (s.kind === "event_source" ? `event_source:${s.sourceId}` : s.kind);
 
+// When it is, as what a source tells is written down: Orbit Today writes by the clock everybody's day goes by, Automation and
+// Orbit Web's own journal by the computer's. (They are one and the same, but where somebody sets the first one.)
+export interface WrittenAt {
+  clock: string;
+  computer: string;
+}
+export const BY_THE_CLOCK: readonly string[] = ["today"];
+export const writtenAt = (source: string, at: WrittenAt): string => (BY_THE_CLOCK.includes(source) ? at.clock : at.computer);
+
 const isOrbits = (e: ResponsibilityEvent): boolean => e.startsWith("orbit.");
 
 export function listensTo(d: Pick<ResponsibilityDocument, "trigger" | "sources">): string[] {

@@ -26,7 +26,7 @@ import { isOfWork } from "../domain/fitness.js";
 import type { Occurrence } from "../domain/occurrence.js";
 import { cannotHave, CANNOT_WORDS } from "../domain/profile.js";
 import type { Responsibility } from "../domain/responsibility.js";
-import { depthOf, inputOf, titleOf, workOf } from "../domain/work.js";
+import { depthOf, inputOf, titleOf, workedOn, workOf } from "../domain/work.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
 import { ResponsibilityFitness } from "./fitness.service.js";
@@ -66,13 +66,13 @@ export class WorkStarts {
     const said = await this.responsibilities.revision(orbitId, o.responsibilityId, o.revision);
     const e = await this.profiles.employee(orbitId, o.employeeId);
     if (said === null || e === null) return null;
-    return { orbitId, o, e, document: said.document, digest: said.digest, repositories: await this.repositories(orbitId, said.document) };
+    return { orbitId, o, e, document: said.document, digest: said.digest, repositories: await this.repositories(orbitId, said.document, o) };
   }
 
-  // What its work brings along (nothing, where it may read no repository).
-  async repositories(orbitId: string, d: ResponsibilityDocument): Promise<MissionRepositoryRequest[]> {
+  // What its work brings along: of the repositories it names, those it is about (nothing, where it may read no repository).
+  async repositories(orbitId: string, d: ResponsibilityDocument, o: Pick<Occurrence, "repositories">): Promise<MissionRepositoryRequest[]> {
     if (!d.actions.includes("repository.read")) return [];
-    const named = await Promise.all(d.resources.repositories.map((id) => this.catalog.entry(orbitId, id)));
+    const named = await Promise.all(workedOn(d, o).map((id) => this.catalog.entry(orbitId, id)));
     return named.flatMap((r) => (r === null ? [] : [{ source: r.source, id: r.externalId, branch: null }]));
   }
 
@@ -82,15 +82,17 @@ export class WorkStarts {
   }
 
   // What is in the way of a piece of a responsibility's work now, whoever wants it begun (null: nothing). What it watches and
-  // when it looks is not asked: this is about doing it. `started`: how many it has begun, ever.
-  async barred(orbitId: string, r: Responsibility, e: EmployeeOfProfile, started: number): Promise<DomainError | null> {
+  // when it looks is not asked: this is about doing it -- and, of the repositories it names, about those this piece is about.
+  // `started`: how many it has begun, ever.
+  async barred(orbitId: string, r: Responsibility, e: EmployeeOfProfile, o: Pick<Occurrence, "repositories">, started: number): Promise<DomainError | null> {
     const cannot = cannotHave(e);
     if (cannot !== null) return unprocessable("autonomy_not_possible", CANNOT_WORDS[cannot], { reason: cannot });
     if (r.problems.length > 0) return unprocessable("responsibility_unreadable", `What this responsibility says cannot be read (${r.problems.slice(0, 3).join("; ")}): save it again first.`);
     if ((await this.profiles.stop(orbitId)).since !== null) return conflictWith("autonomy_stopped", "The company's emergency stop holds everybody: nothing an employee looks after begins before it is lifted.");
     if (e.employment !== "active" && e.employment !== "probation") return conflictWith("employee_away", `${e.name} does not work now: what it looks after waits until it does.`);
-    if (r.document.actions.includes("repository.read") && r.document.resources.repositories.length > MAX_MISSION_REPOSITORIES) return unprocessable("too_many_repositories", `One piece of work brings at most ${MAX_MISSION_REPOSITORIES} repositories along, and it names ${r.document.resources.repositories.length}: with nothing found that says which, it cannot be run.`);
-    return this.fitness.refusal(orbitId, e, r.document, started, "run", isOfWork);
+    const repositories = workedOn(r.document, o);
+    if (r.document.actions.includes("repository.read") && repositories.length > MAX_MISSION_REPOSITORIES) return unprocessable("too_many_repositories", `One piece of work brings at most ${MAX_MISSION_REPOSITORIES} repositories along, and this one is about ${repositories.length}: with nothing that says which, it cannot be run.`);
+    return this.fitness.refusal(orbitId, e, { ...r.document, resources: { ...r.document.resources, repositories } }, started, "run", isOfWork);
   }
 
   // The account's policy decides whether it may begin (and records the decision).

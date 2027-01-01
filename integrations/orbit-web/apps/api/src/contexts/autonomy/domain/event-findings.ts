@@ -42,6 +42,6 @@ export function saidOf(p: EventProjection | null, asked: readonly string[]): Occ
 export function ofWebhook(e: EventTaken, source: { id: string; name: string }, asked: readonly string[]): Found {
   return {
     subject: `event:${e.id}`, round: "1", what: "webhook.received", workType: "webhook", title: `${source.name}: ${e.eventType}`.slice(0, 300), url: null, facts: saidOf(e.projection, asked),
-    source: `event_source:${source.id}`, entry: e.id, correlationId: e.correlationId ?? `event:${e.id}`, causalDepth: e.causalDepth, reference: source.name.slice(0, 200),
+    source: `event_source:${source.id}`, entry: e.id, correlationId: e.correlationId ?? `event:${e.id}`, causalDepth: e.causalDepth, reference: source.name.slice(0, 200), repositories: [],
   };
 }

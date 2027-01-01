@@ -1,8 +1,10 @@
 // WHERE RESPONSIBILITIES LOOK (0.9.1, ADR 0069): one source of each kind, each asked the same four things -- what happened
-// between two moments, what has become so, what there is now, and whether what was found still is. They read what Orbit Web
-// has: nobody outside is asked here, and nothing is read that its employee may not know. A source that cannot answer says
-// so; it never answers with nothing instead.
+// between two moments, what has become so, what there is now, and how what was found stands now. They read what Orbit Web
+// has: nobody outside is asked here, and nothing is read that its employee may not know now -- that is worked out anew each
+// time. A source that cannot answer says so; it never answers with nothing instead, and one that can only in part says what
+// is missing.
 import type { ResponsibilitySource } from "@orbit-web/contracts";
+import type { Now } from "../domain/evaluation.js";
 import type { ToDo } from "../domain/gathering.js";
 import type { Found, Occurrence } from "../domain/occurrence.js";
 import type { Responsibility } from "../domain/responsibility.js";
@@ -17,13 +19,17 @@ export interface Watch {
   r: Pick<Responsibility, "id" | "document">;
   e: EmployeeOfProfile;
   works: WorkingTime;
+  // Whether it may read its owner's Orbit Today.
+  readsToday: boolean;
   // What the clock says: how old a thing is goes by it.
   now: number;
 }
-// From one moment to another, as things are written down.
+// From one moment to another, as things are written down -- and since when they are anything to it: what came before that
+// did, before it was watched.
 export interface Between {
   from: string;
   until: string;
+  since: string;
 }
 
 export interface Answer<T> {
@@ -33,6 +39,8 @@ export interface Answer<T> {
   cut: boolean;
   // Since when one of its counts is over its number (null: none is).
   trueSince?: string | null;
+  // What of it could not be read, although the rest was: in words (null: nothing).
+  missing?: string | null;
 }
 export type Read<T> = Answer<T> | { failing: string };
 
@@ -49,6 +57,6 @@ export interface WorkSource<S extends ResponsibilitySource = ResponsibilitySourc
   standing(w: Watch, s: S, b: Between, trueSince: string | null): Promise<Read<Found>>;
   // (`cut`: there was more than one look takes, and nobody can say how much.)
   gathered(w: Watch, s: S, b: Between): Promise<Read<ToDo>>;
-  // Whether what was found in it is still so. (What only ever happened, happened.)
-  still(w: Watch, s: S, o: Occurrence): Promise<boolean>;
+  // How what was found in it stands now. (What only ever happened, happened.)
+  now(w: Watch, s: S, o: Occurrence): Promise<Now>;
 }

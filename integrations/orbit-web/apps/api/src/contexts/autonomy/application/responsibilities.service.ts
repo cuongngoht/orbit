@@ -273,7 +273,7 @@ export class ResponsibilitiesService {
   // What it watches from now on (`anew`: it was off, and what happened meanwhile is nothing to it) -- and what it had found
   // and could not go on with is looked at again: a person said yes to it just now.
   private async watch(h: Held, r: Responsibility, anew: boolean): Promise<void> {
-    await this.reads.watch(h.orbitId, r.id, r.document.sources.map(sourceName), new Date().toISOString(), anew);
+    await this.reads.watch(h.orbitId, r.id, r.document.sources.map(sourceName), { clock: h.at, computer: new Date().toISOString() }, anew);
     await this.occurrences.wake(h.orbitId, { responsibilityId: r.id }, ["DEFERRED", "BLOCKED"], h.at, true);
   }
 

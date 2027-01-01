@@ -115,12 +115,15 @@ export class AcceptanceOffice extends TeamsOffice {
 
   // ---- the installation ------------------------------------------------------------------------------------------------------
 
+  // What a test replaced when it began, which every server of it has.
+  private replaced: [unknown, unknown][] = [];
   private own(o: HarnessOptions = {}): HarnessOptions {
-    return { ...o, user: this.an.user, overrides: [[SANDBOX_PROVIDER, this.sandbox]], env: { ...FAST, ORBIT_WEB_GITHUB_URL: `file://${this.toolsGit.root}`, ORBIT_WEB_FACTORY_AUTO_PR: "true", ...o.env } };
+    return { ...o, user: this.an.user, overrides: [[SANDBOX_PROVIDER, this.sandbox], ...this.replaced], env: { ...FAST, ORBIT_WEB_GITHUB_URL: `file://${this.toolsGit.root}`, ORBIT_WEB_FACTORY_AUTO_PR: "true", ...o.env } };
   }
 
   // On a Monday, twenty minutes before eight in Ho Chi Minh City: both have an account, and An a company nobody works in yet.
-  async begins(): Promise<Harness> {
+  async begins(...replaced: [unknown, unknown][]): Promise<Harness> {
+    this.replaced = replaced;
     this.goTo("2038-01-04T00:40:00Z");
     await this.open("Acme", this.own());
     this.an.b = this.b;

@@ -530,7 +530,7 @@ export function connectorsProbe(servers: () => object[] = () => []): (c: FakeChi
   };
 }
 
-const ghApi = (path: string): ((file: string, args: string[]) => boolean) => (file, args) => program("gh", "api")(file, args) && args.some((a) => a === path || a.startsWith(`${path}?`));
+export const ghApi = (path: string): ((file: string, args: string[]) => boolean) => (file, args) => program("gh", "api")(file, args) && args.some((a) => a === path || a.startsWith(`${path}?`));
 
 // What `claude auto-mode defaults` prints, cut to a few entries of its environment.
 export const AUTO_MODE_DEFAULTS = {

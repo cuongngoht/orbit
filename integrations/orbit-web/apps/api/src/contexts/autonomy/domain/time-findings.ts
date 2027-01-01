@@ -15,7 +15,7 @@ type TimeTrigger = Extract<ResponsibilityTrigger, { kind: "time" }>;
 // As the clock on the wall shows it where the rule names its times: "2027-01-04 09:00". (`own`: its employee's zone.)
 const shown = (t: TimeTrigger, own: string, at: number): string => new Date(wallAt(zoneOf(t.rule, t.timezone, own), at)).toISOString().slice(0, 16).replace("T", " ");
 
-const NOTHING_KNOWN = { subject: TIME, what: TIME, workType: null, url: null, source: TIME, entry: null, causalDepth: 0 } as const;
+const NOTHING_KNOWN = { subject: TIME, what: TIME, workType: null, url: null, source: TIME, entry: null, causalDepth: 0, repositories: [] as string[] };
 
 export function timeFound(id: string, t: TimeTrigger, own: string, due: Due): Found {
   const when = shown(t, own, due.at);

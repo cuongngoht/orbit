@@ -65,7 +65,7 @@ export class ResponsibilityFitness {
       on: profile?.enabled === true,
       settings: profile?.settings ?? usualAutonomySettings(zone),
       held: heldOf(access?.map ?? NOTHING_HELD),
-      sources: await Promise.all(sources.map(async (s) => ({ ...s, unread: (await this.rights.gap(orbitId, s, { kind: "employee", employeeId: e.id }))?.words ?? null }))),
+      sources: await Promise.all(sources.map(async (s) => ({ ...s, unread: await this.rights.unread(orbitId, s, e) }))),
       reviewer: reviewer === null ? null : { id: reviewer.id, name: reviewer.name, cannot: cannotHave(reviewer), works: reviewer.employment === "active" || reviewer.employment === "probation" },
       policy: { begins: begins.policy, actions: new Map(says) },
       started,

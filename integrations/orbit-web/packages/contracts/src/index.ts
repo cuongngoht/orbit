@@ -68,3 +68,4 @@ export * from "./company-deletion.js";
 export * from "./autonomy.js";
 export * from "./responsibilities.js";
 export * from "./occurrences.js";
+export * from "./precedence.js";

@@ -448,6 +448,7 @@ export function assignmentView(over: Partial<AssignmentView> = {}): AssignmentVi
     target: { kind: "employee", departmentId: null, departmentName: null, appointmentId: null, appointmentRevision: null },
     reviewedBy: "owner",
     leadName: null,
+    priority: 5,
     planCount: 0,
     questionCount: 0,
     brief: { goal: "Write the Q3 report.", deliverables: [{ name: "q3-report.pdf", required: true }], acceptanceCriteria: ["Totals match the ledger"], dependsOn: [] },

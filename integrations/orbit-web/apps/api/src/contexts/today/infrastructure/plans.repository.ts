@@ -20,9 +20,9 @@ const planOf = (r: Row): KeptPlan => ({
 export class TodayPlanRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
 
-  // Everything the person ever planned something with, by the things' keys.
-  async all(orbitId: string): Promise<Map<string, KeptPlan>> {
-    const rows = await this.db.query(`SELECT ${PLAN} FROM today.personal_states WHERE account_id = $1 AND version > 0`, [orbitId]);
+  // Everything the person ever planned something with, by the things' keys -- or of these things only.
+  async all(orbitId: string, only: readonly string[] | null = null): Promise<Map<string, KeptPlan>> {
+    const rows = await this.db.query(`SELECT ${PLAN} FROM today.personal_states WHERE account_id = $1 AND version > 0 AND ($2::text[] IS NULL OR subject = ANY($2))`, [orbitId, only]);
     return new Map(rows.map((r) => [String(r.subject), planOf(r)]));
   }
 

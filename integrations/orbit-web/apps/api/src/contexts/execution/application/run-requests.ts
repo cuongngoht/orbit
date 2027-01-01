@@ -29,14 +29,22 @@ export class RunRequests {
   // ending, say, or a paused one still stopping) is asked to stop -- and admission starts the new one only once it has
   // ended, as it starts none beside another live run of its employee.
   // `purpose`: why it exists, typed (contracts/scheduling.ts) -- admission orders it by the class that follows from it.
-  // `wake`: the same, in words (kept on it, shown with it). `own`: its employee began the work by itself (0.9.1).
+  // `wake`: the same, in words (kept on it, shown with it). `own`: its employee began the work by itself and nobody waits for
+  // it (0.9.1). (Whether its mission is critical is the mission's to say, whoever asks for the attempt.)
   async request(o: { orbitId: string; assignmentId: string; missionId: string; employeeId: string; fence: number; priority: number; execution: ExecutionProfile; purpose: RunPurpose; wake?: string; own?: boolean }): Promise<RaisedEvent> {
     await this.stop(o.orbitId, o.assignmentId, "replaced");
     const attemptNo = (await this.runs.attempts(o.orbitId, o.assignmentId)) + 1;
     const id = randomUUID();
-    const schedulingClass = schedulingClassOf({ purpose: o.purpose, attemptNo, own: o.own });
+    const schedulingClass = schedulingClassOf({ purpose: o.purpose, attemptNo, own: o.own, critical: await this.runs.isCritical(o.orbitId, o.missionId) });
     await this.runs.insert({ id, orbitId: o.orbitId, assignmentId: o.assignmentId, employeeId: o.employeeId, attemptNo, fence: o.fence, requested: { ...o.execution }, priority: o.priority, at: new Date().toISOString(), wake: o.wake ?? null, purpose: o.purpose, schedulingClass });
     return { type: "RunRequested", aggregateType: "run", aggregateId: id, aggregateVersion: 1, missionId: o.missionId, payload: { assignmentId: o.assignmentId, attemptNo, fence: o.fence, purpose: o.purpose, schedulingClass, ...(o.wake !== undefined ? { wake: o.wake.slice(0, 200) } : {}) } };
+  }
+
+  // Another place among everything of the account that waits to run, for the attempt of the assignment that has not started
+  // (there may be none: what waits for its employee has asked for none yet).
+  async prioritize(orbitId: string, assignmentId: string, priority: number): Promise<void> {
+    const pending = await this.runs.pendingOf(orbitId, assignmentId, true);
+    if (pending !== null) await this.runs.prioritize(orbitId, pending.id, priority);
   }
 
   // Why the last attempt of an assignment was asked to stop (null: none was, or it has none).

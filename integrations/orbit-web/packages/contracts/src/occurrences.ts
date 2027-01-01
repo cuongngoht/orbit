@@ -127,6 +127,10 @@ export interface AutonomyOccurrenceView {
   outdated: boolean;
   // What its employee's AI said it is (null: nobody asked it).
   reading: AutonomyReadingView | null;
+  // Its place among the others where a person gave it one, 0-9 (null: its responsibility's own).
+  priority: number | null;
+  // A person put it off: until then, or until they say otherwise (`until` null). Null: nobody did.
+  putOff: { until: string | null } | null;
   foundAt: string;
   settledAt: string | null;
   updatedAt: string;
@@ -141,7 +145,8 @@ export interface AutonomyDecisionView {
   to: AutonomyOccurrenceState;
   decision: WorkDecision | null;
   reason: AutonomyReason | null;
-  by: { kind: "system" | "person" | "employee"; name: string | null };
+  // Orbit Web by its rules, a person, or the employee.
+  by: "system" | "person" | "employee";
   revision: number;
 }
 

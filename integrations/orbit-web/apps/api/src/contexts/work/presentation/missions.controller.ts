@@ -10,6 +10,7 @@
 //   POST /api/assignments/:id/request-revision                 { handoffDigest, criteria }
 //   POST /api/assignments/:id/cancel | pause                   { reason? }
 //   POST /api/assignments/:id/resume | retry                   {}
+//   POST /api/assignments/:id/priority                         { priority }: its place among what waits to begin
 //   POST /api/assignments/:id/answer                           { answer }
 //   GET  /api/inbox?state=open|history&cursor=&category=       Needs me (`all` is every open decision; `notices` apart)
 //   POST /api/inbox/:id/acknowledge                            a notice read
@@ -125,6 +126,12 @@ export class MissionsController {
   @HttpCode(HttpStatus.OK)
   retry(@Param("id") id: string, @Req() req: Request): Promise<CommandResult> {
     return this.missions.retry(ownerActor(), id, expectedVersion(req));
+  }
+
+  @Post("assignments/:id/priority")
+  @HttpCode(HttpStatus.OK)
+  prioritize(@Param("id") id: string, @Body() body: unknown, @Req() req: Request): Promise<CommandResult> {
+    return this.missions.prioritize(ownerActor(), id, body, expectedVersion(req));
   }
 
   @Post("assignments/:id/answer")

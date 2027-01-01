@@ -869,6 +869,8 @@ export interface AssignmentView extends AssignmentSummary {
   // Who reviews its hand-ins: the owner (a mission's root) or its lead (a part: the lead's own review, never the owner's).
   reviewedBy: "owner" | "lead";
   leadName: string | null;
+  // 0-9: its place in its employee's queue, and among everything that waits to run (what waited longer goes up by itself).
+  priority: number;
   // How many plans it gave, and questions it asked (each bounded: WORKFORCE_LIMITS.replanLimit, questionLimit).
   planCount: number;
   questionCount: number;
@@ -887,7 +889,7 @@ export interface AssignmentView extends AssignmentSummary {
   actions: AssignmentAction[];
 }
 
-export const ASSIGNMENT_ACTIONS = ["accept", "request_revision", "cancel", "pause", "resume", "answer", "retry", "hand_over", "repin"] as const;
+export const ASSIGNMENT_ACTIONS = ["accept", "request_revision", "cancel", "pause", "resume", "answer", "retry", "prioritize", "hand_over", "repin"] as const;
 export type AssignmentAction = (typeof ASSIGNMENT_ACTIONS)[number];
 
 export interface ArtifactSourceRef {

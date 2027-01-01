@@ -10,6 +10,10 @@ export const TIME = "time";
 // Times that passed, and that nothing is done for: how many (null: it is not about such).
 export const missedOf = (o: Pick<Occurrence, "facts">): number | null => (typeof o.facts.missed === "number" ? o.facts.missed : null);
 
+// What it was given to do was read too long ago to begin by it. (What its owner approved is what they approved.)
+const FRESH_MS = 3_600_000;
+export const isStale = (o: Pick<Occurrence, "what" | "gathered" | "approvalId" | "updatedAt">, now: number): boolean => o.what === TIME && o.gathered !== null && o.approvalId === null && now - Date.parse(o.updatedAt) > FRESH_MS;
+
 type TimeTrigger = Extract<ResponsibilityTrigger, { kind: "time" }>;
 
 // As the clock on the wall shows it where the rule names its times: "2027-01-04 09:00". (`own`: its employee's zone.)

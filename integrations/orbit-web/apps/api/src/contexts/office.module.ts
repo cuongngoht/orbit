@@ -272,6 +272,7 @@ import { EmployeePolicy } from "./autonomy/application/employee-policy.js";
 import { AutonomyEmployment } from "./autonomy/application/employment.consumer.js";
 import { EVENT_READERS, EventSourceSource, type EventReader } from "./autonomy/application/event-sources.js";
 import { ExistingWork } from "./autonomy/application/existing-work.js";
+import { FindingMoves } from "./autonomy/application/finding-moves.js";
 import { FindingText } from "./autonomy/application/finding-text.js";
 import { ResponsibilityFitness } from "./autonomy/application/fitness.service.js";
 import { Judging } from "./autonomy/application/judging.js";
@@ -283,9 +284,11 @@ import { OwnDoing } from "./autonomy/application/own-doing.js";
 import { OwnWork } from "./autonomy/application/own-work.js";
 import { Places } from "./autonomy/application/places.js";
 import { ProviderEvents } from "./autonomy/application/provider-events.js";
+import { AutonomyQueues } from "./autonomy/application/queue.js";
 import { ReadingRunner } from "./autonomy/application/reading-runner.js";
 import { ResponsibilitiesService } from "./autonomy/application/responsibilities.service.js";
 import { ResponsibilityViews } from "./autonomy/application/responsibility-views.js";
+import { Room } from "./autonomy/application/room.js";
 import { RunOnce } from "./autonomy/application/run-once.service.js";
 import { Standings } from "./autonomy/application/standings.js";
 import { StartApprovals } from "./autonomy/application/start-approvals.js";
@@ -297,6 +300,7 @@ import { WebhookEvents } from "./autonomy/application/webhook-events.js";
 import { WORK_SOURCES, type WorkSource } from "./autonomy/application/work-sources.js";
 import { WorkStarts } from "./autonomy/application/work-starts.js";
 import { AutonomyReader } from "./autonomy/infrastructure/autonomy.reader.js";
+import { InHandReader } from "./autonomy/infrastructure/in-hand.reader.js";
 import { ClaimsRepository } from "./autonomy/infrastructure/claims.repository.js";
 import { ExistingWorkReader } from "./autonomy/infrastructure/existing-work.reader.js";
 import { MomentsRepository } from "./autonomy/infrastructure/moments.repository.js";
@@ -310,6 +314,7 @@ import { SourceReadsRepository } from "./autonomy/infrastructure/source-reads.re
 import { TodayFindings } from "./autonomy/infrastructure/today-findings.repository.js";
 import { TodayToldReader } from "./autonomy/infrastructure/today-told.reader.js";
 import { EmployeeAutonomyController } from "./autonomy/presentation/employee-autonomy.controller.js";
+import { OccurrencesController } from "./autonomy/presentation/occurrences.controller.js";
 import { EmployeeResponsibilitiesController, ResponsibilitiesController } from "./autonomy/presentation/responsibilities.controller.js";
 import { ReviewStanding } from "./pull-reviews/application/review-standing.js";
 import { ReviewAccess } from "./pull-reviews/application/review-access.js";
@@ -625,6 +630,7 @@ const PROVIDERS: Provider[] = [
   ExistingWorkReader,
   OutsideWritesRepository,
   AutonomyReader,
+  InHandReader,
   OrbitFactsReader,
   MomentsRepository,
   TodayToldReader,
@@ -660,7 +666,10 @@ const PROVIDERS: Provider[] = [
   FindingText,
   Asking,
   ReadingRunner,
+  Room,
   Turns,
+  AutonomyQueues,
+  FindingMoves,
   AutonomyEngine,
   AutonomyWakes,
   // objectives (0.8.2, P8): company and department OKRs, key results, periodic/manual evaluations, and governed work proposals.
@@ -859,7 +868,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, MicrosoftModule, SourcesModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController, EmployeeAutonomyController, EmployeeResponsibilitiesController, ResponsibilitiesController],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController, EmployeeAutonomyController, OccurrencesController, EmployeeResponsibilitiesController, ResponsibilitiesController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],
     };
   }

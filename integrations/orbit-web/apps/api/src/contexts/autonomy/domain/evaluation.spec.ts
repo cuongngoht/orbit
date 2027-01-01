@@ -3,15 +3,16 @@ import { describe, test } from "node:test";
 import type { AutonomyStandingView } from "@orbit-web/contracts";
 import { document, finding } from "../../../testing/autonomy-rows.js";
 import { AGAIN_A_DAY, anythingToDo, asksFirst, failureOf, firstLook, isItsBusiness, isOnlyNotNow, isOwnWork, lastDay, mayBegin, OF_ONE_A_DAY, stillSo, TAKEN, tooOften, triedAgainAt, type Origin, type Permission, type Seen, type Verdict } from "./evaluation.js";
-import type { Found, Occurrence } from "./occurrence.js";
+import type { Occurrence } from "./occurrence.js";
+import { reasonOf } from "./reasons.js";
 import type { Responsibility } from "./responsibility.js";
 
 const NOW = Date.parse("2027-01-04T02:00:00Z");
 const HOUR = 3_600_000;
 const at = (hours: number): string => new Date(NOW + hours * HOUR).toISOString();
 const ON: AutonomyStandingView = { state: "on", words: "On.", until: null };
-const seen = (f: Partial<Found> = {}, r: Partial<Responsibility> = {}, over: Partial<Seen> = {}): Seen => ({
-  o: { ...finding(1, f) } as Occurrence,
+const seen = (f: Partial<Occurrence> = {}, r: Partial<Responsibility> = {}, over: Partial<Seen> = {}): Seen => ({
+  o: { ...finding(1), priority: null, putOff: null, ...f } as Occurrence,
   r: { id: "r", state: "enabled", pause: null, problems: [], document: document(), ...r } as Responsibility,
   employee: ON, started: 0, now: NOW, ...over,
 });
@@ -63,6 +64,15 @@ describe("the questions asked first, in their order", () => {
     assert.equal(paused(at(-1)), null, "a pause that is over is none");
     for (const state of ["resting", "paused", "away", "not_yet", "stopped"] as const) assert.equal(code(firstLook(seen({}, {}, { employee: { state, words: "Not now.", until: at(9) } }))), "DEFERRED not_now", state);
   });
+
+  test("its owner's putting it off is asked before every other reason to wait, and is over when they said", () => {
+    const off = (until: string | null, over: Partial<Seen> = {}): Verdict | null => firstLook(seen({ putOff: { at: at(-2), until } }, {}, over));
+    assert.deepEqual([code(off(at(5))), (off(at(5)) as { until: number }).until], ["DEFERRED put_off", NOW + 5 * HOUR]);
+    assert.deepEqual([code(off(null)), (off(null) as { until: number }).until], ["DEFERRED put_off", NOW + HOUR], "until they say otherwise: it is looked at now and then whether it is still to be done at all");
+    assert.equal(off(at(0)), null);
+    assert.equal(code(off(at(5), { employee: { state: "resting", words: "At night.", until: at(9) } })), "DEFERRED put_off");
+    assert.equal(code(off(at(5), { employee: { state: "off", words: "", until: null } })), "SUPERSEDED switched_off", "what is over is over, put off or not");
+  });
 });
 
 test("its conditions ask about what it is and what it is called too", () => {
@@ -77,15 +87,27 @@ test("whether it is still so: what is over ends it, what its employee may not kn
   assert.deepEqual([stillSo({ so: false }, NOW), (stillSo({ so: false, why: "Nobody watches it any more." }, NOW) as { reason: { words: string } }).reason.words].map((x) => (typeof x === "string" ? x : code(x))), ["NO_ACTION no_longer_so", "Nobody watches it any more."]);
   assert.deepEqual(stillSo({ barred: "Mai may not read acme/web." }, NOW), { to: "BLOCKED", reason: { code: "no_access", words: "Mai may not read acme/web." }, failure: "AUTHORIZATION", until: null });
   assert.deepEqual(stillSo({ failing: "It is paused." }, NOW), { to: "DEFERRED", reason: { code: "source_unavailable", words: "It is paused." }, until: NOW + HOUR / 6 });
+  const snoozed = reasonOf("snoozed");
+  assert.deepEqual(stillSo({ so: true, later: { reason: snoozed, until: at(3) } }, NOW), { to: "DEFERRED", reason: snoozed, until: NOW + 3 * HOUR }, "whose it is put it off where it was found");
+  assert.deepEqual([null, at(-3)].map((until) => (stillSo({ so: true, later: { reason: snoozed, until } }, NOW) as { until: number }).until), [NOW + HOUR, NOW]);
+  assert.equal(stillSo({ so: true, later: null }, NOW), null);
 });
 
 test("what came of a responsibility's own work is not its business, nor what came of its employee's other work of the same kind", () => {
   const david = { id: "r1", employeeId: "david", kind: "report" as const };
-  const of = (over: Partial<Origin>): boolean => isOwnWork(david, { kind: "responsibility", ref: "r2", employeeId: "linh", work: "report", ...over });
+  const of = (over: Partial<Origin>): boolean => isOwnWork(david, { kind: "responsibility", ref: "r2", employeeId: "linh", work: "report", workers: ["linh"], ...over });
   assert.deepEqual([of({ ref: "r1" }), of({ employeeId: "david" })], [true, true], "its own, and another report of David's");
   assert.deepEqual([of({}), of({ employeeId: "david", work: "investigate" })], [false, false], "a colleague's report, and something else David looks after");
   assert.equal(of({ kind: "trigger", ref: "r1", employeeId: null, work: null }), false, "a rule of the same id is none");
   assert.equal(of({ kind: null, ref: null, employeeId: null, work: null }), false, "what a person gave is nobody's own");
+});
+
+test("nobody reviews or verifies what they had a part in, whoever gave it to them; what judges nothing may look at it", () => {
+  const given = (kind: "review" | "verify" | "follow_up", workers: string[]): boolean => isOwnWork({ id: "r1", employeeId: "david", kind }, { kind: null, ref: null, employeeId: null, work: null, workers });
+  assert.deepEqual([given("review", ["linh", "david"]), given("verify", ["david"]), given("review", ["linh"]), given("follow_up", ["david"])], [true, true, false, false]);
+  const own = seen({ facts: { labels: ["bug"], ownWork: true } });
+  const judging = { ...own, r: { ...own.r, document: { ...own.r.document, kind: "review" as const } } };
+  assert.deepEqual([code(firstLook(judging)), code(firstLook(own))], ["NO_ACTION not_independent", "NO_ACTION own_work"]);
 });
 
 describe("whether it was at this again and again", () => {

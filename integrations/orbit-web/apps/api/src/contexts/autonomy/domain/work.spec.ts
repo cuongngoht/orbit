@@ -17,7 +17,8 @@ const TAM = "00000000-0000-4000-8000-000000000001";
 test("its work is a mission for its own employee, said in its own words, and one no mission's check refuses", () => {
   const repositories = [{ source: "github" as const, id: "acme/tools", branch: null }];
   const m = workOf(TAM, document, repositories);
-  assert.deepEqual([m.title, m.goal, m.target, m.whenBusy, m.priority], ["Prepare a daily report", "Everybody knows where things stand.\n\nSay what was done.", { kind: "employee", employeeId: TAM }, "reject", 3]);
+  assert.deepEqual([m.title, m.goal, m.target, m.whenBusy], ["Prepare a daily report", "Everybody knows where things stand.\n\nSay what was done.", { kind: "employee", employeeId: TAM }, "reject"]);
+  assert.ok(!("priority" in m), "where it comes among everything else is no part of what is approved");
   assert.deepEqual([m.deliverables, m.acceptanceCriteria, m.repositories], [document.work.deliverables, document.work.acceptanceCriteria, repositories]);
   assert.equal(checkCreateMission(m).ok, true);
 });

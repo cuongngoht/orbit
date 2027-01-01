@@ -11,8 +11,8 @@ const HOUR = 3_600_000;
 const at = (hours: number): string => new Date(NOW + hours * HOUR).toISOString();
 const WORKS = usualAutonomySettings("Asia/Ho_Chi_Minh");
 const FOR = { id: "me", employeeId: "tam", kind: "investigate" as const, now: NOW };
-const NOBODY: WorkFact["origin"] = { kind: null, ref: null, employeeId: null, work: null };
-const of = (ref: string, employeeId = "mai", work = "investigate"): WorkFact["origin"] => ({ kind: "responsibility", ref, employeeId, work });
+const NOBODY: WorkFact["origin"] = { kind: null, ref: null, employeeId: null, work: null, workers: [] };
+const of = (ref: string, employeeId = "mai", work = "investigate"): WorkFact["origin"] => ({ kind: "responsibility", ref, employeeId, work, workers: [employeeId] });
 
 const work = (over: Partial<WorkFact> = {}): WorkFact => ({
   assignmentId: "a1", root: true, state: "RUNNING", waitingOn: null, reason: null, missionId: "m1", title: "Compare two suppliers", missionState: "open", priority: 5, deadline: null, employee: "Tam", department: "Engineering",

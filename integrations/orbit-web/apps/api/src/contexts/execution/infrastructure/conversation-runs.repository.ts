@@ -33,6 +33,8 @@ export interface ConversationRunRecord {
   state: ConversationRunState;
   requested: ConversationRunRequest;
   priority: number;
+  // (0.9.1) What it is about was marked as critical: it comes before all that does not run yet.
+  critical: boolean;
   cpuMillis: number | null;
   memoryMiB: number | null;
   reservedAt: string | null;
@@ -59,6 +61,7 @@ export function conversationRunOf(r: Row): ConversationRunRecord {
     state: String(r.state) as ConversationRunState,
     requested: r.requested as ConversationRunRequest,
     priority: Number(r.priority),
+    critical: r.critical === true,
     cpuMillis: r.cpu_millis === null ? null : Number(r.cpu_millis),
     memoryMiB: r.memory_mib === null ? null : Number(r.memory_mib),
     reservedAt: iso(r.reserved_at),
@@ -79,12 +82,12 @@ export function conversationRunOf(r: Row): ConversationRunRecord {
 export class ConversationRunRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
 
-  async request(o: { orbitId: string; employeeId: string; requested: ConversationRunRequest; purpose?: ConversationPurpose; priority?: number }): Promise<ConversationRunRecord> {
+  async request(o: { orbitId: string; employeeId: string; requested: ConversationRunRequest; purpose?: ConversationPurpose; priority?: number; critical?: boolean }): Promise<ConversationRunRecord> {
     const at = new Date().toISOString();
     const row = await this.db.one(
-      `INSERT INTO workforce.conversation_runs (id, account_id, employee_id, state, requested, purpose, priority, waiting_since, created_at, updated_at)
-       VALUES ($1, $2, $3, 'requested', $4::jsonb, $5, $6, $7, $7, $7) RETURNING *`,
-      [randomUUID(), o.orbitId, o.employeeId, jsonParam(o.requested), o.purpose ?? "answer", o.priority ?? 5, at],
+      `INSERT INTO workforce.conversation_runs (id, account_id, employee_id, state, requested, purpose, priority, waiting_since, created_at, updated_at, critical)
+       VALUES ($1, $2, $3, 'requested', $4::jsonb, $5, $6, $7, $7, $7, $8) RETURNING *`,
+      [randomUUID(), o.orbitId, o.employeeId, jsonParam(o.requested), o.purpose ?? "answer", o.priority ?? 5, at, o.critical === true],
     );
     return conversationRunOf(row as Row);
   }

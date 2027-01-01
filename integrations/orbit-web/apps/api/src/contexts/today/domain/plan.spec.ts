@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { NO_TODAY_PLAN, type ChangeTodayPlan } from "@orbit-web/contracts";
 import { DomainError } from "../../shared/domain.js";
 import { ofItem, type Entry, type FoundItem } from "./entry.js";
-import { agendaOf, changedPlan, isPutOff, planAt, planned, type KeptPlan } from "./plan.js";
+import { agendaOf, changedPlan, isPutOff, planAt, planned, putOffUntil, type KeptPlan } from "./plan.js";
 
 const HCM = "Asia/Ho_Chi_Minh";
 // Friday 1 January 2027, 09:00 in Ho Chi Minh City.
@@ -84,6 +84,11 @@ test("a plan holds until its time is over; what waits for somebody waits on, unl
   assert.equal(isPutOff(entry(1, kept({ waitingOn: waits }))), true);
   assert.equal(isPutOff(entry(1, kept({ waitingOn: waits, snoozedUntil: iso(NOW + MINUTE) }))), true);
   assert.equal(isPutOff(entry(1, kept({ waitingOn: waits, snoozedUntil: iso(NOW) }))), false, "the time to ask again has come");
+
+  // The same for whoever has the plan alone.
+  for (const k of [kept({ position: 1, slot: until.slot }), kept({ waitingOn: waits }), kept({ waitingOn: waits, snoozedUntil: iso(NOW + MINUTE) }), kept({ waitingOn: waits, snoozedUntil: iso(NOW) }), until, kept({ snoozedUntil: iso(NOW) })]) assert.equal(putOffUntil(k, k.round, NOW) !== null, isPutOff(entry(1, k)), JSON.stringify(k));
+  assert.deepEqual([putOffUntil(until, until.round, NOW), putOffUntil(kept({ waitingOn: waits }), until.round, NOW)], [{ until: until.snoozedUntil, waits: false }, { until: null, waits: true }]);
+  assert.deepEqual([putOffUntil(until, until.round + 1, NOW), putOffUntil(undefined, 1, NOW)], [null, null], "what it was before it ended and came back is over");
 });
 
 test("the times set aside, the next first, each with those it runs into", () => {

@@ -4,7 +4,7 @@
 //
 // A change is made against the plan the person read (If-Match, "0" for a thing nothing was planned with yet), and with the
 // account's events held: neither the thing nor its reminders change while it is written.
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import { checkChangeTodayPlan, checkTodayPins, TODAY_PLAN_LIMITS, type ChangeTodayPlan, type TodayPins, type TodayPlan, type TodayPlanChanged } from "@orbit-web/contracts";
 import { accepted } from "../../../common/errors.js";
 import { CLOCK, type Clock } from "../../../core/clock.js";
@@ -30,6 +30,9 @@ export interface TodayTimeTaken {
 
 @Injectable()
 export class TodayPlanService {
+  private readonly log = new Logger("TodayPlanService");
+  private readonly listeners: ((orbitId: string, itemId: string) => Promise<void>)[] = [];
+
   constructor(
     @Inject(TodayBoardService) private readonly board: TodayBoardService,
     @Inject(TodayPlanRepository) private readonly plans: TodayPlanRepository,
@@ -41,6 +44,12 @@ export class TodayPlanService {
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
+  // Who is told of a thing whose plan its person changed, once that is written. (What they miss of it, they find at the next
+  // look of their own: nothing of the person's waits for them.)
+  onChanged(listener: (orbitId: string, itemId: string) => Promise<void>): void {
+    this.listeners.push(listener);
+  }
+
   async change(actor: Actor, key: string, body: unknown, expected: number): Promise<TodayPlanChanged> {
     const change = accepted(checkChangeTodayPlan(body));
     const changed = await this.command(actor, "today.plan.change", key, async (orbitId, list, now) => {
@@ -49,7 +58,15 @@ export class TodayPlanService {
       return written;
     });
     if (isNothing(changed.plan)) await this.letGo(actor, key);
+    const itemId = itemIdOf(key);
+    if (itemId !== null) await this.tell(actor.command.orbitId, itemId);
     return changed;
+  }
+
+  private async tell(orbitId: string, itemId: string): Promise<void> {
+    for (const listener of this.listeners) {
+      await listener(orbitId, itemId).catch((err: unknown) => this.log.error(`somebody who was told of a plan that changed failed: ${err instanceof Error ? err.message : String(err)}`));
+    }
   }
 
   // A conversation stays on the list for as long as its person planned something with it. Nothing is any more: whether

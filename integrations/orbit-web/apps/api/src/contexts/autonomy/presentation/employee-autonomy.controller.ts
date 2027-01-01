@@ -7,21 +7,26 @@
 //   POST  /api/employees/:id/autonomy/disable         (If-Match)           off: nothing new begins, and its settings stay
 //   POST  /api/employees/:id/autonomy/pause           (If-Match)           { until, reason }
 //   POST  /api/employees/:id/autonomy/resume          (If-Match)
+//   GET   /api/employees/:id/autonomy/queue                                what it has to do, in its order, and why
 //   GET   /api/employees/:id/autonomy/activity?state=&responsibilityId=&cursor=&limit=    what was found, and what became of it
 //   GET   /api/employees/:id/autonomy/history                              who changed it, when, and to what
 //   GET   /api/employees/:id/autonomy/effective-access                     what it could do by itself now, and what says so
 //
 // (`If-Match: "0"` while nothing is kept of an employee: nobody ever set it up, and it is off.)
 import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Post, Put, Query, Req } from "@nestjs/common";
-import type { AutonomyHistory, AutonomyOccurrencePage, EffectiveAutonomyView, EmployeeAutonomyView } from "@orbit-web/contracts";
+import type { AutonomyHistory, AutonomyOccurrencePage, AutonomyQueueView, EffectiveAutonomyView, EmployeeAutonomyView } from "@orbit-web/contracts";
 import type { Request } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
 import { EmployeeAutonomyService } from "../application/employee-autonomy.service.js";
+import { AutonomyQueues } from "../application/queue.js";
 
 @Controller("employees/:id/autonomy")
 export class EmployeeAutonomyController {
-  constructor(@Inject(EmployeeAutonomyService) private readonly autonomy: EmployeeAutonomyService) {}
+  constructor(
+    @Inject(EmployeeAutonomyService) private readonly autonomy: EmployeeAutonomyService,
+    @Inject(AutonomyQueues) private readonly queues: AutonomyQueues,
+  ) {}
 
   @Get()
   view(@Param("id") id: string): Promise<EmployeeAutonomyView> {
@@ -55,6 +60,11 @@ export class EmployeeAutonomyController {
   @HttpCode(HttpStatus.OK)
   resume(@Param("id") id: string, @Body() body: unknown, @Req() req: Request): Promise<EmployeeAutonomyView> {
     return this.autonomy.resume(ownerActor(), id, body, expectedVersion(req));
+  }
+
+  @Get("queue")
+  queue(@Param("id") id: string): Promise<AutonomyQueueView> {
+    return this.queues.of(ownerActor().command.orbitId, id);
   }
 
   @Get("activity")

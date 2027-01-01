@@ -94,6 +94,8 @@ const occurrenceViewOf = (r: Row): AutonomyOccurrenceView => ({
   began: r.began_at !== null,
   outdated: r.outdated === true,
   reading: readingViewOf(r),
+  priority: r.priority === null ? null : Number(r.priority),
+  putOff: r.reason_code === "put_off" ? { until: maybeIso(r.put_off_until) } : null,
   foundAt: iso(r.found_at),
   settledAt: maybeIso(r.settled_at),
   updatedAt: iso(r.updated_at),
@@ -212,8 +214,13 @@ export class AutonomyReader {
   }
 
   async occurrence(orbitId: string, id: string): Promise<AutonomyOccurrenceView | null> {
-    const r = await this.db.one(`${OCCURRENCES} WHERE o.account_id = $1 AND o.id = $2`, [orbitId, id]);
-    return r === null ? null : occurrenceViewOf(r);
+    return (await this.occurrencesOf(orbitId, [id])).get(id) ?? null;
+  }
+
+  // These, by their ids.
+  async occurrencesOf(orbitId: string, ids: readonly string[]): Promise<Map<string, AutonomyOccurrenceView>> {
+    const rows = ids.length === 0 ? [] : await this.db.query(`${OCCURRENCES} WHERE o.account_id = $1 AND o.id = ANY($2)`, [orbitId, ids]);
+    return new Map(rows.map((r) => [s(r.id), occurrenceViewOf(r)]));
   }
 
   // What was found, newest first, a page at a time: an employee's, a responsibility's, or everybody's.

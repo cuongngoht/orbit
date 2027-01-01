@@ -29,6 +29,7 @@ import {
   checkHandOver,
   checkAnswer,
   checkCreateMission,
+  checkPrioritizeAssignment,
   checkReason,
   checkRequestRevision,
   isIdempotencyKey,
@@ -90,8 +91,11 @@ export interface GivenInput {
   // checked, where a template has one title for all of its missions -- and what its work may not have.
   title?: string;
   confined?: Confinement;
-  // (0.9.1) Of one its employee began by itself: how long an attempt of it may take at most.
+  // (0.9.1) Of one its employee began by itself: how long an attempt of it may take at most; and whether everything in it
+  // comes before all that does not run yet (`critical`), or its first attempt is new work like any other, because somebody
+  // asked for it or it waited for days (`asked`) -- else nobody waits for it, and what anybody gave goes before it.
   runCeiling?: MissionData["runCeiling"];
+  pressing?: "critical" | "asked";
 }
 
 // How much of what an employee began by itself is taken up in one look at their queue: the rest at the next one.
@@ -249,7 +253,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         const held = own ? null : await this.assignments.heldBy(orbitId, employeeId);
         if ((held !== null || !el.eligible) && req.whenBusy === "reject") throw await this.busy(orbitId, employeeId, held, el, actor.command.correlationId);
         const at = new Date().toISOString();
-        const mission = Mission.create({ id: randomUUID(), orbitId, title: req.title, goal: req.goal, createdBy: actor.command.actor, acceptanceMode: req.acceptanceMode, acceptanceCriteria: req.acceptanceCriteria, deliverables: req.deliverables, researchWorkspaceId: req.workspaceId, sourceRevisionIds: req.sourceRevisionIds, deadline: req.deadline, priority: req.priority, origin: originRecord(origin, template), delegation, confined: given?.confined ?? null, runCeiling: given?.runCeiling ?? null, createdAt: at });
+        const mission = Mission.create({ id: randomUUID(), orbitId, title: req.title, goal: req.goal, createdBy: actor.command.actor, acceptanceMode: req.acceptanceMode, acceptanceCriteria: req.acceptanceCriteria, deliverables: req.deliverables, researchWorkspaceId: req.workspaceId, sourceRevisionIds: req.sourceRevisionIds, deadline: req.deadline, priority: req.priority, origin: originRecord(origin, template), delegation, confined: given?.confined ?? null, runCeiling: given?.runCeiling ?? null, critical: given?.pressing === "critical", createdAt: at });
         const target = { kind: req.target.kind, departmentId: req.target.kind === "department" ? req.target.departmentId : null, appointmentId: resolved.appointmentId, appointmentRevision: resolved.appointmentRevision };
         const a = Assignment.queued({ id: randomUUID(), orbitId, missionId: mission.id, parentId: null, unitKey: "root", employeeId, brief: { goal: req.goal, deliverables: req.deliverables, acceptanceCriteria: req.acceptanceCriteria, revisions: [], answers: [] }, execution: req.execution ?? null, priority: req.priority, eligibleAt: at, deadline: req.deadline, createdBy: actor.command.actor, createdAt: at, target, apart: own });
         await this.missions.insert(mission);
@@ -261,7 +265,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         if (claimNow) a.claim(this.pinOf(el, execution, req.execution ?? null), at);
         await this.assignments.save(a);
         const events: RaisedEvent[] = [...mission.pullEvents(), ...a.pullEvents()];
-        if (claimNow) events.push(await this.runs.request({ orbitId, assignmentId: a.id, missionId: mission.id, employeeId: a.data.employeeId, fence: a.data.fence, priority: a.data.priority, execution, purpose: "work", wake: own ? "its responsibility found this to do" : "given the work", own }));
+        if (claimNow) events.push(await this.runs.request({ orbitId, assignmentId: a.id, missionId: mission.id, employeeId: a.data.employeeId, fence: a.data.fence, priority: a.data.priority, execution, purpose: "work", wake: own ? "its responsibility found this to do" : "given the work", own: own && given?.pressing !== "asked" }));
         await this.outbox.append(actor.command, events);
         const resourceVersion = await this.outbox.touched(orbitId, ["roster", "missions"], mission.id);
         await this.governance.recorded(actor, "mission.create", "mission", mission.id, 1, `${claimNow ? "claimed" : "queued"} for ${el.name}`);
@@ -489,6 +493,17 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
   async pause(actor: Actor, id: string, body: unknown, expectedVersion: number): Promise<CommandResult> {
     const req = accepted(checkReason(body));
     return this.onAssignment(actor, id, expectedVersion, "assignment.pause", async (a) => this.pauseIn(actor, a, req.reason));
+  }
+
+  // Its place among what waits to begin, as a person says it (0.9.1): in its employee's queue, and -- where its attempt was asked
+  // for already -- among everything of the account that waits to run.
+  async prioritize(actor: Actor, id: string, body: unknown, expectedVersion: number): Promise<CommandResult> {
+    const { priority } = accepted(checkPrioritizeAssignment(body));
+    return this.onAssignment(actor, id, expectedVersion, "assignment.prioritize", async (a) => {
+      a.prioritize(priority);
+      await this.runs.prioritize(actor.command.orbitId, a.id, priority);
+      return [];
+    });
   }
 
   // A pause undone: work that was acting gets a new attempt; work that waited (a lead for its team, a question for its

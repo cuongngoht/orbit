@@ -14,6 +14,7 @@ import type { Held } from "../domain/limits.js";
 import type { Occurrence } from "../domain/occurrence.js";
 import { isAsked } from "../domain/reading.js";
 import { reasonOf } from "../domain/reasons.js";
+import { priorityOf } from "../domain/work.js";
 import { OccurrencesRepository, type StepNote } from "../infrastructure/occurrences.repository.js";
 import { ReadingsRepository, type Reading } from "../infrastructure/readings.repository.js";
 import { readingKeyOf } from "./digest.js";
@@ -70,7 +71,7 @@ export class Asking {
     const { orbitId, o, r, now } = c;
     const el = await this.eligibility.of(orbitId, o.employeeId, false);
     if (el === null || !el.eligible) return this.occurrences.step(orbitId, o, "BLOCKED", "sweep", { reason: reasonOf("not_ready", el?.reason ?? undefined), failure: "RESOURCE" }, iso(now), BY_ITSELF);
-    const run = await this.runs.request({ orbitId, employeeId: o.employeeId, requested: { ...el.execution, appointmentId: null, appointmentRevision: null }, purpose: "triage", priority: r.document.priority });
+    const run = await this.runs.request({ orbitId, employeeId: o.employeeId, requested: { ...el.execution, appointmentId: null, appointmentRevision: null }, purpose: "triage", priority: priorityOf(r.document, o), critical: r.document.critical });
     const reading = await this.readings.ask(orbitId, { employeeId: o.employeeId, responsibilityId: r.id, key, runId: run.id, model: el.execution.model }, iso(now));
     if (reading === null) throw stale("What its employee's AI was asked has moved on meanwhile.", { id: o.id });
     this.db.afterCommit(() => this.signals.kick());

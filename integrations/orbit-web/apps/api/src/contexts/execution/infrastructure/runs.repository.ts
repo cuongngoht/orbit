@@ -142,6 +142,11 @@ export class RunRepository {
     return (await this.db.query("SELECT * FROM workforce.runs WHERE account_id = $1 AND assignment_id = ANY($2) ORDER BY assignment_id, attempt_no", [orbitId, [...ids]])).map(runOf);
   }
 
+  // Whether everything of a mission comes before all that does not run yet (0.9.1).
+  async isCritical(orbitId: string, missionId: string): Promise<boolean> {
+    return (await this.db.one("SELECT critical FROM workforce.missions WHERE account_id = $1 AND id = $2", [orbitId, missionId]))?.critical === true;
+  }
+
   async attempts(orbitId: string, assignmentId: string): Promise<number> {
     return Number((await this.db.one("SELECT COALESCE(MAX(attempt_no), 0) AS n FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2", [orbitId, assignmentId]))?.n ?? 0);
   }
@@ -299,6 +304,11 @@ export class RunRepository {
       [orbitId, connectionId, reason, new Date().toISOString()],
     );
     return rows.map((r) => String(r.id));
+  }
+
+  // Where an attempt that has not started stands among what waits; since when it waits stays what it was.
+  async prioritize(orbitId: string, id: string, priority: number): Promise<void> {
+    await this.db.run("UPDATE workforce.runs SET priority = $3, version = version + 1 WHERE account_id = $1 AND id = $2 AND state = ANY($4)", [orbitId, id, priority, [...PENDING_RUN_STATES]]);
   }
 
   // One live attempt asked to stop (the first reason stays): whether it was.

@@ -8,7 +8,8 @@ import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Param, type Row } from "../../../infra/db/db.js";
 import { stale } from "../../shared/domain.js";
 import type { Lately } from "../domain/evaluation.js";
-import { moved, STEPS, type Found, type Gathering, type Mover, type Occurrence, type OccurrenceFacts, type Shows } from "../domain/occurrence.js";
+import { OF_ITS_EMPLOYEE } from "../domain/limits.js";
+import { BY_HAND, moved, STEPS, type Found, type Gathering, type Mover, type Occurrence, type OccurrenceFacts, type Shows } from "../domain/occurrence.js";
 import { reasonOf, type Reason, type ReasonCode } from "../domain/reasons.js";
 
 const s = (v: unknown): string => String(v);
@@ -37,6 +38,8 @@ const occurrenceOf = (r: Row): Occurrence => ({
   gathered: (r.gathered ?? null) as Gathering | null,
   readingId: text(r.reading_id),
   failures: Number(r.failures),
+  priority: r.priority === null ? null : Number(r.priority),
+  putOff: r.put_off_at === null ? null : { at: iso(r.put_off_at), until: maybeIso(r.put_off_until) },
   state: s(r.state) as AutonomyOccurrenceState,
   decision: text(r.decision) as WorkDecision | null,
   reason: r.reason_code === null ? null : { code: s(r.reason_code), words: s(r.reason) },
@@ -55,7 +58,8 @@ const occurrenceOf = (r: Row): Occurrence => ({
 });
 
 // Who said so, and what it rests on (by name: a policy decision, a number over its limit -- never what a source said).
-// `again`: it was just so before, for the same reason, and that was written down then.
+// `again`: it was just so before, for the same reason, and that was written down then. Whoever took it puts it back as it was,
+// with the version it had: for who read it before, nothing has changed.
 export interface StepNote {
   by: { kind: "system" | "person" | "employee"; id: string | null };
   evidence?: Record<string, string | number | boolean | null>;
@@ -206,9 +210,9 @@ export class OccurrencesRepository {
     return this.db.tx(async () => {
       const r = await this.db.one(
         `UPDATE autonomy.occurrences SET state = $4, decision = $5, reason_code = $6, reason = $7, failure = $8, due_at = $9, taken_by = $10, tries = $11, authorization_id = $12, approval_id = $13, mission_id = $14, began_at = $15,
-                settled_at = $16, updated_at = $17, revision = $18, gathered = $19, failures = $20, title = $21, url = $22, facts = $23, reading_id = $24, version = version + 1
+                settled_at = $16, updated_at = $17, revision = $18, gathered = $19, failures = $20, title = $21, url = $22, facts = $23, reading_id = $24, put_off_at = $25, put_off_until = $26, version = version + $27
           WHERE account_id = $1 AND id = $2 AND version = $3 RETURNING *`,
-        [orbitId, o.id, o.version, n.state, n.decision, n.reason?.code ?? null, n.reason?.words ?? null, n.failure, n.dueAt, n.takenBy, n.tries, n.authorizationId, n.approvalId, n.missionId, n.beganAt, n.settledAt, at, n.revision, n.gathered === null ? null : jsonParam(n.gathered), n.failures, n.title, n.url, jsonParam(n.facts), n.readingId],
+        [orbitId, o.id, o.version, n.state, n.decision, n.reason?.code ?? null, n.reason?.words ?? null, n.failure, n.dueAt, n.takenBy, n.tries, n.authorizationId, n.approvalId, n.missionId, n.beganAt, n.settledAt, at, n.revision, n.gathered === null ? null : jsonParam(n.gathered), n.failures, n.title, n.url, jsonParam(n.facts), n.readingId, n.putOff?.at ?? null, n.putOff?.until ?? null, note.again === true ? -1 : 1],
       );
       if (r === null) throw stale("What was found has moved on meanwhile.", { id: o.id });
       const after = occurrenceOf(r);
@@ -270,15 +274,38 @@ export class OccurrencesRepository {
     return rows.map((r) => ({ orbitId: s(r.account_id), employeeId: s(r.employee_id) }));
   }
 
-  // What one employee has ready: what its responsibilities say comes first, then what was found first.
-  async ready(orbitId: string, employeeId: string, now: string, limit: number): Promise<Occurrence[]> {
+  // What of an employee's may come first of what is open in these states (domain/precedence.ts orders it): of each of the two
+  // things that bring something forward -- what it is and how it was weighed, and how long it waited -- the first `limit`.
+  // `now`: only what is due by then, or waits for something all of its employee's wait for alike. (What a person had run is in no
+  // line: it began when they said so.)
+  async foremost(orbitId: string, employeeId: string, states: readonly AutonomyOccurrenceState[], now: string | null, limit: number): Promise<Occurrence[]> {
     const rows = await this.db.query(
-      `SELECT o.* FROM autonomy.occurrences o JOIN autonomy.responsibilities r ON r.account_id = o.account_id AND r.id = o.responsibility_id
-        WHERE o.account_id = $1 AND o.employee_id = $2 AND o.state = 'READY' AND o.due_at <= $3
-        ORDER BY r.critical DESC, r.priority DESC, o.found_at, o.id LIMIT $4`,
-      [orbitId, employeeId, now, limit],
+      `WITH open AS MATERIALIZED (
+         SELECT o.id, o.found_at, COALESCE(o.priority, r.priority) AS priority, CASE WHEN r.critical THEN 0 WHEN r.kind = 'maintenance' THEN 3 WHEN o.what = 'time' THEN 1 ELSE 2 END AS step
+           FROM autonomy.occurrences o JOIN autonomy.responsibilities r ON r.account_id = o.account_id AND r.id = o.responsibility_id
+          WHERE o.account_id = $1 AND o.employee_id = $2 AND o.settled_at IS NULL AND o.state = ANY($3) AND o.what <> '${BY_HAND}' AND ($4::timestamptz IS NULL OR o.due_at <= $4 OR o.reason_code = ANY($5)))
+       SELECT o.* FROM autonomy.occurrences o
+        WHERE o.account_id = $1 AND o.id IN ((SELECT id FROM open ORDER BY step, priority DESC, found_at, id LIMIT $6) UNION (SELECT id FROM open ORDER BY found_at, id LIMIT $6))`,
+      [orbitId, employeeId, states, now, [...OF_ITS_EMPLOYEE], limit],
     );
     return rows.map(occurrenceOf);
+  }
+
+  // How much of what an employee found is not settled.
+  async openOf(orbitId: string, employeeId: string): Promise<number> {
+    return Number((await this.db.one("SELECT count(*) AS n FROM autonomy.occurrences WHERE account_id = $1 AND employee_id = $2 AND settled_at IS NULL AND what <> $3", [orbitId, employeeId, BY_HAND]))?.n ?? 0);
+  }
+
+  // Its place among the others, as a person said it -- written down beside it, with nothing else of it changed (`updated_at` is
+  // when it was last looked at, which this is not).
+  async prioritize(orbitId: string, o: Occurrence, priority: number | null, at: string, note: StepNote): Promise<Occurrence> {
+    return this.db.tx(async () => {
+      const r = await this.db.one("UPDATE autonomy.occurrences SET priority = $4, version = version + 1 WHERE account_id = $1 AND id = $2 AND version = $3 RETURNING *", [orbitId, o.id, o.version, priority]);
+      if (r === null) throw stale("What was found has moved on meanwhile.", { id: o.id });
+      const after = occurrenceOf(r);
+      await this.decided(orbitId, { ...after, reason: reasonOf("prioritized", priority === null ? "You gave it its responsibility's own priority again." : `You gave it priority ${priority}.`) }, o.state, note, at);
+      return after;
+    });
   }
 
   // Whether somebody is at this employee's turn already, and is not too late to come back from it.
@@ -309,13 +336,13 @@ export class OccurrencesRepository {
 
   // Something changed that what waits may have waited for: it is looked at again now. `of`: whose -- an employee's, a
   // department's, a responsibility's, or the whole account's -- and, of that, what could not go on for a failure of which kind or
-  // for which reason, or waits for which mission; `afresh`: what failed before is no reason to wait longer. (Rows are held in
-  // one order, whoever wakes what.)
+  // for which reason, waits for which mission, or was found as which entry of its source; `afresh`: what failed before is no
+  // reason to wait longer. (Rows are held in one order, whoever wakes what.)
   //
   // Whoever decides that something of an employee waits holds its profile from before it asks until that is written, and
   // whoever wakes it holds the same: so what changed is either seen by who decides, or finds it waiting. It is never
   // missed between the two.
-  async wake(orbitId: string, of: { employeeId?: string; departmentId?: string; responsibilityId?: string; failures?: readonly FailureClass[]; reason?: ReasonCode; missionId?: string }, states: readonly AutonomyOccurrenceState[], at: string, afresh = false): Promise<number> {
+  async wake(orbitId: string, of: { employeeId?: string; departmentId?: string; responsibilityId?: string; failures?: readonly FailureClass[]; reason?: ReasonCode; missionId?: string; found?: { source: string; entry: string } }, states: readonly AutonomyOccurrenceState[], at: string, afresh = false): Promise<number> {
     return this.db.tx(async () => {
       const held = await this.db.query(
         `SELECT employee_id FROM autonomy.profiles
@@ -330,14 +357,20 @@ export class OccurrencesRepository {
             SELECT id FROM autonomy.occurrences
              WHERE account_id = $1 AND settled_at IS NULL AND state = ANY($3) AND (due_at IS NULL OR due_at > $5)
                AND employee_id = ANY($2::uuid[]) AND ($4::uuid IS NULL OR responsibility_id = $4) AND ($7::text[] IS NULL OR failure = ANY($7)) AND ($8::text IS NULL OR reason_code = $8)
-               AND ($9::uuid IS NULL OR mission_id = $9) ORDER BY id FOR NO KEY UPDATE)`,
-        [orbitId, held.map((r) => s(r.employee_id)), states, of.responsibilityId ?? null, at, afresh, of.failures ?? null, of.reason ?? null, of.missionId ?? null],
+               AND ($9::uuid IS NULL OR mission_id = $9) AND ($10::text IS NULL OR (source = $10 AND entry = $11)) ORDER BY id FOR NO KEY UPDATE)`,
+        [orbitId, held.map((r) => s(r.employee_id)), states, of.responsibilityId ?? null, at, afresh, of.failures ?? null, of.reason ?? null, of.missionId ?? null, of.found?.source ?? null, of.found?.entry ?? null],
       );
     });
   }
 
+  // Who has something open that was found as this.
+  async whoseIs(orbitId: string, found: { source: string; entry: string }): Promise<string[]> {
+    return (await this.db.query("SELECT DISTINCT employee_id FROM autonomy.occurrences WHERE account_id = $1 AND settled_at IS NULL AND source = $2 AND entry = $3 ORDER BY employee_id", [orbitId, found.source, found.entry])).map((r) => s(r.employee_id));
+  }
+
   // Something happened in the office (an event of its journal): where it is about work an employee began by itself, what it
-  // has ready may have room now; and what waited until anybody's work on it was over may be looked at.
+  // has ready may have room now; what waited until anybody's work on it was over may be looked at; and so may what waited for
+  // other work of its employee's -- whose assignment or attempt it is about, who leads that, or who had it before.
   async wakeAfter(orbitId: string, eventId: string, at: string): Promise<void> {
     const rows = await this.db.query(
       `SELECT DISTINCT o.employee_id, o.began_at IS NOT NULL AS own, e.mission_id FROM workforce.events e
@@ -349,6 +382,17 @@ export class OccurrencesRepository {
       const employeeId = s(r.employee_id);
       await (r.own === true ? this.wake(orbitId, { employeeId }, ["READY"], at) : this.wake(orbitId, { employeeId, missionId: s(r.mission_id) }, ["DEFERRED"], at));
     }
+    const whose = await this.db.query(
+      `SELECT DISTINCT w.employee_id FROM workforce.events e CROSS JOIN LATERAL (
+         SELECT a.employee_id FROM workforce.assignments a WHERE a.account_id = e.account_id AND a.id = e.aggregate_id
+         UNION ALL SELECT l.employee_id FROM workforce.assignments a JOIN workforce.assignments l ON l.account_id = a.account_id AND l.id = a.parent_id WHERE a.account_id = e.account_id AND a.id = e.aggregate_id
+         UNION ALL SELECT r.employee_id FROM workforce.runs r WHERE r.account_id = e.account_id AND r.id = e.aggregate_id
+         UNION ALL SELECT (e.payload->>'fromEmployeeId')::uuid WHERE e.type = 'AssignmentHandedOver') w
+        WHERE e.account_id = $1 AND e.id = $2 AND EXISTS (SELECT 1 FROM autonomy.occurrences o WHERE o.account_id = e.account_id AND o.employee_id = w.employee_id AND o.settled_at IS NULL)
+        ORDER BY w.employee_id`,
+      [orbitId, eventId],
+    );
+    for (const r of whose) await this.wake(orbitId, { employeeId: s(r.employee_id), reason: "other_work_first" }, ["READY"], at);
   }
 
   // What an employee only observed of what may still be so: it may begin work from now on, so that is found again (what
@@ -379,10 +423,11 @@ export class OccurrencesRepository {
   }
 
   // Takes one that is due into `hand`, until `until` (null: somebody else has it, or it is due no more). One whose holder
-  // did not come back by its time is due again, and is taken like any other.
+  // did not come back by its time is due again, and is taken like any other; and so is one that waits for what all of its
+  // employee's wait for alike, which whoever takes it asked again just now.
   async take(orbitId: string, id: string, to: "EVALUATING" | "DISPATCHING", hand: string, now: string, until: string): Promise<Occurrence | null> {
     return this.db.tx(async () => {
-      const r = await this.db.one("SELECT * FROM autonomy.occurrences WHERE account_id = $1 AND id = $2 AND due_at <= $3 AND state = ANY($4) FOR UPDATE SKIP LOCKED", [orbitId, id, now, STEPS[to].from]);
+      const r = await this.db.one("SELECT * FROM autonomy.occurrences WHERE account_id = $1 AND id = $2 AND (due_at <= $3 OR (state = 'READY' AND reason_code = ANY($5))) AND state = ANY($4) FOR UPDATE SKIP LOCKED", [orbitId, id, now, STEPS[to].from, [...OF_ITS_EMPLOYEE]]);
       return r === null ? null : this.step(orbitId, occurrenceOf(r), to, "sweep", { hand, dueAt: until }, now);
     });
   }

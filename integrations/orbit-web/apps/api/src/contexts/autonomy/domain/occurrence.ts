@@ -4,6 +4,8 @@
 //   from       the states it may be in before (none: it is found)
 //   by         `sweep`: the one sweep, which holds it · `person`: the owner's own act · `system`: what follows from
 //              something else that happened (its employee left, it was changed, an approval ended)
+//   asked      the states a person may say it from as well: nobody has to look at something first for its owner to put it
+//              off, or to give it to somebody else
 //   shows      what the step has to bring with it, or it is refused
 //   recorded   whether a decision row is written for it (having something in hand for a moment is none)
 //
@@ -66,6 +68,10 @@ export interface Occurrence extends Found {
   readingId: string | null;
   // How often it could not go on, since it was found or somebody last changed what was in its way.
   failures: number;
+  // Its place among the others, as a person said it (null: its responsibility's own).
+  priority: number | null;
+  // When a person put it off, and until when (null: until they say otherwise).
+  putOff: { at: string; until: string | null } | null;
   authorizationId: string | null;
   approvalId: string | null;
   // The mission it was begun as (`beganAt`), or else the one it stands by: somebody is at it there, or was, or may be.
@@ -87,6 +93,7 @@ type Shown = "reason" | "due" | "hand" | "failure" | "authorization" | "approval
 interface Step {
   from: readonly AutonomyOccurrenceState[];
   by: readonly Mover[];
+  asked?: readonly AutonomyOccurrenceState[];
   shows: readonly Shown[];
   recorded: boolean;
 }
@@ -99,12 +106,12 @@ export const STEPS: Record<AutonomyOccurrenceState, Step> = {
   // with the step that says so, so an occurrence that says none has none.)
   EVALUATING: { from: ["DISCOVERED", "EVALUATING", "DISPATCHING", "DEFERRED", "BLOCKED", "WAITING_APPROVAL"], by: ["sweep"], shows: ["hand"], recorded: false },
   NO_ACTION: { from: ["EVALUATING", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["reason"], recorded: true },
-  DEFERRED: { from: ["EVALUATING", "READY", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "person", "system"], shows: ["reason", "due"], recorded: true },
+  DEFERRED: { from: ["EVALUATING", "READY", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "person", "system"], asked: OPEN, shows: ["reason", "due"], recorded: true },
   WAITING_APPROVAL: { from: ["EVALUATING", "DISPATCHING"], by: ["sweep"], shows: ["reason", "authorization", "approval"], recorded: true },
   // (From DISPATCHING: somebody was before it after all, and it waits for its turn again.)
   READY: { from: ["EVALUATING", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["authorization"], recorded: true },
   DISPATCHING: { from: ["READY"], by: ["sweep"], shows: ["hand", "authorization"], recorded: false },
-  LINKED: { from: ["EVALUATING", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["mission"], recorded: true },
+  LINKED: { from: ["EVALUATING", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "person", "system"], asked: OPEN, shows: ["mission"], recorded: true },
   BLOCKED: { from: ["EVALUATING", "READY", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["reason", "failure"], recorded: true },
   SUPERSEDED: { from: OPEN, by: ["sweep", "system"], shows: ["reason"], recorded: true },
   CANCELLED: { from: OPEN, by: ["person", "system"], shows: ["reason"], recorded: true },
@@ -125,6 +132,8 @@ export interface Shows {
   began?: boolean;
   gathered?: Gathering;
   readingId?: string;
+  // It is put off (until then, or until its owner says otherwise), or not any more (null).
+  putOff?: { until: string | null } | null;
 }
 
 const THERE: Record<Shown, (o: Occurrence, s: Shows) => boolean> = {
@@ -137,7 +146,10 @@ const THERE: Record<Shown, (o: Occurrence, s: Shows) => boolean> = {
   mission: (_, s) => s.missionId !== undefined,
 };
 
-export const maySay = (from: AutonomyOccurrenceState, to: AutonomyOccurrenceState, by: Mover): boolean => STEPS[to].from.includes(from) && STEPS[to].by.includes(by);
+export function maySay(from: AutonomyOccurrenceState, to: AutonomyOccurrenceState, by: Mover): boolean {
+  const step = STEPS[to];
+  return step.by.includes(by) && (step.from.includes(from) || (by === "person" && step.asked?.includes(from) === true));
+}
 
 // The occurrence after a step -- or the step's refusal, naming what it lacks. Nothing of the one given is changed.
 export function moved(o: Occurrence, to: AutonomyOccurrenceState, by: Mover, s: Shows, at: string): Occurrence {
@@ -159,6 +171,7 @@ export function moved(o: Occurrence, to: AutonomyOccurrenceState, by: Mover, s: 
     tries: inHand ? o.tries + 1 : settled || to === "READY" ? 0 : o.tries,
     gathered: s.gathered ?? o.gathered,
     readingId: s.readingId ?? o.readingId,
+    putOff: s.putOff === undefined ? o.putOff : s.putOff === null ? null : { at, until: s.putOff.until },
     failures: to === "BLOCKED" ? o.failures + 1 : o.failures,
     authorizationId: s.authorizationId ?? o.authorizationId,
     approvalId: s.approvalId ?? o.approvalId,

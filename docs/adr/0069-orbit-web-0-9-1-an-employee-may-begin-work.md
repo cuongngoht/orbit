@@ -184,6 +184,31 @@ their team are ordinary work of that team.
 And results do not pile up: a responsibility with too many results that nobody has looked at (3, unless said otherwise)
 waits, and says so.
 
+### What it has in hand comes first
+
+A place of its own keeps self-started work out of the way of everything else. It does not say what an employee should do next,
+and somebody who begins new things while their team waits for an answer is no help. So an employee looks at what it has in hand
+before it begins anything: reviews, then what was sent back, then what can go on again, then what it is at or was given, and
+only then what it found.
+
+The word that matters is *now*. What waits for a person, for a team or for a setting is in hand and cannot go on, and it holds
+nothing back. Otherwise one decision that nobody makes would stop an employee as surely as the one lane would have.
+
+The order is a list of steps and a sum of points, each with its words. It is not learned and not asked of an AI, so the same
+things are always in the same order, and "why this one" has an answer. What nobody measured is not in the sum: a number for
+what something is worth would have been made up. Every working day moves what waits on by one step, so nothing is put off for
+ever by what is always more important. That is one rule for everybody, where a growing number for each thing would have to be
+weighed against all the others.
+
+Critical is a person's word on a responsibility, never a finding's or a source's: whoever writes "urgent" into an issue does not
+decide who drops what. It goes before all that does not run yet, and stops nothing that does. An attempt that is cut off for
+something more important is work done twice.
+
+What somebody put off in their own Orbit Today is their decision about their day, and no employee does it for them behind their
+back. A yes they gave to exactly this, and a responsibility the company set up over its own sources, are decisions of their own.
+
+And who had a part in something does not judge it, whoever's responsibility it would be.
+
 ### A person accepts
 
 Nothing that began by itself is accepted, merged or deployed by itself. A result can be *verified* first, by evidence that
@@ -206,6 +231,9 @@ decides, and never their decision.
 | Recognize its own pull requests by a word in their text, or by who opened them | Anybody can write that word, and the account that opened it is one for everybody. What was written is known here, before it was. |
 | Keep the text of a message with what was found | It would be in the database, in the mission and in every list of both, for whoever may see those. Its employee can read it where it is. |
 | Let self-started work go through the one lane, and let the employee go when it hands in (as reviews do) | It blocks what its owner gives while it works, and a revision waits in the queue. Kept as the way back if the lane of its own had not held. |
+| One number for how important each thing is, from an AI or a formula | It would look exact and be made up, and nobody could say what it stands for. A list of steps says what goes before what, and why. |
+| Let what is critical stop what runs | What is stopped is begun again from the start, and may have written something outside. The next place is soon enough. |
+| Let everything an employee has in hand go before what it finds | Much of it waits for somebody who is away. The employee would wait with it. |
 | Let an employee take results in, when verification passes | The word "accepted" would then mean something else for half of the work. |
 | Let the software engineer of the Factory own responsibilities | The Factory takes work only from a requirement a person accepted. This is how it stays so. |
 

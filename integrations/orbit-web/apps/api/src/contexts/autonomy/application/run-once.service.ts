@@ -26,6 +26,7 @@ import { anythingToDo } from "../domain/evaluation.js";
 import { BY_HAND, type Gathering, type Occurrence } from "../domain/occurrence.js";
 import { reasonOf } from "../domain/reasons.js";
 import { assertMay, covers, type Responsibility } from "../domain/responsibility.js";
+import { pressingOf } from "../domain/work.js";
 import { AutonomyReader } from "../infrastructure/autonomy.reader.js";
 import { OccurrencesRepository, type StepNote } from "../infrastructure/occurrences.repository.js";
 import { AutonomyProfilesRepository } from "../infrastructure/profiles.repository.js";
@@ -92,7 +93,7 @@ export class RunOnce {
       const after =
         nothing?.to === "NO_ACTION"
           ? await this.occurrences.step(orbitId, o, "NO_ACTION", "sweep", { decision: nothing.decision, reason: nothing.reason }, at, { by })
-          : await this.begin({ orbitId, o, e, document: r.document, digest: r.digest, repositories, reading: null }, await this.yes(orbitId, r, who, at), against, at, by);
+          : await this.begin({ orbitId, o, e, document: r.document, digest: r.digest, repositories, reading: null, pressing: pressingOf(r.document, o) }, await this.yes(orbitId, r, who, at), against, at, by);
       await this.outbox.touched(orbitId, ["autonomy"]);
       await this.governance.recorded(actor, COMMAND, "responsibility", r.id, r.version, saidOf(after, e.name));
       const answer: StoredAnswer = { status: 201, body: await this.reader.occurrence(orbitId, o.id) };

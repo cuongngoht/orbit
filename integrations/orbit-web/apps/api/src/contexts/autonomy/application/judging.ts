@@ -165,7 +165,8 @@ export class Judging {
     if (!this.watching.watches(r.document, o)) return { c, nothing: { to: "SUPERSEDED", reason: reasonOf("changed", "Its responsibility does not watch where it was found any more.") } };
     const said = await this.watching.now(this.watch(c), o);
     const over = stillSo(said, now);
-    if (over !== null) return { c, nothing: over };
+    // (What they put off among their own things, and said yes to all the same, is not put off for its employee.)
+    if (over !== null && !(over.to === "DEFERRED" && "so" in said && (await this.approved(c)))) return { c, nothing: over };
     const is = "is" in said && said.is !== undefined ? await this.asItIs(c, said.is) : c;
     return { c: is, nothing: isItsBusiness(r.document, is.o) ? await this.again(is) : { to: "NO_ACTION", reason: reasonOf("not_matching"), decision: "NO_ACTION" } };
   }

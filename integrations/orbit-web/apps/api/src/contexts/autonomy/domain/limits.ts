@@ -2,7 +2,7 @@
 // against what it began. Nothing counts beside the work itself (infrastructure/autonomy.reader.ts). Where a limit says no,
 // it says until when -- or that it ends when something else does: an attempt, a result somebody settles.
 import type { AutonomyLimits, ResponsibilityLimits } from "@orbit-web/contracts";
-import { reasonOf, type Reason } from "./reasons.js";
+import { reasonOf, type Reason, type ReasonCode } from "./reasons.js";
 
 const HOUR = 3_600_000;
 
@@ -22,6 +22,9 @@ export interface Held {
   // (null: nobody can say when.)
   until: number | null;
 }
+
+// What everything of an employee waits for alike: whoever asks for one of its findings asks for all that wait for these.
+export const OF_ITS_EMPLOYEE: readonly ReasonCode[] = ["limit_day", "limit_minutes", "limit_hour", "busy", "other_work_first"];
 
 // `dayEnds`: when the employee's own day is over.
 export function employeeHeld(l: AutonomyLimits, u: EmployeeUse, dayEnds: number, now: number): Held | null {

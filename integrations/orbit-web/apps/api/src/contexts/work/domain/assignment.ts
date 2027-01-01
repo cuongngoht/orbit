@@ -110,6 +110,9 @@ export interface AssignmentData {
 // What a state that waits waits on, when a resume returns to it.
 const WAITING_ON: Partial<Record<AssignmentState, string>> = { WAITING_FOR_SUBORDINATES: "team", AWAITING_ACCEPTANCE: "owner_review", BLOCKED: "owner" };
 
+// The states in which its place among what waits means something: it waits for its employee, or for an attempt to start.
+const WAITS_TO_BEGIN: readonly AssignmentState[] = ["QUEUED", "ASSIGNED"];
+
 const transition = (from: AssignmentState, command: string): never => {
   throw conflictWith("invalid_transition", `This assignment is ${from}: it cannot ${command} now.`, { state: from, command });
 };
@@ -384,6 +387,13 @@ export class Assignment extends AccountOwned {
   repin(pinned: Pinned, at: string): void {
     if (this.d.state !== "BLOCKED" && this.d.state !== "PAUSED") transition(this.d.state, "be re-pinned");
     this.d = { ...this.d, pinned, fence: this.d.fence + 1, updatedAt: at };
+  }
+
+  // Another place among what waits (0.9.1): in its employee's queue, or among everything whose attempt waits to start. What it
+  // is and since when it waits stays what it was.
+  prioritize(priority: number): void {
+    if (!WAITS_TO_BEGIN.includes(this.d.state)) transition(this.d.state, "be given another priority");
+    this.d = { ...this.d, priority };
   }
 
   // Cancel: QUEUED or not running → CANCELLED at once; a live run → CANCELLING (the caller stops it, then `cancelled`).

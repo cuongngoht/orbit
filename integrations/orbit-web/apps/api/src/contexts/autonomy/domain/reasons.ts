@@ -12,11 +12,13 @@ export const REASONS = {
   joined: "Its employee is at work on it already, for the same purpose: this is part of that.",
   linked: "Somebody is at work on it already, for the same purpose: nothing else is begun for it.",
   handed_in: "Work on it was handed in, and waits for you: nothing else is begun for it.",
+  reassigned: "You gave it to somebody else.",
   seems_at_work: "A mission that goes on names it, and may be about it already: you are asked before anything else is begun.",
   // ---- nothing is to be done about it
   observed: "Its employee only observes: it is written down, and nothing is begun for it.",
   not_matching: "It is not what its responsibility looks for.",
   own_work: "It came of this responsibility's own work, or of its employee's other work of the same kind.",
+  not_independent: "Its employee had a part in that work: somebody else has to judge it.",
   too_deep: "It came of work that began by itself, over and over: that ends here.",
   nothing_found: "There was nothing to do.",
   all_at_work: "Somebody is at work on everything there is to do, or did it already.",
@@ -30,6 +32,11 @@ export const REASONS = {
   // ---- not now
   not_now: "Its employee does not begin anything now.",
   paused: "Its responsibility is paused.",
+  put_off: "You put it off.",
+  taken_up: "You took it up again: it is looked at now.",
+  prioritized: "You gave it another priority.",
+  snoozed: "You snoozed it in your Orbit Today: nothing is begun on it before then.",
+  waiting_on: "In your Orbit Today it waits for somebody: nothing is begun on it before that is over.",
   source_unavailable: "What it is about cannot be read now: that is not the same as nothing to do.",
   busy: "Its employee is at work already.",
   results_waiting: "Its earlier results wait for you: it begins nothing new until one is settled.",
@@ -46,6 +53,8 @@ export const REASONS = {
   often: "Its responsibility was at work on this very thing again and again today: it waits before it is at it once more.",
   too_many: "So much came of one thing today that began by itself: what came last waits.",
   being_read: "Its employee's AI reads what was found before anything begins, one thing at a time.",
+  // (Never kept: how what was just found stands among the others.)
+  looked_at_next: "It is looked at next.",
   // ---- it cannot go on
   no_access: "Its employee may not know of it any more.",
   no_grant: "Nobody has said yes to what its responsibility says now.",
@@ -64,6 +73,7 @@ export const REASONS = {
   handed_over: "Its responsibility was handed over to somebody else.",
   employee_left: "Its employee no longer works here.",
   retired: "Its responsibility was retired.",
+  called_off: "You called it off.",
 } as const;
 export type ReasonCode = keyof typeof REASONS;
 export interface Reason {

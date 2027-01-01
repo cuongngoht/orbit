@@ -231,8 +231,9 @@ describe("what employees find, and when they begin", () => {
     // (The result of its own work is found as well: it is its department's.)
     assert.deepEqual((await office.stands(reads.id)).sort(), ["LINKED started", "NO_ACTION own_work"]);
     await office.accepts(mine);
-    // (Of another kind than the first: what is done twice for the same is the same work, and not begun again at all.)
-    const answers = await office.looksAfter("Lan", ofOrbit({ kind: "event", events: ["orbit.result_submitted"] }, "department", { name: "Answer results", kind: "review" }));
+    // (Of another kind than the first: what is done twice for the same is the same work, and not begun again at all. And not a
+    // review: nobody reviews what they did themselves, and that would end it sooner.)
+    const answers = await office.looksAfter("Lan", ofOrbit({ kind: "event", events: ["orbit.result_submitted"] }, "department", { name: "Answer results", kind: "research" }));
     await office.sweep();
     const second = await office.gives("Binh", "Twice round", "Count the boxes.");
     await office.rootWhen(second, "AWAITING_ACCEPTANCE");

@@ -2,16 +2,23 @@
 // read only where they let this one employee read it, and of it only what is in the repositories the responsibility names and
 // its employee may read anyway: nobody learns here of a place that is not theirs, and nothing of a conversation. Orbit Today
 // asks the providers; here only what it wrote down is read, and where it has not read a place as it should, that is said.
+//
+// It is its owner's own work, so what they put off there is put off for their employee as well: nothing is begun on it before
+// then. (A responsibility that hears of the same thing from a source of the company's governs it by its own authority.)
 import { Inject, Injectable } from "@nestjs/common";
 import type { ResponsibilitySource, StandingCondition } from "@orbit-web/contracts";
 import { TodayBoardService } from "../../today/application/board.service.js";
+import { itemKey } from "../../today/domain/entry.js";
+import { putOffUntil } from "../../today/domain/plan.js";
 import { TodayBoardReader, type ItemRecord } from "../../today/infrastructure/board.reader.js";
+import { TodayPlanRepository } from "../../today/infrastructure/plans.repository.js";
 import type { Now } from "../domain/evaluation.js";
 import type { ToDo } from "../domain/gathering.js";
 import type { Found, Occurrence } from "../domain/occurrence.js";
 import { asOnToday, happenedOnToday, momentsOnToday, onToday, standsOnToday, subjectOf, thereOnToday, type OnToday } from "../domain/today-findings.js";
 import { kindOfSubject, kindsFor, readingOf, type Reading } from "../domain/today-reading.js";
 import type { Thing } from "../domain/provider-findings.js";
+import { reasonOf } from "../domain/reasons.js";
 import { MomentsRepository } from "../infrastructure/moments.repository.js";
 import { TodayToldReader } from "../infrastructure/today-told.reader.js";
 import { Places } from "./places.js";
@@ -42,6 +49,7 @@ export class TodaySource implements WorkSource<OfToday> {
   constructor(
     @Inject(TodayBoardService) private readonly board: TodayBoardService,
     @Inject(TodayBoardReader) private readonly kept: TodayBoardReader,
+    @Inject(TodayPlanRepository) private readonly plans: TodayPlanRepository,
     @Inject(TodayToldReader) private readonly written: TodayToldReader,
     @Inject(MomentsRepository) private readonly moments: MomentsRepository,
     @Inject(Places) private readonly places: Places,
@@ -76,7 +84,8 @@ export class TodaySource implements WorkSource<OfToday> {
     const words = missingOf(there);
     if (!there.any || words !== null) return { failing: words ?? wordsOf(there) };
     const known = await this.known(w, there, null, b.from, false);
-    return { found: known.map(({ i, thing }) => thereOnToday(thing, i, b.from, w.works.timezone)), until: b.until, cut: false };
+    const off = await this.putOff(w, known);
+    return { found: known.flatMap(({ i, thing }) => (off.has(i.id) ? [] : [thereOnToday(thing, i, b.from, w.works.timezone)])), until: b.until, cut: false };
   }
 
   async now(w: Watch, s: OfToday, o: Occurrence): Promise<Now> {
@@ -88,7 +97,18 @@ export class TodaySource implements WorkSource<OfToday> {
     if (is === undefined) return { so: false };
     if (is.unsure) return { failing: "Its provider does not say how it stands now." };
     const found = asOnToday(is.thing, is.i, o, conditionOf(w), w.works, w.now);
-    return found === null ? { so: false } : { so: true, is: found };
+    if (found === null) return { so: false };
+    const off = (await this.putOff(w, [is])).get(is.i.id);
+    return { so: true, is: found, later: off === undefined ? null : { reason: reasonOf(off.waits ? "waiting_on" : "snoozed"), until: off.until } };
+  }
+
+  // Which of these its owner put off on their list, and until when.
+  private async putOff(w: Watch, of: readonly { i: OnToday; round: number }[]): Promise<Map<string, { until: string | null; waits: boolean }>> {
+    const plans = await this.plans.all(w.orbitId, of.map(({ i }) => itemKey(i.id)));
+    return new Map(of.flatMap(({ i, round }) => {
+      const off = putOffUntil(plans.get(itemKey(i.id)), round, w.now);
+      return off === null ? [] : [[i.id, off] as const];
+    }));
   }
 
   // What of Today is its to read: the sources that read what it watches there, and how they stand.
@@ -100,7 +120,7 @@ export class TodaySource implements WorkSource<OfToday> {
 
   // These of its owner's things (null: all there are), as far as they are its owner's now: each with everything there is to
   // know of it. (`tells`: what happened to them is kept by the name it gets now.)
-  private async known(w: Watch, there: There, only: readonly string[] | null, since: string, tells: boolean): Promise<{ i: OnToday; thing: Thing; unsure: boolean }[]> {
+  private async known(w: Watch, there: There, only: readonly string[] | null, since: string, tells: boolean): Promise<{ i: OnToday; thing: Thing; round: number; unsure: boolean }[]> {
     const records = (await this.kept.items(w.orbitId, there.of.map((x) => x.id), iso(w.now), only)).filter((r) => r.found.round.ended === null && r.found.kind !== "conversation");
     const ids = records.map((r) => r.found.id);
     const [whose, told, again] = [await this.written.whose(w.orbitId, ids), await this.written.told(w.orbitId, ids, since, OF_ONE), await this.written.again(w.orbitId, ids)];
@@ -112,10 +132,10 @@ export class TodaySource implements WorkSource<OfToday> {
       const of = whose.get(r.found.id);
       if (first === undefined || of === undefined) return [];
       const i = asThing(r, first.place, of);
-      return [{ i, at: [...new Set(at.flatMap((x) => x.at))], unsure: r.found.unsure, told: told.filter((x) => x.itemId === i.id), again: again.filter((x) => x.itemId === i.id) }];
+      return [{ i, at: [...new Set(at.flatMap((x) => x.at))], round: r.found.round.number, unsure: r.found.unsure, told: told.filter((x) => x.itemId === i.id), again: again.filter((x) => x.itemId === i.id) }];
     });
     const moments = await this.moments.named(w.orbitId, all.map((x) => subjectOf(x.i)), all.flatMap((x) => momentsOnToday(x.i, x.told, x.again, states)), tells);
-    return all.map(({ i, at, unsure, told: said }) => ({ i, unsure, thing: onToday(i, said, since, moments.filter((m) => m.subject === subjectOf(i)), at) }));
+    return all.map(({ i, at, round, unsure, told: said }) => ({ i, round, unsure, thing: onToday(i, said, since, moments.filter((m) => m.subject === subjectOf(i)), at) }));
   }
 }
 

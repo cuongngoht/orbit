@@ -13,7 +13,7 @@
 // has part in it, whatever their own standing gives them. That is fixed when it is made, too.
 //
 // (0.9.1) One an employee began by itself keeps how long an attempt of it may take (`runCeiling`), as its responsibility said
-// when it began.
+// when it began -- and whether a person had marked that as critical: everything in it comes before everything else then.
 import type { AcceptanceMode, Confinement, Deliverable, MissionDelegation, MissionState, RunCeiling } from "@orbit-web/contracts";
 import { AccountOwned, conflictWith, type OrbitId, type RaisedEvent } from "../../shared/domain.js";
 import type { OriginRecord } from "./origin.js";
@@ -46,6 +46,7 @@ export interface MissionData {
   delegation: MissionDelegation | null;
   confined: Confinement | null;
   runCeiling: Pick<RunCeiling, "timeoutMinutes"> | null;
+  critical: boolean;
   createdAt: string;
   updatedAt: string;
   version: number;
@@ -62,8 +63,8 @@ export class Mission extends AccountOwned {
     return new Mission({ ...d });
   }
 
-  static create(o: Omit<MissionData, "state" | "planRevision" | "updatedAt" | "version" | "delegation" | "confined" | "runCeiling"> & { delegation?: MissionDelegation | null; confined?: Confinement | null; runCeiling?: MissionData["runCeiling"] }): Mission {
-    const m = new Mission({ ...o, delegation: o.delegation ?? null, confined: o.confined ?? null, runCeiling: o.runCeiling ?? null, state: "open", planRevision: 1, updatedAt: o.createdAt, version: 0 });
+  static create(o: Omit<MissionData, "state" | "planRevision" | "updatedAt" | "version" | "delegation" | "confined" | "runCeiling" | "critical"> & { delegation?: MissionDelegation | null; confined?: Confinement | null; runCeiling?: MissionData["runCeiling"]; critical?: boolean }): Mission {
+    const m = new Mission({ ...o, delegation: o.delegation ?? null, confined: o.confined ?? null, runCeiling: o.runCeiling ?? null, critical: o.critical === true, state: "open", planRevision: 1, updatedAt: o.createdAt, version: 0 });
     m.raise("MissionCreated", { title: o.title, deadline: o.deadline, scheduleId: o.origin.scheduleId, occurrenceId: o.origin.occurrenceId, originKind: o.origin.kind, templateId: o.origin.template?.id ?? null, templateRevision: o.origin.template?.revision ?? null });
     return m;
   }

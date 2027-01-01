@@ -31,7 +31,7 @@ import { isOfWork } from "../domain/fitness.js";
 import type { Occurrence } from "../domain/occurrence.js";
 import { cannotHave, CANNOT_WORDS } from "../domain/profile.js";
 import type { Responsibility } from "../domain/responsibility.js";
-import { depthOf, inputOf, isOneThing, titleOf, workedOn, worksOn, workOf } from "../domain/work.js";
+import { depthOf, inputOf, isOneThing, pressingOf, priorityOf, titleOf, workedOn, worksOn, workOf, type Pressing } from "../domain/work.js";
 import { ClaimsRepository } from "../infrastructure/claims.repository.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
 import { ReadingsRepository, type Reading } from "../infrastructure/readings.repository.js";
@@ -55,6 +55,8 @@ export interface Start {
   repositories: readonly MissionRepositoryRequest[];
   // What its employee's AI said of it (null: nothing that is kept).
   reading: Reading | null;
+  // How its first attempt stands among everything that waits to run.
+  pressing: Pressing;
 }
 
 @Injectable()
@@ -80,7 +82,7 @@ export class WorkStarts {
     const said = await this.responsibilities.revision(orbitId, o.responsibilityId, o.revision);
     const e = await this.profiles.employee(orbitId, o.employeeId);
     if (said === null || e === null) return null;
-    return { orbitId, o, e, document: said.document, digest: said.digest, repositories: await this.repositories(orbitId, said.document, o), reading: o.readingId === null ? null : await this.readings.get(orbitId, o.readingId) };
+    return { orbitId, o, e, document: said.document, digest: said.digest, repositories: await this.repositories(orbitId, said.document, o), reading: o.readingId === null ? null : await this.readings.get(orbitId, o.readingId), pressing: pressingOf(said.document, o) };
   }
 
   // What its work brings along: of the repositories it names, those it is about (nothing, where it may read no repository).
@@ -134,12 +136,12 @@ export class WorkStarts {
   // Its mission, made and its employee at it, and what it is about claimed for it. What the office refuses is thrown as the
   // office says it, and nothing of it is kept. (A try has a key of its own: what one was refused is no answer to the next.)
   make(s: Start, against: ConnectorRefusals): Promise<string> {
-    const { o, document, reading } = s;
+    const { o, document, reading, pressing } = s;
     return this.db.tx(async () => {
       const answer = await this.missions.create(
-        this.actorOf(s), workOf(s.e.id, document, s.repositories), this.keyOf(s),
+        this.actorOf(s), { ...workOf(s.e.id, document, s.repositories), priority: priorityOf(document, o) }, this.keyOf(s),
         { kind: "responsibility", responsibilityId: o.responsibilityId, occurrenceId: o.id, causalDepth: depthOf(o) },
-        { template: null, title: titleOf(document, o), input: inputOf(document, o, reading?.said ?? null), runCeiling: { timeoutMinutes: document.limits.minutesPerAttempt } }, null, against,
+        { template: null, title: titleOf(document, o), input: inputOf(document, o, reading?.said ?? null), runCeiling: { timeoutMinutes: document.limits.minutesPerAttempt }, ...(pressing === null ? {} : { pressing }) }, null, against,
       );
       const { missionId } = answer.body as { missionId?: unknown };
       if (typeof missionId !== "string") throw conflictWith("not_made", "The office did not make its mission.");
@@ -148,8 +150,9 @@ export class WorkStarts {
     });
   }
 
-  // (Of several things it was given to do about, those somebody has meanwhile stay theirs: its owner said yes to all of them.)
-  private async claimed({ orbitId, o, document }: Start, missionId: string): Promise<void> {
+  // What a mission is about is its employee's from now on, for that purpose -- or nobody makes it. (Of several things it was
+  // given to do about, those somebody has meanwhile stay theirs: its owner said yes to all of them.)
+  async claimed({ orbitId, o, document }: Pick<Start, "orbitId" | "o" | "document">, missionId: string): Promise<void> {
     const things = worksOn(document, o);
     if (things.length === 0) return;
     const at = this.clock.now().toISOString();

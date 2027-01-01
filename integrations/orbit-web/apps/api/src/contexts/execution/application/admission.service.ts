@@ -41,7 +41,7 @@ import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import { systemActor } from "../../shared/application/commands.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
-import { decideAdmissions, resolveMaxAuthorized, within, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "../domain/admission.js";
+import { classNow, decideAdmissions, resolveMaxAuthorized, WAITED_LONG_HOURS, within, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "../domain/admission.js";
 import { ConversationRunRepository, conversationRunOf, type ConversationRunRecord } from "../infrastructure/conversation-runs.repository.js";
 import { ResourcesService, SYSTEM_ACCOUNT } from "./resources.service.js";
 import { SANDBOX_PROVIDER, type SandboxProvider } from "./sandbox.port.js";
@@ -116,8 +116,9 @@ interface PendingRow {
   schedulingClass: SchedulingClass;
 }
 
-// A review's class: what holds capacity while it waits (its lead deciding on hand-ins, or integrating them).
-const REVIEW_CLASSES: readonly SchedulingClass[] = ["REVIEW", "FINALIZATION_PUBLICATION"];
+// A review's class: what holds capacity while it waits (its lead deciding on hand-ins, or integrating them -- of a critical
+// incident too).
+const REVIEW_CLASSES: readonly SchedulingClass[] = ["REVIEW", "FINALIZATION_PUBLICATION", "CRITICAL_INCIDENT"];
 
 type Held = Exclude<Verdict, { kind: "admit" }>;
 
@@ -239,7 +240,7 @@ export class AdmissionService {
         // what it is for: a person who waits in CEO Chat is never held for reviews, and a plan of the day is.
         ...free.map((c): Candidate => {
           const mp = this.resources.modelPlane(c.run.requested.runtime);
-          return { runId: c.run.id, orbitId: c.run.orbitId, priority: c.run.priority, waitingSince: c.run.waitingSince, demand: { cpuMillis: mp.cpuMillis, memoryMiB: mp.memoryMiB, scratchMiB: 0 }, employeeId: c.run.employeeId, schedulingClass: conversationClassOf(c.run.purpose) };
+          return { runId: c.run.id, orbitId: c.run.orbitId, priority: c.run.priority, waitingSince: c.run.waitingSince, demand: { cpuMillis: mp.cpuMillis, memoryMiB: mp.memoryMiB, scratchMiB: 0 }, employeeId: c.run.employeeId, schedulingClass: conversationClassOf(c.run.purpose, c.run.critical) };
         }),
       ];
       const verdicts = decideAdmissions(candidates, accounts, host, { now: Date.now(), ...policy }, reviews);
@@ -371,9 +372,11 @@ export class AdmissionService {
        WHERE r.state IN ('requested', 'waiting_for_resources', 'unschedulable') AND r.account_id = ANY($3::uuid[])
        -- Candidates first: attempts held behind their employee's other run, or its desk, never crowd them out of a pass;
        -- then by class (0.8.2), so a review is never left out of a pass behind 500 older runs of new work.
-       ORDER BY (b.busy OR d.desk IS NOT NULL), array_position($2::text[], r.scheduling_class), r.waiting_since, r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`,
-      [this.provider !== null, [...SCHEDULING_CLASSES], accounts],
+       ORDER BY (b.busy OR d.desk IS NOT NULL), array_position($2::text[], CASE WHEN r.scheduling_class = 'BACKGROUND' AND r.waiting_since <= now() - make_interval(hours => $4) THEN 'NEW_WORK' ELSE r.scheduling_class END), r.waiting_since, r.id
+       LIMIT 500 FOR UPDATE OF r SKIP LOCKED`,
+      [this.provider !== null, [...SCHEDULING_CLASSES], accounts, WAITED_LONG_HOURS],
     );
+    const now = Date.now();
     return rows.map((r) => {
       const profile = within(r.resource_profile as ResourceProfile, r.run_ceiling as Partial<RunCeiling> | null);
       return {
@@ -390,7 +393,7 @@ export class AdmissionService {
         busy: r.busy === true,
         previous: r.previous === null || r.previous === undefined ? null : String(r.previous),
         desk: r.desk === "kept" || r.desk === "publishing" ? r.desk : null,
-        schedulingClass: String(r.scheduling_class) as SchedulingClass,
+        schedulingClass: classNow(String(r.scheduling_class) as SchedulingClass, String(r.waiting_since ?? r.created_at), now),
       };
     });
   }

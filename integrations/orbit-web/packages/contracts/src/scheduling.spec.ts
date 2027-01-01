@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { conversationClassOf, HELD_FOR_REVIEWS, RUN_PURPOSES, SCHEDULING_CLASSES, SCHEDULING_CLASS_TEXT, isRunPurpose, isSchedulingClass, schedulingClassOf, schedulingRank } from "./scheduling.js";
 
-test("the classes come in the order admission takes them: recovery, reviews, what unblocks work, integration, work under way, new work, background", () => {
-  assert.deepEqual([...SCHEDULING_CLASSES], ["SECURITY_RECOVERY", "REVIEW", "REVISION_UNBLOCK", "FINALIZATION_PUBLICATION", "EXISTING_WORK_CONTINUATION", "NEW_WORK", "BACKGROUND"]);
+test("the classes come in the order admission takes them: recovery, a critical incident, reviews, what unblocks work, integration, work under way, new work, background", () => {
+  assert.deepEqual([...SCHEDULING_CLASSES], ["SECURITY_RECOVERY", "CRITICAL_INCIDENT", "REVIEW", "REVISION_UNBLOCK", "FINALIZATION_PUBLICATION", "EXISTING_WORK_CONTINUATION", "NEW_WORK", "BACKGROUND"]);
   assert.ok(schedulingRank("REVIEW") < schedulingRank("NEW_WORK"));
   assert.ok(schedulingRank("SECURITY_RECOVERY") < schedulingRank("REVIEW"));
   assert.equal(schedulingRank("BACKGROUND"), SCHEDULING_CLASSES.length - 1);
@@ -28,6 +28,13 @@ test("every purpose has one class; work asked for again after an earlier attempt
   const own = (purpose: (typeof RUN_PURPOSES)[number], attemptNo = 1) => schedulingClassOf({ purpose, attemptNo, own: true });
   assert.equal(own("work"), "BACKGROUND");
   for (const p of RUN_PURPOSES) assert.equal(own(p, 2), of(p, 2), p);
+});
+
+test("everything that is part of a critical incident comes before everything that is not, and waits for no review; what is brought back still goes first", () => {
+  for (const p of RUN_PURPOSES) for (const attemptNo of [1, 3]) assert.equal(schedulingClassOf({ purpose: p, attemptNo, own: attemptNo === 1, critical: true }), p === "recovery" ? "SECURITY_RECOVERY" : "CRITICAL_INCIDENT", p);
+  assert.equal(conversationClassOf("triage", true), "CRITICAL_INCIDENT");
+  assert.ok(!HELD_FOR_REVIEWS.includes("CRITICAL_INCIDENT"));
+  assert.ok(schedulingRank("CRITICAL_INCIDENT") < schedulingRank("REVIEW"));
 });
 
 test("only what is new waits for reviews: nothing under way, nothing a review or an answer unblocks", () => {

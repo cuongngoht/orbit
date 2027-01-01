@@ -3,9 +3,10 @@
 // nothing; what needs somebody else's answer is only asked when they leave it open.
 //
 //   1  is it nothing any more: its time was missed, its responsibility or its employee is off or has ended
-//   2  would it go round in a circle: its own work, or the end of a long chain of work that began by itself
+//   2  would it go round in a circle: its own work, or the end of a long chain of work that began by itself (and, where it
+//      would judge it: is it somebody else's)
 //   3  is it what the responsibility is for: its kinds of work, its conditions
-//   4  is it not the time: a pause, its employee's hours
+//   4  is it not the time: its owner put it off, a pause, its employee's hours
 //   5  is it still so: it is closed since, or somebody else's, or its employee may not know of it any more
 //   6  is somebody at it already, for the same purpose (already.ts)
 //   7  was it at this again and again today, or is it one more of a great many things that came of one
@@ -15,6 +16,7 @@ import { AUTOMATION_LIMITS, type AutonomyStandingView, type FailureClass, type R
 import { evaluateConditions } from "../../automation/domain/conditions.js";
 import { backoff } from "./looks.js";
 import type { Gathering, Occurrence, OccurrenceFacts } from "./occurrence.js";
+import { isPutOff } from "./precedence.js";
 import { reasonOf, type Reason } from "./reasons.js";
 import { hasEnded, type Responsibility } from "./responsibility.js";
 import { missedOf, TIME } from "./time-findings.js";
@@ -54,21 +56,25 @@ export function isItsBusiness(d: Pick<ResponsibilityDocument, "workTypes" | "con
   return evaluateConditions(d.conditions, fieldsOf(f)).holds;
 }
 // What a piece of work came of: who made it is its `kind` and `ref`; of what an employee began by itself, whose that is and
-// what it is for.
+// what it is for. `workers`: everybody who had a part in it.
 export interface Origin {
   kind: string | null;
   ref: string | null;
   employeeId: string | null;
   work: string | null;
+  workers: readonly string[];
 }
 export interface Whose {
   id: string;
   employeeId: string;
   kind: ResponsibilityKind;
 }
+// What judges somebody's work is never the work of whoever had a part in it, whoever gave that.
+const JUDGES: readonly ResponsibilityKind[] = ["review", "verify"];
 // Whether something came of a responsibility's own work -- or of its employee's other work of the same kind: nobody reports on
-// their own report, nor looks into what they looked into.
-export const isOwnWork = (r: Whose, origin: Origin): boolean => origin.kind === "responsibility" && (origin.ref === r.id || (origin.employeeId === r.employeeId && origin.work === r.kind));
+// their own report, nor looks into what they looked into, and nobody reviews what they made.
+export const isOwnWork = (r: Whose, origin: Origin): boolean =>
+  (origin.kind === "responsibility" && (origin.ref === r.id || (origin.employeeId === r.employeeId && origin.work === r.kind))) || (JUDGES.includes(r.kind) && origin.workers.includes(r.employeeId));
 // How far it is from anything a person did.
 export const isTooDeep = (f: { causalDepth: number }): boolean => f.causalDepth > AUTOMATION_LIMITS.maxCausalDepth;
 
@@ -85,14 +91,17 @@ function isOff({ r, employee, started, now }: Seen): Verdict | null {
   if (employee.state === "off") return over(reasonOf("switched_off", "Its employee's autonomy is switched off."));
   return employee.state === "expired" ? over(reasonOf("ended", "The time its employee's autonomy was set for is over.")) : null;
 }
-const circles = ({ o }: Seen): Verdict | null => (o.facts.ownWork === true ? nothing(reasonOf("own_work")) : isTooDeep(o) ? nothing(reasonOf("too_deep")) : null);
+const circles = ({ o, r }: Seen): Verdict | null => (o.facts.ownWork === true ? nothing(reasonOf(JUDGES.includes(r.document.kind) ? "not_independent" : "own_work")) : isTooDeep(o) ? nothing(reasonOf("too_deep")) : null);
 const matches = ({ o, r }: Seen): Verdict | null => (o.what === TIME || isItsBusiness(r.document, o) ? null : nothing(reasonOf("not_matching")));
-function notNow({ r, employee, now }: Seen): Verdict | null {
+function notNow({ o, r, employee, now }: Seen): Verdict | null {
   const later = (reason: Reason, until: string | null): Verdict => ({ to: "DEFERRED", reason, until: until === null ? now + HOUR : Math.max(Date.parse(until), now) });
+  if (isPutOff(o, now)) return later(putOffUntil(o.putOff?.until ?? null), o.putOff?.until ?? null);
   const until = r.pause?.until ?? null;
   if (r.state === "paused" && (until === null || Date.parse(until) > now)) return later(reasonOf("paused"), until);
   return employee.state === "on" ? null : later(reasonOf("not_now", employee.words), employee.until);
 }
+
+export const putOffUntil = (until: string | null): Reason => reasonOf("put_off", until === null ? "You put it off until you say otherwise." : "You put it off for a while.");
 
 // Questions 1 to 4.
 const FIRST = [missed, unreadable, isOff, circles, matches, notNow];
@@ -105,9 +114,9 @@ export function firstLook(s: Seen): Verdict | null {
 }
 
 // What where it was found says of it now: it is not so any more; it is, and how it stands now where that can be said; its
-// employee may not know of it any more; or nobody can say.
+// employee may not know of it any more; whose it is put it off there; or nobody can say.
 export type Fresh = Pick<Occurrence, "title" | "url" | "facts">;
-export type Now = { so: false; why?: string } | { so: true; is?: Fresh } | { barred: string } | { failing: string };
+export type Now = { so: false; why?: string } | { so: true; is?: Fresh; later?: { reason: Reason; until: string | null } | null } | { barred: string } | { failing: string };
 
 // How long it waits before somebody is asked again who could not say.
 const CANNOT_SAY = 10 * 60_000;
@@ -116,7 +125,9 @@ const CANNOT_SAY = 10 * 60_000;
 export function stillSo(n: Now, now: number): Verdict | null {
   if ("barred" in n) return { to: "BLOCKED", reason: reasonOf("no_access", n.barred), failure: "AUTHORIZATION", until: null };
   if ("failing" in n) return { to: "DEFERRED", reason: reasonOf("source_unavailable", n.failing), until: now + CANNOT_SAY };
-  return n.so ? null : nothing(reasonOf("no_longer_so", n.why));
+  if (!n.so) return nothing(reasonOf("no_longer_so", n.why));
+  const later = n.later ?? null;
+  return later === null ? null : { to: "DEFERRED", reason: later.reason, until: later.until === null ? now + HOUR : Math.max(Date.parse(later.until), now) };
 }
 
 // How often one responsibility is at work on one and the same thing in a day, whatever becomes of that thing meanwhile; and

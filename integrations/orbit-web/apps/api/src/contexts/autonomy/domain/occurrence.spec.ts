@@ -7,7 +7,7 @@ const AT = "2027-01-01T02:00:00.000Z";
 const LATER = "2027-01-01T03:00:00.000Z";
 const inState = (state: AutonomyOccurrenceState, over: Partial<Occurrence> = {}): Occurrence => ({
   id: "o", responsibilityId: "r", employeeId: "e", revision: 1, subject: "github:issue:1:2", round: "1", what: "github.issue_assigned", workType: "issue", title: "Rounding is wrong", url: null,
-  facts: {}, source: "event_source:s", entry: "e1", correlationId: "c", causalDepth: 0, reference: "octo/app#2", repositories: [], gathered: null, failures: 0, state, decision: null, reason: null, failure: null, dueAt: AT, takenBy: null, tries: 0,
+  facts: {}, source: "event_source:s", entry: "e1", correlationId: "c", causalDepth: 0, reference: "octo/app#2", repositories: [], gathered: null, failures: 0, priority: null, putOff: null, state, decision: null, reason: null, failure: null, dueAt: AT, takenBy: null, tries: 0,
   authorizationId: null, approvalId: null, missionId: null, readingId: null, beganAt: null, foundAt: AT, settledAt: null, updatedAt: AT, version: 1, ...over,
 });
 // Everything a step could ask to be shown.
@@ -18,7 +18,7 @@ describe("the states of an occurrence", () => {
   test("only the steps of the table are taken: every other pair is refused, whoever says it", () => {
     let taken = 0;
     for (const from of AUTONOMY_OCCURRENCE_STATES) for (const to of AUTONOMY_OCCURRENCE_STATES) for (const by of MOVERS) {
-      const may = STEPS[to].from.includes(from) && STEPS[to].by.includes(by);
+      const may = STEPS[to].by.includes(by) && (STEPS[to].from.includes(from) || (by === "person" && STEPS[to].asked?.includes(from) === true));
       assert.equal(maySay(from, to, by), may);
       if (may) {
         taken += 1;
@@ -38,6 +38,23 @@ describe("the states of an occurrence", () => {
       assert.ok(maySay(s, "CANCELLED", "person"), s);
       assert.ok(AUTONOMY_OCCURRENCE_STATES.some((to) => to !== "CANCELLED" && to !== "SUPERSEDED" && maySay(s, to, "sweep")), s);
     }
+  });
+
+  test("its owner puts off whatever is not settled, or gives it to somebody else, wherever it stands; nobody else skips a step for that", () => {
+    for (const s of AUTONOMY_OCCURRENCE_STATES) {
+      const open = !isSettledOccurrence(s);
+      assert.deepEqual([maySay(s, "DEFERRED", "person"), maySay(s, "LINKED", "person")], [open, open], s);
+    }
+    for (const by of ["sweep", "system"] as const) assert.deepEqual([maySay("DISCOVERED", "DEFERRED", by), maySay("BLOCKED", "DEFERRED", by), maySay("BLOCKED", "LINKED", by)], [false, false, false]);
+  });
+
+  test("what is put off stays put off through every other step, until its owner takes it up again", () => {
+    const off = moved(inState("READY", { authorizationId: "a" }), "DEFERRED", "person", { reason: { code: "put_off", words: "Later." }, dueAt: LATER, putOff: { until: LATER } }, AT);
+    assert.deepEqual([off.putOff, off.dueAt], [{ at: AT, until: LATER }, LATER]);
+    const looked = moved(off, "EVALUATING", "sweep", { hand: "h", dueAt: LATER }, LATER);
+    assert.deepEqual(looked.putOff, { at: AT, until: LATER });
+    assert.equal(moved(looked, "DEFERRED", "person", { reason: { code: "taken_up", words: "Now." }, dueAt: LATER, putOff: null }, LATER).putOff, null);
+    assert.deepEqual(moved(inState("BLOCKED"), "DEFERRED", "person", { reason: { code: "put_off", words: "Later." }, dueAt: LATER, putOff: { until: null } }, AT).putOff, { at: AT, until: null });
   });
 
   test("a step that does not bring what it has to is refused, and says what is missing", () => {

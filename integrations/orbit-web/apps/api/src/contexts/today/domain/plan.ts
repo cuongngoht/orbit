@@ -49,6 +49,14 @@ export function planned(entries: readonly Entry[], kept: ReadonlyMap<string, Kep
 // when to look at it again, and that has come.
 export const isPutOff = (e: Entry): boolean => e.view.plan.snoozedUntil !== null || (e.view.plan.waitingOn !== null && (e.planned?.snoozedUntil ?? null) === null);
 
+// The same of a plan as it is kept, for whoever has no list: until when (null: until somebody does something), or that it is
+// not put off this time of it.
+export function putOffUntil(k: KeptPlan | undefined, round: number, now: number): { until: string | null; waits: boolean } | null {
+  if (k === undefined || k.round !== round) return null;
+  if (ahead(k.snoozedUntil, now)) return { until: k.snoozedUntil, waits: false };
+  return k.waitingOn !== null && k.snoozedUntil === null ? { until: null, waits: true } : null;
+}
+
 // ---- a change of it ----------------------------------------------------------------------------------------------------
 
 // The first working day after today, at the hour their day begins.

@@ -306,7 +306,8 @@ describe("what an employee's AI says that something found is", () => {
   });
 
   test("nobody waits for its answer any more: it is not asked, or what it says begins nothing", async () => {
-    // Binh is at something: what they are to read waits for that.
+    // Binh, whom what they were given does not hold up, is at something: what they are to read waits for that.
+    await office.sets("Binh", { reviewFirst: false });
     const r = await office.looksAfter("Binh", looks());
     await office.sweep();
     const go = office.heldBack("Take your time.");
@@ -334,6 +335,7 @@ describe("what an employee's AI says that something found is", () => {
     await office.sweep();
     assert.deepEqual([(await office.activity(r.id)).filter((o) => o.title === "Parcels come twice").map((o) => [o.state, o.missionId]), (await readings()).filter((x) => x.responsibility_id === r.id).map((x) => x.state)], [[["SUPERSEDED", null]], ["let_go", "read"]]);
     await office.switches("Binh", "enable");
+    await office.sets("Binh", { reviewFirst: true });
   });
 
   test("its AI fails: what waits for it says so, nothing else is asked until it is tried again, and what needs none goes on (A126)", async () => {

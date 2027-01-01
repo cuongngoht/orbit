@@ -48,6 +48,7 @@ const missionOf = (r: Row): Mission =>
     delegation: (r.delegation as MissionData["delegation"] | undefined) ?? null,
     confined: (r.confined as MissionData["confined"] | undefined) ?? null,
     runCeiling: (r.run_ceiling as MissionData["runCeiling"] | undefined) ?? null,
+    critical: r.critical === true,
     createdAt: str(r.created_at),
     updatedAt: str(r.updated_at),
     version: Number(r.version),
@@ -107,9 +108,9 @@ export class MissionRepository {
     const o = d.origin;
     await this.db.query(
       `INSERT INTO workforce.missions (id, account_id, title, goal, state, created_by, acceptance_mode, acceptance_criteria, deliverables, research_workspace_id, source_revision_ids, deadline, priority, plan_revision, schedule_id, occurrence_id,
-                                       origin_kind, origin_ref, external_ref, template_id, template_revision, causal_depth, delegation, confined, created_at, updated_at, version, run_ceiling)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25, $25, 1, $26::jsonb)`,
-      [d.id, d.orbitId, d.title, d.goal, d.state, d.createdBy, d.acceptanceMode, jsonParam(d.acceptanceCriteria), jsonParam(d.deliverables), d.researchWorkspaceId, jsonParam(d.sourceRevisionIds), d.deadline, d.priority, d.planRevision, o.scheduleId, o.occurrenceId, o.kind, o.ref, o.externalRef, o.template?.id ?? null, o.template?.revision ?? null, o.causalDepth, d.delegation === null ? null : jsonParam(d.delegation), d.confined === null ? null : jsonParam(d.confined), d.createdAt, d.runCeiling === null ? null : jsonParam(d.runCeiling)],
+                                       origin_kind, origin_ref, external_ref, template_id, template_revision, causal_depth, delegation, confined, created_at, updated_at, version, run_ceiling, critical)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25, $25, 1, $26::jsonb, $27)`,
+      [d.id, d.orbitId, d.title, d.goal, d.state, d.createdBy, d.acceptanceMode, jsonParam(d.acceptanceCriteria), jsonParam(d.deliverables), d.researchWorkspaceId, jsonParam(d.sourceRevisionIds), d.deadline, d.priority, d.planRevision, o.scheduleId, o.occurrenceId, o.kind, o.ref, o.externalRef, o.template?.id ?? null, o.template?.revision ?? null, o.causalDepth, d.delegation === null ? null : jsonParam(d.delegation), d.confined === null ? null : jsonParam(d.confined), d.createdAt, d.runCeiling === null ? null : jsonParam(d.runCeiling), d.critical],
     );
   }
 
@@ -194,9 +195,9 @@ export class AssignmentRepository {
     const row = await this.db.one(
       `UPDATE workforce.assignments SET state = $3, reason = $4, waiting_on = $5, brief = $6::jsonb, handoff_revision = $7, rework_count = $8, pinned = $9::jsonb, fence = $10,
          claimed_at = $11, finished_at = $12, updated_at = $13, version = version + 1, plan_count = $15, question_count = $16, paused_from = $17, blocked_from = $18,
-         paused_reason = $19, paused_waiting_on = $20, recovered_from = $21, let_go = $22
+         paused_reason = $19, paused_waiting_on = $20, recovered_from = $21, let_go = $22, priority = $23
        WHERE account_id = $1 AND id = $2 AND version = $14 RETURNING version`,
-      [d.orbitId, d.id, d.state, d.reason, d.waitingOn, jsonParam(d.brief), d.handoffRevision, d.reworkCount, d.pinned === null ? null : jsonParam(d.pinned), d.fence, d.claimedAt, d.finishedAt, d.updatedAt, expected, d.planCount, d.questionCount, d.pausedFrom, d.blockedFrom, d.pausedReason, d.pausedWaitingOn, d.recoveredFrom, d.letGo],
+      [d.orbitId, d.id, d.state, d.reason, d.waitingOn, jsonParam(d.brief), d.handoffRevision, d.reworkCount, d.pinned === null ? null : jsonParam(d.pinned), d.fence, d.claimedAt, d.finishedAt, d.updatedAt, expected, d.planCount, d.questionCount, d.pausedFrom, d.blockedFrom, d.pausedReason, d.pausedWaitingOn, d.recoveredFrom, d.letGo, d.priority],
     );
     if (row === null) throw stale("This assignment changed since it was read: read it again.", { assignmentId: d.id });
     return Number(row.version);

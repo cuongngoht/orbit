@@ -6618,6 +6618,25 @@ CREATE INDEX outside_writes_by_mission ON autonomy.outside_writes (account_id, m
 CREATE TRIGGER outside_writes_account_fixed BEFORE UPDATE ON autonomy.outside_writes FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+// WHAT GOES FIRST (0.9.1, ADR 0069). What a person said of one thing an employee found: its place among the others, and that
+// it is put off -- until then, or until they say otherwise. And what is critical: everything of a mission that is, and what an
+// employee's AI is asked about something that is, comes before all that does not run yet (a class of its own in admission).
+const AUTONOMY_PRECEDENCE = String.raw`
+ALTER TABLE autonomy.occurrences
+  ADD COLUMN priority integer CONSTRAINT occurrence_priority CHECK (priority BETWEEN 0 AND 9),
+  ADD COLUMN put_off_at timestamptz,
+  ADD COLUMN put_off_until timestamptz,
+  ADD CONSTRAINT occurrence_put_off CHECK (put_off_until IS NULL OR put_off_at IS NOT NULL);
+
+ALTER TABLE workforce.missions
+  ADD COLUMN critical boolean NOT NULL DEFAULT false,
+  ADD CONSTRAINT mission_critical CHECK (NOT critical OR origin_kind IS NOT DISTINCT FROM 'responsibility');
+ALTER TABLE workforce.conversation_runs ADD COLUMN critical boolean NOT NULL DEFAULT false;
+ALTER TABLE workforce.runs
+  DROP CONSTRAINT runs_scheduling_class_check,
+  ADD CONSTRAINT runs_scheduling_class_check CHECK (scheduling_class IN ('SECURITY_RECOVERY', 'CRITICAL_INCIDENT', 'REVIEW', 'REVISION_UNBLOCK', 'FINALIZATION_PUBLICATION', 'EXISTING_WORK_CONTINUATION', 'NEW_WORK', 'BACKGROUND'));
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -6842,5 +6861,10 @@ ALTER TABLE workforce.assignments
     version: 38,
     name: "autonomy_duplicates",
     sql: AUTONOMY_DUPLICATES,
+  },
+  {
+    version: 39,
+    name: "autonomy_precedence",
+    sql: AUTONOMY_PRECEDENCE,
   },
 ];

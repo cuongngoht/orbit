@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SchedulingClass } from "@orbit-web/contracts";
-import { agedPriority, decideAdmissions, fitted, heldForReviews, neverAdmitted, resolveMaxAuthorized, roomFor, within, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "./admission.js";
+import { agedPriority, classNow, decideAdmissions, fitted, heldForReviews, neverAdmitted, resolveMaxAuthorized, roomFor, within, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "./admission.js";
 
 const NOW = Date.parse("2026-11-21T12:00:00Z");
 const ago = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
@@ -133,11 +133,24 @@ test("within an account a review goes before new work -- however long the new wo
   assert.deepEqual(order(verdicts), ["review:admit", "old-new-work:wait:concurrency", "fresh-new-work:wait:held_for_older"]);
 });
 
-test("the classes in order: recovery, review, what unblocks work, integration, work under way, new work, background", () => {
-  const classes: SchedulingClass[] = ["BACKGROUND", "NEW_WORK", "EXISTING_WORK_CONTINUATION", "FINALIZATION_PUBLICATION", "REVISION_UNBLOCK", "REVIEW", "SECURITY_RECOVERY"];
+test("the classes in order: recovery, a critical incident, review, what unblocks work, integration, work under way, new work, background", () => {
+  const classes: SchedulingClass[] = ["BACKGROUND", "NEW_WORK", "EXISTING_WORK_CONTINUATION", "FINALIZATION_PUBLICATION", "REVISION_UNBLOCK", "REVIEW", "CRITICAL_INCIDENT", "SECURITY_RECOVERY"];
   const cs = classes.map((c, i) => ({ ...want(`r-${c}`, "A", 100, 64, 100 - i, 5, c), employeeId: `e${i}` }));
-  const verdicts = decideAdmissions(cs, new Map([["A", account({ maxConcurrent: 7 })]]), host(), policy);
+  const verdicts = decideAdmissions(cs, new Map([["A", account({ maxConcurrent: 8 })]]), host(), policy);
   assert.deepEqual(verdicts.map((v) => v.runId), [...classes].reverse().map((c) => `r-${c}`));
+});
+
+test("a critical incident waits for no review, and a review waits for it", () => {
+  const verdicts = decideAdmissions([review("review", "A", 1000, 512), want("incident", "A", 1000, 512, 0, 0, "CRITICAL_INCIDENT")], new Map([["A", account({ maxConcurrent: 1 })]]), host(), policy, [hold("A", "review", 1000, 512, "Mai")]);
+  assert.deepEqual(order(verdicts), ["incident:admit", "review:wait:concurrency"]);
+});
+
+test("what nobody waits for is new work like any other once it has waited for a day, and never sooner; no other class changes by waiting", () => {
+  const now = Date.parse("2027-01-04T02:00:00.000Z");
+  const ago = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
+  assert.equal(classNow("BACKGROUND", ago(23.9), now), "BACKGROUND");
+  assert.equal(classNow("BACKGROUND", ago(24), now), "NEW_WORK");
+  for (const c of ["NEW_WORK", "REVIEW", "CRITICAL_INCIDENT"] as const) assert.equal(classNow(c, ago(1000), now), c);
 });
 
 test("a review that does not fit yet holds its capacity: smaller new work may not backfill past it", () => {

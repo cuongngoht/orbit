@@ -53,9 +53,9 @@ const sn = (v: unknown): string | null => (v === null || v === undefined ? null 
 export function actionsOf(state: AssignmentState, waitingOn: string | null, o: { root: boolean; question: "owner" | "lead" | null } = { root: true, question: waitingOn === "information" ? "owner" : null }): AssignmentAction[] {
   switch (state) {
     case "QUEUED":
-      return ["hand_over", "cancel"];
+      return ["prioritize", "hand_over", "cancel"];
     case "ASSIGNED":
-      return ["pause", "hand_over", "cancel"];
+      return ["pause", "prioritize", "hand_over", "cancel"];
     case "RUNNING":
     case "REVIEWING":
     case "ANSWERING":
@@ -442,6 +442,7 @@ export class MissionQueries {
         target: r.target_kind === null ? null : { kind: s(r.target_kind) as "employee" | "department" | "ceo", departmentId: targetDepartment, departmentName: targetDepartment === null ? null : (departments.get(targetDepartment) ?? null), appointmentId: sn(r.target_appointment_id), appointmentRevision: r.target_appointment_revision === null ? null : Number(r.target_appointment_revision) },
         reviewedBy: parentId === null ? ("owner" as const) : ("lead" as const),
         leadName: parentId === null ? null : (names.get(parentId) ?? null),
+        priority: Number(r.priority),
         planCount: Number(r.plan_count ?? 0),
         questionCount: Number(r.question_count ?? 0),
         brief: { goal: brief.goal, deliverables: brief.deliverables, acceptanceCriteria: brief.acceptanceCriteria, dependsOn: brief.dependsOn ?? [] },

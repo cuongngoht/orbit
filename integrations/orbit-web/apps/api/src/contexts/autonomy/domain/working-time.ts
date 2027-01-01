@@ -55,6 +55,15 @@ export function workingDaysLater(t: WorkingTime, from: number, n: number): numbe
   return instantOf(t.timezone, { ...day, h: wall.getUTCHours(), mi: wall.getUTCMinutes() });
 }
 
+// How many of its working days went by since then, counted up to `most`. (The same time on another day is never less than
+// 22 hours away, whatever the clocks do.)
+export function workingDaysSince(t: WorkingTime, from: number, now: number, most: number): number {
+  if (now - from < 22 * 3_600_000) return 0;
+  let n = 0;
+  while (n < most && workingDaysLater(t, from, n + 1) <= now) n += 1;
+  return n;
+}
+
 // The local day something happened on, as "YYYY-MM-DD".
 export function localDay(zone: string, at: number): string {
   const d = dateIn(zone, at);

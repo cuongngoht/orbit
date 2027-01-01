@@ -10,9 +10,11 @@
 // FAIRNESS, in one pass:
 //   - across accounts: dominant-resource fairness -- the account whose largest share of its budget (CPU or memory) is the
 //     smallest goes next, so a busy account never starves a quiet one;
-//   - within an account: its SCHEDULING CLASS first (contracts/scheduling.ts: recovery, reviews, what unblocks work,
-//     integration, work under way, new work, background), then aged priority (priority + waited / agingMinutes), then the
-//     time it started waiting, then its id -- so a review never queues behind new work, whatever path that work came by;
+//   - within an account: its SCHEDULING CLASS first (contracts/scheduling.ts: recovery, a critical incident, reviews, what
+//     unblocks work, integration, work under way, new work, background), then aged priority (priority + waited /
+//     agingMinutes), then the time it started waiting, then its id -- so a review never queues behind new work, whatever
+//     path that work came by; and work nobody waited for that has waited for a day is new work like any other (0.9.1), so
+//     an account that always has something new to do gets to it all the same;
 //   - backfill with a guard: a smaller attempt may pass a larger one that does not fit, but once the larger has waited
 //     `guardMinutes`, what is freed in its account (and on the host, when it is the host that is short) is held for it --
 //     from attempts of its class and after, never from a more urgent one (a review is never held for older new work).
@@ -236,6 +238,10 @@ export function agedPriority(c: Candidate, p: Policy): number {
   const waited = Math.max(0, p.now - Date.parse(c.waitingSince)) / 60_000;
   return c.priority + Math.floor(waited / Math.max(1, p.agingMinutes));
 }
+
+// The class of an attempt as the queue takes it now: whatever nobody waits for waits no longer than this behind new work.
+export const WAITED_LONG_HOURS = 24;
+export const classNow = (c: SchedulingClass, waitingSince: string, now: number): SchedulingClass => (c === "BACKGROUND" && now - Date.parse(waitingSince) >= WAITED_LONG_HOURS * 3_600_000 ? "NEW_WORK" : c);
 
 // The order of an account's queue: class, then aged priority, then the time it started waiting, then its id.
 export function queueOrder(p: Policy): (x: Candidate, y: Candidate) => number {

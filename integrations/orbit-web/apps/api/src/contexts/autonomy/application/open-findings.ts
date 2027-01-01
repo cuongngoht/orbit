@@ -7,11 +7,15 @@
 // approval of what was put aside: the end of the request cannot be one transaction with this (a decision takes an approval
 // first and the account's audit chain after it, and this goes the other way round), so a job left behind here does it. Until
 // then, an approval of what waits no more is refused when it is presented.
+//
+// And what a person says becomes of one of them, whatever its rules would: not now, now after all, never, or somebody else
+// does it (finding-moves.ts).
 import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
 import { isWorkforceId } from "@orbit-web/contracts";
+import { putOffUntil } from "../domain/evaluation.js";
 import { ApprovalService } from "../../../modules/governance/approvals.service.js";
 import { JobQueue } from "../../shared/infrastructure/jobs.js";
-import { isByHand, type Occurrence } from "../domain/occurrence.js";
+import { isByHand, type Gathering, type Occurrence } from "../domain/occurrence.js";
 import { reasonOf, type ReasonCode } from "../domain/reasons.js";
 import { OccurrencesRepository, type StepNote } from "../infrastructure/occurrences.repository.js";
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
@@ -19,6 +23,8 @@ import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.r
 const WITHDRAW_JOB = "autonomy.approval.withdraw";
 // How much is found again at most, of what was put aside.
 const AT_ONCE = 100;
+// When what is put off until somebody says otherwise is looked at all the same.
+const LATER_MS = 3_600_000;
 
 export interface Since {
   orbitId: string;
@@ -54,9 +60,33 @@ export class OpenFindings implements OnModuleInit {
       if (isByHand(o)) await this.putAside(s, o, "SUPERSEDED", "changed");
       else if (o.state === "WAITING_APPROVAL" || o.state === "READY") {
         await this.occurrences.step(s.orbitId, o, "DEFERRED", "system", { decision: "DEFER", reason: reasonOf("changed"), dueAt: s.at }, s.at, { by: s.by });
-        await this.askNoMore(s.orbitId, o);
+        await this.askNoMore(s, o);
       }
     }
+  }
+
+  // ---- as a person says it -------------------------------------------------------------------------------------------
+
+  // Not now: until then, or until they say otherwise (null).
+  async putOff(s: Since, o: Occurrence, until: string | null): Promise<void> {
+    await this.occurrences.step(s.orbitId, o, "DEFERRED", "person", { decision: "DEFER", reason: putOffUntil(until), dueAt: until ?? new Date(Date.parse(s.at) + LATER_MS).toISOString(), putOff: { until } }, s.at, { by: s.by });
+    await this.askNoMore(s, o);
+  }
+
+  // Now after all.
+  async takeUp(s: Since, o: Occurrence): Promise<void> {
+    await this.occurrences.step(s.orbitId, o, "DEFERRED", "person", { decision: "DEFER", reason: reasonOf("taken_up"), dueAt: s.at, putOff: null }, s.at, { by: s.by });
+  }
+
+  // Never.
+  callOff(s: Since, o: Occurrence): Promise<void> {
+    return this.putAside(s, o, "CANCELLED", "called_off");
+  }
+
+  // Somebody else does it, as this mission. (`gathered`: what there was to do about, which that was given.)
+  async givenAway(s: Since, o: Occurrence, missionId: string, gathered: Gathering | null): Promise<void> {
+    await this.occurrences.step(s.orbitId, o, "LINKED", "person", { decision: "LINK_EXISTING_WORK", reason: reasonOf("reassigned"), missionId, ...(gathered === null ? {} : { gathered }) }, s.at, { by: s.by, evidence: { mission: missionId } });
+    await this.askNoMore(s, o);
   }
 
   // Something else stands in the place of one of them.
@@ -82,11 +112,14 @@ export class OpenFindings implements OnModuleInit {
 
   private async putAside(s: Since, o: Occurrence, to: "SUPERSEDED" | "CANCELLED", why: ReasonCode): Promise<void> {
     await this.over(s, o, to, reasonOf(why));
-    await this.askNoMore(s.orbitId, o);
+    await this.askNoMore(s, o);
   }
 
-  private async askNoMore(orbitId: string, o: Occurrence): Promise<void> {
-    if (o.state === "WAITING_APPROVAL" && o.approvalId !== null) await this.jobs.enqueue(orbitId, WITHDRAW_JOB, o.approvalId, { occurrenceId: o.id, approvalId: o.approvalId });
+  // (`o`: as it was. What was ready, and waited for room among what is asked about, may have it now.)
+  private async askNoMore({ orbitId, at }: Since, o: Occurrence): Promise<void> {
+    if (o.state !== "WAITING_APPROVAL" || o.approvalId === null) return;
+    await this.jobs.enqueue(orbitId, WITHDRAW_JOB, o.approvalId, { occurrenceId: o.id, approvalId: o.approvalId });
+    await this.occurrences.wake(orbitId, { responsibilityId: o.responsibilityId, reason: "approvals_waiting" }, ["READY"], at);
   }
 
   private async takeBack(orbitId: string, occurrenceId: unknown, approvalId: unknown): Promise<undefined> {

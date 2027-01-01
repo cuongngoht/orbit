@@ -11,7 +11,7 @@ import type { Responsibility } from "../../src/contexts/autonomy/domain/responsi
 import type { ClaimsRepository } from "../../src/contexts/autonomy/infrastructure/claims.repository.js";
 import type { OccurrencesRepository } from "../../src/contexts/autonomy/infrastructure/occurrences.repository.js";
 import type { AutonomyProfilesRepository } from "../../src/contexts/autonomy/infrastructure/profiles.repository.js";
-import type { ResponsibilitiesRepository } from "../../src/contexts/autonomy/infrastructure/responsibilities.repository.js";
+import type { Look, Looked, ResponsibilitiesRepository } from "../../src/contexts/autonomy/infrastructure/responsibilities.repository.js";
 import { DomainError } from "../../src/contexts/shared/domain.js";
 import { CompanyDeletionRepository } from "../../src/contexts/workforce/infrastructure/company-deletion.repository.js";
 import { COMPANY_TABLES } from "../../src/contexts/workforce/domain/company-tables.js";
@@ -201,6 +201,7 @@ describe("an employee's autonomy, as the database keeps it", () => {
     const a = await account();
     const david = await employee(a);
     const r = await responsibility(a, david, { state: "enabled", nextLookAt: at(0) });
+    const over: Looked = { next: at(10), notBefore: null, stirred: at(3), since: null };
     const mine = async (now: string) => (await responsibilities.due(now, 50)).filter((d) => d.orbitId === a).map((d) => d.id);
     assert.deepEqual(await mine(at(-1)), []);
     assert.deepEqual(await mine(at(0)), [r.id]);
@@ -211,8 +212,8 @@ describe("an employee's autonomy, as the database keeps it", () => {
     assert.deepEqual(await mine(at(2)), [r.id], "who had it did not come back");
     const next = await responsibilities.look(a, r.id, randomUUID(), at(2), at(4));
     assert.ok(next !== null);
-    assert.equal(await responsibilities.looked(a, r.id, held[0]?.token ?? "", at(10), at(3)), false);
-    assert.equal(await responsibilities.looked(a, r.id, next.token, at(10), at(3)), true);
+    assert.equal(await responsibilities.looked(a, held[0] as Look, over, at(3)), false);
+    assert.equal(await responsibilities.looked(a, next, over, at(3)), true);
     const now = await responsibilities.get(a, r.id);
     assert.deepEqual([now?.nextLookAt, now?.lookedAt, now?.version], [at(10), at(3), 2], "looking changes nothing a person reads the version of");
   });
@@ -223,7 +224,7 @@ describe("an employee's autonomy, as the database keeps it", () => {
     const look = await responsibilities.look(a, r.id, randomUUID(), at(0), at(2));
     assert.ok(look !== null);
     await responsibilities.save(a, { ...look.responsibility, state: "disabled", nextLookAt: null, updatedAt: at(1) });
-    assert.equal(await responsibilities.looked(a, r.id, look.token, at(5), at(1)), false);
+    assert.equal(await responsibilities.looked(a, look, { next: at(5), notBefore: null, stirred: at(1), since: null }, at(1)), false);
     assert.equal((await responsibilities.get(a, r.id))?.nextLookAt, null);
   });
 
@@ -384,7 +385,7 @@ describe("an employee's autonomy, as the database keeps it", () => {
     for (const step of COMPANY_TABLES) while ((await deletion.removeSome(a, [], step)) > 0);
     assert.deepEqual(await deletion.left(a, []), []);
     const tables = (await db.query("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'autonomy' ORDER BY 1")).map((x) => String(x.t));
-    assert.deepEqual(tables, ["authorizations", "claims", "decisions", "occurrences", "profile_revisions", "profiles", "responsibilities", "responsibility_revisions", "stops"]);
+    assert.deepEqual(tables, ["authorizations", "claims", "decisions", "occurrences", "profile_revisions", "profiles", "responsibilities", "responsibility_revisions", "source_reads", "stops"]);
     for (const x of tables) assert.equal(Number((await db.one(`SELECT count(*) AS n FROM autonomy.${x} WHERE account_id = $1`, [a]))?.n), 0, x);
   });
 });

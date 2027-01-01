@@ -28,7 +28,7 @@ export const document = (over: Partial<ResponsibilityDocument> = {}): Responsibi
   limits: { startsPerDay: 5, minutesPerAttempt: 60, openResults: 3 }, askBeforeStart: false, escalation: { to: "owner", afterHours: 24 }, notify: { findings: true, problems: true },
   priority: 5, critical: false, independent: false, expiry: { at: null, afterStarts: null }, ...over,
 });
-export const finding = (n: number, over: Partial<Found> = {}): Found => ({ subject: `github:issue:7:${n}`, round: "1", what: "github.issue_assigned", workType: "issue", title: `Issue ${n}`, url: null, facts: { labels: ["bug"] }, source: "event_source:1", entry: null, correlationId: "c", causalDepth: 0, ...over });
+export const finding = (n: number, over: Partial<Found> = {}): Found => ({ subject: `github:issue:7:${n}`, round: "1", what: "github.issue_assigned", workType: "issue", title: `Issue ${n}`, url: null, facts: { labels: ["bug"] }, source: "event_source:1", entry: null, correlationId: "c", causalDepth: 0, reference: `issue ${n}`, ...over });
 export const act = (what: AutonomyAct, minutes = 0): { act: AutonomyAct; reason: string; by: string; at: string } => ({ act: what, reason: "", by: AN, at: at(minutes) });
 export const write = (employeeId: string, over: Partial<ProfileWrite> = {}, settings: Partial<AutonomySettings> = {}): ProfileWrite => ({ employeeId, enabled: false, settings: { ...usualAutonomySettings("Asia/Ho_Chi_Minh"), ...settings }, pause: null, version: 0, ...over });
 
@@ -99,7 +99,7 @@ export class AutonomyRows {
   };
 
   readonly responsibility = async (orbitId: string, employeeId: string, over: Partial<Responsibility> = {}, d = document()): Promise<Responsibility> => {
-    const r: Responsibility = { id: randomUUID(), employeeId, state: "draft", pause: null, revision: 1, document: d, problems: [], digest: digestOf(employeeId, d), copiedFrom: null, template: null, nextLookAt: null, lookedAt: null, createdBy: AN, createdAt: NOW, updatedBy: AN, updatedAt: NOW, retiredAt: null, version: 1, ...over };
+    const r: Responsibility = { id: randomUUID(), employeeId, state: "draft", pause: null, revision: 1, document: d, problems: [], digest: digestOf(employeeId, d), copiedFrom: null, template: null, nextLookAt: null, lookedAt: null, createdBy: AN, createdAt: NOW, updatedBy: AN, updatedAt: NOW, retiredAt: null, since: null, version: 1, ...over };
     await this.responsibilities.insert(orbitId, { ...r, state: "draft" });
     return r.state === "draft" ? r : this.responsibilities.save(orbitId, r);
   };

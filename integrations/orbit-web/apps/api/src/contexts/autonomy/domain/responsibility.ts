@@ -19,6 +19,8 @@ export interface Responsibility {
   digest: string;
   copiedFrom: string | null;
   template: string | null;
+  // From when on its times count: those up to then were dealt with (null: it was never on).
+  since: string | null;
   nextLookAt: string | null;
   lookedAt: string | null;
   createdBy: string;

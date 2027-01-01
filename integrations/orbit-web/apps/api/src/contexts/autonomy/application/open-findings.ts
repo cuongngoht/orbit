@@ -17,6 +17,8 @@ import { OccurrencesRepository, type StepNote } from "../infrastructure/occurren
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
 
 const WITHDRAW_JOB = "autonomy.approval.withdraw";
+// How much is found again at most, of what was put aside.
+const AT_ONCE = 100;
 
 export interface Since {
   orbitId: string;
@@ -55,6 +57,21 @@ export class OpenFindings implements OnModuleInit {
         await this.askNoMore(s.orbitId, o);
       }
     }
+  }
+
+  // Something else stands in the place of one of them.
+  giveWay(s: Since, o: Occurrence, why: "newer" | "later_time"): Promise<void> {
+    return this.putAside(s, o, "SUPERSEDED", why);
+  }
+
+  // What was put aside when its responsibility changed is found again, now that somebody said yes to what it says since.
+  // (Nobody finds it a second time by themselves: what happened happened before.)
+  async back(s: Since, r: { id: string; employeeId: string; revision: number }, since: string): Promise<number> {
+    let n = 0;
+    for (const o of await this.occurrences.putAside(s.orbitId, r.id, since, AT_ONCE)) {
+      if ((await this.occurrences.found(s.orbitId, { responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision }, o, s.at, { by: s.by, evidence: { before: o.id } })) !== null) n += 1;
+    }
+    return n;
   }
 
   // One of them is over, and with it the yes that was to it alone.

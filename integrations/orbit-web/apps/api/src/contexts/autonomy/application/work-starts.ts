@@ -1,39 +1,48 @@
 // ONE PIECE OF AN EMPLOYEE'S OWN WORK, BEGUN (0.9.1, ADR 0069): whether anything is in its way, what the account's policy says
 // of it, and its mission made -- through the one command every mission is made by, as the employee's own (autonomyActor), so
-// what its department's policy says and what was narrowed for it alone decide it too. Nobody begins one but through here: a
-// person who has a responsibility run once, and an approval of one that waited for it.
+// what its department's policy says and what was narrowed for it alone decide it too. Nobody begins one but through here: an
+// employee whose turn it is, a person who has a responsibility run once, and an approval of one that waited for it.
+//
+// What may begin is one thing in every detail -- what is to be done, what it is called, what goes along with it -- and an
+// approval of it is bound to all of that (`fingerprint`): a word that changed since is a thing nobody approved.
 //
 // Whoever calls holds the account's audit chain, the employee's profile and the responsibility: what was looked at is what
 // the work begins on.
-import { Inject, Injectable } from "@nestjs/common";
-import { MAX_MISSION_REPOSITORIES, type MissionRepositoryRequest, type ResponsibilityDocument } from "@orbit-web/contracts";
+import { HttpStatus, Inject, Injectable } from "@nestjs/common";
+import { MAX_MISSION_REPOSITORIES, type FailureClass, type MissionRepositoryRequest, type ResponsibilityDocument } from "@orbit-web/contracts";
 import { canonicalJson, fingerprintOf } from "@orbit-web/governance-core";
+import { ApiError } from "../../../common/errors.js";
+import { ApprovalStore, sha256, type ApprovalRecord } from "../../../infra/governance/stores.js";
 import { AccessStore } from "../../../modules/employee-access/access.store.js";
 import { ApprovalService } from "../../../modules/governance/approvals.service.js";
 import { PolicyService, type Decision } from "../../../modules/governance/policy.service.js";
-import { sha256, type ApprovalRecord } from "../../../infra/governance/stores.js";
 import { autonomyActor, grantOf, type Actor } from "../../shared/application/commands.js";
-import { conflictWith, unprocessable, type DomainError } from "../../shared/domain.js";
+import { conflictWith, DomainError, unprocessable } from "../../shared/domain.js";
 import type { IdempotencyScope } from "../../shared/infrastructure/idempotency.js";
 import type { ConnectorRefusals } from "../../work/application/mission-repositories.port.js";
 import { MissionsService } from "../../work/application/missions.service.js";
+import { failureOf } from "../domain/evaluation.js";
 import { isOfWork } from "../domain/fitness.js";
 import type { Occurrence } from "../domain/occurrence.js";
 import { cannotHave, CANNOT_WORDS } from "../domain/profile.js";
 import type { Responsibility } from "../domain/responsibility.js";
-import { workOf } from "../domain/work.js";
+import { depthOf, inputOf, titleOf, workOf } from "../domain/work.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
+import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
 import { ResponsibilityFitness } from "./fitness.service.js";
 
 export const BEGIN = "autonomy.execute";
 const ENVIRONMENT = "local";
+// What a connector's own refusal is, among the office's.
+const KINDS: Partial<Record<number, string>> = { [HttpStatus.FORBIDDEN]: "forbidden", [HttpStatus.TOO_MANY_REQUESTS]: "limited", [HttpStatus.BAD_GATEWAY]: "unavailable", [HttpStatus.SERVICE_UNAVAILABLE]: "unavailable", [HttpStatus.GATEWAY_TIMEOUT]: "unavailable" };
 
-// One that may begin: what was found, whose it is, and what its responsibility said of it then.
+// One that may begin: what was found, whose it is, and what its responsibility said when it was last looked at.
 export interface Start {
   orbitId: string;
   o: Occurrence;
   e: EmployeeOfProfile;
   document: ResponsibilityDocument;
+  digest: string;
   // What it brings along of the company's repositories, as a mission names them.
   repositories: readonly MissionRepositoryRequest[];
 }
@@ -42,12 +51,23 @@ export interface Start {
 export class WorkStarts {
   constructor(
     @Inject(AutonomyProfilesRepository) private readonly profiles: AutonomyProfilesRepository,
+    @Inject(ResponsibilitiesRepository) private readonly responsibilities: ResponsibilitiesRepository,
     @Inject(ResponsibilityFitness) private readonly fitness: ResponsibilityFitness,
     @Inject(AccessStore) private readonly catalog: AccessStore,
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(ApprovalService) private readonly approvals: ApprovalService,
+    @Inject(ApprovalStore) private readonly asked: ApprovalStore,
     @Inject(MissionsService) private readonly missions: MissionsService,
   ) {}
+
+  // Something found, as its work would begin: by what its responsibility said when it was last looked at (null: there is no
+  // such thing, or nobody whose it is).
+  async of(orbitId: string, o: Occurrence): Promise<Start | null> {
+    const said = await this.responsibilities.revision(orbitId, o.responsibilityId, o.revision);
+    const e = await this.profiles.employee(orbitId, o.employeeId);
+    if (said === null || e === null) return null;
+    return { orbitId, o, e, document: said.document, digest: said.digest, repositories: await this.repositories(orbitId, said.document) };
+  }
 
   // What its work brings along (nothing, where it may read no repository).
   async repositories(orbitId: string, d: ResponsibilityDocument): Promise<MissionRepositoryRequest[]> {
@@ -79,9 +99,15 @@ export class WorkStarts {
     return this.policy.decide(actor.governance, { action: BEGIN, resource: s.e.id, environment: ENVIRONMENT, scope: "ACCOUNT", params: this.paramsOf(s), ...grantOf(actor) });
   }
 
-  // The owner is asked to let exactly this piece of work begin.
+  // The owner is asked to let exactly this piece of work begin (the policy asks, or its employee does: the same question).
   ask(s: Start, d: Decision, summary: string): Promise<ApprovalRecord> {
-    return this.approvals.request(this.actorOf(s).governance, { action: BEGIN, environment: ENVIRONMENT, fingerprint: d.fingerprint as string, params: this.paramsOf(s), summary, decisionId: d.decisionId, workspaceId: null, agentId: null, runId: null, change: null });
+    return this.approvals.request(this.actorOf(s).governance, { action: BEGIN, environment: ENVIRONMENT, fingerprint: this.fingerprint(s), params: this.paramsOf(s), summary, decisionId: d.decisionId, workspaceId: null, agentId: null, runId: null, change: null });
+  }
+
+  // Whether the owner approved exactly this, and the approval was presented for it.
+  async approved(s: Start): Promise<boolean> {
+    const a = s.o.approvalId === null ? null : await this.asked.get(s.orbitId, s.o.approvalId);
+    return a !== null && a.state === "consumed" && a.fingerprint === this.fingerprint(s);
   }
 
   // What an approval of it is bound to, as it stands now.
@@ -95,12 +121,23 @@ export class WorkStarts {
     const { o, document } = s;
     const answer = await this.missions.create(
       this.actorOf(s), workOf(s.e.id, document, s.repositories), this.keyOf(s),
-      { kind: "responsibility", responsibilityId: o.responsibilityId, occurrenceId: o.id, causalDepth: o.causalDepth },
-      { template: null, input: null, runCeiling: { timeoutMinutes: document.limits.minutesPerAttempt } }, null, against,
+      { kind: "responsibility", responsibilityId: o.responsibilityId, occurrenceId: o.id, causalDepth: depthOf(o) },
+      { template: null, title: titleOf(document, o), input: inputOf(document, o), runCeiling: { timeoutMinutes: document.limits.minutesPerAttempt } }, null, against,
     );
     const { missionId } = answer.body as { missionId?: unknown };
     if (typeof missionId !== "string") throw conflictWith("not_made", "The office did not make its mission.");
     return missionId;
+  }
+
+  // The same, where what the office or a connector has against it is an answer: why, and what kind of failure that is.
+  async tried(s: Start, against: ConnectorRefusals): Promise<{ missionId: string } | { why: string; failure: FailureClass }> {
+    try {
+      return { missionId: await this.make(s, against) };
+    } catch (err) {
+      if (err instanceof DomainError) return { why: err.message, failure: failureOf(err.kind, err.code) };
+      if (err instanceof ApiError) return { why: err.message, failure: failureOf(KINDS[err.getStatus()] ?? "invalid", err.code) };
+      throw err;
+    }
   }
 
   // The request its mission is made by: what was asked of the connectors is kept under it.
@@ -109,7 +146,7 @@ export class WorkStarts {
   }
 
   private keyOf({ o }: Start): string {
-    return `${o.id}:${o.tries}`;
+    return `${o.id}:${o.version}`;
   }
 
   actorOf({ orbitId, e, o }: Start): Actor {
@@ -117,6 +154,7 @@ export class WorkStarts {
   }
 
   private paramsOf({ o, e, document, repositories }: Start): ApprovalRecord["params"] {
-    return { occurrence: o.id, employee: o.employeeId, responsibility: o.responsibilityId, revision: o.revision, subject: o.subject, round: o.round, workDigest: sha256(canonicalJson(workOf(e.id, document, repositories))) };
+    const work = { work: workOf(e.id, document, repositories), title: titleOf(document, o), input: inputOf(document, o) };
+    return { occurrence: o.id, employee: o.employeeId, responsibility: o.responsibilityId, revision: o.revision, subject: o.subject, round: o.round, workDigest: sha256(canonicalJson(work)) };
   }
 }

@@ -6410,6 +6410,69 @@ ALTER TABLE autonomy.occurrences DROP CONSTRAINT occurrence_once;
 CREATE UNIQUE INDEX occurrence_once ON autonomy.occurrences (account_id, responsibility_id, subject, round) WHERE state <> 'SUPERSEDED';
 `;
 
+// WHAT MAKES A RESPONSIBILITY LOOK (Orbit Web 0.9.1, ADR 0069): one sweep looks at what is due, and nothing else is ever
+// looked at. What has to happen first wakes what listens to it; what comes by the hour has its next time; what has to become
+// true is looked at again and again.
+//
+// - autonomy.responsibilities: what it listens to (`listens`), how often it was woken (`wakes`: whatever came while somebody
+//   was looking is looked at next), before when nobody looks whatever comes (`not_before`: its employee rests, it is paused
+//   until then), and from when on its times count (`since`).
+// - autonomy.source_reads: how far each of its sources was read, and how that is going. A source that cannot be read is no
+//   source with nothing in it.
+// - autonomy.occurrences: what is called by a name made of nothing but ids (`reference`); what was gathered for a piece of
+//   work that is about several things (`items`); and how often it failed since it last went well (`failures`).
+// - workforce.events: what happened in Orbit Web itself, found by when it did.
+const AUTONOMY_LOOKS = String.raw`
+ALTER TABLE autonomy.responsibilities
+  ADD COLUMN listens text[] NOT NULL DEFAULT '{}' CONSTRAINT responsibility_listens CHECK (cardinality(listens) <= 40),
+  ADD COLUMN wakes bigint NOT NULL DEFAULT 0 CONSTRAINT responsibility_wakes CHECK (wakes >= 0),
+  ADD COLUMN not_before timestamptz CONSTRAINT responsibility_not_before CHECK (not_before IS NULL OR next_look_at >= not_before),
+  ADD COLUMN since timestamptz;
+CREATE INDEX responsibilities_listening ON autonomy.responsibilities (account_id) WHERE listens <> '{}' AND state IN ('enabled', 'paused');
+
+CREATE TABLE autonomy.source_reads (
+  account_id uuid NOT NULL,
+  responsibility_id uuid NOT NULL,
+  -- Which of what it watches: event_source:<its id>, today, orbit.
+  source text NOT NULL CHECK (length(source) BETWEEN 1 AND 80),
+  -- It watches from here on, and everything up to there was read: by when things were written down, whatever the clock says
+  -- that tells what is due.
+  read_from timestamptz NOT NULL,
+  read_until timestamptz NOT NULL,
+  -- Whether there was more than one look takes: then the next goes on exactly there.
+  cut boolean NOT NULL DEFAULT false,
+  -- When it was last read.
+  read_at timestamptz,
+  failing_since timestamptz,
+  failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  words text CHECK (length(words) BETWEEN 1 AND 300),
+  retry_at timestamptz,
+  -- Since when a count of Orbit Web's own is over its number (null: it is not).
+  true_since timestamptz,
+  PRIMARY KEY (account_id, responsibility_id, source),
+  FOREIGN KEY (account_id, responsibility_id) REFERENCES autonomy.responsibilities (account_id, id),
+  CONSTRAINT source_read_goes_on CHECK (read_until >= read_from),
+  CONSTRAINT source_read_failing CHECK ((failing_since IS NULL) = (failures = 0) AND (failing_since IS NULL) = (words IS NULL) AND (failing_since IS NOT NULL OR retry_at IS NULL))
+);
+CREATE TRIGGER source_reads_account_fixed BEFORE UPDATE ON autonomy.source_reads FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+ALTER TABLE autonomy.occurrences
+  ADD COLUMN reference text NOT NULL DEFAULT '' CONSTRAINT occurrence_reference CHECK (char_length(reference) <= 200),
+  -- What was there when its time came, where it is about several things: those things, how many more there were, and up to
+  -- when that was read.
+  ADD COLUMN gathered jsonb CONSTRAINT occurrence_gathered CHECK (jsonb_typeof(gathered) = 'object' AND gathered ?& ARRAY['items', 'leftOut', 'until'] AND octet_length(gathered::text) <= 65536),
+  ADD COLUMN failures integer NOT NULL DEFAULT 0 CONSTRAINT occurrence_failures CHECK (failures >= 0);
+
+-- What gave way to something newer about the same thing: read over again, it is no news.
+CREATE INDEX occurrences_outdone ON autonomy.occurrences (account_id, responsibility_id, subject) WHERE state = 'SUPERSEDED' AND reason_code = 'newer';
+
+-- A company's work that goes on, however much of it has ended.
+CREATE INDEX missions_open ON workforce.missions (account_id, id) WHERE state = 'open';
+
+-- What of Orbit Web's own facts somebody may wait for, by when it happened.
+CREATE INDEX events_heard ON workforce.events (account_id, occurred_at, seq) WHERE type IN ('MissionCompleted', 'HandoffSubmitted', 'ClarificationRequested', 'ClarificationEscalated', 'AssignmentBlocked', 'ApprovalGranted', 'ObjectiveChanged', 'FactoryRequirementAccepted', 'FactoryVerificationSettled');
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -6614,5 +6677,10 @@ ALTER TABLE workforce.assignments
     version: 34,
     name: "self_started_work",
     sql: SELF_STARTED_WORK,
+  },
+  {
+    version: 35,
+    name: "autonomy_looks",
+    sql: AUTONOMY_LOOKS,
   },
 ];

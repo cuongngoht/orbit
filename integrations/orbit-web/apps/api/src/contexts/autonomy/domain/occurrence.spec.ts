@@ -7,7 +7,7 @@ const AT = "2027-01-01T02:00:00.000Z";
 const LATER = "2027-01-01T03:00:00.000Z";
 const inState = (state: AutonomyOccurrenceState, over: Partial<Occurrence> = {}): Occurrence => ({
   id: "o", responsibilityId: "r", employeeId: "e", revision: 1, subject: "github:issue:1:2", round: "1", what: "github.issue_assigned", workType: "issue", title: "Rounding is wrong", url: null,
-  facts: {}, source: "event_source:s", entry: "e1", correlationId: "c", causalDepth: 0, state, decision: null, reason: null, failure: null, dueAt: AT, takenBy: null, tries: 0,
+  facts: {}, source: "event_source:s", entry: "e1", correlationId: "c", causalDepth: 0, reference: "octo/app#2", gathered: null, failures: 0, state, decision: null, reason: null, failure: null, dueAt: AT, takenBy: null, tries: 0,
   authorizationId: null, approvalId: null, missionId: null, beganAt: null, foundAt: AT, settledAt: null, updatedAt: AT, version: 1, ...over,
 });
 // Everything a step could ask to be shown.
@@ -67,6 +67,11 @@ describe("the states of an occurrence", () => {
     const blocked = moved(inState("EVALUATING", { takenBy: "h" }), "BLOCKED", "sweep", { reason: { code: "access_lost", words: "It may not read that any more." }, failure: "AUTHORIZATION" }, AT);
     assert.equal(blocked.dueAt, null, "what only a person can lift is not tried again by itself");
     assert.equal(moved({ ...blocked, dueAt: AT }, "EVALUATING", "sweep", { hand: "h2", dueAt: LATER }, AT).failure, null);
+  });
+
+  test("what something was before after all waits for its turn again: ready as it was, and in nobody's hand", () => {
+    const o = moved(inState("DISPATCHING", { takenBy: "h", dueAt: LATER, authorizationId: "a", tries: 2, decision: "CREATE_NEW_WORK" }), "READY", "sweep", { decision: "CREATE_NEW_WORK", reason: { code: "busy", words: "It is at work." }, dueAt: LATER }, AT);
+    assert.deepEqual([o.state, o.takenBy, o.dueAt, o.authorizationId, o.decision, o.reason?.code, o.tries], ["READY", null, LATER, "a", "CREATE_NEW_WORK", "busy", 0]);
   });
 
   test("whoever did not come back is taken over from", () => {

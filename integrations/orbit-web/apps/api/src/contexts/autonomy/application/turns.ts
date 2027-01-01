@@ -1,0 +1,198 @@
+// AN EMPLOYEE'S TURN (0.9.1, ADR 0069): of what is ready to begin, the one thing it begins now -- or why it begins nothing.
+// Begun one at a time: whoever begins anything of an employee holds its profile, so what it may begin in an hour, in a day
+// and at once is counted with nobody else counting, whichever server they are on.
+//
+//   1  in one transaction: whether it may begin anything, and of what is ready the first its responsibility may begin --
+//      taken in hand, for a while (meanwhile it is nobody else's turn)
+//   2  with none open: what the connectors say of the repositories it would bring
+//   3  in one transaction: everything asked again that could have changed since -- its employee, its responsibility, its
+//      limits, whether what was found is still so, what the policy in effect says -- and then it begins, or waits for its
+//      owner's approval, or the reason why not is written down. Its mission and the step that says so are kept together or
+//      not at all.
+//
+// What only waits for its turn is not decided about: it stays ready, and says what it waits for.
+import { Inject, Injectable } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import { CLOCK, type Clock } from "../../../core/clock.js";
+import { Db } from "../../../infra/db/db.js";
+import { OfficeGovernance } from "../../shared/application/commands.js";
+import { entered } from "../../shared/infrastructure/company-gate.js";
+import { Outbox } from "../../shared/infrastructure/outbox.js";
+import type { ConnectorRefusals } from "../../work/application/mission-repositories.port.js";
+import { asksFirst, triedAgainAt } from "../domain/evaluation.js";
+import { employeeHeld, responsibilityHeld, type Held } from "../domain/limits.js";
+import type { Occurrence } from "../domain/occurrence.js";
+import { reasonOf, REASONS } from "../domain/reasons.js";
+import { TIME } from "../domain/time-findings.js";
+import { AutonomyReader } from "../infrastructure/autonomy.reader.js";
+import { OccurrencesRepository, type StepNote } from "../infrastructure/occurrences.repository.js";
+import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
+import { Judging, type Case } from "./judging.js";
+import { ResponsibilityViews } from "./responsibility-views.js";
+import { Standings, type Stand } from "./standings.js";
+import { WorkStarts, type Start } from "./work-starts.js";
+
+const COMMAND = "responsibility.begin";
+// How long it is in hand here: the connectors are asked meanwhile.
+const IN_HAND_MS = 5 * 60_000;
+// When it is asked again where nobody can say when there is room (something that moves wakes it sooner).
+const LATER_MS = 15 * 60_000;
+// How old what it was given to do may be when it begins.
+const FRESH_MS = 3_600_000;
+// How much of what is ready is looked through for one that may begin.
+const A_LOOK = 50;
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+const BY_ITSELF: StepNote = { by: { kind: "system", id: null } };
+
+@Injectable()
+export class Turns {
+  constructor(
+    @Inject(Db) private readonly db: Db,
+    @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
+    @Inject(Standings) private readonly standings: Standings,
+    @Inject(ResponsibilitiesRepository) private readonly responsibilities: ResponsibilitiesRepository,
+    @Inject(OccurrencesRepository) private readonly occurrences: OccurrencesRepository,
+    @Inject(AutonomyReader) private readonly reader: AutonomyReader,
+    @Inject(ResponsibilityViews) private readonly views: ResponsibilityViews,
+    @Inject(Judging) private readonly judging: Judging,
+    @Inject(WorkStarts) private readonly starts: WorkStarts,
+    @Inject(Outbox) private readonly outbox: Outbox,
+    @Inject(CLOCK) private readonly clock: Clock,
+  ) {}
+
+  async turn(orbitId: string, employeeId: string): Promise<void> {
+    const now = this.clock.now().getTime();
+    const o = await this.first(orbitId, employeeId, now);
+    if (o === null) return;
+    try {
+      const s = await this.starts.of(orbitId, o);
+      const against = s === null ? null : await this.starts.refusals(this.starts.scopeOf(s), s.repositories);
+      if (s !== null && against !== null) await this.begin(s, against, now);
+    } catch (err) {
+      await this.judging.wentWrong(orbitId, o.id, o.takenBy, now);
+      throw err;
+    }
+  }
+
+  // ---- which one ------------------------------------------------------------------------------------------------------
+
+  private first(orbitId: string, employeeId: string, now: number): Promise<Occurrence | null> {
+    return this.db.tx(async () => {
+      const s = (await entered(this.db, orbitId)) ? await this.standings.of(orbitId, employeeId, now, true) : null;
+      if (s === null) return null;
+      const ready = await this.occurrences.ready(orbitId, employeeId, iso(now), A_LOOK);
+      // (What waits longer than a turn is looked at again when it may go on: it may not be so any more then.)
+      if (s.state.state !== "on") return this.later(s, orbitId, ready, now);
+      if (await this.occurrences.inTurn(orbitId, employeeId, iso(now))) return null;
+      const held = await this.employeeHeld(orbitId, s, now);
+      if (held !== null) return this.waits(orbitId, { employeeId }, held, now);
+      return this.among(orbitId, s, ready, now);
+    });
+  }
+
+  private async later(s: Stand, orbitId: string, ready: readonly Occurrence[], now: number): Promise<null> {
+    const { until, words } = s.state;
+    for (const o of ready) await this.occurrences.step(orbitId, o, "DEFERRED", "sweep", { decision: "DEFER", reason: reasonOf("not_now", words), dueAt: until ?? iso(now) }, iso(now), BY_ITSELF);
+    if (ready.length > 0) await this.outbox.touched(orbitId, ["autonomy"]);
+    return null;
+  }
+
+  private async waits(orbitId: string, of: { employeeId: string; responsibilityId?: string }, held: Held, now: number): Promise<null> {
+    if ((await this.occurrences.wait(orbitId, of, iso(now), iso(held.until ?? now + LATER_MS), held.reason)) > 0) await this.outbox.touched(orbitId, ["autonomy"]);
+    return null;
+  }
+
+  // The first of these whose responsibility may begin one, in hand from now on.
+  private async among(orbitId: string, s: Stand, ready: readonly Occurrence[], now: number): Promise<Occurrence | null> {
+    const passed = new Set<string>();
+    for (const o of ready) {
+      if (passed.has(o.responsibilityId)) continue;
+      const held = await this.responsibilityHeld(orbitId, s, o);
+      if (held !== null) {
+        passed.add(o.responsibilityId);
+        await this.waits(orbitId, { employeeId: s.e.id, responsibilityId: o.responsibilityId }, held, now);
+      } else if (isStale(o, now)) {
+        await this.occurrences.step(orbitId, o, "DEFERRED", "sweep", { decision: "DEFER", reason: reasonOf("too_old"), dueAt: iso(now) }, iso(now), BY_ITSELF);
+      } else {
+        const taken = await this.occurrences.take(orbitId, o.id, "DISPATCHING", randomUUID(), iso(now), iso(now + IN_HAND_MS));
+        if (taken !== null) return taken;
+      }
+    }
+    return null;
+  }
+
+  private async employeeHeld(orbitId: string, s: Stand, now: number): Promise<Held | null> {
+    const use = (await this.reader.of(orbitId, [{ id: s.e.id, dayBegan: s.dayBegan }], iso(now))).get(s.e.id)?.use;
+    return employeeHeld(s.settings.limits, { begunLastHour: await this.reader.begunLastHour(orbitId, s.e.id, iso(now)), startedToday: use?.startedToday ?? 0, minutesToday: use?.minutesToday ?? 0, atWork: use?.atWork ?? 0 }, s.dayEnds, now);
+  }
+
+  private async responsibilityHeld(orbitId: string, s: Stand, o: Occurrence): Promise<Held | null> {
+    const r = await this.responsibilities.get(orbitId, o.responsibilityId);
+    if (r === null) return null;
+    const { limits } = r.document;
+    const use = (await this.reader.ofResponsibilities(orbitId, [{ id: r.id, dayBegan: s.dayBegan }])).get(r.id)?.use;
+    const held = responsibilityHeld(limits, { startedToday: use?.startedToday ?? 0, resultsWaiting: use?.resultsWaiting ?? 0 }, s.dayEnds);
+    // (Nobody is asked about more at once than they would get results of: what was approved already asks nobody again.)
+    if (held !== null || o.approvalId !== null) return held;
+    const asked = await this.occurrences.asked(orbitId, r.id);
+    return asked < limits.openResults ? null : { reason: reasonOf("approvals_waiting", `${asked} of it wait for your approval already.`), until: null };
+  }
+
+  // ---- it begins -------------------------------------------------------------------------------------------------------
+
+  private async begin(s: Start, against: ConnectorRefusals, now: number): Promise<void> {
+    const actor = this.starts.actorOf(s);
+    await this.governance.command(actor, COMMAND, s.o.id, async () => {
+      await this.governance.holdChain(actor);
+      const c = await this.held(s, now);
+      if (c === null) return;
+      const after = (await this.notNow(c, s)) ?? (await this.decided(c, s, against));
+      await this.outbox.touched(s.orbitId, ["autonomy"]);
+      if (after.state === "LINKED" || after.state === "WAITING_APPROVAL") await this.governance.recorded(actor, COMMAND, "occurrence", after.id, after.version, after.state === "LINKED" ? `mission ${after.missionId} begun` : "waits for an approval to begin");
+    });
+  }
+
+  // It, its employee and its responsibility, held (null: it is not in this hand any more).
+  private async held({ orbitId, o: taken }: Start, now: number): Promise<Case | null> {
+    const stand = await this.standings.of(orbitId, taken.employeeId, now, true);
+    const r = await this.responsibilities.get(orbitId, taken.responsibilityId, true);
+    const o = await this.occurrences.get(orbitId, taken.id, true);
+    if (stand === null || r === null || o === null || o.state !== "DISPATCHING" || o.takenBy !== taken.takenBy) return null;
+    return { orbitId, o, r, s: stand, started: await this.views.started(orbitId, r.id), now };
+  }
+
+  // Why it does not begin after all, written down (null: it may).
+  private async notNow(c: Case, s: Start): Promise<Occurrence | null> {
+    const { orbitId, o, now } = c;
+    if (s.digest !== c.r.digest) return this.occurrences.step(orbitId, o, "DEFERRED", "sweep", { decision: "DEFER", reason: reasonOf("changed", "What its responsibility says changed meanwhile."), dueAt: iso(now) }, iso(now), BY_ITSELF);
+    const v = await this.judging.still(c);
+    if (v.to !== "READY") return this.judging.say(c, o, v);
+    const held = (await this.employeeHeld(orbitId, c.s, now)) ?? (await this.responsibilityHeld(orbitId, c.s, o));
+    // (Something was before it after all: it waits for its turn again, like everything that is ready.)
+    return held === null ? null : this.occurrences.step(orbitId, o, "READY", "sweep", { decision: "CREATE_NEW_WORK", reason: held.reason, dueAt: iso(held.until ?? now + LATER_MS) }, iso(now), { ...BY_ITSELF, again: true });
+  }
+
+  // What the policy says of it, and whoever has to be asked first -- or its mission.
+  private async decided(c: Case, s: Start, against: ConnectorRefusals): Promise<Occurrence> {
+    const { orbitId, o, r, now } = c;
+    const at = iso(now);
+    const d = await this.starts.decide(s);
+    const note: StepNote = { ...BY_ITSELF, evidence: { decision: d.decisionId } };
+    if (d.verdict === "deny") return this.occurrences.step(orbitId, o, "BLOCKED", "sweep", { reason: reasonOf("policy_denies", `The account's policy does not let it begin (${d.reasonCodes.join(", ")}).`), failure: "AUTHORIZATION" }, at, note);
+    const asks = (await this.starts.approved(s)) ? null : d.verdict === "require_approval" ? reasonOf("policy_asks") : asksFirst(r.document, c.s.settings);
+    const authorizationId = o.authorizationId as string;
+    if (asks !== null) {
+      const approval = await this.starts.ask(s, d, `${s.e.name} would begin one piece of work for its responsibility "${s.document.name}"${o.reference === "" ? "" : `: ${o.reference}`}.`);
+      return this.occurrences.step(orbitId, o, "WAITING_APPROVAL", "sweep", { decision: "CREATE_NEW_WORK", reason: asks, authorizationId, approvalId: approval.id, dueAt: approval.expiresAt }, at, note);
+    }
+    const made = await this.starts.tried(s, against);
+    if ("missionId" in made) return this.occurrences.step(orbitId, o, "LINKED", "sweep", { decision: "CREATE_NEW_WORK", reason: reasonOf("started"), authorizationId, missionId: made.missionId, began: true }, at, note);
+    // (What may come right by itself is tried again; anything else waits for a person.)
+    const until = made.failure === "TRANSIENT" || made.failure === "RESOURCE" ? triedAgainAt(o.failures, c.s.settings.limits.retryAttempts, o.id, now) : null;
+    return this.occurrences.step(orbitId, o, "BLOCKED", "sweep", { reason: reasonOf("start_failed", `${REASONS.start_failed} ${made.why}`), failure: made.failure, dueAt: until === null ? null : iso(until) }, at, note);
+  }
+}
+
+// What it was given to do was read too long ago to begin by it. (What its owner approved is what they approved.)
+const isStale = (o: Occurrence, now: number): boolean => o.what === TIME && o.gathered !== null && o.approvalId === null && now - Date.parse(o.updatedAt) > FRESH_MS;

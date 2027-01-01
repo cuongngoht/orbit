@@ -7,7 +7,8 @@ import { randomUUID } from "node:crypto";
 import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { stale } from "../../shared/domain.js";
-import { moved, STEPS, type Found, type Mover, type Occurrence, type OccurrenceFacts, type Shows } from "../domain/occurrence.js";
+import { moved, STEPS, type Found, type Gathering, type Mover, type Occurrence, type OccurrenceFacts, type Shows } from "../domain/occurrence.js";
+import type { Reason } from "../domain/reasons.js";
 
 const s = (v: unknown): string => String(v);
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : s(v));
@@ -30,6 +31,9 @@ const occurrenceOf = (r: Row): Occurrence => ({
   entry: text(r.entry),
   correlationId: s(r.correlation_id),
   causalDepth: Number(r.causal_depth),
+  reference: s(r.reference),
+  gathered: (r.gathered ?? null) as Gathering | null,
+  failures: Number(r.failures),
   state: s(r.state) as AutonomyOccurrenceState,
   decision: text(r.decision) as WorkDecision | null,
   reason: r.reason_code === null ? null : { code: s(r.reason_code), words: s(r.reason) },
@@ -48,9 +52,11 @@ const occurrenceOf = (r: Row): Occurrence => ({
 });
 
 // Who said so, and what it rests on (by name: a policy decision, a number over its limit -- never what a source said).
+// `again`: it was just so before, for the same reason, and that was written down then.
 export interface StepNote {
   by: { kind: "system" | "person" | "employee"; id: string | null };
   evidence?: Record<string, string | number | boolean | null>;
+  again?: boolean;
 }
 const BY_ITSELF: StepNote = { by: { kind: "system", id: null } };
 
@@ -94,15 +100,59 @@ export class OccurrencesRepository {
     return (await this.db.query("SELECT * FROM autonomy.occurrences WHERE account_id = $1 AND responsibility_id = $2 AND settled_at IS NULL ORDER BY found_at, id FOR UPDATE", [orbitId, responsibilityId])).map(occurrenceOf);
   }
 
+  // How much of a responsibility's is not settled.
+  async openCount(orbitId: string, responsibilityId: string): Promise<number> {
+    return Number((await this.db.one("SELECT count(*) AS n FROM autonomy.occurrences WHERE account_id = $1 AND responsibility_id = $2 AND settled_at IS NULL", [orbitId, responsibilityId]))?.n ?? 0);
+  }
+
+  // What was put aside since a moment because its responsibility changed, and was not found again meanwhile.
+  async putAside(orbitId: string, responsibilityId: string, since: string, limit: number): Promise<Occurrence[]> {
+    const rows = await this.db.query(
+      `SELECT o.* FROM autonomy.occurrences o
+        WHERE o.account_id = $1 AND o.responsibility_id = $2 AND o.state = 'SUPERSEDED' AND o.reason_code = 'changed' AND o.settled_at >= $3 AND o.what NOT IN ('manual', 'time')
+          AND NOT EXISTS (SELECT 1 FROM autonomy.occurrences n WHERE n.account_id = o.account_id AND n.responsibility_id = o.responsibility_id AND n.subject = o.subject AND n.round = o.round AND n.state <> 'SUPERSEDED')
+        ORDER BY o.found_at DESC, o.id LIMIT $4`,
+      [orbitId, responsibilityId, since, limit],
+    );
+    return rows.map(occurrenceOf);
+  }
+
+  // Which of these, found before, gave way to something newer about the same thing since then: read over again, they are no
+  // news any more.
+  async gaveWay(orbitId: string, responsibilityId: string, subjects: readonly string[], since: string): Promise<{ subject: string; round: string }[]> {
+    const rows = await this.db.query(
+      "SELECT subject, round FROM autonomy.occurrences WHERE account_id = $1 AND responsibility_id = $2 AND found_at >= $4 AND state = 'SUPERSEDED' AND reason_code = 'newer' AND subject = ANY($3)",
+      [orbitId, responsibilityId, subjects, since],
+    );
+    return rows.map((r) => ({ subject: s(r.subject), round: s(r.round) }));
+  }
+
+  // What the last of its times were given to do, the newest first: of those work was begun for, and of those that were over
+  // without any (there was nothing, its employee only observes, its owner said no).
+  async gatherings(orbitId: string, responsibilityId: string, limit: number): Promise<Gathering[]> {
+    const rows = await this.db.query(
+      `SELECT gathered FROM autonomy.occurrences
+        WHERE account_id = $1 AND responsibility_id = $2 AND what = 'time' AND gathered IS NOT NULL AND (state = 'LINKED' OR (state = 'NO_ACTION' AND reason_code IN ('nothing_found', 'observed', 'declined')))
+        ORDER BY found_at DESC, settled_at DESC, id LIMIT $3`,
+      [orbitId, responsibilityId, limit],
+    );
+    return rows.map((r) => r.gathered as Gathering);
+  }
+
+  // How many of a responsibility's wait for the owner's approval.
+  async asked(orbitId: string, responsibilityId: string): Promise<number> {
+    return Number((await this.db.one("SELECT count(*) AS n FROM autonomy.occurrences WHERE account_id = $1 AND responsibility_id = $2 AND settled_at IS NULL AND state = 'WAITING_APPROVAL'", [orbitId, responsibilityId]))?.n ?? 0);
+  }
+
   // Something found. Null: it was found before -- this round of this subject, by this responsibility -- and nothing is
   // changed, however it is found again. (What was put aside because what it was looked at by changed is found anew.)
   async found(orbitId: string, of: { responsibilityId: string; employeeId: string; revision: number }, f: Found, at: string, note: StepNote = BY_ITSELF): Promise<Occurrence | null> {
     return this.db.tx(async () => {
       const r = await this.db.one(
-        `INSERT INTO autonomy.occurrences (id, account_id, responsibility_id, employee_id, revision, subject, round, what, work_type, title, url, facts, source, entry, correlation_id, causal_depth, state, due_at, found_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'DISCOVERED', $17, $17, $17)
+        `INSERT INTO autonomy.occurrences (id, account_id, responsibility_id, employee_id, revision, subject, round, what, work_type, title, url, facts, source, entry, correlation_id, causal_depth, reference, state, due_at, found_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'DISCOVERED', $18, $18, $18)
          ON CONFLICT (account_id, responsibility_id, subject, round) WHERE state <> 'SUPERSEDED' DO NOTHING RETURNING *`,
-        [randomUUID(), orbitId, of.responsibilityId, of.employeeId, of.revision, f.subject, f.round, f.what, f.workType, f.title, f.url, jsonParam(f.facts), f.source, f.entry, f.correlationId, f.causalDepth, at],
+        [randomUUID(), orbitId, of.responsibilityId, of.employeeId, of.revision, f.subject, f.round, f.what, f.workType, f.title, f.url, jsonParam(f.facts), f.source, f.entry, f.correlationId, f.causalDepth, f.reference, at],
       );
       if (r === null) return null;
       const o = occurrenceOf(r);
@@ -118,13 +168,13 @@ export class OccurrencesRepository {
     return this.db.tx(async () => {
       const r = await this.db.one(
         `UPDATE autonomy.occurrences SET state = $4, decision = $5, reason_code = $6, reason = $7, failure = $8, due_at = $9, taken_by = $10, tries = $11, authorization_id = $12, approval_id = $13, mission_id = $14, began_at = $15,
-                settled_at = $16, updated_at = $17, revision = $18, version = version + 1
+                settled_at = $16, updated_at = $17, revision = $18, gathered = $19, failures = $20, version = version + 1
           WHERE account_id = $1 AND id = $2 AND version = $3 RETURNING *`,
-        [orbitId, o.id, o.version, n.state, n.decision, n.reason?.code ?? null, n.reason?.words ?? null, n.failure, n.dueAt, n.takenBy, n.tries, n.authorizationId, n.approvalId, n.missionId, n.beganAt, n.settledAt, at, n.revision],
+        [orbitId, o.id, o.version, n.state, n.decision, n.reason?.code ?? null, n.reason?.words ?? null, n.failure, n.dueAt, n.takenBy, n.tries, n.authorizationId, n.approvalId, n.missionId, n.beganAt, n.settledAt, at, n.revision, n.gathered === null ? null : jsonParam(n.gathered), n.failures],
       );
       if (r === null) throw stale("What was found has moved on meanwhile.", { id: o.id });
       const after = occurrenceOf(r);
-      if (STEPS[to].recorded) await this.decided(orbitId, after, o.state, note, at);
+      if (STEPS[to].recorded && note.again !== true) await this.decided(orbitId, after, o.state, note, at);
       return after;
     });
   }
@@ -167,6 +217,90 @@ export class OccurrencesRepository {
       [now, states, limit],
     );
     return rows.map((r) => ({ orbitId: s(r.account_id), id: s(r.id) }));
+  }
+
+  // Whose turn it may be: the employees that have something ready to begin, one of each account before the second of any.
+  async employeesReady(now: string, limit: number): Promise<{ orbitId: string; employeeId: string }[]> {
+    const rows = await this.db.query(
+      `SELECT account_id, employee_id FROM (
+         SELECT d.*, row_number() OVER (PARTITION BY account_id ORDER BY since, employee_id) AS of_account FROM (
+           SELECT o.account_id, o.employee_id, min(o.due_at) AS since FROM autonomy.occurrences o
+            WHERE o.due_at <= $1 AND o.state = 'READY' AND ${notDeleting("o.account_id")} GROUP BY o.account_id, o.employee_id) d) q
+       ORDER BY of_account, since, employee_id LIMIT $2`,
+      [now, limit],
+    );
+    return rows.map((r) => ({ orbitId: s(r.account_id), employeeId: s(r.employee_id) }));
+  }
+
+  // What one employee has ready: what its responsibilities say comes first, then what was found first.
+  async ready(orbitId: string, employeeId: string, now: string, limit: number): Promise<Occurrence[]> {
+    const rows = await this.db.query(
+      `SELECT o.* FROM autonomy.occurrences o JOIN autonomy.responsibilities r ON r.account_id = o.account_id AND r.id = o.responsibility_id
+        WHERE o.account_id = $1 AND o.employee_id = $2 AND o.state = 'READY' AND o.due_at <= $3
+        ORDER BY r.critical DESC, r.priority DESC, o.found_at, o.id LIMIT $4`,
+      [orbitId, employeeId, now, limit],
+    );
+    return rows.map(occurrenceOf);
+  }
+
+  // Whether somebody is at this employee's turn already, and is not too late to come back from it.
+  async inTurn(orbitId: string, employeeId: string, now: string): Promise<boolean> {
+    return (await this.db.one("SELECT 1 AS n FROM autonomy.occurrences WHERE account_id = $1 AND employee_id = $2 AND settled_at IS NULL AND state = 'DISPATCHING' AND due_at > $3 LIMIT 1", [orbitId, employeeId, now])) !== null;
+  }
+
+  // What an employee has ready waits, or what one responsibility of theirs has, and why: nothing was decided about it, so
+  // nothing is written down beside it.
+  async wait(orbitId: string, of: { employeeId: string; responsibilityId?: string }, now: string, until: string, why: Reason): Promise<number> {
+    return this.db.run(
+      "UPDATE autonomy.occurrences SET due_at = $5, reason_code = $6, reason = $7 WHERE account_id = $1 AND employee_id = $2 AND ($3::uuid IS NULL OR responsibility_id = $3) AND settled_at IS NULL AND state = 'READY' AND due_at <= $4",
+      [orbitId, of.employeeId, of.responsibilityId ?? null, now, until, why.code, why.words],
+    );
+  }
+
+  // Something changed that what waits may have waited for: it is looked at again now. `of`: whose -- an employee's, a
+  // responsibility's, or the whole account's -- and, of what could not go on, for a failure of which kind; `afresh`: what
+  // failed before is no reason to wait longer. (Rows are held in one order, whoever wakes what.)
+  //
+  // Whoever decides that something of an employee waits holds its profile from before it asks until that is written, and
+  // whoever wakes it holds the same: so what changed is either seen by who decides, or finds it waiting. It is never
+  // missed between the two.
+  async wake(orbitId: string, of: { employeeId?: string; responsibilityId?: string; failures?: readonly FailureClass[] }, states: readonly AutonomyOccurrenceState[], at: string, afresh = false): Promise<number> {
+    return this.db.tx(async () => {
+      await this.db.query(
+        `SELECT 1 FROM autonomy.profiles
+          WHERE account_id = $1 AND ($2::uuid IS NULL OR employee_id = $2) AND ($3::uuid IS NULL OR employee_id = (SELECT employee_id FROM autonomy.responsibilities WHERE account_id = $1 AND id = $3)) ORDER BY employee_id FOR UPDATE`,
+        [orbitId, of.employeeId ?? null, of.responsibilityId ?? null],
+      );
+      return this.db.run(
+        `UPDATE autonomy.occurrences SET due_at = $5, failures = CASE WHEN $6::boolean THEN 0 ELSE failures END
+          WHERE account_id = $1 AND id IN (
+            SELECT id FROM autonomy.occurrences
+             WHERE account_id = $1 AND settled_at IS NULL AND state = ANY($4) AND (due_at IS NULL OR due_at > $5)
+               AND ($2::uuid IS NULL OR employee_id = $2) AND ($3::uuid IS NULL OR responsibility_id = $3) AND ($7::text[] IS NULL OR failure = ANY($7)) ORDER BY id FOR NO KEY UPDATE)`,
+        [orbitId, of.employeeId ?? null, of.responsibilityId ?? null, states, at, afresh, of.failures ?? null],
+      );
+    });
+  }
+
+  // Something happened in the office (an event of its journal): where it is about work an employee began by itself, what it
+  // has ready may have room now.
+  async wakeAfter(orbitId: string, eventId: string, at: string): Promise<void> {
+    const r = await this.db.one("SELECT o.employee_id FROM workforce.events e JOIN autonomy.occurrences o ON o.account_id = e.account_id AND o.mission_id = e.mission_id WHERE e.account_id = $1 AND e.id = $2 LIMIT 1", [orbitId, eventId]);
+    if (r !== null) await this.wake(orbitId, { employeeId: s(r.employee_id) }, ["READY"], at);
+  }
+
+  // What an employee only observed of what may still be so: it may begin work from now on, so that is found again (what
+  // happened stays what it was).
+  async observedNoMore(orbitId: string, employeeId: string, at: string, by: StepNote["by"]): Promise<void> {
+    const why = "Its employee may begin work now: what is still so is found again.";
+    await this.db.query(
+      `WITH past AS (
+         UPDATE autonomy.occurrences SET state = 'SUPERSEDED', decision = NULL, reason_code = 'changed', reason = $4, updated_at = $3, version = version + 1
+          WHERE account_id = $1 AND employee_id = $2 AND state = 'NO_ACTION' AND reason_code = 'observed' AND what = 'condition' RETURNING *)
+       INSERT INTO autonomy.decisions (account_id, occurrence_id, responsibility_id, employee_id, revision, from_state, to_state, decision, reason_code, reason, evidence, by_kind, by_id, at)
+       SELECT account_id, id, responsibility_id, employee_id, revision, 'NO_ACTION', state, NULL, reason_code, reason, '{}', $5, $6, $3 FROM past`,
+      [orbitId, employeeId, at, why, by.kind, by.id],
+    );
   }
 
   // Takes one that is due into `hand`, until `until` (null: somebody else has it, or it is due no more). One whose holder

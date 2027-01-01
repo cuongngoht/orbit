@@ -11,8 +11,10 @@
 //   HANDING OVER  gives it to another employee: switched off, its yes ended, until a person says yes for whoever has it now.
 //   RETIRING      ends it for good. What it found and did stays where it is.
 //
-// What is done to one leaves the employee's others as they are. (Rows are held in this order: the account's audit chain, the
-// employee's profile, the responsibility, what it found.)
+// What is done to one leaves the employee's others as they are. When it is looked at next is never worked out here: whatever a
+// person did to one that is on, it is looked at at once, and the sweep says what follows (looking.ts). What happens while it
+// is off is none of its business: switched on, it watches from that moment on. (Rows are held in this order: the account's
+// audit chain, the employee's profile, the responsibility, what it found.)
 import { Inject, Injectable } from "@nestjs/common";
 import {
   checkChangeResponsibility, checkCreateResponsibility, checkDuplicateResponsibility, checkEnableResponsibility, checkHandOverResponsibility, checkNothing, checkPauseAutonomy, IDEMPOTENCY_HEADER, isIdempotencyKey, RESPONSIBILITY_LIMITS,
@@ -25,11 +27,14 @@ import { assertPerson, OfficeGovernance, type Actor } from "../../shared/applica
 import { conflictWith, invalid, missing, stale, unprocessable } from "../../shared/domain.js";
 import { Idempotency, type IdempotencyScope, type StoredAnswer } from "../../shared/infrastructure/idempotency.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
+import { nameOf as sourceName } from "../domain/listens.js";
 import { isByHand } from "../domain/occurrence.js";
 import { cannotHave, CANNOT_WORDS } from "../domain/profile.js";
 import { assertMay, changedParts, covers, type Responsibility, type ResponsibilityAct } from "../domain/responsibility.js";
+import { OccurrencesRepository } from "../infrastructure/occurrences.repository.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
 import { ResponsibilitiesRepository, type Revised } from "../infrastructure/responsibilities.repository.js";
+import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
 import { digestOf } from "./digest.js";
 import { ResponsibilityFitness } from "./fitness.service.js";
 import { OpenFindings, type Since } from "./open-findings.js";
@@ -61,6 +66,7 @@ interface Done {
   detail: string;
 }
 
+const isOn = (r: Pick<Responsibility, "state">): boolean => r.state === "enabled" || r.state === "paused";
 const copyName = (name: string): string => `${name.slice(0, RESPONSIBILITY_LIMITS.nameLength - 7)} (copy)`;
 
 @Injectable()
@@ -69,6 +75,8 @@ export class ResponsibilitiesService {
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(AutonomyProfilesRepository) private readonly profiles: AutonomyProfilesRepository,
     @Inject(ResponsibilitiesRepository) private readonly responsibilities: ResponsibilitiesRepository,
+    @Inject(OccurrencesRepository) private readonly occurrences: OccurrencesRepository,
+    @Inject(SourceReadsRepository) private readonly reads: SourceReadsRepository,
     @Inject(ResponsibilityViews) private readonly views: ResponsibilityViews,
     @Inject(ResponsibilityFitness) private readonly fitness: ResponsibilityFitness,
     @Inject(OpenFindings) private readonly findings: OpenFindings,
@@ -112,7 +120,7 @@ export class ResponsibilitiesService {
       const at = this.clock.now().toISOString();
       const by = actor.command.actor;
       const id = randomUUID();
-      await this.responsibilities.insert(orbitId, { id, employeeId: e.id, state, pause: null, revision: 1, document, digest: digestOf(e.id, document), copiedFrom, template, nextLookAt: null, lookedAt: null, createdBy: by, createdAt: at, updatedBy: by, updatedAt: at, retiredAt: null, version: 1 });
+      await this.responsibilities.insert(orbitId, { id, employeeId: e.id, state, pause: null, revision: 1, document, digest: digestOf(e.id, document), copiedFrom, template, nextLookAt: null, lookedAt: null, since: null, createdBy: by, createdAt: at, updatedBy: by, updatedAt: at, retiredAt: null, version: 1 });
       await this.outbox.touched(orbitId, ["autonomy"]);
       await this.governance.recorded(actor, `responsibility.${verb}`, "responsibility", id, 1, `${state} for ${e.name}${copiedFrom === null ? "" : `, as ${copiedFrom} says`}`);
       const answer: StoredAnswer = { status: 201, body: await this.views.view(orbitId, id) };
@@ -141,7 +149,7 @@ export class ResponsibilitiesService {
       const next = { ...h.r, document, digest, problems: [], revision: h.r.revision + 1 };
       const said = `revision ${next.revision} (${fields.join(", ")})`;
       const material = digest !== h.r.digest;
-      const on = h.r.state === "enabled" || h.r.state === "paused";
+      const on = isOn(h.r);
       if (authorize !== null && !on) throw conflictWith("invalid_transition", "This responsibility is not switched on: save the change, then switch it on.");
       if (authorize !== null) this.sameAsRead(authorize, digest);
       // (What no yes covers changes nothing of one.)
@@ -150,7 +158,7 @@ export class ResponsibilitiesService {
       await this.findings.end(h, h.r.id, "SUPERSEDED", "changed");
       if (!on) return { r: await this.keep(h, next, { material }), detail: said };
       await this.endYes(h, "What it may reach or do changed.");
-      return { r: await this.keep(h, { ...next, state: "disabled", pause: null, nextLookAt: null }, { material }), detail: `${said}: switched off until somebody says yes to it` };
+      return { r: await this.keep(h, { ...next, state: "disabled", pause: null }, { material }), detail: `${said}: switched off until somebody says yes to it` };
     });
   }
 
@@ -161,8 +169,11 @@ export class ResponsibilitiesService {
     await this.fit(h, next.document);
     await this.findings.again(h, h.r.id);
     await this.endYes(h, "Somebody said yes to what it says now.");
-    const r = await this.keep(h, next, { material: true });
+    // (Times that came by what it said before are nothing to what it says now.)
+    const since = JSON.stringify(next.document.trigger) === JSON.stringify(h.r.document.trigger) ? h.r.since : h.at;
+    const r = await this.keep(h, { ...next, since }, { material: true });
     await this.yes(h, r, former.expiresAt);
+    await this.watch(h, r, false);
     return { r, detail: `${said}, with a yes to it` };
   }
 
@@ -172,10 +183,16 @@ export class ResponsibilitiesService {
       if (h.r.problems.length > 0) throw unprocessable("responsibility_unreadable", `What this responsibility says cannot be read (${h.r.problems.slice(0, 3).join("; ")}): save it again, then switch it on.`);
       this.sameAsRead(digest, h.r.digest);
       await this.fit(h, h.r.document);
+      const was = isOn(h.r);
+      const last = was ? null : ((await this.responsibilities.authorizations(h.orbitId, h.r.id)).find((a) => !a.once) ?? null);
       await this.endYes(h, "Somebody said yes to it again.");
-      const r = await this.keep(h, { ...h.r, state: "enabled", pause: null });
+      const r = await this.keep(h, { ...h.r, state: "enabled", pause: null, since: was ? h.r.since : h.at });
       const until = expiresInDays === null ? null : new Date(Date.parse(h.at) + expiresInDays * DAY_MS).toISOString();
       await this.yes(h, r, until);
+      await this.watch(h, r, !was);
+      // (A change of what it says may have put aside what it had found: that is what it is for still, or will be found not
+      // to be.)
+      if (last !== null && last.endedAt !== null) await this.findings.back(h, r, last.endedAt);
       return { r, detail: `yes to revision ${r.revision}${until === null ? "" : ` until ${until}`}` };
     });
   }
@@ -185,7 +202,7 @@ export class ResponsibilitiesService {
     return this.on(actor, "disable", id, expected, async (h) => {
       await this.endYes(h, "It was switched off.");
       await this.findings.end(h, h.r.id, "SUPERSEDED", "switched_off", (o) => !isByHand(o));
-      return { r: await this.keep(h, { ...h.r, state: "disabled", pause: null, nextLookAt: null }), detail: "off" };
+      return { r: await this.keep(h, { ...h.r, state: "disabled", pause: null }), detail: "off" };
     });
   }
 
@@ -197,7 +214,10 @@ export class ResponsibilitiesService {
 
   resume(actor: Actor, id: string, body: unknown, expected: number): Promise<ResponsibilityView> {
     accepted(checkNothing(body));
-    return this.on(actor, "resume", id, expected, async (h) => ({ r: await this.keep(h, { ...h.r, state: "enabled", pause: null }), detail: "" }));
+    return this.on(actor, "resume", id, expected, async (h) => {
+      await this.occurrences.wake(h.orbitId, { responsibilityId: h.r.id }, ["DEFERRED"], h.at);
+      return { r: await this.keep(h, { ...h.r, state: "enabled", pause: null }), detail: "" };
+    });
   }
 
   retire(actor: Actor, id: string, body: unknown, expected: number): Promise<ResponsibilityView> {
@@ -205,7 +225,7 @@ export class ResponsibilitiesService {
     return this.on(actor, "retire", id, expected, async (h) => {
       await this.endYes(h, "It was retired.");
       const open = await this.findings.end(h, h.r.id, "CANCELLED", "retired");
-      return { r: await this.keep(h, { ...h.r, state: "retired", pause: null, nextLookAt: null, retiredAt: h.at }), detail: `${open} of what it found ended with it` };
+      return { r: await this.keep(h, { ...h.r, state: "retired", pause: null, retiredAt: h.at }), detail: `${open} of what it found ended with it` };
     });
   }
 
@@ -218,7 +238,7 @@ export class ResponsibilitiesService {
       await this.endYes(h, `It was handed over to ${to.name}.`);
       await this.findings.end(h, h.r.id, "SUPERSEDED", "handed_over");
       const { document, revision, state } = h.r;
-      const next: Responsibility = { ...h.r, employeeId: to.id, revision: revision + 1, digest: digestOf(to.id, document), state: state === "draft" ? "draft" : "disabled", pause: null, nextLookAt: null };
+      const next: Responsibility = { ...h.r, employeeId: to.id, revision: revision + 1, digest: digestOf(to.id, document), state: state === "draft" ? "draft" : "disabled", pause: null };
       return { r: await this.keep(h, next, { material: true, reason }), detail: `from ${h.e.name} to ${to.name}` };
     });
   }
@@ -247,7 +267,14 @@ export class ResponsibilitiesService {
   }
 
   private keep(h: Held, next: Responsibility, revised: Revised | null = null): Promise<Responsibility> {
-    return this.responsibilities.save(h.orbitId, { ...next, updatedBy: h.by.id, updatedAt: h.at }, revised);
+    return this.responsibilities.save(h.orbitId, { ...next, nextLookAt: isOn(next) ? h.at : null, updatedBy: h.by.id, updatedAt: h.at }, revised);
+  }
+
+  // What it watches from now on (`anew`: it was off, and what happened meanwhile is nothing to it) -- and what it had found
+  // and could not go on with is looked at again: a person said yes to it just now.
+  private async watch(h: Held, r: Responsibility, anew: boolean): Promise<void> {
+    await this.reads.watch(h.orbitId, r.id, r.document.sources.map(sourceName), new Date().toISOString(), anew);
+    await this.occurrences.wake(h.orbitId, { responsibilityId: r.id }, ["DEFERRED", "BLOCKED"], h.at, true);
   }
 
   private sameAsRead(digest: string, now: string): void {

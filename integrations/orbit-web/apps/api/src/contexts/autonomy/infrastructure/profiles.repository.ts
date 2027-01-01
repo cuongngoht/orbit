@@ -109,7 +109,7 @@ export class AutonomyProfilesRepository {
     return isTimeZone(zone) ? zone : "UTC";
   }
 
-  // `hold`: nobody else changes it, or begins work of this employee, until the transaction ends.
+  // `hold`: nobody else changes it, or decides about work of this employee, until the transaction ends.
   async get(orbitId: string, employeeId: string, hold = false): Promise<AutonomyProfile | null> {
     const r = await this.db.one(`SELECT ${COLUMNS} FROM autonomy.profiles WHERE account_id = $1 AND employee_id = $2${hold ? " FOR UPDATE" : ""}`, [orbitId, employeeId]);
     return r === null ? null : profileOf(r);

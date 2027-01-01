@@ -65,8 +65,9 @@ const occurrenceViewOf = (r: Row): AutonomyOccurrenceView => ({
   workType: text(r.work_type) as WorkType | null,
   title: s(r.title),
   url: text(r.url),
-  // (While somebody has it in hand, `due_at` is when that runs out: nobody's business but the sweep's.)
-  notBefore: r.state === "DEFERRED" || r.state === "BLOCKED" ? maybeIso(r.due_at) : null,
+  // (While somebody has it in hand, `due_at` is when that runs out: nobody's business but the sweep's. What is ready says
+  // why, where it waits.)
+  notBefore: r.state === "DEFERRED" || r.state === "BLOCKED" || (r.state === "READY" && r.reason_code !== null && r.reason_code !== "approved") ? maybeIso(r.due_at) : null,
   approvalId: text(r.approval_id),
   missionId: text(r.mission_id),
   began: r.began_at !== null,
@@ -153,6 +154,12 @@ export class AutonomyReader {
       use: { started: Number(r.started), startedToday: Number(r.today), atWork: Number(r.at_work), resultsWaiting: Number(r.results) },
       last: r.found_at === null ? null : { at: iso(r.found_at), code: s(r.reason_code), words: s(r.reason), missionId: text(r.mission_id) },
     }]));
+  }
+
+  // When each piece of work an employee began by itself in the last hour was begun, earliest first.
+  async begunLastHour(orbitId: string, employeeId: string, now: string): Promise<string[]> {
+    const rows = await this.db.query("SELECT began_at FROM autonomy.occurrences WHERE account_id = $1 AND employee_id = $2 AND began_at > $3::timestamptz - interval '1 hour' ORDER BY began_at", [orbitId, employeeId, now]);
+    return rows.map((r) => iso(r.began_at));
   }
 
   // The one a person had it run that is not over yet: it waits for an approval, or is being done (null: there is none).

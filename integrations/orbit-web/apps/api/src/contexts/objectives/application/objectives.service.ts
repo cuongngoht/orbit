@@ -29,6 +29,7 @@ import { conflictWith, invalid, missing, stale } from "../../shared/domain.js";
 import { enterCompany } from "../../shared/infrastructure/company-gate.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { MissionsService } from "../../work/application/missions.service.js";
+import { objectiveChanged } from "../domain/changed.js";
 import { keyResultProgress, nextEvaluationAt, objectiveProgress, objectiveStatus } from "../domain/progress.js";
 import { ObjectivesRepository } from "../infrastructure/objectives.repository.js";
 import { ObjectiveEvaluator } from "./objective-evaluator.js";
@@ -138,6 +139,10 @@ export class ObjectivesService {
         updatedAt: now.toISOString(),
       });
       if (!ok) throw stale("The objective changed before your edit was saved; reload and try again.");
+      const { state, lastStatus: status } = existing;
+      if (nextState !== state || (["title", "description", "ownerEmployeeId", "targetAt"] as const).some((k) => patch[k] !== undefined && patch[k] !== existing[k])) {
+        await this.outbox.append(actor.command, [objectiveChanged(id, expectedVersion + 1, { state: nextState, status }, { state, status })]);
+      }
       await this.outbox.touched(orbitId, ["objectives"], id);
       await this.governance.recorded(actor, "objective.update", "objective", id, expectedVersion + 1, patch.title ?? existing.title);
     });
@@ -184,7 +189,7 @@ export class ObjectivesService {
         lastMeasuredAt: req.currentValue !== null ? at : null,
         at,
       });
-      await this.recomputeRollup(orbitId, objectiveId, now);
+      await this.recomputeRollup(actor, objectiveId, now);
       await this.outbox.touched(orbitId, ["objectives"], objectiveId);
       await this.governance.recorded(actor, "objective.key_result.add", "objective", objectiveId, obj.version + 1, req.title);
     });
@@ -223,7 +228,7 @@ export class ObjectivesService {
         updatedAt: now.toISOString(),
       });
       if (!ok) throw stale("The key result changed before your edit was saved; reload and try again.");
-      await this.recomputeRollup(orbitId, objectiveId, now);
+      await this.recomputeRollup(actor, objectiveId, now);
       await this.outbox.touched(orbitId, ["objectives"], objectiveId);
       await this.governance.recorded(actor, "objective.key_result.update", "objective", objectiveId, kr.version + 1, patch.title ?? kr.title);
     });
@@ -243,7 +248,7 @@ export class ObjectivesService {
       // The account's audit chain first, then the office's version: every transaction takes them in that order.
       await this.governance.holdChain(actor);
       await this.repo.deleteKeyResult(orbitId, objectiveId, krId);
-      await this.recomputeRollup(orbitId, objectiveId, now);
+      await this.recomputeRollup(actor, objectiveId, now);
       await this.outbox.touched(orbitId, ["objectives"], objectiveId);
       await this.governance.recorded(actor, "objective.key_result.delete", "objective", objectiveId, kr.version + 1, kr.title);
     });
@@ -269,7 +274,7 @@ export class ObjectivesService {
       // The account's audit chain first, then the office's version: every transaction takes them in that order.
       await this.governance.holdChain(actor);
       await this.repo.updateKeyResultMeasurement(orbitId, krId, req.value, progressPct, at);
-      await this.recomputeRollup(orbitId, objectiveId, now);
+      await this.recomputeRollup(actor, objectiveId, now);
       await this.outbox.touched(orbitId, ["objectives"], objectiveId);
       await this.governance.recorded(actor, "objective.key_result.measure", "objective", objectiveId, kr.version + 1, `${kr.title}: ${req.value}`);
     });
@@ -374,7 +379,8 @@ export class ObjectivesService {
     return this.detail(orbitId, objectiveId);
   }
 
-  private async recomputeRollup(orbitId: string, objectiveId: string, now: Date): Promise<void> {
+  private async recomputeRollup(actor: Actor, objectiveId: string, now: Date): Promise<void> {
+    const { orbitId } = actor.command;
     const obj = await this.repo.summary(orbitId, objectiveId);
     if (obj === null) return;
     const krs = await this.repo.keyResults(orbitId, objectiveId);
@@ -390,5 +396,6 @@ export class ObjectivesService {
       now,
     });
     await this.repo.setObjectiveRollup(orbitId, objectiveId, { progressPct, lastStatus, updatedAt: now.toISOString() });
+    if (lastStatus !== obj.lastStatus) await this.outbox.append(actor.command, [objectiveChanged(objectiveId, obj.version + 1, { state: obj.state, status: lastStatus }, { state: obj.state, status: obj.lastStatus })]);
   }
 }

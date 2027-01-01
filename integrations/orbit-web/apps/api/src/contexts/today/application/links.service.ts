@@ -5,7 +5,7 @@
 // Factory's, the item its provider's, and each goes on or ends by itself. So a link can be let go of only where the person
 // tied two things together themselves; what was made FROM an item stays made from it.
 import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
-import { checkConfirmTodayLink, checkLinkTodayItem, isWorkforceId, type TodayLinkChanged, type TodayMissionSource, type TodayMissionSources, type TodaySharedField, type TodayTalk } from "@orbit-web/contracts";
+import { checkConfirmTodayLink, checkLinkTodayItem, isWorkforceId, type TemplateInput, type TodayLinkChanged, type TodayMissionSource, type TodayMissionSources, type TodaySharedField, type TodayTalk } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { accepted, badRequest } from "../../../common/errors.js";
 import { CLOCK, type Clock } from "../../../core/clock.js";
@@ -131,7 +131,8 @@ export class TodayLinksService implements OnModuleInit {
 
   private async sharedWith(orbitId: string, missionId: string): Promise<TodaySharedField[] | null> {
     const kept = await this.inputs.of(orbitId, missionId);
-    return kept === null ? null : givenAs(kept.input);
+    // (What a person gives from what waits for them is one value a name, as a template's input is.)
+    return kept === null ? null : givenAs(kept.input as TemplateInput);
   }
 
   // A link that stands, of an item its person may see now, as they last read it; and what waits in it, of a conversation.

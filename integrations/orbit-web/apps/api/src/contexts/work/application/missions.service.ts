@@ -40,7 +40,6 @@ import {
   type MissionAccepted,
   type MissionTarget,
   type MissionTargetPreview,
-  type TemplateInput,
 } from "@orbit-web/contracts";
 import { createHash, randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
@@ -69,7 +68,7 @@ import { HiringService } from "../../workforce/application/hiring.service.js";
 import { Assignment, type Pinned } from "../domain/assignment.js";
 import { Mission, type MissionData } from "../domain/mission.js";
 import { AUTOMATED_ORIGIN_KINDS, isAutomated, originFits, originRecord, type MissionOrigin, type TemplatePin } from "../domain/origin.js";
-import { MissionInputRepository } from "../infrastructure/mission-inputs.js";
+import { MissionInputRepository, type MissionInput } from "../infrastructure/mission-inputs.js";
 import { acceptanceKey, DecisionRepository } from "../infrastructure/decisions.js";
 import { AssignmentRepository, HandoffRepository, MissionRepository } from "../infrastructure/repositories.js";
 import { SourcesCheck } from "../infrastructure/sources.check.js";
@@ -79,11 +78,11 @@ import { TeamService } from "./team.service.js";
 
 // What a mission is given beside its words: an input, kept as data, never in its brief. A template's mission (0.8.2) names the
 // revision it was made from, and its input was held to that revision's schema already; one in a person's own words names
-// none (0.9.0: work they gave from what waits for them).
+// none (0.9.0: work they gave from what waits for them), nor does what an employee's responsibility found (0.9.1).
 export interface GivenInput {
   template: TemplatePin | null;
   // (Null: nothing beside its words.)
-  input: TemplateInput | null;
+  input: MissionInput | null;
   // What only a FIRST request is held to (the template still active): a replay of its key answers what it was answered,
   // whatever became of the template since.
   whenFirst?: () => Promise<void>;

@@ -18,6 +18,7 @@ import { dayBegan } from "../domain/working-time.js";
 import { AutonomyReader, type ResponsibilityFacts } from "../infrastructure/autonomy.reader.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
 import { ResponsibilitiesRepository, type Authorization } from "../infrastructure/responsibilities.repository.js";
+import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
 import { digestOf } from "./digest.js";
 import { EmployeePolicy, NOTHING_HELD } from "./employee-policy.js";
 import { ResponsibilityFitness } from "./fitness.service.js";
@@ -44,6 +45,7 @@ export class ResponsibilityViews {
     @Inject(AutonomyProfilesRepository) private readonly profiles: AutonomyProfilesRepository,
     @Inject(ResponsibilitiesRepository) private readonly responsibilities: ResponsibilitiesRepository,
     @Inject(AutonomyReader) private readonly reader: AutonomyReader,
+    @Inject(SourceReadsRepository) private readonly reads: SourceReadsRepository,
     @Inject(ResponsibilityFitness) private readonly fitness: ResponsibilityFitness,
     @Inject(EmployeePolicy) private readonly policy: EmployeePolicy,
     @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService,
@@ -79,8 +81,9 @@ export class ResponsibilityViews {
     if (rows.length === 0) return [];
     const now = this.clock.now().getTime();
     const whose = [...new Set(rows.map((r) => r.employeeId))];
-    const [employees, profiles, stop, zone, grants] = await Promise.all([
-      this.profiles.employees(orbitId, whose), this.profiles.all(orbitId, whose), this.profiles.stop(orbitId), this.profiles.accountZone(orbitId), this.responsibilities.inForce(orbitId, rows.map((r) => r.id)),
+    const ids = rows.map((r) => r.id);
+    const [employees, profiles, stop, zone, grants, reads] = await Promise.all([
+      this.profiles.employees(orbitId, whose), this.profiles.all(orbitId, whose), this.profiles.stop(orbitId), this.profiles.accountZone(orbitId), this.responsibilities.inForce(orbitId, ids), this.reads.of(orbitId, ids),
     ]);
     const of = new Map(employees.map((e) => {
       const p = profiles.get(e.id) ?? null;
@@ -92,12 +95,14 @@ export class ResponsibilityViews {
       const { use, last } = facts.get(r.id) ?? NOTHING_YET;
       const grant = grants.get(r.id) ?? null;
       const granted = covers(grant, r.digest, now);
+      // (Of one that is off nothing is read, and so nothing fails.)
+      const sources = r.state === "enabled" || r.state === "paused" ? (reads.get(r.id) ?? []).map(({ source, readAt, failing }) => ({ source, readAt, failing })) : [];
       return {
         id: r.id, employeeId: e.id, employeeName: e.name, state: r.state,
-        standing: responsibilityStanding(r, standing, { ...use, granted, failing: false }, now),
+        standing: responsibilityStanding(r, standing, { ...use, granted, failing: sources.some((x) => x.failing !== null) }, now),
         pause: r.pause, revision: r.revision, document: r.document, digest: r.digest, grant: grant === null ? null : grantViewOf(grant),
         nextLookAt: standing.state === "off" || standing.state === "stopped" || standing.state === "expired" ? null : r.nextLookAt, lookedAt: r.lookedAt,
-        sources: [], use, last,
+        sources, use, last,
         copiedFrom: r.copiedFrom, template: r.template, createdBy: r.createdBy, createdAt: r.createdAt, updatedBy: r.updatedBy, updatedAt: r.updatedAt, version: r.version,
       };
     });

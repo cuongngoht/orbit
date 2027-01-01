@@ -51,6 +51,16 @@ export interface EventForRules {
   matchesPerEvent: number;
 }
 
+// An event as somebody who listens to its source reads it.
+export interface EventHeard {
+  id: string;
+  eventType: string;
+  receivedAt: string;
+  projection: EventProjection | null;
+  causalDepth: number;
+  correlationId: string | null;
+}
+
 // `withProjection`: one event, read whole; a list shows no event's fields (they are read one event at a time).
 const viewOf = (r: Row, withProjection: boolean): IncomingEventView => ({
   id: s(r.id),
@@ -130,6 +140,17 @@ export class IncomingEventRepository {
       correlationId: r.correlation_id === null ? null : s(r.correlation_id),
       matchesPerEvent: settingsOf(r.settings).matchesPerEvent,
     };
+  }
+
+  // What a source took from one moment to another, in the order it came (what it ignored is none of it): the first `page` of
+  // it, and whatever came in the same moment as the last of them, so whoever reads on reads on from the next moment.
+  async heard(orbitId: string, sourceId: string, from: string, until: string, page: number): Promise<EventHeard[]> {
+    const rows = await this.db.query(
+      `SELECT * FROM (SELECT id, event_type, received_at, projection, causal_depth, correlation_id FROM automation.incoming_events
+        WHERE account_id = $1 AND source_id = $2 AND received_at >= $3 AND received_at <= $4 AND state <> 'ignored' ORDER BY received_at FETCH FIRST $5 ROWS WITH TIES) x ORDER BY received_at, id`,
+      [orbitId, sourceId, from, until, page],
+    );
+    return rows.map((r) => ({ id: s(r.id), eventType: s(r.event_type), receivedAt: iso(r.received_at), projection: (r.projection ?? null) as EventProjection | null, causalDepth: Number(r.causal_depth), correlationId: r.correlation_id === null ? null : s(r.correlation_id) }));
   }
 
   // Its rules were asked: `matched` of them took it (the rest of what matched is skipped). Once: an event evaluated is

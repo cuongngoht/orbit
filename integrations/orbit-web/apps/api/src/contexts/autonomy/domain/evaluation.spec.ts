@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import type { AutonomyStandingView } from "@orbit-web/contracts";
+import { document, finding } from "../../../testing/autonomy-rows.js";
+import { anythingToDo, asksFirst, failureOf, firstLook, isItsBusiness, isOnlyNotNow, mayBegin, triedAgainAt, type Permission, type Seen, type Verdict } from "./evaluation.js";
+import type { Found, Occurrence } from "./occurrence.js";
+import type { Responsibility } from "./responsibility.js";
+
+const NOW = Date.parse("2027-01-04T02:00:00Z");
+const HOUR = 3_600_000;
+const at = (hours: number): string => new Date(NOW + hours * HOUR).toISOString();
+const ON: AutonomyStandingView = { state: "on", words: "On.", until: null };
+const seen = (f: Partial<Found> = {}, r: Partial<Responsibility> = {}, over: Partial<Seen> = {}): Seen => ({
+  o: { ...finding(1, f) } as Occurrence,
+  r: { id: "r", state: "enabled", pause: null, problems: [], document: document(), ...r } as Responsibility,
+  employee: ON, started: 0, now: NOW, ...over,
+});
+const code = (v: Verdict | null): string | null => (v === null ? null : v.to === "READY" ? "READY" : `${v.to} ${v.reason.code}`);
+
+describe("the questions asked first, in their order", () => {
+  test("what is its business, while everybody it is about works, has no answer yet", () => {
+    assert.equal(firstLook(seen()), null);
+  });
+
+  test("a time that was missed is only written down, whatever else is so", () => {
+    const v = firstLook(seen({ what: "time", facts: { missed: 3 } }, { state: "disabled" }));
+    assert.equal(code(v), "NO_ACTION missed");
+    assert.match(v?.to === "NO_ACTION" ? v.reason.words : "", /^3 of its times/);
+  });
+
+  test("what is off or has ended looks after nothing any more", () => {
+    assert.equal(code(firstLook(seen({}, { state: "retired" }))), "SUPERSEDED retired");
+    assert.equal(code(firstLook(seen({}, { state: "disabled" }))), "SUPERSEDED switched_off");
+    assert.equal(code(firstLook(seen({}, { document: document({ expiry: { at: at(-1), afterStarts: null } }) }))), "SUPERSEDED ended");
+    assert.equal(code(firstLook(seen({}, { document: document({ expiry: { at: null, afterStarts: 2 } }) }, { started: 2 }))), "SUPERSEDED ended");
+    assert.equal(code(firstLook(seen({}, {}, { employee: { state: "off", words: "", until: null } }))), "SUPERSEDED switched_off");
+    assert.equal(code(firstLook(seen({}, {}, { employee: { state: "expired", words: "", until: null } }))), "SUPERSEDED ended");
+  });
+
+  test("nothing goes round in a circle", () => {
+    assert.equal(code(firstLook(seen({ facts: { labels: ["bug"], ownWork: true } }))), "NO_ACTION own_work");
+    assert.equal(code(firstLook(seen({ causalDepth: 4 }))), "NO_ACTION too_deep");
+    assert.equal(firstLook(seen({ causalDepth: 3 })), null);
+  });
+
+  test("what is none of its business is not begun -- but a time is always its own", () => {
+    assert.equal(code(firstLook(seen({ workType: "task" }))), "NO_ACTION not_matching");
+    const bugs = { document: document({ conditions: { all: [{ field: "labels", op: "contains", value: "crash" }] } }) };
+    assert.equal(code(firstLook(seen({}, bugs))), "NO_ACTION not_matching");
+    assert.equal(firstLook(seen({ facts: { labels: ["crash"] } }, bugs)), null);
+    assert.equal(firstLook(seen({ what: "time", workType: null, facts: {} }, bugs)), null);
+  });
+
+  test("a pause, a night, a weekend and an emergency stop only put it off", () => {
+    const paused = (until: string | null): Verdict | null => firstLook(seen({}, { state: "paused", pause: { since: at(-2), until, reason: "" } }));
+    assert.deepEqual([code(paused(at(5))), (paused(at(5)) as { until: number }).until], ["DEFERRED paused", NOW + 5 * HOUR]);
+    assert.deepEqual([code(paused(null)), (paused(null) as { until: number }).until], ["DEFERRED paused", NOW + HOUR], "nobody can say when: it is asked again");
+    assert.equal(paused(at(-1)), null, "a pause that is over is none");
+    for (const state of ["resting", "paused", "away", "not_yet", "stopped"] as const) assert.equal(code(firstLook(seen({}, {}, { employee: { state, words: "Not now.", until: at(9) } }))), "DEFERRED not_now", state);
+  });
+});
+
+test("its conditions ask about what it is and what it is called too", () => {
+  const f = finding(1);
+  const all = (field: string, value: string) => isItsBusiness({ workTypes: [], conditions: { all: [{ field, op: "eq", value }] } }, f);
+  assert.deepEqual([all("type", "issue"), all("title", "Issue 1"), all("type", "bug"), all("severity", "high")], [true, true, false, false], "what is not known of it is not so");
+});
+
+describe("whether there is anything to do", () => {
+  const g = (n: number) => ({ items: Array.from({ length: n }, (_, i) => finding(i)), leftOut: 0, until: at(0) });
+  test("nothing there ends it; a source that cannot be read is not the same as nothing", () => {
+    assert.equal(anythingToDo(null), null);
+    assert.equal(anythingToDo(g(1)), null);
+    assert.equal(code(anythingToDo(g(0))), "NO_ACTION nothing_found");
+    const v = anythingToDo({ failing: "GitHub does not answer.", retryAt: NOW + 7 });
+    assert.deepEqual(v, { to: "DEFERRED", reason: { code: "source_unavailable", words: "GitHub does not answer." }, until: NOW + 7 });
+  });
+});
+
+describe("whether it may begin", () => {
+  const p = (over: Partial<Permission> = {}): Permission => ({ mode: "internal", yes: { id: "y" }, barred: null, failures: 0, seed: "s", ...over });
+  const barred = (c: string, passes = false) => ({ code: c, words: "Something is in the way.", passes });
+
+  test("only with a person's yes, and nothing in the way", () => {
+    assert.deepEqual(mayBegin(p(), NOW), { to: "READY", authorizationId: "y" });
+    assert.equal(code(mayBegin(p({ mode: "observe" }), NOW)), "NO_ACTION observed");
+    assert.equal(code(mayBegin(p({ mode: null }), NOW)), "NO_ACTION observed", "one whose mode nobody knows begins nothing");
+    assert.deepEqual(mayBegin(p({ yes: null }), NOW), { to: "BLOCKED", reason: { code: "no_grant", words: "Nobody has said yes to what its responsibility says now." }, failure: "AUTHORIZATION", until: null });
+  });
+
+  test("what is in the way is told apart: what passes, what is given back, what somebody has to change", () => {
+    const of = (b: Permission["barred"], failures = 0): [string | null, string | null, number | null] => {
+      const v = mayBegin(p({ barred: b, failures }), NOW);
+      return [code(v), v.to === "BLOCKED" ? v.failure : null, "until" in v ? v.until : null];
+    };
+    assert.deepEqual(of(barred("autonomy_stopped")), ["DEFERRED not_now", null, NOW + HOUR]);
+    assert.deepEqual(of(barred("employee_away")).slice(0, 1), ["DEFERRED not_now"]);
+    const [is, kind, until] = of(barred("responsibility_not_ready", true));
+    assert.deepEqual([is, kind], ["BLOCKED not_ready", "RESOURCE"]);
+    assert.ok((until as number) > NOW && (until as number) < NOW + 2 * 60_000, "a desk that is being made ready");
+    assert.ok((of(barred("responsibility_not_ready", true), 5)[2] as number) > NOW + 30 * 60_000, "and later each time");
+    assert.deepEqual(of(barred("responsibility_not_ready")), ["BLOCKED not_ready", "AUTHORIZATION", null]);
+    assert.deepEqual(of(barred("too_many_repositories")), ["BLOCKED not_ready", "PERMANENT", null]);
+    assert.deepEqual([isOnlyNotNow({ code: "autonomy_stopped" }), isOnlyNotNow({ code: "responsibility_not_ready" })], [true, false]);
+  });
+
+  test("who is asked before it begins", () => {
+    const ask = (askBeforeStart: boolean, mode: string, backgroundAllowed: boolean): boolean => asksFirst({ askBeforeStart }, { mode, backgroundAllowed }) !== null;
+    assert.deepEqual([ask(false, "internal", true), ask(false, "governed_external", true)], [false, false]);
+    assert.deepEqual([ask(false, "recommend", true), ask(false, "internal", false), ask(true, "internal", true)], [true, true, true], "whoever recommends, whoever was not let begin by itself, and what asks itself");
+  });
+});
+
+test("what failed is tried again later each time, and not for ever", () => {
+  const [a, b] = [triedAgainAt(0, 3, "s", NOW), triedAgainAt(2, 3, "s", NOW)];
+  assert.ok(a !== null && b !== null && a > NOW && b > a);
+  assert.deepEqual([triedAgainAt(3, 3, "s", NOW), triedAgainAt(0, 0, "s", NOW)], [null, null]);
+});
+
+test("what the office refuses is told apart by what would help", () => {
+  const of: [string, string, string][] = [
+    ["conflict", "security_review_required", "HUMAN_DECISION"], ["unavailable", "azure_unreachable", "TRANSIENT"], ["limited", "rate_limited", "TRANSIENT"], ["forbidden", "policy_denied", "AUTHORIZATION"],
+    ["conflict", "employee_busy", "RESOURCE"], ["conflict", "employee_ineligible", "RESOURCE"], ["invalid", "title_too_long", "PERMANENT"],
+  ];
+  for (const [kind, is, failure] of of) assert.equal(failureOf(kind, is), failure, is);
+});

@@ -9,6 +9,7 @@ import { checkResponsibilityDocument, RESPONSIBILITY_STATES, type Responsibility
 import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { stale } from "../../shared/domain.js";
+import { listensTo } from "../domain/listens.js";
 import type { Responsibility } from "../domain/responsibility.js";
 
 const s = (v: unknown): string => String(v);
@@ -31,6 +32,7 @@ function responsibilityOf(r: Row): Responsibility {
     digest: s(r.digest),
     copiedFrom: text(r.copied_from),
     template: text(r.template),
+    since: maybeIso(r.since),
     nextLookAt: maybeIso(r.next_look_at),
     lookedAt: maybeIso(r.looked_at),
     createdBy: s(r.created_by),
@@ -102,6 +104,17 @@ const authorizationOf = (r: Row): Authorization => ({
 export interface Look {
   responsibility: Responsibility;
   token: string;
+  // How often it had been woken when this look began.
+  wakes: number;
+}
+// What a look leaves: when the next one is, and -- where nobody may look before that, whatever comes -- that.
+export interface Looked {
+  next: string | null;
+  notBefore: string | null;
+  // When it is looked at again where something woke it meanwhile.
+  stirred: string;
+  // Up to when its times were dealt with.
+  since: string | null;
 }
 
 @Injectable()
@@ -113,9 +126,9 @@ export class ResponsibilitiesRepository {
     return r === null ? null : responsibilityOf(r);
   }
 
-  // What an employee looks after -- or what of it is over.
+  // What an employee looks after -- or what of it is over. (Several are held in one order, whoever holds them.)
   async ofEmployee(orbitId: string, employeeId: string, o: { hold?: boolean; retired?: boolean } = {}): Promise<Responsibility[]> {
-    return (await this.db.query(`${SELECT} WHERE r.account_id = $1 AND r.employee_id = $2 AND (r.state = 'retired') = $3 ORDER BY r.created_at, r.id${o.hold === true ? " FOR UPDATE OF r" : ""}`, [orbitId, employeeId, o.retired === true])).map(responsibilityOf);
+    return (await this.db.query(`${SELECT} WHERE r.account_id = $1 AND r.employee_id = $2 AND (r.state = 'retired') = $3 ORDER BY ${o.hold === true ? "r.id FOR UPDATE OF r" : "r.created_at, r.id"}`, [orbitId, employeeId, o.retired === true])).map(responsibilityOf);
   }
 
   async counts(orbitId: string, employeeId: string): Promise<ResponsibilityCounts> {
@@ -127,8 +140,8 @@ export class ResponsibilitiesRepository {
   async insert(orbitId: string, r: Omit<Responsibility, "problems">): Promise<void> {
     await this.db.tx(async () => {
       await this.db.query(
-        `INSERT INTO autonomy.responsibilities (id, account_id, employee_id, state, revision, name, kind, trigger_kind, priority, critical, expires_at, copied_from, template, created_by, created_at, updated_by, updated_at, version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $14, $15, 1)`,
+        `INSERT INTO autonomy.responsibilities (id, account_id, employee_id, state, revision, name, kind, trigger_kind, priority, critical, expires_at, listens, copied_from, template, created_by, created_at, updated_by, updated_at, version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $15, $16, 1)`,
         [r.id, orbitId, r.employeeId, r.state, r.revision, ...this.told(r.document), r.copiedFrom, r.template, r.createdBy, r.createdAt],
       );
       await this.revise(orbitId, r, { material: true });
@@ -142,9 +155,9 @@ export class ResponsibilitiesRepository {
       if (revised !== null) await this.revise(orbitId, r, revised);
       const n = await this.db.run(
         `UPDATE autonomy.responsibilities SET employee_id = $4, state = $5, paused_at = $6, paused_until = $7, pause_reason = $8, revision = $9, name = $10, kind = $11, trigger_kind = $12, priority = $13, critical = $14, expires_at = $15,
-                next_look_at = $16, look_token = NULL, look_until = NULL, updated_by = $17, updated_at = $18, retired_at = $19, version = version + 1
+                listens = $16, next_look_at = $17, not_before = NULL, since = $18, look_token = NULL, look_until = NULL, updated_by = $19, updated_at = $20, retired_at = $21, version = version + 1
           WHERE account_id = $1 AND id = $2 AND version = $3`,
-        [orbitId, r.id, r.version, r.employeeId, r.state, r.pause?.since ?? null, r.pause?.until ?? null, r.pause?.reason ?? null, r.revision, ...this.told(r.document), r.nextLookAt, r.updatedBy, r.updatedAt, r.retiredAt],
+        [orbitId, r.id, r.version, r.employeeId, r.state, r.pause?.since ?? null, r.pause?.until ?? null, r.pause?.reason ?? null, r.revision, ...this.told(r.document), r.nextLookAt, r.since, r.updatedBy, r.updatedAt, r.retiredAt],
       );
       if (n === 0) throw stale("This responsibility was changed meanwhile: look at it as it is now.");
       return { ...r, version: r.version + 1 };
@@ -152,8 +165,8 @@ export class ResponsibilitiesRepository {
   }
 
   // What of a document its row says too, so that nobody has to read the document to list it.
-  private told(d: ResponsibilityDocument): [string, string, string, number, boolean, string | null] {
-    return [d.name, d.kind, d.trigger.kind, d.priority, d.critical, d.expiry.at];
+  private told(d: ResponsibilityDocument): [string, string, string, number, boolean, string | null, string[]] {
+    return [d.name, d.kind, d.trigger.kind, d.priority, d.critical, d.expiry.at, listensTo(d)];
   }
 
   private async revise(orbitId: string, r: Omit<Responsibility, "problems">, { material, reason }: Revised): Promise<void> {
@@ -234,13 +247,43 @@ export class ResponsibilitiesRepository {
       const r = await this.db.one(`${SELECT} WHERE r.account_id = $1 AND r.id = $2 AND r.next_look_at <= $3 AND (r.look_until IS NULL OR r.look_until <= $3) FOR UPDATE OF r SKIP LOCKED`, [orbitId, id, now]);
       if (r === null) return null;
       await this.db.query("UPDATE autonomy.responsibilities SET look_token = $3, look_until = $4 WHERE account_id = $1 AND id = $2", [orbitId, id, token, until]);
-      return { responsibility: responsibilityOf(r), token };
+      return { responsibility: responsibilityOf(r), token, wakes: Number(r.wakes) };
     });
   }
 
   // The look is over, and when the next one is (false: it was not this one's any more, and nothing was changed). Asked in
-  // the transaction that writes what it found, so what somebody else may have found again is never written twice.
-  async looked(orbitId: string, id: string, token: string, next: string | null, at: string): Promise<boolean> {
-    return (await this.db.run("UPDATE autonomy.responsibilities SET next_look_at = $4, looked_at = $5, look_token = NULL, look_until = NULL WHERE account_id = $1 AND id = $2 AND look_token = $3", [orbitId, id, token, next, at])) > 0;
+  // the transaction that writes what it found, so what somebody else may have found again is never written twice. What came
+  // while it looked may have come too late for it: then it is looked at again soon.
+  async looked(orbitId: string, { responsibility: { id }, token, wakes }: Look, n: Looked, at: string): Promise<boolean> {
+    const rows = await this.db.run(
+      `UPDATE autonomy.responsibilities SET looked_at = $4, look_token = NULL, look_until = NULL, since = COALESCE($8, since), not_before = $6,
+              next_look_at = CASE WHEN wakes = $9 OR $6::timestamptz IS NOT NULL THEN $5::timestamptz ELSE LEAST($5::timestamptz, $7::timestamptz) END
+        WHERE account_id = $1 AND id = $2 AND look_token = $3`,
+      [orbitId, id, token, at, n.next, n.notBefore, n.stirred, n.since, wakes],
+    );
+    return rows > 0;
+  }
+
+  // Something one of these names happened: whoever listens to it is looked at soon (not before it may be), and several at
+  // once are one look. Nobody is woken whose employee is switched off.
+  async stir(orbitId: string, names: readonly string[], at: string): Promise<number> {
+    return this.db.run(
+      `UPDATE autonomy.responsibilities SET wakes = wakes + 1, next_look_at = GREATEST(LEAST(next_look_at, $3::timestamptz), not_before)
+        WHERE account_id = $1 AND id IN (
+          SELECT r.id FROM autonomy.responsibilities r JOIN autonomy.profiles p ON p.account_id = r.account_id AND p.employee_id = r.employee_id AND p.enabled
+           WHERE r.account_id = $1 AND r.listens && $2::text[] AND (r.state = 'enabled' OR (r.state = 'paused' AND r.paused_until IS NOT NULL)) AND (r.expires_at IS NULL OR r.expires_at > $3) ORDER BY r.id FOR NO KEY UPDATE OF r)`,
+      [orbitId, names, at],
+    );
+  }
+
+  // Its employee is not what it was (switched on or off, set differently, at work again): everything it looks after that is
+  // on is looked at again -- now, or not at all (null). Whoever was looking is not any more. (`since`: its times count from
+  // then on.)
+  async lookAgain(orbitId: string, employeeId: string, at: string | null, since: string | null = null): Promise<void> {
+    await this.db.query(
+      `UPDATE autonomy.responsibilities SET next_look_at = $3, not_before = NULL, look_token = NULL, look_until = NULL, since = COALESCE($4, since)
+        WHERE account_id = $1 AND id IN (SELECT id FROM autonomy.responsibilities WHERE account_id = $1 AND employee_id = $2 AND state IN ('enabled', 'paused') ORDER BY id FOR NO KEY UPDATE)`,
+      [orbitId, employeeId, at, since],
+    );
   }
 }

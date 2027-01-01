@@ -21,6 +21,8 @@ export interface Due {
 const MINUTE = 60_000;
 // The employee's own days and hours are in the employee's own time zone.
 const OWN: readonly TimeRule["kind"][] = ["working_days", "day_begins", "day_ends"];
+// In which zone the times of a rule are named. (`zone`: the one it names; `own`: its employee's.)
+export const zoneOf = (rule: TimeRule, zone: string | null, own: string): string => (zone === null || OWN.includes(rule.kind) ? own : zone);
 
 const next = (d: Day, n = 1): Day => addDays(d.y, d.m, d.d, n);
 const named = (d: Day): string => iso(d.y, d.m, d.d);
@@ -87,7 +89,7 @@ function* inHours(t: WorkingTime, after: number, step: (from: number) => number)
 // The times of a rule after an instant, in order, for as long as somebody asks (at most as far ahead as anything is looked
 // for: a year and its days off).
 export function* duesAfter(rule: TimeRule, zone: string | null, t: WorkingTime, after: number): Generator<Due> {
-  const own = zone === null || OWN.includes(rule.kind) ? t.timezone : zone;
+  const own = zoneOf(rule, zone, t.timezone);
   if (rule.kind === "every") return yield* inHours(t, after, everyFrom(own, rule.minutes));
   if (rule.kind === "hourly") return yield* inHours(t, after, hourlyFrom(own, rule.minute));
   if (rule.kind === "once") {

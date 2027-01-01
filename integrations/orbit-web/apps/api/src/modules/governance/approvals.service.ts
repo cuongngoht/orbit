@@ -228,13 +228,18 @@ export class ApprovalService {
       if (!(await this.store.transition(accountId, id, "pending", to, { decidedBy: labelOf(ctx.principal), decidedByType: "human", decidedAt: now }))) throw conflict("approval_decided", "This approval was already decided.");
       await this.audit.record(ctx, { type: to === "granted" ? "approval.granted" : "approval.rejected", outcome: to, accountId, decisionId: a.decisionId, workspaceId: a.workspaceId, agentId: a.agentId, runId: a.runId, data: { approvalId: id, fingerprint: a.fingerprint } });
       if (to === "rejected") await this.settled(a, "rejected", labelOf(ctx.principal));
+      else await this.said(a, "ApprovalGranted", labelOf(ctx.principal), {});
       this.changed(accountId, id, to);
     });
   }
 
   // What waits on an approval hears it ended without its action (in the transaction of the move).
-  private async settled(a: ApprovalRecord, state: "rejected" | "expired" | "failed", actor: string): Promise<void> {
-    await appendEvents(this.db, { orbitId: a.accountId, actor, correlationId: `approval:${a.id}` }, [{ type: "ApprovalSettled", aggregateType: "approval", aggregateId: aggregateOf(a.id), aggregateVersion: 1, payload: { approvalId: a.id, action: a.action, state } }]);
+  private settled(a: ApprovalRecord, state: "rejected" | "expired" | "failed", actor: string): Promise<void> {
+    return this.said(a, "ApprovalSettled", actor, { state });
+  }
+
+  private async said(a: ApprovalRecord, type: "ApprovalGranted" | "ApprovalSettled", actor: string, more: Record<string, string>): Promise<void> {
+    await appendEvents(this.db, { orbitId: a.accountId, actor, correlationId: `approval:${a.id}` }, [{ type, aggregateType: "approval", aggregateId: aggregateOf(a.id), aggregateVersion: 1, payload: { approvalId: a.id, action: a.action, ...more } }]);
   }
 
   // Spends the approval -- once, on the fingerprint of the action as it stands now -- then carries the action out.

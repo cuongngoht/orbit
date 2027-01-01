@@ -159,6 +159,7 @@ import { ExecutiveDayController } from "./executive/presentation/day.controller.
 import { ExecutiveController } from "./executive/presentation/executive.controller.js";
 import { EventSourcesService } from "./automation/application/event-sources.service.js";
 import { EventKeeper } from "./automation/application/event-keeper.js";
+import { EventListeners } from "./automation/application/event-listeners.js";
 import { HookIntakeService } from "./automation/application/hook-intake.service.js";
 import { HookRefusals } from "./automation/application/hook-refusals.js";
 import { InternalEvents } from "./automation/application/internal-events.consumer.js";
@@ -262,21 +263,33 @@ import { ProviderEffectDriver } from "./factory/infrastructure/provider-effect.d
 import { PullRequestHosts } from "./factory/infrastructure/pull-request.hosts.js";
 import { FactoryController } from "./factory/presentation/factory.controller.js";
 import { PULL_REVIEWS } from "./automation/application/pull-reviews.port.js";
+import { AutonomyEngine } from "./autonomy/application/autonomy-engine.js";
 import { EmployeeAutonomyService } from "./autonomy/application/employee-autonomy.service.js";
 import { EmployeePolicy } from "./autonomy/application/employee-policy.js";
 import { AutonomyEmployment } from "./autonomy/application/employment.consumer.js";
+import { EventSourceSource } from "./autonomy/application/event-sources.js";
 import { ResponsibilityFitness } from "./autonomy/application/fitness.service.js";
+import { Judging } from "./autonomy/application/judging.js";
+import { Looking } from "./autonomy/application/looking.js";
 import { OpenFindings } from "./autonomy/application/open-findings.js";
+import { OrbitSource } from "./autonomy/application/orbit-source.js";
 import { ResponsibilitiesService } from "./autonomy/application/responsibilities.service.js";
 import { ResponsibilityViews } from "./autonomy/application/responsibility-views.js";
 import { RunOnce } from "./autonomy/application/run-once.service.js";
+import { Standings } from "./autonomy/application/standings.js";
 import { StartApprovals } from "./autonomy/application/start-approvals.js";
+import { Turns } from "./autonomy/application/turns.js";
+import { AutonomyWakes } from "./autonomy/application/wakes.consumer.js";
+import { Watching } from "./autonomy/application/watching.js";
+import { WORK_SOURCES, type WorkSource } from "./autonomy/application/work-sources.js";
 import { WorkStarts } from "./autonomy/application/work-starts.js";
 import { AutonomyReader } from "./autonomy/infrastructure/autonomy.reader.js";
 import { ClaimsRepository } from "./autonomy/infrastructure/claims.repository.js";
 import { OccurrencesRepository } from "./autonomy/infrastructure/occurrences.repository.js";
+import { OrbitFactsReader } from "./autonomy/infrastructure/orbit-facts.reader.js";
 import { AutonomyProfilesRepository } from "./autonomy/infrastructure/profiles.repository.js";
 import { ResponsibilitiesRepository } from "./autonomy/infrastructure/responsibilities.repository.js";
+import { SourceReadsRepository } from "./autonomy/infrastructure/source-reads.repository.js";
 import { EmployeeAutonomyController } from "./autonomy/presentation/employee-autonomy.controller.js";
 import { EmployeeResponsibilitiesController, ResponsibilitiesController } from "./autonomy/presentation/responsibilities.controller.js";
 import { ReviewStanding } from "./pull-reviews/application/review-standing.js";
@@ -447,6 +460,7 @@ const PROVIDERS: Provider[] = [
   IncomingEventRepository,
   EventSourcesService,
   EventKeeper,
+  EventListeners,
   HookRefusals,
   HookIntakeService,
   InternalEvents,
@@ -577,12 +591,15 @@ const PROVIDERS: Provider[] = [
   // performance (0.8.2, P7): live company, department and employee performance measures governed by performance.read.
   PerformanceReader,
   PerformanceService,
-  // autonomy (0.9.1, ADR 0069): whether an employee may begin work by itself, what it looks after, and what it found.
+  // autonomy (0.9.1, ADR 0069): whether an employee may begin work by itself, what it looks after, and what it found; where
+  // that is looked for, and the one sweep that looks, judges what was found and lets it begin in its employee's turn.
   AutonomyProfilesRepository,
   ResponsibilitiesRepository,
   OccurrencesRepository,
+  SourceReadsRepository,
   ClaimsRepository,
   AutonomyReader,
+  OrbitFactsReader,
   EmployeePolicy,
   EmployeeAutonomyService,
   AutonomyEmployment,
@@ -593,6 +610,16 @@ const PROVIDERS: Provider[] = [
   WorkStarts,
   RunOnce,
   StartApprovals,
+  OrbitSource,
+  EventSourceSource,
+  { provide: WORK_SOURCES, useFactory: (...sources: WorkSource[]) => sources, inject: [OrbitSource, EventSourceSource] },
+  Watching,
+  Standings,
+  Looking,
+  Judging,
+  Turns,
+  AutonomyEngine,
+  AutonomyWakes,
   // objectives (0.8.2, P8): company and department OKRs, key results, periodic/manual evaluations, and governed work proposals.
   ObjectivesRepository,
   ObjectiveEvaluator,

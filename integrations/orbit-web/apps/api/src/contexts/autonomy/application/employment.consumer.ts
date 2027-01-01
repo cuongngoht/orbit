@@ -4,8 +4,8 @@
 // to somebody who works here. Nobody comes back as they were: whoever is employed again is off until a person switches them
 // on.
 //
-// (A suspended employee keeps its switch. How it stands says it does not work now, and nobody begins anything for whoever
-// does not work: domain/profile.ts.)
+// A suspended employee keeps its switch. How it stands says it does not work now, and nobody looks for work for whoever does
+// not work, or begins any (domain/profile.ts) -- until it does again: then everything it looks after is looked at again.
 import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
 import { isWorkforceId, type IntegrationEvent } from "@orbit-web/contracts";
 import { OfficeGovernance, systemActor } from "../../shared/application/commands.js";
@@ -14,9 +14,11 @@ import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { CLOCK, type Clock } from "../../../core/clock.js";
 import { AutonomyProfilesRepository } from "../infrastructure/profiles.repository.js";
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
+import { OccurrencesRepository } from "../infrastructure/occurrences.repository.js";
 import { OpenFindings, type Since } from "./open-findings.js";
 
 const LEFT: readonly unknown[] = ["archived", "deleted"];
+const WORKS: readonly unknown[] = ["probation", "active"];
 const WHY = "It no longer works here.";
 const COMMAND = "autonomy.left";
 
@@ -27,6 +29,7 @@ export class AutonomyEmployment implements OnModuleInit {
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(AutonomyProfilesRepository) private readonly profiles: AutonomyProfilesRepository,
     @Inject(ResponsibilitiesRepository) private readonly responsibilities: ResponsibilitiesRepository,
+    @Inject(OccurrencesRepository) private readonly occurrences: OccurrencesRepository,
     @Inject(OpenFindings) private readonly findings: OpenFindings,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -38,7 +41,9 @@ export class AutonomyEmployment implements OnModuleInit {
 
   private async changed(event: IntegrationEvent): Promise<void> {
     const { accountId: orbitId, aggregateId: employeeId } = event;
-    if (!LEFT.includes(event.payload.employment) || !isWorkforceId(employeeId)) return;
+    if (!isWorkforceId(employeeId)) return;
+    if (WORKS.includes(event.payload.employment)) return this.again(orbitId, employeeId);
+    if (!LEFT.includes(event.payload.employment)) return;
     const actor = systemActor(orbitId, "autonomy", event.correlationId, event.id);
     await this.governance.command(actor, COMMAND, employeeId, async () => {
       await this.governance.holdChain(actor);
@@ -51,6 +56,15 @@ export class AutonomyEmployment implements OnModuleInit {
       await this.outbox.touched(orbitId, ["autonomy"]);
       await this.governance.recorded(actor, COMMAND, "employee", employeeId, version, `off, and ${off} of what it looked after with it`);
     });
+  }
+
+  // At work (again): nothing is changed of what anybody set, only looked at.
+  private async again(orbitId: string, employeeId: string): Promise<void> {
+    const kept = await this.profiles.get(orbitId, employeeId, true);
+    if (kept?.enabled !== true) return;
+    const at = this.clock.now().toISOString();
+    await this.responsibilities.lookAgain(orbitId, employeeId, at);
+    await this.occurrences.wake(orbitId, { employeeId }, ["DEFERRED", "BLOCKED"], at);
   }
 
   // What it looks after, switched off. Returns how much of it was on, or had something open.

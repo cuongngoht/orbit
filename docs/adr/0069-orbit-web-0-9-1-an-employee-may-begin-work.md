@@ -103,6 +103,15 @@ What is due is a time on a row. One sweep takes a bounded piece of it, fairly be
 under a lease. An event does not carry work: it moves a time to now, and what happened is read from the journal that has
 it, after a cursor. A burst is one look. A source that fails is never read as "nothing to do".
 
+What was found is judged on its own, and begins in its employee's turn: **one turn at a time, whichever server takes it**. Two
+servers that each took a piece of work for one employee would count the same room twice, and one of the two would have to be
+put back. What waits for that turn, for a limit or for an answer is not decided about: it stays ready and says what it waits
+for. Whoever writes that it waits and whoever would wake it hold the same row, the employee's profile, so a hand-in in that very
+moment is either seen or wakes it. Without that it would wait for the next quarter of an hour, and nobody could say why.
+
+A time nobody was there for is the responsibility's to answer: skip it, make up for all with one, or for the last few. A server
+that was down for a week begins one piece of work for it, not two thousand.
+
 An employee who is OFF is in no index. Rules decide first, AI is asked only where a responsibility says so, for what
 passed the rules, once per revision of it.
 

@@ -69,7 +69,7 @@ export class RunOnce {
       const at = this.clock.now().toISOString();
       const by: StepNote["by"] = { kind: "person", id: who };
       const o = await this.asked(actor, r, at, by);
-      const after = await this.begin({ orbitId, o, e, document: r.document, repositories }, await this.yes(orbitId, r, who, at), against, at, by);
+      const after = await this.begin({ orbitId, o, e, document: r.document, digest: r.digest, repositories }, await this.yes(orbitId, r, who, at), against, at, by);
       await this.outbox.touched(orbitId, ["autonomy"]);
       await this.governance.recorded(actor, COMMAND, "responsibility", r.id, r.version, after.state === "LINKED" ? `mission ${after.missionId} begun for ${e.name}` : `${e.name} waits for an approval to begin`);
       const answer: StoredAnswer = { status: 201, body: await this.reader.occurrence(orbitId, o.id) };
@@ -93,7 +93,7 @@ export class RunOnce {
   // What the person asked for, as everything found is kept -- and in hand here until it is decided.
   private async asked(actor: Actor, r: Responsibility, at: string, by: StepNote["by"]): Promise<Occurrence> {
     const { orbitId, correlationId } = actor.command;
-    const o = await this.occurrences.found(orbitId, { responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision }, { subject: `run:${randomUUID()}`, round: "1", what: BY_HAND, workType: null, title: r.document.name, url: null, facts: {}, source: "person", entry: null, correlationId, causalDepth: 0 }, at, { by });
+    const o = await this.occurrences.found(orbitId, { responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision }, { subject: `run:${randomUUID()}`, round: "1", what: BY_HAND, workType: null, title: r.document.name, url: null, facts: {}, source: "person", entry: null, correlationId, causalDepth: 0, reference: "" }, at, { by });
     return this.occurrences.step(orbitId, o as Occurrence, "EVALUATING", "sweep", { hand: randomUUID(), dueAt: new Date(Date.parse(at) + IN_HAND_MS).toISOString() }, at);
   }
 

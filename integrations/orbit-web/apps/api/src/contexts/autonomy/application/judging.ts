@@ -1,0 +1,178 @@
+// WHAT BECOMES OF ONE THING FOUND (0.9.1, ADR 0069): the questions of domain/evaluation.ts, in their order, answered with what
+// is there now. By what its responsibility says now, not by what it said when it was found; so whatever changed meanwhile is
+// in the answer. Nothing is begun here: what may begin is ready, and begins in its employee's turn (turns.ts).
+//
+// Everything asked is asked in one transaction with its employee's profile and the responsibility held, and the answer is
+// written in it: nothing a person changes, and nothing that would wake what waits, passes between the two. Something that is
+// looked at again and is just where it was, for the same reason, is not written down a second time.
+import { Inject, Injectable } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import { CLOCK, type Clock } from "../../../core/clock.js";
+import { Db } from "../../../infra/db/db.js";
+import type { DomainError } from "../../shared/domain.js";
+import { entered } from "../../shared/infrastructure/company-gate.js";
+import { Outbox } from "../../shared/infrastructure/outbox.js";
+import { anythingToDo, firstLook, mayBegin, triedAgainAt, type Gathered, type Permission, type Verdict } from "../domain/evaluation.js";
+import type { Gathering, Occurrence, Shows } from "../domain/occurrence.js";
+import { reasonOf } from "../domain/reasons.js";
+import { covers, type Responsibility } from "../domain/responsibility.js";
+import { TIME } from "../domain/time-findings.js";
+import { OccurrencesRepository, type StepNote } from "../infrastructure/occurrences.repository.js";
+import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
+import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
+import { ResponsibilityViews } from "./responsibility-views.js";
+import { Standings, type Stand } from "./standings.js";
+import { Watching } from "./watching.js";
+import type { Watch } from "./work-sources.js";
+import { WorkStarts } from "./work-starts.js";
+
+// How long it is in hand here: one transaction.
+const IN_HAND_MS = 2 * 60_000;
+// How many of its times before are asked what they were given already: as many as may be made up for at once, and more.
+const BEFORE = 10;
+// How often what went wrong in Orbit Web itself is tried again.
+const TRIES = 5;
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+// One thing found, held, with everything there is to know of it now.
+export interface Case {
+  orbitId: string;
+  o: Occurrence;
+  r: Responsibility;
+  s: Stand;
+  // How many pieces of work its responsibility has begun, ever.
+  started: number;
+  now: number;
+}
+
+@Injectable()
+export class Judging {
+  constructor(
+    @Inject(Db) private readonly db: Db,
+    @Inject(ResponsibilitiesRepository) private readonly responsibilities: ResponsibilitiesRepository,
+    @Inject(OccurrencesRepository) private readonly occurrences: OccurrencesRepository,
+    @Inject(SourceReadsRepository) private readonly reads: SourceReadsRepository,
+    @Inject(ResponsibilityViews) private readonly views: ResponsibilityViews,
+    @Inject(Standings) private readonly standings: Standings,
+    @Inject(Watching) private readonly watching: Watching,
+    @Inject(WorkStarts) private readonly starts: WorkStarts,
+    @Inject(Outbox) private readonly outbox: Outbox,
+    @Inject(CLOCK) private readonly clock: Clock,
+  ) {}
+
+  async judge(orbitId: string, id: string): Promise<void> {
+    const now = this.clock.now().getTime();
+    try {
+      await this.db.tx(async () => {
+        const held = await this.held(orbitId, id, now);
+        if (held === null) return;
+        const { verdict, gathered } = await this.asked(held.c);
+        await this.say(held.c, held.before, verdict, { gathered });
+      });
+    } catch (err) {
+      await this.wentWrong(orbitId, id, null, now);
+      throw err;
+    }
+  }
+
+  // Whether it may begin, asked again of one that was ready: everything but what there is to do, which was answered when it
+  // became so.
+  async still(c: Case): Promise<Verdict> {
+    return (await this.nothing(c)) ?? this.permitted(c);
+  }
+
+  // What was said of it, written down. `before`: where it was -- the same again is no news, and nobody is told.
+  async say(c: Case, before: Occurrence, v: Verdict, with_: { gathered?: Gathering | null; evidence?: StepNote["evidence"] } = {}): Promise<Occurrence> {
+    const again = v.to !== "READY" && before.state === v.to && before.reason?.code === v.reason.code && before.reason.words === v.reason.words;
+    const shows: Shows = { ...shown(v), ...(with_.gathered ? { gathered: with_.gathered } : {}) };
+    const note: StepNote = { by: { kind: "system", id: null }, again, ...(with_.evidence === undefined ? {} : { evidence: with_.evidence }) };
+    const after = await this.occurrences.step(c.orbitId, c.o, v.to, "sweep", shows, iso(c.now), note);
+    if (!again) await this.outbox.touched(c.orbitId, ["autonomy"]);
+    return after;
+  }
+
+  // Something nobody foresaw came of it: it waits, longer each time, and after some tries for a person. (`hand`: who has it;
+  // null: nobody has. What was written of this try went with its transaction.)
+  async wentWrong(orbitId: string, id: string, hand: string | null, now: number): Promise<void> {
+    await this.db.tx(async () => {
+      if (!(await entered(this.db, orbitId))) return;
+      const o = hand === null ? await this.occurrences.take(orbitId, id, "EVALUATING", randomUUID(), iso(now), iso(now + IN_HAND_MS)) : await this.occurrences.get(orbitId, id, true);
+      if (o === null || (hand !== null && o.takenBy !== hand)) return;
+      const until = triedAgainAt(o.failures, TRIES, id, now);
+      await this.occurrences.step(orbitId, o, "BLOCKED", "sweep", { reason: reasonOf("went_wrong"), failure: "TRANSIENT", dueAt: until === null ? null : iso(until) }, iso(now), { by: { kind: "system", id: null }, again: o.reason?.code === "went_wrong" });
+      await this.outbox.touched(orbitId, ["autonomy"]);
+    });
+  }
+
+  // ---- inside --------------------------------------------------------------------------------------------------------
+
+  private async held(orbitId: string, id: string, now: number): Promise<{ c: Case; before: Occurrence } | null> {
+    if (!(await entered(this.db, orbitId))) return null;
+    const before = await this.occurrences.get(orbitId, id);
+    const s = before === null ? null : await this.standings.of(orbitId, before.employeeId, now, true);
+    const r = before === null ? null : await this.responsibilities.get(orbitId, before.responsibilityId, true);
+    const o = r === null ? null : await this.occurrences.take(orbitId, id, "EVALUATING", randomUUID(), iso(now), iso(now + IN_HAND_MS));
+    if (before === null || s === null || r === null || o === null) return null;
+    return { before, c: { orbitId, o: { ...o, revision: r.revision }, r, s, started: await this.views.started(orbitId, r.id), now } };
+  }
+
+  // Every question, in turn.
+  private async asked(c: Case): Promise<{ verdict: Verdict; gathered: Gathering | null }> {
+    const nothing = await this.nothing(c);
+    if (nothing !== null) return { verdict: nothing, gathered: null };
+    const g = await this.toDo(c);
+    return { verdict: anythingToDo(g) ?? (await this.permitted(c)), gathered: g === null || "failing" in g ? null : g };
+  }
+
+  // Questions 1 to 4, and whether it is still so.
+  private async nothing(c: Case): Promise<Verdict | null> {
+    const { o, r, s, started, now } = c;
+    const first = firstLook({ o, r, employee: s.state, started, now });
+    if (first !== null || o.what === TIME) return first;
+    if (!this.watching.watches(r.document, o)) return { to: "SUPERSEDED", reason: reasonOf("changed", "Its responsibility does not watch where it was found any more.") };
+    return (await this.watching.still(this.watch(c), o)) ? null : { to: "NO_ACTION", reason: reasonOf("no_longer_so"), decision: "NO_ACTION" };
+  }
+
+  // Question 5: what there is to do about, where its time came and there is somewhere to look.
+  private async toDo(c: Case): Promise<Gathered> {
+    const { orbitId, o, r, now } = c;
+    if (o.what !== TIME || r.document.sources.length === 0) return null;
+    // (What its owner said yes to is what it was given then, whatever came since.)
+    const before = o.gathered === null || o.approvalId === null ? null : await this.starts.of(orbitId, o);
+    if (before !== null && (await this.starts.approved(before))) return o.gathered;
+    const kept = (await this.reads.of(orbitId, [r.id])).get(r.id) ?? [];
+    const { gathered, sources } = await this.watching.gather(this.watch(c), kept, await this.occurrences.gatherings(orbitId, r.id, BEFORE), Date.now());
+    await this.watching.keep(orbitId, r.id, sources, iso(now));
+    return gathered;
+  }
+
+  // Question 6.
+  private async permitted({ orbitId, o, r, s, started, now }: Case): Promise<Verdict> {
+    const kept = await this.responsibilities.authorization(orbitId, r.id);
+    const yes = kept !== null && covers(kept, r.digest, now) ? { id: kept.id } : null;
+    // (For whoever only observes, or has nobody's yes, nothing else is looked up.)
+    const barred = s.mode === null || s.mode === "observe" || yes === null ? null : await this.starts.barred(orbitId, r, s.e, started);
+    return mayBegin({ mode: s.mode, yes, barred: barred === null ? null : inTheWay(barred), failures: o.failures, seed: o.id }, now);
+  }
+
+  private watch({ orbitId, r, s, now }: Case): Watch {
+    return { orbitId, r, e: s.e, works: s.settings, now };
+  }
+
+}
+
+// What a verdict brings with it.
+function shown(v: Verdict): Shows {
+  if (v.to === "NO_ACTION") return { decision: v.decision, reason: v.reason };
+  if (v.to === "READY") return { decision: "CREATE_NEW_WORK", authorizationId: v.authorizationId };
+  if (v.to === "DEFERRED") return { decision: "DEFER", reason: v.reason, dueAt: iso(v.until) };
+  if (v.to === "BLOCKED") return { reason: v.reason, failure: v.failure, dueAt: v.until === null ? null : iso(v.until) };
+  return { reason: v.reason };
+}
+
+// What is in the way of its work, and whether that comes right by itself: a desk that is being made ready does.
+function inTheWay(err: DomainError): NonNullable<Permission["barred"]> {
+  const { problems } = (err.details ?? {}) as { problems?: readonly { code: string }[] };
+  return { code: err.code, words: err.message, passes: problems !== undefined && problems.length > 0 && problems.every((p) => p.code === "no_workspace") };
+}

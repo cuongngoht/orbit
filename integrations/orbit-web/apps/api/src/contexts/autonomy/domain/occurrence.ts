@@ -26,6 +26,19 @@ export interface Found {
   entry: string | null;
   correlationId: string;
   causalDepth: number;
+  // What its work is called, beside its responsibility's own name: ids, and names Orbit Web checked -- never what somebody
+  // outside wrote.
+  reference: string;
+}
+
+// One thing a piece of work is about, where it is about several.
+export type Item = Omit<Found, "entry" | "correlationId">;
+// What was there when its time came: those things, how many more there were than one piece of work is given, and up to when
+// that was read.
+export interface Gathering {
+  items: Item[];
+  leftOut: number;
+  until: string;
 }
 
 export interface Occurrence extends Found {
@@ -40,6 +53,10 @@ export interface Occurrence extends Found {
   dueAt: string | null;
   takenBy: string | null;
   tries: number;
+  // What was gathered for it (null: it is about what was found, and nothing else).
+  gathered: Gathering | null;
+  // How often it could not go on, since it was found or somebody last changed what was in its way.
+  failures: number;
   authorizationId: string | null;
   approvalId: string | null;
   missionId: string | null;
@@ -71,10 +88,11 @@ export const STEPS: Record<AutonomyOccurrenceState, Step> = {
   // (From itself, and from DISPATCHING: whoever had it in hand did not come back. A mission is made in one transaction
   // with the step that says so, so an occurrence that says none has none.)
   EVALUATING: { from: ["DISCOVERED", "EVALUATING", "DISPATCHING", "DEFERRED", "BLOCKED", "WAITING_APPROVAL"], by: ["sweep"], shows: ["hand"], recorded: false },
-  NO_ACTION: { from: ["EVALUATING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["reason"], recorded: true },
+  NO_ACTION: { from: ["EVALUATING", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["reason"], recorded: true },
   DEFERRED: { from: ["EVALUATING", "READY", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "person", "system"], shows: ["reason", "due"], recorded: true },
   WAITING_APPROVAL: { from: ["EVALUATING", "DISPATCHING"], by: ["sweep"], shows: ["reason", "authorization", "approval"], recorded: true },
-  READY: { from: ["EVALUATING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["authorization"], recorded: true },
+  // (From DISPATCHING: somebody was before it after all, and it waits for its turn again.)
+  READY: { from: ["EVALUATING", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["authorization"], recorded: true },
   DISPATCHING: { from: ["READY"], by: ["sweep"], shows: ["hand", "authorization"], recorded: false },
   LINKED: { from: ["EVALUATING", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["mission"], recorded: true },
   BLOCKED: { from: ["EVALUATING", "READY", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["reason", "failure"], recorded: true },
@@ -95,6 +113,7 @@ export interface Shows {
   missionId?: string;
   // Whether that mission was made for it.
   began?: boolean;
+  gathered?: Gathering;
 }
 
 const THERE: Record<Shown, (o: Occurrence, s: Shows) => boolean> = {
@@ -127,6 +146,8 @@ export function moved(o: Occurrence, to: AutonomyOccurrenceState, by: Mover, s: 
     dueAt: settled ? null : (s.dueAt ?? now),
     takenBy: inHand ? (s.hand ?? null) : null,
     tries: inHand ? o.tries + 1 : settled || to === "READY" ? 0 : o.tries,
+    gathered: s.gathered ?? o.gathered,
+    failures: to === "BLOCKED" ? o.failures + 1 : o.failures,
     authorizationId: s.authorizationId ?? o.authorizationId,
     approvalId: s.approvalId ?? o.approvalId,
     missionId: s.missionId ?? o.missionId,

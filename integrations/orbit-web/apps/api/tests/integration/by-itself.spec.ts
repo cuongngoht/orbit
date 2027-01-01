@@ -1,9 +1,11 @@
 // WHO LOOKS ROUND BY THEMSELVES, on PostgreSQL: what is due by the clock -- a reading, a briefing, a reminder, a pull request
-// and its checks -- is looked for as the server starts and each minute after that, at nobody's word. Every other test has it
-// looked for when it says so (HarnessOptions.byItself), so none of them would notice if nobody looked any more. This does.
+// and its checks, what an employee looks after -- is looked for as the server starts and each minute after that (or as often
+// as each of them says), at nobody's word. Every other test has it looked for when it says so (HarnessOptions.byItself), so
+// none of them would notice if nobody looked any more. This does.
 import assert from "node:assert/strict";
 import { afterEach, describe, mock, test } from "node:test";
 import { ModulesContainer } from "@nestjs/core";
+import { AutonomyEngine, SWEEP_MS } from "../../src/contexts/autonomy/application/autonomy-engine.js";
 import { DayPlanner } from "../../src/contexts/executive/application/day-planner.js";
 import { DeliveryChecks } from "../../src/contexts/factory/application/delivery-checks.service.js";
 import { PullRequestWorker } from "../../src/contexts/factory/application/pull-request-worker.js";
@@ -42,6 +44,8 @@ const KEEPERS: Keeper[] = [
   eachMinute(PullRequestWorker),
   eachMinute(DeliveryChecks),
   eachMinute(ObjectiveEvaluator, "enqueueDue", false),
+  // (One for the whole installation, however many employees look after however much.)
+  { of: AutonomyEngine, looks: "tick", every: SWEEP_MS, first: true },
   { of: TodaySignInService, looks: "sweep", every: HOUR, first: true },
   { of: ConnectionCatalogKeeper, looks: "refreshDue", every: HOUR, first: true },
 ];
@@ -69,7 +73,7 @@ describe("what is due by the clock", () => {
     const first = (k: Keeper): number => (k.first ? 1 : 0);
     assert.deepEqual(looked(), each(first));
     mock.timers.tick(MINUTE);
-    assert.deepEqual(looked(), each((k) => first(k) + (k.every === MINUTE ? 1 : 0)));
+    assert.deepEqual(looked(), each((k) => first(k) + Math.floor(MINUTE / k.every)));
     mock.timers.tick(HOUR - MINUTE);
     assert.deepEqual(looked(), each((k) => first(k) + HOUR / k.every));
   });

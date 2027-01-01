@@ -1,17 +1,54 @@
 // WHY SOMETHING FOUND IS WHERE IT IS (pure): a closed list, each with the sentence a person reads. What a reason rests on (a
 // policy's decision, a number over its limit) is kept beside it by name, never in its words.
 export const REASONS = {
+  // ---- it was begun, or waits for somebody's yes
   started: "Work on it was begun.",
   policy_asks: "The account's policy asks for your approval before it begins.",
+  asks_first: "It asks for your approval before it begins: its employee, or the responsibility, is set to.",
+  approved: "You approved it: it begins in its turn.",
+  // ---- nothing is to be done about it
+  observed: "Its employee only observes: it is written down, and nothing is begun for it.",
+  not_matching: "It is not what its responsibility looks for.",
+  own_work: "It came of this responsibility's own work.",
+  too_deep: "It came of work that began by itself, over and over: that ends here.",
+  nothing_found: "There was nothing to do.",
+  missed: "Its time passed while nobody was there for it.",
+  no_longer_so: "It is not so any more.",
   declined: "You did not approve it.",
   not_approved: "Nobody approved it in time.",
-  start_failed: "It was approved, and could not be begun.",
-  switched_off: "Its responsibility was switched off.",
+  start_failed: "It could not be begun.",
+  // ---- not now
+  not_now: "Its employee does not begin anything now.",
+  paused: "Its responsibility is paused.",
+  source_unavailable: "What it is about cannot be read now: that is not the same as nothing to do.",
+  busy: "Its employee is at work already.",
+  results_waiting: "Its earlier results wait for you: it begins nothing new until one is settled.",
+  limit_hour: "Its employee began as much as it may in an hour.",
+  limit_day: "Its employee began as much as it may in a day.",
+  limit_minutes: "Its employee worked as long by itself as it may in a day.",
+  limit_responsibility: "Its responsibility began as much as it may in a day.",
+  approvals_waiting: "Others of it wait for your approval already.",
+  other_work_first: "Something else of its employee's goes first.",
+  too_old: "What there is to do was read a while ago: it is read again before it begins.",
+  // ---- it cannot go on
+  no_grant: "Nobody has said yes to what its responsibility says now.",
+  not_ready: "Something it needs is not there.",
+  policy_denies: "The account's policy does not let it begin.",
+  went_wrong: "Something went wrong in Orbit Web while it was looked at.",
+  // ---- something else stands in its place
+  ended: "Its responsibility has ended.",
+  later_time: "A later time of it came before it began.",
+  newer: "Something newer about the same thing was found.",
+  switched_off: "It was switched off.",
   changed: "What its responsibility may reach or do changed.",
   handed_over: "Its responsibility was handed over to somebody else.",
   employee_left: "Its employee no longer works here.",
   retired: "Its responsibility was retired.",
 } as const;
 export type ReasonCode = keyof typeof REASONS;
+export interface Reason {
+  code: ReasonCode;
+  words: string;
+}
 
-export const reasonOf = (code: ReasonCode, words: string = REASONS[code]): { code: ReasonCode; words: string } => ({ code, words: words.slice(0, 500) });
+export const reasonOf = (code: ReasonCode, words: string = REASONS[code]): Reason => ({ code, words: words.slice(0, 500) });

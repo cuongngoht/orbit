@@ -18,6 +18,7 @@ import {
   objectiveProgress,
   objectiveStatus,
 } from "../domain/progress.js";
+import { objectiveChanged } from "../domain/changed.js";
 import { ObjectivesRepository } from "../infrastructure/objectives.repository.js";
 
 export const OBJECTIVE_EVALUATE_JOB = "objective.evaluate";
@@ -148,6 +149,7 @@ export class ObjectiveEvaluator implements OnApplicationBootstrap, OnApplication
         nextEvalAt: nextEval,
         updatedAt: at,
       });
+      if (status !== obj.lastStatus) await this.outbox.append(actor.command, [objectiveChanged(objectiveId, obj.version + 1, { state: obj.state, status }, { state: obj.state, status: obj.lastStatus })]);
       await this.outbox.touched(orbitId, ["objectives"], objectiveId);
       await this.governance.recorded(actor, "objective.evaluate", "objective", objectiveId, obj.version + 1, `${trigger}: ${summary}`);
     });

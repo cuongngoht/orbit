@@ -62,6 +62,7 @@ import { AutomationOfficeReader } from "../infrastructure/office.reader.js";
 import { TriggerRuleRepository } from "../infrastructure/rules.repository.js";
 import { EventSourceRepository } from "../infrastructure/sources.repository.js";
 import { EVALUATE_JOB } from "./event-keeper.js";
+import { EventListeners } from "./event-listeners.js";
 import { PULL_REVIEWS, type PullReviews, type ReviewWork } from "./pull-reviews.port.js";
 import { ReadingRights } from "./reading-rights.js";
 
@@ -120,6 +121,7 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
     @Inject(AutomationOfficeReader) private readonly office: AutomationOfficeReader,
     @Inject(ReadingRights) private readonly rights: ReadingRights,
     @Inject(PULL_REVIEWS) private readonly reviews: PullReviews,
+    @Inject(EventListeners) private readonly listeners: EventListeners,
   ) {}
 
   onModuleInit(): void {
@@ -164,6 +166,7 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
         await this.jobs.enqueue(orbitId, DISPATCH_JOB, id, { executionId: id });
       }
       await this.events.evaluated(orbitId, e.id, taken, at);
+      await this.listeners.came({ orbitId, sourceId: e.sourceId, eventId: e.id });
       await this.outbox.touched(orbitId, ["automation"]);
     });
   }

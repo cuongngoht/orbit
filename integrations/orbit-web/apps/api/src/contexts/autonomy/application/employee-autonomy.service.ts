@@ -8,6 +8,10 @@
 //               other, to be cancelled like one.
 //   A PAUSE     holds what an employee who is on would begin, until a time or until somebody resumes it.
 //
+// Whatever is changed of an employee who is on, everything it looks after is looked at again at once, and what waits is judged
+// again by what it is set to now. What happens while it is off is none of its business: switched on, it watches from that
+// moment on, and what it had found before it was switched off was put aside then.
+//
 // Every command names the version it read, and holds the profile's row while it changes it -- as whoever begins work of that
 // employee does, so a switch and a start never pass each other unseen. (Rows are held in this order: the account's audit
 // chain, a profile, its responsibilities, what they found.)
@@ -23,11 +27,16 @@ import { assertPerson, OfficeGovernance, type Actor } from "../../shared/applica
 import { idFilter, pageOf, stateFilter } from "../../shared/application/paging.js";
 import { conflictWith, missing, stale, unprocessable } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
+import { isByHand } from "../domain/occurrence.js";
 import { cannotHave, CANNOT_WORDS, standingOf, type AutonomyProfile } from "../domain/profile.js";
 import { dayBegan } from "../domain/working-time.js";
 import { AutonomyReader } from "../infrastructure/autonomy.reader.js";
+import { OccurrencesRepository } from "../infrastructure/occurrences.repository.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile, type ProfileWrite } from "../infrastructure/profiles.repository.js";
+import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
+import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
 import { EmployeePolicy, NOTHING_HELD } from "./employee-policy.js";
+import { OpenFindings, type Since } from "./open-findings.js";
 
 const VERBS = {
   save: "sets how an employee works by itself",
@@ -45,6 +54,8 @@ interface Change {
   reason?: string;
 }
 
+// What it may do with what it finds (null: it is off, and finds nothing).
+const modeOf = (p: Pick<AutonomyProfile, "enabled" | "settings"> | null): string | null => (p?.enabled === true ? p.settings.mode : null);
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 @Injectable()
@@ -52,6 +63,10 @@ export class EmployeeAutonomyService {
   constructor(
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(AutonomyProfilesRepository) private readonly profiles: AutonomyProfilesRepository,
+    @Inject(ResponsibilitiesRepository) private readonly responsibilities: ResponsibilitiesRepository,
+    @Inject(OccurrencesRepository) private readonly occurrences: OccurrencesRepository,
+    @Inject(SourceReadsRepository) private readonly reads: SourceReadsRepository,
+    @Inject(OpenFindings) private readonly findings: OpenFindings,
     @Inject(AutonomyReader) private readonly reader: AutonomyReader,
     @Inject(EmployeePolicy) private readonly policy: EmployeePolicy,
     @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService,
@@ -180,11 +195,31 @@ export class EmployeeAutonomyService {
       const next = to(kept, usualAutonomySettings(await this.profiles.accountZone(orbitId)));
       if (next === null) return;
       const { act, reason = "", ...write } = next;
-      const saved = await this.profiles.save(orbitId, { employeeId: e.id, ...write, version }, { act, reason, by: actor.command.actor, at: this.clock.now().toISOString() });
+      const since: Since = { orbitId, by: { kind: "person", id: actor.command.actor }, at: this.clock.now().toISOString() };
+      const saved = await this.profiles.save(orbitId, { employeeId: e.id, ...write, version }, { act, reason, by: since.by.id, at: since.at });
+      await this.follow(since, kept, saved);
       await this.outbox.touched(orbitId, ["autonomy"]);
       await this.governance.recorded(actor, `autonomy.${verb}`, "employee", e.id, saved.version, `${saved.enabled ? "on" : "off"}, mode ${saved.settings.mode}`);
     });
     return this.view(orbitId, e.id);
+  }
+
+  // What follows for what it looks after, and for what was found for it.
+  private async follow(s: Since, was: AutonomyProfile | null, is: AutonomyProfile): Promise<void> {
+    const { orbitId, at } = s;
+    const { employeeId } = is;
+    if (!is.enabled) {
+      if (was?.enabled !== true) return;
+      for (const r of await this.responsibilities.ofEmployee(orbitId, employeeId, { hold: true })) await this.findings.end(s, r.id, "SUPERSEDED", "switched_off", (o) => !isByHand(o));
+      return this.responsibilities.lookAgain(orbitId, employeeId, null);
+    }
+    if (was?.enabled !== true) {
+      await this.reads.beginAnew(orbitId, employeeId, new Date().toISOString());
+      return this.responsibilities.lookAgain(orbitId, employeeId, at, at);
+    }
+    await this.responsibilities.lookAgain(orbitId, employeeId, at);
+    if (modeOf(was) === "observe" && modeOf(is) !== "observe") await this.occurrences.observedNoMore(orbitId, employeeId, at, s.by);
+    await this.occurrences.wake(orbitId, { employeeId }, ["DEFERRED", "READY", "BLOCKED"], at, true);
   }
 
   private async known(orbitId: string, employeeId: string): Promise<EmployeeOfProfile> {

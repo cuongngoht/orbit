@@ -1580,6 +1580,11 @@ export const INTEGRATION_EVENTS = {
   // (0.8.2) An approval was settled without its action running: rejected by the owner, or expired. What waits on it (an
   // intake request, a delivery, a mail to send) ends -- its aggregate is the approval.
   ApprovalSettled: 1,
+  // (0.9.1) The owner granted an approval: what was asked for may be done now. (Whether it was is what its action says.)
+  ApprovalGranted: 1,
+  // (0.9.1) An objective is not what it was: how it stands changed, its state did, or a person changed what it aims at. (A
+  // measurement that changes neither is none.)
+  ObjectiveChanged: 1,
   // (0.8.2) The owner accepted a mission's result (its root assignment's hand-in, by id, revision and digest): the one
   // fact whatever acts on an accepted outcome reads, with the mission's origin and template.
   MissionCompleted: 1,
@@ -1604,7 +1609,7 @@ export interface IntegrationEvent {
   type: IntegrationEventType;
   schemaVersion: number;
   accountId: string;
-  aggregateType: "office" | "department" | "employee" | "sandbox" | "mission" | "assignment" | "run" | "schedule" | "delivery" | "connection" | "budget" | "appointment" | "delegation" | "clarification" | "conversation" | "approval" | "factory_requirement" | "factory_order" | "factory_capability" | "factory_effect";
+  aggregateType: "office" | "department" | "employee" | "sandbox" | "mission" | "assignment" | "run" | "schedule" | "delivery" | "connection" | "budget" | "appointment" | "delegation" | "clarification" | "conversation" | "approval" | "objective" | "factory_requirement" | "factory_order" | "factory_capability" | "factory_effect";
   aggregateId: string;
   aggregateVersion: number;
   // The order of events one save produced.

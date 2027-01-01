@@ -21,6 +21,7 @@
 // sandboxes), and a read is computed from the write tables.
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from "@nestjs/common";
 import type { IntegrationEvent, IntegrationEventType } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, type Row } from "../../../infra/db/db.js";
 import { systemContext, type GovernanceContext } from "../../../modules/auth/principal.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
@@ -60,7 +61,8 @@ const brief = (err: unknown): string => redactSecrets(err instanceof Error ? err
 const UNSEEN = `FROM workforce.events e, workforce.consumer_registrations r
   WHERE r.consumer_id = $2 AND e.type = ANY($1)
     AND ((e.txid IS NULL AND e.seq > r.legacy_seq) OR e.txid >= r.cursor_xid)
-    AND NOT EXISTS (SELECT 1 FROM workforce.consumer_inbox i WHERE i.consumer_id = $2 AND i.event_id = e.id)`;
+    AND NOT EXISTS (SELECT 1 FROM workforce.consumer_inbox i WHERE i.consumer_id = $2 AND i.event_id = e.id)
+    AND ${notDeleting("e.account_id")}`;
 
 @Injectable()
 export class EventDispatcher implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -181,7 +183,7 @@ export class EventDispatcher implements OnApplicationBootstrap, OnApplicationShu
     await this.ensureRegistered();
     let n = 0;
     for (const c of this.consumers) {
-      const row = await this.db.one(`SELECT (SELECT count(*) ${UNSEEN}) + (SELECT count(*) FROM workforce.consumer_inbox WHERE consumer_id = $2 AND outcome = 'retrying') AS n`, [[...c.types], c.id]);
+      const row = await this.db.one(`SELECT (SELECT count(*) ${UNSEEN}) + (SELECT count(*) FROM workforce.consumer_inbox i WHERE i.consumer_id = $2 AND i.outcome = 'retrying' AND ${notDeleting("i.account_id")}) AS n`, [[...c.types], c.id]);
       n += Number(row?.n ?? 0);
     }
     return n;
@@ -201,24 +203,25 @@ export class EventDispatcher implements OnApplicationBootstrap, OnApplicationShu
   private retriesDue(c: Consumer): Promise<Row[]> {
     return this.db.query(
       `SELECT e.*, i.attempts AS failed_attempts FROM workforce.consumer_inbox i JOIN workforce.events e ON e.id = i.event_id
-       WHERE i.consumer_id = $1 AND i.outcome = 'retrying' AND i.next_attempt_at <= now() ORDER BY i.next_attempt_at, e.seq LIMIT ${BATCH}`,
+       WHERE i.consumer_id = $1 AND i.outcome = 'retrying' AND i.next_attempt_at <= now() AND ${notDeleting("i.account_id")} ORDER BY i.next_attempt_at, e.seq LIMIT ${BATCH}`,
       [c.id],
     );
   }
 
   // The cursor moves up to the first event of its kinds it has no row for -- never past the oldest transaction still
   // open (every one below has ended, so all it wrote is visible to this one statement). The legacy sequence number does
-  // the same over the closed set of events from before 0.8.2.
+  // the same over the closed set of events from before 0.8.2. An event of a company being deleted goes to nobody, so the
+  // cursor never waits for one.
   private async advance(c: Consumer): Promise<void> {
     await this.db.run(
       `UPDATE workforce.consumer_registrations r SET
          cursor_xid = GREATEST(r.cursor_xid, LEAST(pg_snapshot_xmin(pg_current_snapshot()), COALESCE(
            (SELECT min(e.txid) FROM workforce.events e WHERE e.txid >= r.cursor_xid AND e.type = ANY($2)
-              AND NOT EXISTS (SELECT 1 FROM workforce.consumer_inbox i WHERE i.consumer_id = r.consumer_id AND i.event_id = e.id)),
+              AND NOT EXISTS (SELECT 1 FROM workforce.consumer_inbox i WHERE i.consumer_id = r.consumer_id AND i.event_id = e.id) AND ${notDeleting("e.account_id")}),
            pg_snapshot_xmin(pg_current_snapshot())))),
          legacy_seq = GREATEST(r.legacy_seq, COALESCE(
            (SELECT min(e.seq) - 1 FROM workforce.events e WHERE e.txid IS NULL AND e.seq > r.legacy_seq AND e.type = ANY($2)
-              AND NOT EXISTS (SELECT 1 FROM workforce.consumer_inbox i WHERE i.consumer_id = r.consumer_id AND i.event_id = e.id)),
+              AND NOT EXISTS (SELECT 1 FROM workforce.consumer_inbox i WHERE i.consumer_id = r.consumer_id AND i.event_id = e.id) AND ${notDeleting("e.account_id")}),
            (SELECT max(e.seq) FROM workforce.events e WHERE e.txid IS NULL), r.legacy_seq))
        WHERE r.consumer_id = $1`,
       [c.id, [...c.types]],

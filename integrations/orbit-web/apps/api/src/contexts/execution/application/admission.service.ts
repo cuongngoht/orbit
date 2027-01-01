@@ -36,6 +36,7 @@
 // Releasing an attempt's compute takes the account's chain before its budget for the same reason (release).
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { conversationClassOf, SCHEDULING_CLASSES, type AccountResourceBudget, type ResourceAllocationStrategy, type ResourceProfile, type RunCeiling, type SchedulingClass } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import { systemActor } from "../../shared/application/commands.js";
@@ -267,12 +268,14 @@ export class AdmissionService {
 
   // The accounts with work waiting to start -- an attempt asked for, waiting, or that cannot start as configured; a
   // conversation run waiting and not asked to stop -- read without a lock: the pass holds their chains before it reads
-  // (and locks) any of their rows.
+  // (and locks) any of their rows. Nothing of a company being deleted starts.
   private async waitingAccounts(): Promise<string[]> {
     const rows = await this.db.query(
-      `SELECT account_id FROM workforce.runs WHERE state IN ('requested', 'waiting_for_resources', 'unschedulable')
-       UNION
-       SELECT account_id FROM workforce.conversation_runs WHERE state IN ('requested', 'waiting') AND stop_requested IS NULL`,
+      `SELECT w.account_id FROM (
+         SELECT account_id FROM workforce.runs WHERE state IN ('requested', 'waiting_for_resources', 'unschedulable')
+         UNION
+         SELECT account_id FROM workforce.conversation_runs WHERE state IN ('requested', 'waiting') AND stop_requested IS NULL
+       ) w WHERE ${notDeleting("w.account_id")}`,
     );
     return rows.map((r) => String(r.account_id));
   }
@@ -408,7 +411,7 @@ export class AdmissionService {
        JOIN workforce.employees e ON e.account_id = l.account_id AND e.id = l.employee_id
        JOIN workforce.employee_resources er ON er.account_id = e.account_id AND er.employee_id = e.id AND er.revision = e.resource_revision
        LEFT JOIN workforce.runs pr ON pr.account_id = l.account_id AND pr.assignment_id = l.id AND pr.state IN ('requested', 'waiting_for_resources', 'unschedulable')
-       WHERE l.state IN ('WAITING_FOR_SUBORDINATES', 'REVIEWING')
+       WHERE l.state IN ('WAITING_FOR_SUBORDINATES', 'REVIEWING') AND ${notDeleting("l.account_id")}
          AND e.employment IN ('probation', 'active') AND (e.expires_at IS NULL OR e.expires_at > now())
          AND (EXISTS (SELECT 1 FROM workforce.assignments p WHERE p.account_id = l.account_id AND p.parent_id = l.id AND p.state = 'AWAITING_ACCEPTANCE')
               OR (EXISTS (SELECT 1 FROM workforce.assignments p WHERE p.account_id = l.account_id AND p.parent_id = l.id)

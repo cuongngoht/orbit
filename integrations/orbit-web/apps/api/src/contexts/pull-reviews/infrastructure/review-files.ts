@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { Inject, Injectable } from "@nestjs/common";
 import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
+import type { CompanyFiles } from "../../workforce/application/company-files.port.js";
 import type { HandoverFile, HandoverKind } from "../domain/handover.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -28,12 +29,19 @@ export interface KeptFile {
 const digestOf = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
 @Injectable()
-export class ReviewFiles {
+export class ReviewFiles implements CompanyFiles {
+  readonly companyFiles = "the changes its reviews were about";
+
   constructor(@Inject(APP_CONFIG) private readonly config: Pick<AppConfig, "data">) {}
 
+  private of(orbitId: string): string {
+    if (!UUID.test(orbitId)) throw new Error("a review's files are named by their account");
+    return join(this.config.data.control, "pull-reviews", orbitId);
+  }
+
   private at(orbitId: string, room: string, name: string): string {
-    if (!UUID.test(orbitId) || !UUID.test(name.replace(/\.git$/, ""))) throw new Error("a review's files are named by their account and an id");
-    return join(this.config.data.control, "pull-reviews", orbitId, room, name);
+    if (!UUID.test(name.replace(/\.git$/, ""))) throw new Error("a review's files are named by their account and an id");
+    return join(this.of(orbitId), room, name);
   }
 
   repositoryOf(orbitId: string, repositoryId: string): string {
@@ -84,8 +92,12 @@ export class ReviewFiles {
 
   // The repositories an account's reviews keep commits of.
   async repositories(orbitId: string): Promise<string[]> {
-    const names = await readdir(join(this.config.data.control, "pull-reviews", orbitId, "repositories")).catch((): string[] => []);
+    const names = await readdir(join(this.of(orbitId), "repositories")).catch((): string[] => []);
     return names.filter((n) => UUID.test(n.replace(/\.git$/, ""))).map((n) => n.replace(/\.git$/, ""));
+  }
+
+  async removeCompanys(orbitId: string): Promise<void> {
+    await rm(this.of(orbitId), { recursive: true, force: true });
   }
 
   // What a stopped process left of its moments: those that began longer ago than any lasts.

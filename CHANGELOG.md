@@ -1,5 +1,23 @@
 # Changelog
 
+## Orbit Web 0.9.1-rc01
+
+**A prerelease.** `0.9.1-rc01` is the first release candidate of Orbit Web 0.9.1: `latest` stays on the release before it.
+
+**A 0.9.0 database is upgraded at start.** Back it up first, with the data volume: once it is upgraded, 0.9.0 refuses it.
+Nothing made before 0.9.0 is migrated, as before.
+
+### A company can be deleted, and made again
+
+- **Settings → Company deletes the company whole.** It says what the company holds, what goes with it and what stays, and
+  asks for its name. Its CEO, managers, employees and departments go, with their desks, files, missions, records,
+  repositories, automation and Software Factory; your account, its sign-ins, AI connections, chats, research, mailboxes,
+  policy and audit log stay. Then another company can be created, by the same name too. It cannot be undone
+  (`GET /api/office/deletion`, `DELETE /api/office`; ADR 0068).
+- **It is done when nothing is left, and not before.** What runs is stopped, and nothing of the company begins, changes or
+  goes out any more. The page says how far it is and what it waits for; it goes on by itself through a storage that does not
+  answer and a restart of the server.
+
 ## Orbit Web 0.9.0-rc01
 
 **A prerelease.** `0.9.0-rc01` is the first release candidate of Orbit Web 0.9.0: `latest` stays on the release before

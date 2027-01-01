@@ -21,6 +21,7 @@ import {
 } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
 import { DomainError, missing, refused, stale, unprocessable } from "../../shared/domain.js";
@@ -265,7 +266,7 @@ export class SchedulesService implements OnApplicationBootstrap, OnModuleDestroy
   // One pass: every active schedule that is due and not set aside, each in a transaction of its own (a schedule another
   // scheduler holds is passed over). Returns how many occurrences it made. `now` is given by tests.
   async tick(now = Date.now()): Promise<number> {
-    const due = await this.db.query("SELECT account_id, id, version FROM workforce.schedules WHERE state = 'active' AND next_due_at <= $1 AND (retry_at IS NULL OR retry_at <= $1) ORDER BY next_due_at LIMIT 50", [new Date(now).toISOString()]);
+    const due = await this.db.query(`SELECT account_id, id, version FROM workforce.schedules WHERE state = 'active' AND next_due_at <= $1 AND (retry_at IS NULL OR retry_at <= $1) AND ${notDeleting("schedules.account_id")} ORDER BY next_due_at LIMIT 50`, [new Date(now).toISOString()]);
     let made = 0;
     for (const d of due) made += await this.runOrSetAside(s(d.account_id), s(d.id), Number(d.version), now);
     return made;
@@ -294,7 +295,7 @@ export class SchedulesService implements OnApplicationBootstrap, OnModuleDestroy
   private async runSchedule(orbitId: string, id: string, now: number): Promise<number> {
     return this.db.tx(async () => {
       const at = new Date(now).toISOString();
-      const r = await this.db.one("SELECT * FROM workforce.schedules WHERE account_id = $1 AND id = $2 AND state = 'active' AND next_due_at <= $3 AND (retry_at IS NULL OR retry_at <= $3) FOR UPDATE SKIP LOCKED", [orbitId, id, at]);
+      const r = await this.db.one(`SELECT * FROM workforce.schedules WHERE account_id = $1 AND id = $2 AND state = 'active' AND next_due_at <= $3 AND (retry_at IS NULL OR retry_at <= $3) AND ${notDeleting("schedules.account_id")} FOR UPDATE SKIP LOCKED`, [orbitId, id, at]);
       if (r === null) return 0;
       const rule = r.rule as ScheduleRule;
       const owed = owedBetween(rule, Date.parse(s(r.next_due_at)) - 1, now);

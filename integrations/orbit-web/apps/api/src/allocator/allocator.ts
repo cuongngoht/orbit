@@ -73,7 +73,7 @@ import {
   type WireExperienceFile,
   toolFileAreas,
 } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
-import { assignmentDir, attemptLabels, attemptNetworks, cacheArea, checkDispatchKey, checkId, cloneTarget, connectionSubpath, deskArea, employeeDir, experienceArea, LABELS, planeNames, repositoriesArea, repositoryDir, REPOSITORY_GIT, repositoryTarget, runnerToken, sandboxMeta, SCRATCH_DIRS, scratchArea, sessionLabels, sessionMounts, sessionNames, subnetBlocks, teamArea, workspaceMeta, type EmployeeIds } from "../contexts/execution/infrastructure/sandbox/ids.js";
+import { accountDir, assignmentDir, attemptLabels, attemptNetworks, cacheArea, checkDispatchKey, checkId, cloneTarget, connectionSubpath, deskArea, employeeDir, experienceArea, LABELS, planeNames, repositoriesArea, repositoryDir, REPOSITORY_GIT, repositoryTarget, runnerToken, sandboxMeta, SCRATCH_DIRS, scratchArea, sessionLabels, sessionMounts, sessionNames, subnetBlocks, teamArea, teamDir, workspaceMeta, type EmployeeIds, type EmployeePlace } from "../contexts/execution/infrastructure/sandbox/ids.js";
 import { MODEL_PLANE, SESSION_PLANE, TOOL_PLANE } from "../contexts/execution/infrastructure/sandbox/layout.js";
 import { storageAdmits, tmpSizeMiB, type AreaLevel } from "../contexts/execution/infrastructure/sandbox/storage-policy.js";
 import { check, hardeningProblems, mountProblems, mountRootProblems, parseMountInfo, type Check } from "./attest-checks.js";
@@ -89,6 +89,12 @@ import { HostSecurity } from "./runtime-security/host.js";
 import { ProtectionRefused } from "./runtime-security/service.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// How many of these containers are an attempt's own (its tools' or its model's): the ones that use what is being removed.
+const planesIn = (containers: readonly { Labels: Record<string, string> }[]): number => containers.filter((c) => c.Labels[LABELS.role] === "tool-plane" || c.Labels[LABELS.role] === "model-plane").length;
+
+// How long who asks for a company's removal waits for it to end before hearing what is left.
+const ACCOUNT_ANSWER_MS = 20_000;
 
 class KeyedMutex {
   private readonly tails = new Map<string, Promise<unknown>>();
@@ -398,19 +404,72 @@ export class Allocator implements AllocatorApi {
       const record = await this.sandboxRecord(ids);
       if (record !== null && record.sandboxId !== ids.sandboxId) throw new AllocatorError("conflict", "the employee's sandbox is another one");
       const left = await this.engine.containerList({ [LABELS.prefix]: this.prefix, [LABELS.account]: ids.orbitId, [LABELS.employee]: ids.employeeId });
-      const planes = left.filter((c) => c.Labels[LABELS.role] === "tool-plane" || c.Labels[LABELS.role] === "model-plane");
-      if (planes.length > 0) return { gone: false, detail: `${planes.length} container(s) of this employee's attempts still exist: they are removed first` };
-      for (const assignmentId of await this.storage.subdirs(`${employeeDir(ids)}/assignments`)) {
-        await this.storage.removeArea(scratchArea(ids, assignmentId));
-        await this.storage.removeDir(assignmentDir(ids, assignmentId));
-      }
-      await this.storage.removeArea(cacheArea(ids));
-      await this.storage.removeArea(repositoriesArea(ids));
-      await this.storage.removeArea(deskArea(ids));
-      await this.storage.removeDir(employeeDir(ids));
+      const planes = planesIn(left);
+      if (planes > 0) return { gone: false, detail: `${planes} container(s) of this employee's attempts still exist: they are removed first` };
+      await this.clearEmployee(ids);
       const still = (await this.storage.get(sandboxMeta(ids))) !== null || (await this.storage.usage(deskArea(ids))) !== null;
       return still ? { gone: false, detail: "the employee's sandbox is still there after its removal" } : { gone: true, detail: "the desk, the cache, the managed repositories, every workspace and the sandbox's record are gone (read back)" };
     });
+  }
+
+  // Every area of an employee, each by the mechanism that made it (a frozen one is thawed first), then their folder -- once
+  // no storage worker of theirs may still be writing there.
+  private async clearEmployee(ids: EmployeePlace): Promise<void> {
+    await this.storage.goneBefore(employeeDir(ids));
+    for (const assignmentId of await this.storage.subdirs(`${employeeDir(ids)}/assignments`)) {
+      await this.storage.removeArea(scratchArea(ids, assignmentId));
+      await this.storage.removeDir(assignmentDir(ids, assignmentId));
+    }
+    await this.storage.removeArea(cacheArea(ids));
+    await this.storage.removeArea(repositoriesArea(ids));
+    await this.storage.removeArea(deskArea(ids));
+    await this.storage.removeDir(employeeDir(ids));
+  }
+
+  // (0.9.1) A COMPANY DELETED by its owner (ADR 0068): one removal at a time of an account, which goes on whoever still
+  // waits for it. Who asks is answered when it ends, or with what it has left once ACCOUNT_ANSWER_MS are over; who asks
+  // again joins the one under way, and after it ended begins another, which finds nothing and says so.
+  private readonly accountsGoing = new Map<string, { done: Promise<{ gone: boolean; detail: string }>; left: { of: number; removed: number } }>();
+
+  async deleteAccount(orbitIdIn: string): Promise<{ gone: boolean; detail: string }> {
+    const orbitId = checkId(orbitIdIn, "orbitId");
+    let going = this.accountsGoing.get(orbitId);
+    if (going === undefined) {
+      const left = { of: 0, removed: 0 };
+      going = { done: this.clearAccount(orbitId, left).finally(() => this.accountsGoing.delete(orbitId)), left };
+      // Nobody may be waiting for it when it fails: who asks next is told by the one that asker begins.
+      going.done.catch(() => undefined);
+      this.accountsGoing.set(orbitId, going);
+    }
+    const { done, left } = going;
+    let timer: NodeJS.Timeout | undefined;
+    const later = new Promise<{ gone: boolean; detail: string }>((resolve) => {
+      timer = setTimeout(() => resolve({ gone: false, detail: `its employees' desks and its teams' rooms are being removed: ${left.removed} of ${left.of} are gone` }), ACCOUNT_ANSWER_MS);
+    });
+    return Promise.race([done, later]).finally(() => clearTimeout(timer));
+  }
+
+  // What is there is what the storage says, so a desk no record names any more goes too. Each employee's goes under their
+  // own lock: what was asked for them before is over by then, and nothing is made for them meanwhile.
+  private async clearAccount(orbitId: string, left: { of: number; removed: number }): Promise<{ gone: boolean; detail: string }> {
+    await this.ready();
+    const planes = planesIn(await this.engine.containerList({ [LABELS.prefix]: this.prefix, [LABELS.account]: orbitId }));
+    if (planes > 0) return { gone: false, detail: `${planes} container(s) of this company's attempts still exist: they are removed first` };
+    const employees = await this.storage.subdirs(`${accountDir(orbitId)}/employees`);
+    const teams = await this.storage.subdirs(`${accountDir(orbitId)}/teams`);
+    left.of = employees.length + teams.length;
+    for (const employeeId of employees) {
+      await this.locks.run(`employee:${orbitId}/${employeeId}`, () => this.clearEmployee({ orbitId, employeeId }));
+      left.removed += 1;
+    }
+    for (const teamRoomId of teams) {
+      await this.storage.removeArea(teamArea(orbitId, teamRoomId));
+      await this.storage.removeDir(teamDir(orbitId, teamRoomId));
+      left.removed += 1;
+    }
+    await this.storage.removeDir(accountDir(orbitId));
+    const still = (await this.storage.subdirs("accounts")).includes(orbitId);
+    return still ? { gone: false, detail: "something of this company is still on the storage after its removal" } : { gone: true, detail: `${employees.length} desk(s) and ${teams.length} team room(s) are gone, with everything else of the company (read back)` };
   }
 
   async measure(idsIn: SandboxIds): Promise<AreaState[]> {
@@ -1287,7 +1346,7 @@ export class Allocator implements AllocatorApi {
     let disk: number | null = null;
     const l = tool?.Config.Labels ?? null;
     if (l !== null && this.storage.state?.volume) {
-      const u = await this.storage.usage(scratchArea({ orbitId: l[LABELS.account] as string, employeeId: l[LABELS.employee] as string, sandboxId: l[LABELS.sandbox] as string }, l[LABELS.assignment] as string)).catch(() => null);
+      const u = await this.storage.usage(scratchArea({ orbitId: l[LABELS.account] as string, employeeId: l[LABELS.employee] as string }, l[LABELS.assignment] as string)).catch(() => null);
       disk = u === null ? null : Math.round((u.usedBytes / MiB) * 100) / 100;
     }
     const [toolPlane, modelPlane] = await Promise.all([this.planeUsage(tool, `${TOOL_PLANE.uid}:${TOOL_PLANE.gid}`, disk), this.planeUsage(model, `${MODEL_PLANE.uid}:${MODEL_PLANE.gid}`, null)]);

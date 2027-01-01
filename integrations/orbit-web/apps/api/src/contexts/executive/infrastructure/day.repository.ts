@@ -4,6 +4,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { CeoDaySettings, CeoPlanEnding, RuntimeKind, TodayProvider } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import type { BriefingDocument } from "../../today/domain/briefing.js";
 import type { DayPlanWords } from "../domain/day-plan.js";
@@ -168,7 +169,7 @@ export class DayRepository {
     const rows = await this.db.query(
       `SELECT s.account_id FROM executive.day_settings s JOIN app.accounts a ON a.id = s.account_id AND a.status = 'active'
          JOIN LATERAL (SELECT b.id, b.made_at FROM today.briefings b WHERE b.account_id = s.account_id ORDER BY b.period DESC LIMIT 1) b ON b.made_at >= s.plans_since
-        WHERE s.plans_day
+        WHERE s.plans_day AND ${notDeleting("s.account_id")}
           AND NOT EXISTS (SELECT 1 FROM executive.day_tries t WHERE t.account_id = s.account_id AND t.ended_at IS NULL)
           AND NOT EXISTS (SELECT 1 FROM executive.day_plans p JOIN executive.day_tries t ON t.account_id = p.account_id AND t.plan_id = p.id WHERE p.account_id = s.account_id AND p.briefing_id = b.id AND t.outcome <> 'interrupted')
         ORDER BY s.account_id LIMIT $1`,
@@ -179,7 +180,7 @@ export class DayRepository {
 
   // The accounts with a run asked for that has not begun: what allowed it may be gone.
   async waiting(): Promise<string[]> {
-    return (await this.db.query("SELECT account_id FROM executive.day_tries WHERE ended_at IS NULL ORDER BY account_id")).map((r) => String(r.account_id));
+    return (await this.db.query(`SELECT account_id FROM executive.day_tries WHERE ended_at IS NULL AND ${notDeleting("day_tries.account_id")} ORDER BY account_id`)).map((r) => String(r.account_id));
   }
 
   // ---- the plans ----------------------------------------------------------------------------------------------------------

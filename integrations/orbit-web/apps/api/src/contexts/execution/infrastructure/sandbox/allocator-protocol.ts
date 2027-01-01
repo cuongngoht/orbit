@@ -207,6 +207,7 @@ export interface AllocatorApi {
   provisionEmployee(ids: SandboxIds, quotas: { deskMiB: number; cacheMiB: number }): Promise<ProvisionResult>;
   archiveEmployee(ids: SandboxIds): Promise<void>;
   deleteEmployee(ids: SandboxIds): Promise<{ gone: boolean; detail: string }>;
+  deleteAccount(orbitId: string): Promise<{ gone: boolean; detail: string }>;
   measure(ids: SandboxIds): Promise<AreaState[]>;
   prepareWorkspace(ids: SandboxIds, assignmentId: string, scratchMiB: number, apart?: boolean): Promise<AreaState>;
   publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number, claim: number): Promise<PublishResult>;
@@ -244,7 +245,7 @@ export interface AllocatorApi {
   runtimeSecurityPull(cursor: { epoch: string | null; seq: number }, max: number): Promise<RuntimePull>;
 }
 
-export const OPERATIONS = ["probe", "provisionEmployee", "archiveEmployee", "deleteEmployee", "measure", "prepareWorkspace", "publishWorkspace", "removeWorkspace", "listDesk", "readDesk", "cleanDesk", "putExperience", "readExperience", "removeExperience", "syncRepository", "cloneRepositories", "promoteRepository", "removeRepository", "startAttempt", "openAttempt", "findAttempt", "attest", "exec", "readFile", "writeFile", "list", "usage", "stop", "remove", "startSession", "removeSession", "sweepSessions", "runtimeSecurityPull"] as const;
+export const OPERATIONS = ["probe", "provisionEmployee", "archiveEmployee", "deleteEmployee", "deleteAccount", "measure", "prepareWorkspace", "publishWorkspace", "removeWorkspace", "listDesk", "readDesk", "cleanDesk", "putExperience", "readExperience", "removeExperience", "syncRepository", "cloneRepositories", "promoteRepository", "removeRepository", "startAttempt", "openAttempt", "findAttempt", "attest", "exec", "readFile", "writeFile", "list", "usage", "stop", "remove", "startSession", "removeSession", "sweepSessions", "runtimeSecurityPull"] as const;
 export type Operation = (typeof OPERATIONS)[number];
 
 // An error the allocator says on purpose: a code a caller can act on, and words.

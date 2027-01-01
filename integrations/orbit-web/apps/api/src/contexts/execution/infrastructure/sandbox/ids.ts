@@ -190,20 +190,25 @@ export function sessionMounts(s: SessionPlaces): SessionMount[] {
 // Each of desk, cache, scratch, repos and room is one AREA with its own quota (repos: every managed repository of the
 // employee together).
 
-export const employeeDir = (ids: EmployeeIds): string => `accounts/${checkId(ids.orbitId, "orbitId")}/employees/${checkId(ids.employeeId, "employeeId")}`;
-export const deskArea = (ids: EmployeeIds): string => `${employeeDir(ids)}/desk`;
+// (0.9.1) Everything of one account: its employees' folders and its teams'.
+export const accountDir = (orbitId: string): string => `accounts/${checkId(orbitId, "orbitId")}`;
+// Whose folder: their sandbox's own id is in its record, never in a path.
+export type EmployeePlace = Pick<EmployeeIds, "orbitId" | "employeeId">;
+export const employeeDir = (ids: EmployeePlace): string => `${accountDir(ids.orbitId)}/employees/${checkId(ids.employeeId, "employeeId")}`;
+export const deskArea = (ids: EmployeePlace): string => `${employeeDir(ids)}/desk`;
 // (0.8.2) The notes an employee keeps, in its desk's area beside its files (never under them: nothing seeds a work tree
 // from it, and nothing publishes over it).
-export const experienceArea = (ids: EmployeeIds): string => `${deskArea(ids)}/experience`;
-export const cacheArea = (ids: EmployeeIds): string => `${employeeDir(ids)}/cache`;
-export const sandboxMeta = (ids: EmployeeIds): string => `${employeeDir(ids)}/sandbox.json`;
-export const assignmentDir = (ids: EmployeeIds, assignmentId: string): string => `${employeeDir(ids)}/assignments/${checkId(assignmentId, "assignmentId")}`;
-export const scratchArea = (ids: EmployeeIds, assignmentId: string): string => `${assignmentDir(ids, assignmentId)}/scratch`;
-export const workspaceMeta = (ids: EmployeeIds, assignmentId: string): string => `${assignmentDir(ids, assignmentId)}/workspace.json`;
-export const teamArea = (orbitId: string, teamRoomId: string): string => `accounts/${checkId(orbitId, "orbitId")}/teams/${checkId(teamRoomId, "teamRoom.id")}/room`;
+export const experienceArea = (ids: EmployeePlace): string => `${deskArea(ids)}/experience`;
+export const cacheArea = (ids: EmployeePlace): string => `${employeeDir(ids)}/cache`;
+export const sandboxMeta = (ids: EmployeePlace): string => `${employeeDir(ids)}/sandbox.json`;
+export const assignmentDir = (ids: EmployeePlace, assignmentId: string): string => `${employeeDir(ids)}/assignments/${checkId(assignmentId, "assignmentId")}`;
+export const scratchArea = (ids: EmployeePlace, assignmentId: string): string => `${assignmentDir(ids, assignmentId)}/scratch`;
+export const workspaceMeta = (ids: EmployeePlace, assignmentId: string): string => `${assignmentDir(ids, assignmentId)}/workspace.json`;
+export const teamDir = (orbitId: string, teamRoomId: string): string => `${accountDir(orbitId)}/teams/${checkId(teamRoomId, "teamRoom.id")}`;
+export const teamArea = (orbitId: string, teamRoomId: string): string => `${teamDir(orbitId, teamRoomId)}/room`;
 // (0.8.2) An employee's managed repositories: one area, a folder per repository (named by its id) holding repo.git.
-export const repositoriesArea = (ids: EmployeeIds): string => `${employeeDir(ids)}/repos`;
-export const repositoryDir = (ids: EmployeeIds, repositoryId: string): string => `${repositoriesArea(ids)}/${checkId(repositoryId, "repositoryId")}`;
+export const repositoriesArea = (ids: EmployeePlace): string => `${employeeDir(ids)}/repos`;
+export const repositoryDir = (ids: EmployeePlace, repositoryId: string): string => `${repositoriesArea(ids)}/${checkId(repositoryId, "repositoryId")}`;
 export const REPOSITORY_GIT = "repo.git";
 
 // (0.8.2) The name a managed repository goes by inside one attempt: its clone is /work/repos/<leaf>, the repository itself

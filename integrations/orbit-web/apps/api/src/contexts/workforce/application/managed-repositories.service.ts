@@ -32,6 +32,7 @@ import { branchAllowed, isWorkforceId, type EmployeeRepositories, type Integrati
 import type { AppConfig } from "../../../config/config.js";
 import { repositorySettingsOf, type RepositorySettings } from "../../../config/repository-config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, type Param, type Row } from "../../../infra/db/db.js";
 import { redactSecrets } from "../../../infra/security/redact.js";
 import { contextOf, type GovernanceContext } from "../../../modules/auth/principal.js";
@@ -828,9 +829,9 @@ export class ManagedRepositoriesService implements ManagedRepositories, OnModule
   // Claims nobody settled taken back, and every line held to its employee's access again (what no hook said).
   private async heartbeat(): Promise<void> {
     try {
-      const stale = (await this.db.query(`SELECT * FROM workforce.employee_repositories WHERE claim IS NOT NULL AND claimed_at < now() - interval '${CLAIM_STALE_MINUTES} minutes' ORDER BY claimed_at LIMIT 100`)).map(lineOf);
+      const stale = (await this.db.query(`SELECT * FROM workforce.employee_repositories WHERE claim IS NOT NULL AND claimed_at < now() - interval '${CLAIM_STALE_MINUTES} minutes' AND ${notDeleting("employee_repositories.account_id")} ORDER BY claimed_at LIMIT 100`)).map(lineOf);
       for (const line of stale) await this.takeBack(line);
-      for (const r of await this.db.query("SELECT DISTINCT account_id FROM workforce.employee_repositories WHERE state <> 'ARCHIVED'")) await this.revalidate(String(r.account_id), null, "heartbeat");
+      for (const r of await this.db.query(`SELECT DISTINCT account_id FROM workforce.employee_repositories WHERE state <> 'ARCHIVED' AND ${notDeleting("employee_repositories.account_id")}`)) await this.revalidate(String(r.account_id), null, "heartbeat");
     } catch (err) {
       this.logger.warn(`The managed repositories' heartbeat failed: ${messageOf(err)}`);
     }

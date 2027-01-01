@@ -3,13 +3,14 @@
 // A key is `orbk_<key id>_<secret>`: the id names the key (it is no secret), the secret is 32 random bytes, base64url.
 // Orbit Web keeps the SHA-256 of the secret under its own label, never the secret, and shows the whole key once, when it
 // is issued. A presented key is the service account's only while it is live (not revoked, not past its time), its
-// service account is active and its account is: checked in one read, compared in constant time, and a failure never
-// says which part failed.
+// service account is active and its account is (and nobody is deleting its company): checked in one read, compared in
+// constant time, and a failure never says which part failed.
 //
 // THE RATE WINDOWS: every request a key makes is counted, in the current minute, against the key and against its
 // account, in one statement each -- so a burst at once is held to the limit as if it came one request after another.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { API_KEY_PREFIX, isEnterpriseScope, type EnterpriseScope } from "@orbit-web/contracts";
+import { notDeleting } from "../db/company-fence.js";
 import { Db } from "../db/db.js";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -67,7 +68,7 @@ export class ApiKeyStore {
          JOIN enterprise.service_accounts s ON s.account_id = c.account_id AND s.id = c.service_account_id
          JOIN enterprise.grants g ON g.account_id = s.account_id AND g.service_account_id = s.id AND g.revision = s.grant_revision
          JOIN app.accounts a ON a.id = c.account_id
-        WHERE c.id = $1 AND a.kind = 'customer' AND a.status = 'active'`,
+        WHERE c.id = $1 AND a.kind = 'customer' AND a.status = 'active' AND ${notDeleting("c.account_id")}`,
       [parsed.credentialId],
     );
     const presented = Buffer.from(secretHash(parsed.secret), "hex");

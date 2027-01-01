@@ -5,19 +5,20 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { request, type Server } from "node:http";
+import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, test, type TestContext } from "node:test";
 import { DEFAULT_PRESETS, type ResourceProfile } from "@orbit-web/contracts";
 import { AllocatorClient } from "../contexts/execution/infrastructure/sandbox/allocator-client.js";
 import { AllocatorError, cutShort, deniedOf, frozenDesk, partWayOf, seededAtOf, unreadableTree, type AllocatorApi } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 import { cloneTarget, REPOSITORY_GIT, repositoryDir, repositoryTarget } from "../contexts/execution/infrastructure/sandbox/ids.js";
 import { MODEL_PLANE } from "../contexts/execution/infrastructure/sandbox/layout.js";
+import { Allocator } from "./allocator.js";
 import { check, hardeningProblems, mountProblems, mountRootProblems, parseMountInfo } from "./attest-checks.js";
 import { cgroupUsage, limitsMatch, observedLimits } from "./cgroup.js";
-import type { SandboxConfig } from "../config/sandbox-config.js";
+import { loadSandboxConfig, type SandboxConfig } from "../config/sandbox-config.js";
 import { runOnce, StillRunning } from "./containers.js";
 import type { ContainerInspect, DockerEngine } from "./docker/engine.js";
 import { demuxAll, StdStreamDemuxer } from "./docker/stdstream.js";
@@ -683,6 +684,81 @@ test("a storage worker that outran its time and could not be removed holds the e
   assert.equal(created.length, 3);
 });
 
+// A COMPANY DELETED (ADR 0068), with no container runtime: a storage that keeps folder names alone and says what it was
+// asked, in order. What the real one removes is tests/sandbox/sandbox.spec.ts's.
+describe("everything of one account, removed from the storage", () => {
+  const made = (places: string[], containers: Record<string, string>[] = []) => {
+    const dirs = new Set(places);
+    const asked: string[] = [];
+    const gate: { held: Promise<void> | null } = { held: null };
+    const gone = async (what: string, p: string) => {
+      asked.push(`${what} ${p}`);
+      if (gate.held !== null) await gate.held;
+      for (const d of [...dirs]) if (d === p || d.startsWith(`${p}/`)) dirs.delete(d);
+    };
+    const engine = { containerList: async (labels: Record<string, string>) => containers.filter((c) => c["orbit-web.account"] === labels["orbit-web.account"]).map((Labels, i) => ({ Id: `c${i}`, Names: [], Labels, State: "running" })) };
+    const allocator = new Allocator({ config: loadSandboxConfig({}), secret: "s".repeat(48), engine: engine as unknown as DockerEngine });
+    Object.assign(allocator.storage, {
+      ensure: async () => ({ volume: "v" }),
+      goneBefore: async (p: string) => void asked.push(`settle ${p}`),
+      removeArea: (p: string) => gone("area", p),
+      removeDir: (p: string) => gone("dir", p),
+      subdirs: async (p: string) => [...new Set([...dirs].filter((d) => d.startsWith(`${p}/`)).map((d) => d.slice(p.length + 1).split("/")[0] as string))].sort(),
+    });
+    return { allocator, dirs, asked, gate };
+  };
+  const label = (account: string, role: string) => ({ "orbit-web.account": account, "orbit-web.role": role });
+
+  test("every employee's areas and every team's room go, each by its own mechanism before its folder does; what no record names goes too; another account's stays", async () => {
+    const { allocator, dirs, asked } = made(["accounts/a/employees/e1/desk", "accounts/a/employees/e1/assignments/m1/scratch", "accounts/a/employees/e2/cache", "accounts/a/teams/t1/room", "accounts/b/employees/e9/desk"]);
+    const r = await allocator.deleteAccount("a");
+    assert.deepEqual([r.gone, r.detail], [true, "2 desk(s) and 1 team room(s) are gone, with everything else of the company (read back)"]);
+    assert.deepEqual([...dirs], ["accounts/b/employees/e9/desk"]);
+    const e1 = "accounts/a/employees/e1";
+    assert.deepEqual(asked.slice(0, 7), [`settle ${e1}`, `area ${e1}/assignments/m1/scratch`, `dir ${e1}/assignments/m1`, `area ${e1}/cache`, `area ${e1}/repos`, `area ${e1}/desk`, `dir ${e1}`]);
+    assert.deepEqual(asked.slice(-3), ["area accounts/a/teams/t1/room", "dir accounts/a/teams/t1", "dir accounts/a"]);
+    assert.equal((await allocator.deleteAccount("a")).gone, true, "gone already is gone");
+    await assert.rejects(allocator.deleteAccount("../b"), /orbitId/);
+  });
+
+  test("nothing is touched while an attempt of the account still has a container; a chat's own, and another account's, are not in the way", async () => {
+    const busy = made(["accounts/a/employees/e1/desk"], [label("a", "tool-plane"), label("a", "model-plane")]);
+    const r = await busy.allocator.deleteAccount("a");
+    assert.deepEqual([r.gone, busy.asked.length], [false, 0]);
+    assert.match(r.detail, /^2 container\(s\) of this company's attempts still exist/);
+    const others = made(["accounts/a/employees/e1/desk"], [label("a", "session"), label("b", "tool-plane")]);
+    assert.equal((await others.allocator.deleteAccount("a")).gone, true);
+  });
+
+  test("who asks is answered within its bound with what is left, and the removal goes on; who asks again joins it; one that failed is told to who waits, and tried afresh", async (t: TestContext) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { allocator, asked, gate, dirs } = made(["accounts/a/employees/e1/desk", "accounts/a/employees/e2/desk"]);
+    let open = () => {};
+    gate.held = new Promise((r) => (open = r));
+    const turn = () => new Promise((r) => setImmediate(r));
+    const first = allocator.deleteAccount("a");
+    await turn();
+    t.mock.timers.tick(20_000);
+    assert.deepEqual(await first, { gone: false, detail: "its employees' desks and its teams' rooms are being removed: 0 of 2 are gone" });
+    const before = asked.length;
+    const second = allocator.deleteAccount("a");
+    await turn();
+    assert.equal(asked.length, before, "one removal of an account at a time");
+    gate.held = null;
+    open();
+    assert.equal((await second).gone, true);
+    assert.equal(dirs.size, 0);
+    dirs.add("accounts/a/employees/e3/desk");
+    const { removeArea } = allocator.storage;
+    allocator.storage.removeArea = async () => {
+      throw new Error("the storage helper did not answer");
+    };
+    await assert.rejects(allocator.deleteAccount("a"), /did not answer/);
+    allocator.storage.removeArea = removeArea;
+    assert.equal((await allocator.deleteAccount("a")).gone, true);
+  });
+});
+
 describe("an employee's desk, looked into and cleaned up (the program a storage worker runs)", () => {
   let dir: string;
   let desk: string;
@@ -952,6 +1028,7 @@ describe("the allocator's HTTP door", () => {
       if (idList.includes("frozen")) return { removed: [], frozen: true };
       throw new AllocatorError("unavailable", "no storage worker");
     },
+    deleteAccount: async (orbitId: string) => ({ gone: orbitId === "o", detail: `of ${orbitId}` }),
   } as unknown as AllocatorApi;
   before(async () => {
     server = allocatorServer(fake, secret);
@@ -987,6 +1064,21 @@ describe("the allocator's HTTP door", () => {
     assert.deepEqual(files.map((f) => [f.id, f.data === null ? null : [...f.data], f.bytes, f.digest]), [["n1", [0, 255, 10], 3, "e".repeat(64)], ["gone", null, 0, null]]);
     assert.deepEqual(await client.removeExperience(ids, ["frozen"]), { removed: [], frozen: true });
     await assert.rejects(client.removeExperience(ids, ["n1"]), (e: unknown) => e instanceof AllocatorError && e.code === "unavailable");
+  });
+
+  test("a company's removal passes through as it was; an allocator of an earlier release, which knows no such operation, is said to be one", async () => {
+    assert.deepEqual([await client.deleteAccount("o"), await client.deleteAccount("p")], [{ gone: true, detail: "of o" }, { gone: false, detail: "of p" }]);
+    const earlier = createServer((req, res) => {
+      req.resume();
+      res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "not_found", message: "no such operation" } }));
+    });
+    await new Promise<void>((r) => earlier.listen(0, "127.0.0.1", () => r()));
+    try {
+      const old = new AllocatorClient(`http://127.0.0.1:${(earlier.address() as AddressInfo).port}`, secret);
+      await assert.rejects(old.deleteAccount("o"), (e: unknown) => e instanceof AllocatorError && e.code === "unavailable" && /the allocator is of an earlier release .*: update it/.test(e.message));
+    } finally {
+      await new Promise<void>((r) => earlier.close(() => r()));
+    }
   });
 
   test("an unsigned, wrongly signed or replayed request is refused before it is read", async () => {

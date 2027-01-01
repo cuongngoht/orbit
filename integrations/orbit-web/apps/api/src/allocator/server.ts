@@ -36,6 +36,8 @@ async function dispatch(api: AllocatorApi, op: Operation, a: Record<string, unkn
       return null;
     case "deleteEmployee":
       return api.deleteEmployee(a.ids as never);
+    case "deleteAccount":
+      return api.deleteAccount(s("orbitId"));
     case "measure":
       return api.measure(a.ids as never);
     case "prepareWorkspace":

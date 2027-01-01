@@ -9,6 +9,7 @@ import { AllocatorError, ERROR_STATUS, experienceFileOf, signedHeaders, type All
 
 const DEFAULT_TIMEOUT_MS = 15 * 60_000;
 const DESK_TIMEOUT_MS = 3 * 60_000;
+const ACCOUNT_TIMEOUT_MS = 60_000;
 
 export class AllocatorClient implements AllocatorApi {
   private readonly url: URL;
@@ -67,6 +68,17 @@ export class AllocatorClient implements AllocatorApi {
 
   deleteEmployee(ids: SandboxIds): Promise<{ gone: boolean; detail: string }> {
     return this.call("deleteEmployee", { ids });
+  }
+
+  // (0.9.1) The allocator answers within its own bound, whatever is left to remove; one of an earlier release knows no such
+  // operation.
+  async deleteAccount(orbitId: string): Promise<{ gone: boolean; detail: string }> {
+    try {
+      return await this.call("deleteAccount", { orbitId }, ACCOUNT_TIMEOUT_MS);
+    } catch (err) {
+      if (!(err instanceof AllocatorError) || err.code !== "not_found") throw err;
+      throw new AllocatorError("unavailable", "the allocator is of an earlier release and cannot remove a company's desks: update it to Orbit Web's own release");
+    }
   }
 
   measure(ids: SandboxIds): Promise<AreaState[]> {

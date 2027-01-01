@@ -3,11 +3,11 @@
 // after a commit, concurrent writers never share a number, and a database that cannot be reached is an error -- never a
 // fallback.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import { Db, DatabaseUnavailable, jsonParam } from "../../src/infra/db/db.js";
 import { MIGRATOR_SCHEMA, migrate, ownedSchemas, schemaState, SchemaError, verifySchema } from "../../src/infra/db/migrate.js";
-import { MIGRATIONS } from "../../src/infra/db/migrations.js";
+import { MIGRATIONS, V090 } from "../../src/infra/db/migrations.js";
 import { resetSchemas } from "../../src/infra/db/reset.js";
 import { createTestDatabase, type TestDatabase } from "../../src/testing/database.js";
 
@@ -137,14 +137,50 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
 
   test("a database another build made (an earlier build of 0.9.0) is refused, with the fresh start to run -- and so is one a newer build migrated", async () => {
     const changed = MIGRATIONS.map((m) => ({ ...m, sql: `${m.sql}\n-- edited` }));
-    await assert.rejects(migrate(db, changed), (err: unknown) => err instanceof SchemaError && /earlier release or build of Orbit Web \(0\.8\.2 or before/.test(err.message) && /0\.8\.0-rcNN/.test(err.message) && /an earlier build of 0\.9\.0/.test(err.message) && /starts from an empty database and migrates nothing/.test(err.message) && /back up what you need/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
-    // A later migration an earlier 0.9.0 build applied with other text: refused the same way, naming the fresh start.
-    const later = MIGRATIONS.map((m) => (m.version === MIGRATIONS.length ? { ...m, sql: `${m.sql}\n-- edited` } : m));
-    await assert.rejects(migrate(db, later), (err: unknown) => err instanceof SchemaError && /its text changed after it was applied \(an earlier build of 0\.9\.0 made it\)/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
+    await assert.rejects(migrate(db, changed), (err: unknown) => err instanceof SchemaError && /earlier release or build of Orbit Web \(0\.8\.2 or before/.test(err.message) && /0\.8\.0-rcNN/.test(err.message) && /an earlier build of 0\.9\.0/.test(err.message) && /upgrades a database of Orbit Web 0\.9\.0 and migrates nothing made before it/.test(err.message) && /back up what you need/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
+    // A later migration an earlier build applied with other text -- one of 0.9.0's before it was released, or one of this
+    // release's since: refused the same way, naming the fresh start.
+    for (const [version, build] of [[V090, "0\\.9\\.0"], [MIGRATIONS.length, "this release"]] as const) {
+      const later = MIGRATIONS.map((m) => (m.version === version ? { ...m, sql: `${m.sql}\n-- edited` } : m));
+      await assert.rejects(migrate(db, later), (err: unknown) => err instanceof SchemaError && new RegExp(`its text changed after it was applied \\(an earlier build of ${build} made it\\)`).test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
+    }
     await assert.rejects(migrate(db, []), (err: unknown) => err instanceof SchemaError || err instanceof RangeError || err instanceof Error);
   });
 
-  // 0.9.0 IS A FRESH INSTALL. The database below is 0.8.2's own: made by running the migrations 0.8.2 shipped, whose
+  // 0.9.1 UPGRADES 0.9.0's database where it is, adding to it. Its migrations are held here to the byte: one edited after
+  // it shipped would turn every database 0.9.0 made away at start.
+  test("a database Orbit Web 0.9.0 made is upgraded in place at start: what it holds stays, and it becomes what a fresh install makes", async () => {
+    const SUMS = "8d114dd7c879b9f4239942113c54f14cd7b40e8850e0a9e0eba8734b8f8957f2";
+    const shipped = MIGRATIONS.filter((m) => m.version <= V090);
+    assert.equal(createHash("sha256").update(shipped.map((m) => createHash("sha256").update(m.sql).digest("hex")).join("\n")).digest("hex"), SUMS, "0.9.0's migrations, to the byte");
+    const old = await createTestDatabase();
+    const at = open(old.url);
+    try {
+      assert.equal((await migrate(at, shipped)).version, V090);
+      const account = randomUUID();
+      await at.query("INSERT INTO app.accounts (id, kind, display_name, company_name, contact_email, timezone, locale, status, created_at, updated_at) VALUES ($1, 'customer', 'Kept', 'Kept Ltd', NULL, 'UTC', 'en', 'active', now(), now())", [account]);
+      await at.query("INSERT INTO workforce.offices (id, account_id, name, defaults, created_by, created_at, updated_at) VALUES (gen_random_uuid(), $1, 'Kept Ltd', '{}', 'owner:x', now(), now())", [account]);
+      const applied = await at.query("SELECT * FROM orbit.schema_migrations ORDER BY version");
+      assert.equal((await migrate(at)).version, MIGRATIONS.length);
+      await verifySchema(at);
+      assert.deepEqual((await at.query("SELECT * FROM orbit.schema_migrations ORDER BY version")).slice(0, V090), applied, "what was applied stays as it was recorded");
+      assert.deepEqual(await at.one("SELECT a.display_name, o.name, o.deletion_id FROM app.accounts a JOIN workforce.offices o ON o.account_id = a.id WHERE a.id = $1", [account]), { display_name: "Kept", name: "Kept Ltd", deletion_id: null });
+      // The same database, whichever way it was come by: every column, constraint, index, trigger and function.
+      const shape = async (d: Db) => ({
+        columns: await d.query("SELECT table_schema AS s, table_name AS t, column_name AS c, data_type AS k, is_nullable AS n, column_default AS d FROM information_schema.columns WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2, 3"),
+        constraints: await d.query("SELECT conrelid::regclass::text AS t, conname AS c, pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE connamespace::regnamespace::text NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2"),
+        indexes: await d.query("SELECT schemaname AS s, indexname AS i, indexdef AS d FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2"),
+        triggers: await d.query("SELECT tgrelid::regclass::text AS t, tgname AS n, pg_get_triggerdef(oid) AS d FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1, 2"),
+        functions: await d.query("SELECT p.oid::regprocedure::text AS f, md5(p.prosrc) AS b FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND NOT EXISTS (SELECT 1 FROM pg_depend x WHERE x.objid = p.oid AND x.deptype = 'e') ORDER BY 1"),
+      });
+      assert.deepEqual(await shape(at), await shape(db));
+    } finally {
+      await at.close();
+      await old.drop();
+    }
+  });
+
+  // NOTHING MADE BEFORE 0.9.0 IS UPGRADED. The database below is 0.8.2's own: made by running the migrations 0.8.2 shipped, whose
   // initial one is this build's without its first line. Their checksums, as 0.8.2 recorded them, are held here: a change to
   // a table it shipped is a migration of its own, or a database it made would not be known for what it is.
   test("a database Orbit Web 0.8.2 made is refused at start and left exactly as it is", async () => {
@@ -174,9 +210,9 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     }
   });
 
-  // What tells a database of an earlier build of 0.9.0 is that line alone, once a migration was added after it was made.
-  test("the line that refuses an earlier build's database names as many migrations as this one has", () => {
-    assert.match(MIGRATIONS[0]?.sql.trimStart() ?? "", new RegExp(`^-- Orbit Web 0\\.9\\.0 starts from an empty database: [^\\n]*\\(before it had ${MIGRATIONS.length} migrations\\)`));
+  // What tells a database of an earlier build of 0.9.0 is that line alone: it names how many migrations 0.9.0 shipped.
+  test("the line that refuses a database of an earlier build of 0.9.0 names as many migrations as 0.9.0 shipped", () => {
+    assert.match(MIGRATIONS[0]?.sql.trimStart() ?? "", new RegExp(`^-- Orbit Web 0\\.9\\.0 starts from an empty database: [^\\n]*\\(before it had ${V090} migrations\\)`));
   });
 
   test("a record's files keep their bytes: the blob a record names cannot be deleted, and a record is never deleted or rewritten", async () => {

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import type { MissionOriginKind, RecordAcceptor, RecordClassification, RecordCounts, RecordDetail, RecordFile, RecordPublicationState, RecordQuery, RecordRetention, RecordScope, RecordSummary, RecordVersion } from "@orbit-web/contracts";
 import { RECORD_LIMITS } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, type Param, type Row } from "../../../infra/db/db.js";
 import type { AcceptanceFacts, PlannedRecord } from "../domain/records.js";
 
@@ -246,7 +247,7 @@ export class RecordsRepository {
 
   // Records still to publish (a sweep enqueues their jobs again after a restart).
   async pending(limit = 200): Promise<{ accountId: string; id: string }[]> {
-    const rows = await this.db.query("SELECT account_id, id FROM records.documents WHERE publication = 'pending' ORDER BY created_at LIMIT $1", [limit]);
+    const rows = await this.db.query(`SELECT account_id, id FROM records.documents WHERE publication = 'pending' AND ${notDeleting("documents.account_id")} ORDER BY created_at LIMIT $1`, [limit]);
     return rows.map((r) => ({ accountId: s(r.account_id), id: s(r.id) }));
   }
 

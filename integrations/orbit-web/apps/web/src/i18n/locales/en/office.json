@@ -2432,6 +2432,8 @@
   "company.section.execution": "Execution defaults",
   "company.section.resources": "Resources & budgets",
   "company.section.policies": "Policies",
+  "company.delete.ask": "Want to start over?",
+  "company.delete.link": "Delete this company in Settings",
   "company.tabsAria": "Company settings",
   "company.intro": "What every employee of the company may use, set once and inherited: a department's settings and an employee's own only work below what is set here. Registered repositories and MCP servers are open by default until you restrict them here.",
   "company.accessSub": "For each resource: what everybody holds unless their department or their own setting says otherwise, and the most anybody may be given. A change reaches every employee at once, and any running work that no longer may use something is stopped.",
@@ -2669,5 +2671,17 @@
   "settings.resources.held": "Assignments held",
   "settings.resources.queued": "Assignments queued",
   "settings.resources.openMissions": "Open missions",
-  "settings.resources.membersTitle": "Each member's sandbox and resources"
+  "settings.resources.membersTitle": "Each member's sandbox and resources",
+  "deletion.title": "{name} is being deleted",
+  "deletion.body": "It goes on by itself, also when you close this page, and can't be stopped. You can create another company as soon as it is done.",
+  "deletion.reading": "Reading how far it is…",
+  "deletion.stepsAria": "Steps",
+  "deletion.step.stopping": "Stop its work",
+  "deletion.step.volumes": "Remove its employees' desks",
+  "deletion.step.files": "Remove its files",
+  "deletion.step.records": "Remove its records",
+  "deletion.state.done": "done",
+  "deletion.state.now": "under way",
+  "deletion.state.next": "to do",
+  "deletion.waiting": "{reason} Orbit checks again by itself."
 }

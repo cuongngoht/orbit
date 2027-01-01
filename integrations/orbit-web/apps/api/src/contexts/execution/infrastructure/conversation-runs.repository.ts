@@ -144,6 +144,11 @@ export class ConversationRunRepository {
     return rows.map(conversationRunOf);
   }
 
+  // (0.9.1) Every one of the account's that waits or runs, asked to stop. Whether any was.
+  async endAll(orbitId: string, reason: string): Promise<boolean> {
+    return (await this.db.run("UPDATE workforce.conversation_runs SET stop_requested = $2, updated_at = now() WHERE account_id = $1 AND stop_requested IS NULL AND state IN ('requested', 'waiting', 'starting', 'running')", [orbitId, reason])) > 0;
+  }
+
   // Live runs whose lease ran out (the process that drove them is gone).
   async expired(): Promise<ConversationRunRecord[]> {
     return (await this.db.query("SELECT * FROM workforce.conversation_runs WHERE state IN ('starting', 'running') AND (lease_until IS NULL OR lease_until < now()) ORDER BY lease_until NULLS FIRST LIMIT 100")).map(conversationRunOf);

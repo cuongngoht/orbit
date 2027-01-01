@@ -118,8 +118,8 @@ export class WorkforceStorage {
   }
 
   // A worker of this employee that may still be running: removed now, or found ended (its container gone, or stopped,
-  // which ends every program in it), or no other worker of theirs runs.
-  private async goneBefore(employee: string): Promise<void> {
+  // which ends every program in it), or no other worker of theirs runs -- and nothing of theirs is removed under it.
+  async goneBefore(employee: string): Promise<void> {
     const id = this.lingering.get(employee);
     if (id === undefined) return;
     const removed = await this.engine.containerRemove(id, true).then(

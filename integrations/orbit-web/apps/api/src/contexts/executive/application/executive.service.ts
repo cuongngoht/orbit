@@ -58,6 +58,7 @@ import type { Owner } from "../../../modules/auth/principal.js";
 import { RunRepository } from "../../execution/infrastructure/runs.repository.js";
 import { ConversationRunRepository } from "../../execution/infrastructure/conversation-runs.repository.js";
 import { OfficeGovernance, type Actor } from "../../shared/application/commands.js";
+import { companyDeleting } from "../../shared/infrastructure/company-gate.js";
 import { accepted } from "../../../common/errors.js";
 import { conflictWith, DomainError, invalid, missing, unprocessable } from "../../shared/domain.js";
 import { Idempotency, type IdempotencyScope, type StoredAnswer } from "../../shared/infrastructure/idempotency.js";
@@ -127,7 +128,12 @@ export class ExecutiveService {
   async state(orbitId: string): Promise<ExecutiveState> {
     const office = await this.offices.get(orbitId);
     if (office === null) return { company: null, state: "no_company", ceo: null, converse: refusal("office_not_set_up", NO_COMPANY), assign: refusal("office_not_set_up", NO_COMPANY), recruit: refusal("office_not_set_up", NO_COMPANY) };
-    const company = { id: office.id, name: office.name };
+    const company = { id: office.id, name: office.name, deleting: office.deletion !== null };
+    if (company.deleting) {
+      const going = companyDeleting();
+      const no = refusal(going.code, going.message);
+      return { company, state: "unavailable", ceo: null, converse: no, assign: no, recruit: no };
+    }
     const preview = await this.missions.preview(orbitId, { kind: "ceo" });
     const assign = preview.responsible !== null ? OK : refusal(preview.code ?? "no_ceo", preview.reason ?? NO_CEO);
     const i = (await this.org.slot(orbitId, { kind: "ceo" }, false)).incumbent;

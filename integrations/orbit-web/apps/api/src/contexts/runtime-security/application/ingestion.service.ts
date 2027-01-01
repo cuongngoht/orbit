@@ -35,6 +35,8 @@ const PULLS_PER_TICK = 10;
 const RESPONSES_PER_PULL = 20;
 const STOPPED = "both planes stopped, read back";
 const UNVERIFIED = "containment could not be verified";
+// A run of the company's: an employee's attempt, or what the CEO answers with. (A chat's or a research run's is a person's.)
+const isEmployees = (e: WireRuntimeEvent): boolean => e.runKind === "assignment" || e.runKind === "executive";
 
 interface Planned {
   accountId: string;
@@ -140,7 +142,8 @@ export class RuntimeSecurityIngestion implements OnApplicationBootstrap, OnAppli
       const strangers = pull.events.filter((e) => !known.has(e.accountId)).length;
       if (strangers > 0) this.logger.warn(`${strangers} runtime event(s) of an account this database does not hold were dropped (an allocator's memory of a reset database)`);
       for (const e of pull.events) {
-        if (!known.has(e.accountId)) continue;
+        const account = known.get(e.accountId);
+        if (account === undefined || (isEmployees(e) && !account.company)) continue;
         const c = classify({ kind: e.kind, outcome: e.outcome, plane: e.plane, binary: e.binary, parentBinary: e.parentBinary, path: e.path, control: e.control, runKind: e.runKind });
         rows.push(this.rowOf(e, c.kind, c.severity, e.outcome));
         const key = `${e.accountId}:${e.runId}`;

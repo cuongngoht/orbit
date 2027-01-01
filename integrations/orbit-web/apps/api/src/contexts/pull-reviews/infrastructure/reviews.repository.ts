@@ -6,6 +6,7 @@
 // and the office's versions last. A hand-in holds the root and comes to the row; nobody comes the other way.
 import { Inject, Injectable } from "@nestjs/common";
 import { PULL_REVIEW_LIMITS, PULL_REVIEW_LIVE, type AutomationGrantState, type EventSourceState, type HeldDraft, type MissionState, type MissionTarget, type MissionTemplateState, type PullReviewState, type PullReviewView, type RanCommand, type ReviewTerms, type TriggerExecutionState, type TriggerRuleState } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { grantStateOf } from "../../automation/infrastructure/grants.repository.js";
 import type { TodayWritings } from "../../today/application/writings.port.js";
@@ -151,10 +152,11 @@ export class ReviewRepository implements TodayWritings {
   // The accounts whose reviews are looked at: a rule of theirs asks for some, or one of theirs is not over.
   async accounts(): Promise<string[]> {
     const rows = await this.db.query(
-      `SELECT t.account_id FROM automation.trigger_rules t JOIN automation.trigger_rule_revisions v ON v.account_id = t.account_id AND v.rule_id = t.id AND v.revision = t.revision WHERE t.state = 'enabled' AND v.review IS NOT NULL
-       UNION SELECT r.account_id FROM pull_reviews.reviews r WHERE r.state IN (${STANDING})
-       UNION SELECT r.account_id FROM pull_reviews.reviews r WHERE r.cleared_at IS NULL AND r.merge_base IS NOT NULL
-       ORDER BY 1`,
+      `SELECT a.account_id FROM (
+         SELECT t.account_id FROM automation.trigger_rules t JOIN automation.trigger_rule_revisions v ON v.account_id = t.account_id AND v.rule_id = t.id AND v.revision = t.revision WHERE t.state = 'enabled' AND v.review IS NOT NULL
+         UNION SELECT r.account_id FROM pull_reviews.reviews r WHERE r.state IN (${STANDING})
+         UNION SELECT r.account_id FROM pull_reviews.reviews r WHERE r.cleared_at IS NULL AND r.merge_base IS NOT NULL
+       ) a WHERE ${notDeleting("a.account_id")} ORDER BY 1`,
     );
     return rows.map((r) => s(r.account_id));
   }

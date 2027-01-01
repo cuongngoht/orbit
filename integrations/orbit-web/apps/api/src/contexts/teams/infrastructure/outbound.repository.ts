@@ -5,6 +5,7 @@
 // Its times are this server's clock (CLOCK), except `sent_at`: that is Microsoft's.
 import { Inject, Injectable } from "@nestjs/common";
 import { TEAMS_LIMITS, type TeamsConversation, type TeamsOutboundState, type TeamsOutboundView, type TodayTalkType } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { teamsConversationOf, teamsMessageUrl } from "../../today/domain/scopes.js";
 import type { ChatPerson } from "../domain/outbound.js";
@@ -208,7 +209,7 @@ export class TeamsOutboundRepository {
 
   // Those to be looked for now, whoever's they are, the one that has waited longest first.
   async toLook(now: string, limit: number): Promise<{ orbitId: string; id: string }[]> {
-    return (await this.db.query("SELECT account_id, id FROM teams.outbound WHERE look_at <= $1 ORDER BY look_at, id LIMIT $2", [now, limit])).map((r) => ({ orbitId: String(r.account_id), id: String(r.id) }));
+    return (await this.db.query(`SELECT account_id, id FROM teams.outbound WHERE look_at <= $1 AND ${notDeleting("outbound.account_id")} ORDER BY look_at, id LIMIT $2`, [now, limit])).map((r) => ({ orbitId: String(r.account_id), id: String(r.id) }));
   }
 
   // An account's messages in these states, for which Microsoft was not asked yet, are called off: how many.

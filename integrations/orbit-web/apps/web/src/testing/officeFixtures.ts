@@ -156,7 +156,7 @@ export function roster(over: Partial<Roster> = {}): Roster {
     otherInbox: 0,
   };
   return {
-    office: { id: "0ff1ce00-0000-4000-8000-000000000001", name: "Octo office", version: 7, createdAt: "2026-11-20T00:00:00.000Z", defaults: {} },
+    office: { id: "0ff1ce00-0000-4000-8000-000000000001", name: "Octo office", version: 7, createdAt: "2026-11-20T00:00:00.000Z", defaults: {}, deletion: null },
     ceo: null,
     departments: [department(), department({ id: DEPT_LEGAL, name: "Legal", position: 1 })],
     employees,
@@ -192,7 +192,7 @@ export function officeOperations(over: Partial<OfficeOperations> = {}): OfficeOp
   const employees = over.employees ?? [employeeCard(), busyBao()];
   const departments = over.departments ?? [department(), department({ id: DEPT_LEGAL, name: "Legal", position: 1 })].map((d) => ({ ...d, counts: operationsCountsOf(employees.filter((e) => e.departmentId === d.id)) }));
   return {
-    office: { id: "0ff1ce00-0000-4000-8000-000000000001", name: "Octo office", version: 7, createdAt: "2026-11-20T00:00:00.000Z", defaults: {} },
+    office: { id: "0ff1ce00-0000-4000-8000-000000000001", name: "Octo office", version: 7, createdAt: "2026-11-20T00:00:00.000Z", defaults: {}, deletion: null },
     ceo: null,
     departments,
     employees,
@@ -620,7 +620,7 @@ export function delegationGrant(over: Partial<DelegationGrantView> = {}): Delega
 }
 
 // The company itself, as the roster's `office` says it -- here with execution defaults of its own, when a test gives some.
-export const officeRecord = (over: Partial<Office> = {}): Office => ({ id: "0ff1ce00-0000-4000-8000-000000000001", name: "Octo office", version: 7, createdAt: "2026-11-20T00:00:00.000Z", defaults: {}, ...over });
+export const officeRecord = (over: Partial<Office> = {}): Office => ({ id: "0ff1ce00-0000-4000-8000-000000000001", name: "Octo office", version: 7, createdAt: "2026-11-20T00:00:00.000Z", defaults: {}, deletion: null, ...over });
 
 // ---- who work is given to, a team's parts, their questions and what a lead shared --------------------------------------
 

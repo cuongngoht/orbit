@@ -6,17 +6,20 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { Db } from "../../../infra/db/db.js";
+import type { CompanyFiles } from "../../workforce/application/company-files.port.js";
 
 const HEX = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 @Injectable()
-export class ArtifactStore {
+export class ArtifactStore implements CompanyFiles {
   readonly root: string;
+  readonly companyFiles = "the files its work handed in";
 
   constructor(
     @Inject(APP_CONFIG) config: AppConfig,
@@ -63,6 +66,10 @@ export class ArtifactStore {
     if (!existsSync(p) || !lstatSync(p).isFile()) return null;
     const bytes = readFileSync(p);
     return createHash("sha256").update(bytes).digest("hex") === sha256 ? bytes : null;
+  }
+
+  async removeCompanys(orbitId: string): Promise<void> {
+    await rm(this.dir(orbitId), { recursive: true, force: true });
   }
 
   // Staged files older than `graceMs` that never became objects (a crash between staging and renaming).

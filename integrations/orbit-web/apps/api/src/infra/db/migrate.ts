@@ -6,7 +6,7 @@
 // otherwise named as the step a person takes once -- Orbit Web's own role never needs to be a superuser.
 import { createHash } from "node:crypto";
 import { Db } from "./db.js";
-import { MIGRATIONS, type Migration } from "./migrations.js";
+import { MIGRATIONS, V090, type Migration } from "./migrations.js";
 
 export class SchemaError extends Error {}
 
@@ -60,9 +60,12 @@ async function applied(db: Db): Promise<Map<number, string>> {
   return new Map(rows.map((r) => [Number(r.version), String(r.checksum)]));
 }
 
-// 0.8.x was experimental and 0.9.0 starts afresh: no database of an earlier release or build is upgraded, and nothing is
-// ever reset for the operator.
-const START_AFRESH = "This release starts from an empty database and migrates nothing: back up what you need, stop Orbit Web, then run `node dist/cli/db.js reset --confirm=<database name> --with-data`, or remove the volumes (docker compose down -v).";
+// 0.8.x was experimental and 0.9.0 started afresh: a database of 0.9.0's is upgraded, none made before it is, and nothing
+// is ever reset for the operator.
+const START_AFRESH = "This release upgrades a database of Orbit Web 0.9.0 and migrates nothing made before it: back up what you need, stop Orbit Web, then run `node dist/cli/db.js reset --confirm=<database name> --with-data`, or remove the volumes (docker compose down -v).";
+
+// The build that applied a migration with another text than it shipped with.
+const madeBy = (version: number): string => `an earlier build of ${version <= V090 ? "0.9.0" : "this release"}`;
 
 function refuseDrift(done: Map<number, string>, migrations: readonly Migration[]): void {
   const known = new Map(migrations.map((m) => [m.version, m]));
@@ -70,7 +73,7 @@ function refuseDrift(done: Map<number, string>, migrations: readonly Migration[]
     const m = known.get(version);
     if (m === undefined) throw new SchemaError(`The database was migrated to version ${version}, which this build of Orbit Web does not know: it was written by a newer build. Run that build, or a database of this one.`);
     if (checksum(m) !== sum && version === 1) throw new SchemaError(`This database was created by an earlier release or build of Orbit Web (0.8.2 or before, a release candidate such as 0.8.0-rcNN, or an earlier build of 0.9.0), whose initial schema differs from this build's. ${START_AFRESH}`);
-    if (checksum(m) !== sum) throw new SchemaError(`Migration ${version} (${m.name}) applied to this database is not the one this build carries: its text changed after it was applied (an earlier build of 0.9.0 made it). ${START_AFRESH}`);
+    if (checksum(m) !== sum) throw new SchemaError(`Migration ${version} (${m.name}) applied to this database is not the one this build carries: its text changed after it was applied (${madeBy(version)} made it). ${START_AFRESH}`);
   }
 }
 

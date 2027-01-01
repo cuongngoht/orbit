@@ -5,7 +5,8 @@
 // release that starts from an empty database (its owner's decision; nothing of an earlier release is migrated): 0.8.2,
 // whose initial migration no longer makes the deliveries table, which it makes beside its destinations (v15); and 0.9.0,
 // whose initial migration says so in its first line, so that no database of 0.8.x is taken for one of its own. A
-// database an earlier release made is refused at start, unchanged, saying how to start afresh (migrate.ts).
+// database made before 0.9.0 is refused at start, unchanged, saying how to start afresh (migrate.ts). 0.9.1 upgrades a
+// database of 0.9.0's: nothing 0.9.0 shipped (V090) is ever edited again, its first line included.
 //
 // Three schemas, one per domain, each reached by its unqualified names (the connection's search path):
 //
@@ -5930,10 +5931,104 @@ ALTER TABLE factory.dispatch_intents
   ADD COLUMN binding_revision integer NOT NULL DEFAULT 0 CHECK (binding_revision >= 0);
 `;
 
+// (0.9.1) THE COMPANY DELETED BY ITS OWNER (ADR 0068): what is being deleted says so on its office, and is never taken
+// back. From then on nothing of it begins (company_entered: a command waits for no one, and who stops the company waits
+// until every command that began before is over), and what history never lets go of is let go of -- by that deletion
+// alone: each of these tables still refuses a DELETE of any other company's, and of any row a person or a program would
+// take away by itself. The audit log is not among them: it is the account's, and stays.
+const COMPANY_DELETION = String.raw`
+ALTER TABLE workforce.offices
+  ADD COLUMN deletion_id uuid,
+  ADD COLUMN deletion_requested_at timestamptz,
+  ADD COLUMN deletion_requested_by text CHECK (length(deletion_requested_by) BETWEEN 1 AND 200),
+  -- What is being done now: its work is stopped, its desks are removed, then its files, then its records.
+  ADD COLUMN deletion_step text CHECK (deletion_step IN ('stopping', 'volumes', 'files', 'records')),
+  -- What the step waits for, or what went wrong the last time it was tried (null: it goes on).
+  ADD COLUMN deletion_waiting text CHECK (length(deletion_waiting) BETWEEN 1 AND 500),
+  ADD CONSTRAINT office_deletion_whole CHECK (
+    (deletion_id IS NULL) = (deletion_requested_at IS NULL) AND (deletion_id IS NULL) = (deletion_requested_by IS NULL)
+    AND (deletion_id IS NULL) = (deletion_step IS NULL) AND (deletion_id IS NOT NULL OR deletion_waiting IS NULL));
+
+CREATE FUNCTION workforce.office_deletion_goes_on() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.deletion_id IS NOT NULL AND (NEW.deletion_id IS DISTINCT FROM OLD.deletion_id OR NEW.deletion_requested_at IS DISTINCT FROM OLD.deletion_requested_at
+     OR NEW.deletion_requested_by IS DISTINCT FROM OLD.deletion_requested_by) THEN
+    RAISE EXCEPTION 'office % is being deleted: that is never taken back', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER office_deletion_goes_on BEFORE UPDATE ON workforce.offices FOR EACH ROW EXECUTE FUNCTION workforce.office_deletion_goes_on();
+
+-- Whether this account's company is being deleted, as the statement that asks sees it.
+CREATE FUNCTION workforce.company_deleting(account uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM workforce.offices o WHERE o.account_id = account AND o.deletion_id IS NOT NULL)
+$$;
+
+-- What a command of the company asks first. The lock is shared among them and held until each ends: whoever takes it
+-- alone (pg_try_advisory_xact_lock, never waiting) knows that no command which began before the deletion is still at
+-- work. The answer is read after the lock, by a statement of its own, so it is never older than the lock.
+CREATE FUNCTION workforce.company_entered(account uuid) RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('company:' || account::text, 0));
+  RETURN NOT EXISTS (SELECT 1 FROM workforce.offices o WHERE o.account_id = account AND o.deletion_id IS NOT NULL);
+END $$;
+
+-- Each of these forbade a change and a removal by one trigger (a kept document its removal alone). Now one forbids the
+-- change, always, and one the removal, unless the whole company goes.
+DO $$
+DECLARE
+  kept record;
+BEGIN
+  FOR kept IN SELECT * FROM (VALUES
+    ('automation.event_source_revisions', 'event_source_revisions_fixed', 'automation.revision_never_changes', true),
+    ('automation.grant_revisions', 'grant_revisions_fixed', 'automation.revision_never_changes', true),
+    ('automation.trigger_rule_revisions', 'trigger_rule_revisions_fixed', 'automation.revision_never_changes', true),
+    ('delivery.destination_revisions', 'destination_revisions_fixed', 'delivery.revision_never_changes', true),
+    ('enterprise.grants', 'grants_fixed', 'enterprise.grant_never_changes', true),
+    ('factory.requirement_revisions', 'factory_requirement_revision_immutable', 'factory.requirement_revision_immutable', true),
+    ('governance.department_policy_revisions', 'department_policy_revisions_published', 'governance.published_never_changes', true),
+    ('intelligence.experience_history', 'experience_history_only_added', 'intelligence.history_only_added', true),
+    ('objectives.evaluations', 'evaluations_only_added', 'objectives.evaluations_only_added', true),
+    ('records.documents', 'document_kept', 'records.document_kept', false),
+    ('records.files', 'file_fixed', 'records.file_fixed', true),
+    ('security.incident_actions', 'incident_actions_never_change', 'security.actions_never_change', true),
+    ('workforce.appointments', 'appointment_fixed', 'workforce.appointment_fixed', true),
+    ('workforce.clarification_routes', 'clarification_route_fixed', 'workforce.route_fixed', true),
+    ('workforce.departments', 'system_department_protected', 'workforce.system_department_protected', true),
+    ('workforce.mission_inputs', 'mission_inputs_fixed', 'workforce.mission_input_never_changes', true),
+    ('workforce.mission_template_revisions', 'mission_template_revisions_fixed', 'workforce.template_revision_never_changes', true)
+  ) AS t (place, rule, says, changes)
+  LOOP
+    EXECUTE format('DROP TRIGGER %I ON %s', kept.rule, kept.place);
+    IF kept.changes THEN
+      EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE ON %s FOR EACH ROW EXECUTE FUNCTION %s()', kept.rule, kept.place, kept.says);
+    END IF;
+    EXECUTE format('CREATE TRIGGER %I BEFORE DELETE ON %s FOR EACH ROW WHEN (NOT workforce.company_deleting(OLD.account_id)) EXECUTE FUNCTION %s()', CASE WHEN kept.changes THEN kept.rule || '_until_deleted' ELSE kept.rule END, kept.place, kept.says);
+  END LOOP;
+END $$;
+
+-- A row goes only once nothing names it any more, and that is asked of each: where what a company works on has many of both,
+-- it is looked up, not searched for among all of the account's (measured: 16,000 missions went in 22 seconds with these, and
+-- in 87, 50 of them in one statement, without).
+CREATE INDEX consumer_inbox_by_event ON workforce.consumer_inbox (event_id);
+CREATE INDEX assignments_by_parent ON workforce.assignments (account_id, parent_id) WHERE parent_id IS NOT NULL;
+CREATE INDEX decisions_by_mission ON workforce.decisions (account_id, mission_id);
+CREATE INDEX records_by_assignment ON records.documents (account_id, assignment_id);
+CREATE INDEX records_by_template ON records.documents (account_id, template_id) WHERE template_id IS NOT NULL;
+CREATE INDEX record_files_by_artifact ON records.files (account_id, artifact_id);
+CREATE INDEX factory_checkpoints_by_assignment ON factory.checkpoints (account_id, assignment_id);
+CREATE INDEX factory_evidence_in_conflict ON factory.evidence_records (account_id, conflict_with_id) WHERE conflict_with_id IS NOT NULL;
+CREATE INDEX factory_proposals_by_run ON factory.external_proposals (account_id, run_id);
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
-// refused.
+// refused. 0.9.1 starts from a database of 0.9.0's, or an empty one.
+
+// The last migration Orbit Web 0.9.0 shipped.
+export const V090 = 31;
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -6115,5 +6210,10 @@ ALTER TABLE workforce.assignments
     version: 31,
     name: "factory_pauses",
     sql: FACTORY_PAUSES,
+  },
+  {
+    version: 32,
+    name: "company_deletion",
+    sql: COMPANY_DELETION,
   },
 ];

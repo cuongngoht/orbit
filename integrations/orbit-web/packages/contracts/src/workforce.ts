@@ -12,6 +12,7 @@
 // their CONNECTION and the state of a RUN are separate again. The office shows a WORK LABEL worked out from them.
 import type { RunPurpose, SchedulingClass } from "./scheduling.js";
 import type { DeliveryState, DeliveryView } from "./delivery.js";
+import type { CompanyDeletion } from "./company-deletion.js";
 import type { ProtectionEvidence } from "./runtime-security.js";
 import type { Checked } from "./validate.js";
 import { isRuntimeKind, RUNTIME_KINDS, type RuntimeKind } from "./ai-connections.js";
@@ -143,6 +144,8 @@ export interface Office {
   createdAt: string;
   // The company's execution defaults, per runtime (execution precedence).
   defaults: ExecutionDefaults;
+  // (0.9.1) Its owner is deleting it: what is being done now. From then on nothing of it begins or changes. Null: nobody is.
+  deletion: CompanyDeletion | null;
 }
 
 export const SYSTEM_DEPARTMENT_KINDS = ["SOFTWARE_FACTORY"] as const;

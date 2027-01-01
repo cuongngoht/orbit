@@ -313,6 +313,11 @@ export interface SandboxProvider {
   // Deleted (an archived employee its owner deleted): every area of the employee and its record, read back -- refused
   // (`gone: false`, said why) while a container of one of its attempts exists. Gone already is gone.
   deleteEmployee(ids: SandboxIds): Promise<{ gone: boolean; detail: string }>;
+  // (0.9.1) A whole COMPANY deleted by its owner: every employee's sandbox and every team's room of the account, found on
+  // the storage itself and not from a list, so that nothing a record forgot stays. Refused (`gone: false`, said why) while
+  // a container of one of its attempts exists. It answers within a bounded time, saying what is left while the removal
+  // goes on; asked again, it says where that stands. Gone already is gone.
+  deleteAccount(orbitId: string): Promise<{ gone: boolean; detail: string }>;
   // Current use of the employee's areas.
   measure(ids: SandboxIds): Promise<AreaState[]>;
 

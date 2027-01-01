@@ -15,7 +15,7 @@ export ORBIT_WEB_TEST_DATABASE_URL=…   # node scripts/test-db.mjs starts one i
 | Command | What it writes |
 |---|---|
 | `node tests/ui/capture.mjs --out=tests/ui/results/<label> [--release=<v>] [--screens=…] [--viewports=…] [--themes=…]` | every listed screen, as whom it names (`who`: Ann, Kim, Mia or Lee, nobody yet, or the acceptance organization's owner) and when (`when`), at 1440×900, 834×1112 and 390×844, light and dark (`screens/`), the browser's console errors, and axe-core's automated WCAG 2.x A/AA findings per screen (`axe/`, `REPORT.md`, `evidence.json`). axe is an evaluation aid: passing it is not conformance. |
-| `node tests/ui/flows.mjs [--only=journey,activity,teams,messages,conversations,delegation,ceo-day,reviews,pull-requests,deliveries] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
+| `node tests/ui/flows.mjs [--only=journey,activity,teams,messages,conversations,delegation,ceo-day,reviews,pull-requests,deliveries,starting-over] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
 | `node tests/ui/floor-perf.mjs --out=… [--sizes=10,50,100,200] [--seconds=10]` | the Office overview's cost in a real Chromium at each office size: main-thread script/task/layout/style time per second (Chrome's own metrics), long tasks, frame times, DOM size (`FLOOR.md`, `floor.json`, a screenshot per size) |
 | `node tests/ui/upgrade-fixture.mjs --out=…` | the next release's upgrade fixture: a database as THIS release left it (run on the release's own tree) |
 
@@ -163,6 +163,15 @@ and it goes back with which check, on which commit, and where; mended it is anot
 the one before counts, not even green; its checks pass, and what is accepted is that commit, whatever they come to later;
 somebody pushes to a branch before the press, and nothing is accepted; and the same in Azure DevOps, in another company's
 browser, with a pipeline. What runs is started and ended by the flow, on commits git made; Orbit Web only reads it.
+
+## Starting over (`flows/starting-over.mjs`)
+
+Ten steps, by keyboard: the company's own settings lead to where it is deleted, which says what it holds and what goes with
+it; its name is asked for, and left alone nothing happened; the same on a tablet and a phone, light and dark; asked for, what
+was being done is stopped, and while the storage gives no answer the page says that it waits for it; so does the office,
+whatever page of it is opened; the server is started again under the open page, which says by itself that the company is gone;
+the AI connection, the policy and the record of what was done are as they were; the same company is made again by its name, its
+CEO hired and its first mission accepted; and another person's company on the same installation is as it was.
 
 ## The floor organizations
 

@@ -11,6 +11,7 @@ import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleD
 import type { RunState } from "@orbit-web/contracts";
 import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db } from "../../../infra/db/db.js";
 import { redactSecrets } from "../../../infra/security/redact.js";
 import { systemActor } from "../../shared/application/commands.js";
@@ -96,6 +97,7 @@ export class WorkLivenessService implements OnApplicationBootstrap, OnModuleDest
            SELECT 1 FROM workforce.runs r
            WHERE r.account_id = a.account_id AND r.assignment_id = a.id AND r.state = ANY($1::text[])
          )
+         AND ${notDeleting("a.account_id")}
        ORDER BY a.updated_at LIMIT 50`,
       [[...ACTIVE_OR_PENDING_STATES]],
     );
@@ -120,6 +122,7 @@ export class WorkLivenessService implements OnApplicationBootstrap, OnModuleDest
          AND a.parent_id IS NOT NULL
          AND a.eligible_at > now()
          AND jsonb_array_length(COALESCE(a.brief->'dependsOn', '[]'::jsonb)) > 0
+         AND ${notDeleting("a.account_id")}
        ORDER BY a.created_at LIMIT 100`,
     );
     for (const r of rows) {
@@ -151,6 +154,7 @@ export class WorkLivenessService implements OnApplicationBootstrap, OnModuleDest
            SELECT 1 FROM workforce.reservations res
            WHERE res.account_id = a.account_id AND res.employee_id = a.employee_id
          )
+         AND ${notDeleting("a.account_id")}
        LIMIT 100`,
     );
     for (const r of rows) {

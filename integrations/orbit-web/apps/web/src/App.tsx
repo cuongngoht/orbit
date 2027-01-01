@@ -145,10 +145,14 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
   const objectives = route.view.view === "objectives" ? route.view : null;
   const ceo = route.view.view === "ceo" ? route.view : null;
   const desk = route.view.view === "desk" ? route.view : null;
-  // CEO Chat and the CEO Desk are a company's: with no company, their routes are not a place to be.
+  // CEO Chat and the CEO Desk are a company's: with no company, their routes are not a place to be. While it is being
+  // deleted (0.9.1), neither are they, nor its objectives: the office says how far that is.
+  const deleting = executiveState.data?.company?.deleting === true;
+  const ceos = ceo !== null || desk !== null;
   useEffect(() => {
-    if ((ceo !== null || desk !== null) && company === null) replace({ view: "new" });
-  }, [ceo, desk, company, replace]);
+    if (ceos && company === null) replace({ view: "new" });
+    else if (deleting && (ceos || objectives !== null)) replace({ view: "office", page: "overview", item: null, tab: null });
+  }, [ceos, objectives, company, deleting, replace]);
   const goGovernance = useCallback((page: GovernancePage, item: string | null = null) => open({ view: "governance", page, item }), [open]);
   const goOffice = useCallback((page: OfficePage, item: string | null = null, tab: string | null = null, params: OfficeParams | null = null) => open({ view: "office", page, item, tab, params }), [open]);
 
@@ -213,14 +217,14 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
     office: office !== null && !today,
     onOffice: closeDrawer(() => goOffice("overview")),
     objectives: objectives !== null,
-    onObjectives: closeDrawer(() => open({ view: "objectives", item: null })),
+    onObjectives: deleting ? undefined : closeDrawer(() => open({ view: "objectives", item: null })),
     governance: governance !== null,
     onGovernance: closeDrawer(() => goGovernance("overview")),
     company,
     ceo: ceo !== null,
-    onCeo: closeDrawer(() => open({ view: "ceo", conversationId: null })),
+    onCeo: deleting ? undefined : closeDrawer(() => open({ view: "ceo", conversationId: null })),
     desk: desk !== null,
-    onDesk: closeDrawer(() => open({ view: "desk", page: "records", item: null })),
+    onDesk: deleting ? undefined : closeDrawer(() => open({ view: "desk", page: "records", item: null })),
     onResources: closeDrawer(() => openSettings("compute")),
     onSignOut: closeDrawer(() => void signOut.signOut()),
     onRenamed: sessions.upsert,
@@ -271,9 +275,9 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
         )}
         <div className={s.view}>
           {ceo !== null ? (
-            company === null ? null : <CeoChatView state={executiveState} conversationId={ceo.conversationId} about={ceo.about ?? null} ask={ceo.ask ?? null} go={(conversationId) => open({ view: "ceo", conversationId })} onOpenNav={onOpenNav} />
+            company === null || deleting ? null : <CeoChatView state={executiveState} conversationId={ceo.conversationId} about={ceo.about ?? null} ask={ceo.ask ?? null} go={(conversationId) => open({ view: "ceo", conversationId })} onOpenNav={onOpenNav} />
           ) : desk !== null ? (
-            company === null ? null : (
+            company === null || deleting ? null : (
               <CeoDeskView
                 page={desk.page}
                 item={desk.item}
@@ -284,9 +288,9 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
               />
             )
           ) : objectives !== null ? (
-            <ObjectivesView item={objectives.item} go={(item) => open({ view: "objectives", item })} goMission={(missionId) => goOffice("mission", missionId)} onOpenNav={onOpenNav} />
+            deleting ? null : <ObjectivesView item={objectives.item} go={(item) => open({ view: "objectives", item })} goMission={(missionId) => goOffice("mission", missionId)} onOpenNav={onOpenNav} />
           ) : office !== null ? (
-            <OfficeView page={office.page} item={office.item} tab={office.tab} params={office.params ?? null} go={goOffice} keepParams={keepOfficeParams} account={auth.account} onOpenNav={onOpenNav} />
+            <OfficeView page={office.page} item={office.item} tab={office.tab} params={office.params ?? null} go={goOffice} keepParams={keepOfficeParams} account={auth.account} deleting={deleting} onOpenNav={onOpenNav} />
           ) : governance !== null ? (
             <GovernanceView
               page={governance.page}

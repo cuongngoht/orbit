@@ -10,6 +10,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { AccessConnector, DeliveryTarget, FactoryChecksProblem, ProjectRequiredWorkflow } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, type Row } from "../../../infra/db/db.js";
 import type { CheckOutcome, CheckRun, Delivered, FollowedPullRequest, Tested } from "../domain/checks.js";
 import type { FollowedDelivery } from "../domain/delivery-review.js";
@@ -193,7 +194,7 @@ export class DeliveryChecksRepository {
   async due(now: string, limit: number): Promise<DueReading[]> {
     const rows = await this.db.query(
       `SELECT r.account_id, r.id, r.check_due_at FROM factory.pull_requests r JOIN app.accounts a ON a.id = r.account_id AND a.status = 'active'
-        WHERE r.check_due_at <= $1 ORDER BY r.check_due_at, r.id LIMIT $2`,
+        WHERE r.check_due_at <= $1 AND ${notDeleting("r.account_id")} ORDER BY r.check_due_at, r.id LIMIT $2`,
       [now, limit],
     );
     return rows.map(dueOf);

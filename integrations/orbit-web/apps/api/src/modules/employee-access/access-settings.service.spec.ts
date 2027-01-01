@@ -45,6 +45,8 @@ function makeService(defaultBranch: string | null) {
   const db = {
     tx: async <T>(work: () => Promise<T>): Promise<T> => work(),
     query: async () => [],
+    // No company of this account is being deleted (company-gate.ts).
+    one: async () => ({ ok: true }),
   } as unknown as Db;
 
   const store = {

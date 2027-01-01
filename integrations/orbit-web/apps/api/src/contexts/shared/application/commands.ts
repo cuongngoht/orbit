@@ -9,6 +9,7 @@ import { contextOf, labelOf, type GovernanceContext, type Owner, type Principal 
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import { PolicyService, type Decision } from "../../../modules/governance/policy.service.js";
 import { DomainError, refused } from "../domain.js";
+import { companyDeleting, entered } from "../infrastructure/company-gate.js";
 import type { CommandContext } from "../infrastructure/outbox.js";
 
 export interface Actor {
@@ -72,6 +73,13 @@ export function employeeActor(governance: GovernanceContext, runId: string): Act
 export function assertPerson(actor: Actor, what: string): void {
   if (actor.owner === null || actor.principal.kind !== "owner") throw refused("person_only", `Only the account's owner ${what}: never an external system, an automation or an employee.`);
 }
+
+// (0.9.1) What a person's command changes of the ACCOUNT, never of its company: what Orbit Today reads for them, the mailboxes
+// and the Microsoft app they signed in with. These stay when the company goes, so they go on while it does.
+const ACCOUNTS_OWN = ["today.connection.", "today.conversation.", "today.plan.", "today.preferences.", "today.sign_in.", "today.source.", "today.sync.", "email.connection.", "email.sign_in.", "microsoft.app."];
+
+// Orbit Web itself, never a grant somebody gave an automation: what it has under way for a company being deleted, it ends.
+const isOrbitWeb = (actor: Actor): boolean => actor.principal.kind === "system" && actor.grantDepartmentId === undefined;
 
 // The decision a refusal was made on, kept beside the error it threw (a refusal's own transaction records it again).
 const REFUSED_ON = new WeakMap<DomainError, Decision>();
@@ -143,10 +151,15 @@ export class OfficeGovernance {
   }
 
   // Runs `work` in one transaction; when it is refused, the refusal is recorded in a transaction of its own -- with the
-  // policy decision it was refused on, whose own record went with the rollback (the refusal cites it by id).
+  // policy decision it was refused on, whose own record went with the rollback (the refusal cites it by id). Of a company
+  // being deleted nothing is changed any more (0.9.1), whoever asks.
   async command<T>(actor: Actor, name: string, aggregateId: string, work: () => Promise<T>): Promise<T> {
     try {
-      return await this.db.tx(work);
+      return await this.db.tx(async () => {
+        const open = await entered(this.db, actor.command.orbitId);
+        if (!open && !isOrbitWeb(actor) && !ACCOUNTS_OWN.some((own) => name.startsWith(own))) throw companyDeleting();
+        return work();
+      });
     } catch (err) {
       if (err instanceof DomainError && err.code !== "not_found") {
         const decision = REFUSED_ON.get(err);

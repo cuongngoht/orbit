@@ -53,6 +53,7 @@ import { APP_CONFIG } from "../../core/tokens.js";
 import { randomUUID } from "node:crypto";
 import { accountAudience, EventBus } from "../../core/events/event-bus.js";
 import { accepted, ApiError, conflict, notFound } from "../../common/errors.js";
+import { enterCompany } from "../../contexts/shared/infrastructure/company-gate.js";
 import { Db } from "../../infra/db/db.js";
 import { AuditStore, DepartmentRevisionStore, sha256, type DepartmentRevisionRecord } from "../../infra/governance/stores.js";
 import { auditPrincipalOf, labelOf, type GovernanceContext } from "../auth/principal.js";
@@ -183,6 +184,7 @@ export class DepartmentPoliciesService {
     const accountId = await this.owner(ctx, "edit a department policy draft");
     const req = accepted(checkUpdateRevision(body));
     const next = await this.db.tx(async () => {
+      await enterCompany(this.db, accountId);
       const r = this.moved(await this.existing(accountId, departmentId, id), "edit");
       if (r.digest !== req.expectedDigest) throw conflict("stale_revision", "This revision changed since it was read: read it again, then edit.");
       const text = canonicalJson(req.document);
@@ -202,6 +204,7 @@ export class DepartmentPoliciesService {
   async validate(ctx: GovernanceContext, departmentId: string, id: string): Promise<DepartmentRevisionView> {
     const accountId = await this.owner(ctx, "validate a department policy draft");
     const next = await this.db.tx(async () => {
+      await enterCompany(this.db, accountId);
       const r = this.moved(await this.existing(accountId, departmentId, id), "validate");
       await this.refuseInvalid(accountId, departmentId, r);
       const validated: DepartmentRevisionRecord = { ...r, state: "VALIDATED", updatedAt: new Date().toISOString() };
@@ -217,6 +220,7 @@ export class DepartmentPoliciesService {
     const accountId = await this.owner(ctx, "discard a department policy draft");
     const req = accepted(checkDigestRequest(body));
     const next = await this.db.tx(async () => {
+      await enterCompany(this.db, accountId);
       const r = this.moved(await this.existing(accountId, departmentId, id), "discard");
       if (r.digest !== req.digest) throw conflict("stale_revision", "This revision is not the content you read: read it again.");
       const discarded: DepartmentRevisionRecord = { ...r, state: "DISCARDED", updatedAt: new Date().toISOString() };
@@ -235,6 +239,7 @@ export class DepartmentPoliciesService {
     const accountId = await this.owner(ctx, "publish a department policy");
     const req = accepted(checkPublishDepartmentRevision(body));
     const next = await this.db.tx(async () => {
+      await enterCompany(this.db, accountId);
       await this.departmentName(accountId, departmentId, true);
       await this.revisions.lockHead(accountId, departmentId);
       const r = this.moved(await this.existing(accountId, departmentId, id), "publish");
@@ -381,6 +386,7 @@ export class DepartmentPoliciesService {
       supersededAt: null,
     };
     await this.db.tx(async () => {
+      await enterCompany(this.db, accountId);
       await this.revisions.insert(record);
       await this.audit.record(ctx, { type: "policy.draft.created", outcome: "draft", accountId, data: { revisionId: record.id, digest: record.digest, source, departmentId, ...(source === "agent" ? { proposedBy: who } : {}) } });
     });

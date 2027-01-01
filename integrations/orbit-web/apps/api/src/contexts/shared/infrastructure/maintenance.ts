@@ -93,8 +93,8 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
   ) {}
 
   onModuleInit(): void {
-    this.jobs.register({ kind: "maintenance.retention", deadlineMs: 15 * 60_000, maxAttempts: 3, handle: async () => void (await this.retention()) });
-    this.jobs.register({ kind: "maintenance.audit-verify", deadlineMs: 30 * 60_000, maxAttempts: 3, handle: async () => void (await this.audit.checkEveryChainWhole()) });
+    this.jobs.register({ kind: "maintenance.retention", of: "account", deadlineMs: 15 * 60_000, maxAttempts: 3, handle: async () => void (await this.retention()) });
+    this.jobs.register({ kind: "maintenance.audit-verify", of: "account", deadlineMs: 30 * 60_000, maxAttempts: 3, handle: async () => void (await this.audit.checkEveryChainWhole()) });
   }
 
   onApplicationBootstrap(): void {

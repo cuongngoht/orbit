@@ -81,6 +81,13 @@ const toProjectChecks = async (page) => {
   await checks.getByRole("checkbox", { name: /^Lint/ }).waitFor();
   await checks.evaluate((el) => el.scrollIntoView({ block: "center" }));
 };
+// The company's name asked for before it is deleted, and typed: nothing is deleted by looking.
+const toDeletion = async (page) => {
+  const typed = page.getByRole("textbox", { name: /Company name/ });
+  if ((await typed.count()) === 0) await page.getByRole("button", { name: /^Delete .*…$/ }).click();
+  await typed.fill("Northwind Trading");
+  await page.getByRole("button", { name: "Delete for good" }).scrollIntoViewIfNeeded();
+};
 // A part of what a delivery stands at.
 const toPart = (name, block) => async (page) => {
   const part = page.getByRole("region", { name, exact: true }).first();
@@ -175,13 +182,16 @@ const SCREENS = [
   { id: "factory-unsure", hash: (_s, _d, _m, f) => `#/office/mission/${f.lee.unsure}`, since: "0.9.0", who: "lee", act: toPullRequest },
   { id: "needs-me-unsure", hash: () => "#/office/inbox", since: "0.9.0", who: "lee" },
   { id: "sign-in", hash: () => "#/", since: "0.9.0", who: "nobody" },
+  // The company deleted whole (0.9.1, ADR 0068): what it holds and what goes with it, and its name asked for.
+  { id: "settings-company", hash: () => "#/?settings=company", since: "0.9.1" },
+  { id: "settings-company-ask", hash: () => "#/?settings=company", since: "0.9.1", act: toDeletion },
 ];
 const MOMENTS = ["certificate", undefined, "opened"];
 // The owners of the companies that have one.
 const FACTORIES = ["kim", "mia", "lee"];
 
 const out = resolve(arg("out", "tests/ui/results/latest"));
-const release = arg("release", "0.9.0");
+const release = arg("release", "0.9.1");
 const older = (since) => since !== undefined && since > release;
 const screens = list("screens", SCREENS.map((s) => s.id)).map((id) => SCREENS.find((s) => s.id === id)).filter((s) => !older(s.since));
 const viewports = list("viewports", Object.keys(VIEWPORTS));

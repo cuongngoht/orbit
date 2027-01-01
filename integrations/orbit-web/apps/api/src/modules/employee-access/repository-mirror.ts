@@ -11,11 +11,13 @@
 // times -- until the branch's history reaches the copy's base again. One sync's fetch, deepening and pack are ONE turn on
 // the mirror, so another copy's fetch never cuts the history in between.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Inject, Injectable } from "@nestjs/common";
 import { isBranchName } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
 import type { RepositoryTransfer } from "../../contexts/execution/application/sandbox.port.js";
+import type { CompanyFiles } from "../../contexts/workforce/application/company-files.port.js";
 import { APP_CONFIG, PROCESS_PORT } from "../../core/tokens.js";
 import { controlEnv, gitEnv } from "../../infra/process/env.js";
 import { succeeded, type ProcessPort, type RunResult } from "../../infra/process/process.port.js";
@@ -50,7 +52,9 @@ export interface MirrorEntry {
 }
 
 @Injectable()
-export class RepositoryMirror {
+export class RepositoryMirror implements CompanyFiles {
+  readonly companyFiles = "its copies of the company's repositories";
+
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(SourcesService) private readonly sources: SourcesService,
@@ -72,8 +76,20 @@ export class RepositoryMirror {
   }
 
   path(orbitId: string, repositoryId: string): string {
-    if (!UUID.test(orbitId) || !UUID.test(repositoryId)) throw new Error("a mirror is named by its account and catalog entry");
-    return join(this.config.data.control, "repo-mirrors", orbitId, `${repositoryId}.git`);
+    if (!UUID.test(repositoryId)) throw new Error("a mirror is named by its account and catalog entry");
+    return join(this.of(orbitId), `${repositoryId}.git`);
+  }
+
+  private of(orbitId: string): string {
+    if (!UUID.test(orbitId)) throw new Error("a mirror is named by its account");
+    return join(this.config.data.control, "repo-mirrors", orbitId);
+  }
+
+  // Each in its turn: a fetch under way ends before its mirror goes.
+  async removeCompanys(orbitId: string): Promise<void> {
+    const room = this.of(orbitId);
+    for (const name of await readdir(room).catch((): string[] => [])) await this.inTurn(join(room, name), () => rm(join(room, name), { recursive: true, force: true }));
+    await rm(room, { recursive: true, force: true });
   }
 
   // What a copy lacks of the branch as its source has it now, in one turn on the mirror. `have`: the upstream revision

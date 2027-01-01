@@ -56,7 +56,8 @@ export interface ExecutiveCeo {
 
 // GET /api/executive: what CEO Chat is for this account now -- the one probe that answers without a company.
 export interface ExecutiveState {
-  company: { id: string; name: string } | null;
+  // `deleting` (0.9.1, ADR 0068): its owner is deleting it, and none of its pages is a place to be any more.
+  company: { id: string; name: string; deleting: boolean } | null;
   state: ExecutiveStateKind;
   ceo: ExecutiveCeo | null;
   // Whether the CEO answers a message (now, or once its run ends), and whether work can be given to it now.

@@ -219,7 +219,7 @@ was proved, by which test, and what was not.
 | Fix something that does not work | [Troubleshooting](integrations/orbit-web/README.md#troubleshooting) |
 | Know what is protected, and what is not | [Security model](integrations/orbit-web/README.md#security-model) |
 | See what changed | [CHANGELOG](CHANGELOG.md) and the [releases](https://github.com/cuongngoht/orbit/releases) |
-| Know why it is built this way | [Decision records](docs/adr/); the newest is [ADR 0067](docs/adr/0067-orbit-web-0-9-0-orbit-today-and-exact-deliveries.md) |
+| Know why it is built this way | [Decision records](docs/adr/); the newest is [ADR 0068](docs/adr/0068-orbit-web-0-9-1-a-company-is-deleted-whole.md) |
 | Use the plugin | [docs/plugin.md](docs/plugin.md) |
 
 ## Orbit in your coding tool

@@ -11,6 +11,7 @@
 // and only then is it DELETED and the employee's desk and cache storage released: what the account is told it may use
 // again is never still on the pool's disk.
 import { Inject, Injectable, Logger, Optional, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db } from "../../../infra/db/db.js";
 import { ResourcesService } from "../../execution/application/resources.service.js";
 import { SANDBOX_PROVIDER, type ProvisionResult, type SandboxProvider } from "../../execution/application/sandbox.port.js";
@@ -70,6 +71,12 @@ export class SandboxProvisioner implements OnApplicationBootstrap, OnModuleDestr
       });
   }
 
+  // (0.9.1) Whether the provider was asked for a sandbox of the account's within the last few seconds, and has not answered:
+  // it may not have begun on it yet. (One it has begun on, it finishes before it removes anything of that employee.)
+  async justAsked(orbitId: string): Promise<boolean> {
+    return (await this.db.one("SELECT 1 AS x FROM workforce.sandboxes WHERE account_id = $1 AND state = 'PROVISIONING' AND provision_attempts > 0 AND updated_at > now() - interval '10 seconds' LIMIT 1", [orbitId])) !== null;
+  }
+
   // Every sandbox due a try, oldest first.
   async sweep(): Promise<number> {
     const due = await this.db.query(
@@ -78,6 +85,7 @@ export class SandboxProvisioner implements OnApplicationBootstrap, OnModuleDestr
        JOIN workforce.employees e ON e.account_id = s.account_id AND e.id = s.employee_id
        JOIN workforce.employee_resources r ON r.account_id = e.account_id AND r.employee_id = e.id AND r.revision = e.resource_revision
        WHERE s.state = 'PROVISIONING' AND (s.provision_attempts = 0 OR s.updated_at + make_interval(secs => LEAST(300, power(2, GREATEST(1, s.provision_attempts)))) <= now())
+         AND ${notDeleting("s.account_id")}
        ORDER BY s.updated_at LIMIT 20`,
     );
     let n = 0;
@@ -94,6 +102,7 @@ export class SandboxProvisioner implements OnApplicationBootstrap, OnModuleDestr
     const due = await this.db.query(
       `SELECT account_id, id, employee_id, version, provision_attempts FROM workforce.sandboxes
        WHERE state = 'DELETING' AND (provision_attempts = 0 OR updated_at + make_interval(secs => LEAST(300, power(2, GREATEST(1, provision_attempts)))) <= now())
+         AND ${notDeleting("sandboxes.account_id")}
        ORDER BY updated_at LIMIT 20`,
     );
     let n = 0;

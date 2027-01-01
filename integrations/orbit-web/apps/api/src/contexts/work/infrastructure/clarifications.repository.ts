@@ -3,6 +3,7 @@
 // owner's, two tabs -- give exactly one.
 import { Inject, Injectable } from "@nestjs/common";
 import type { ClarificationKind, ClarificationView } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db } from "../../../infra/db/db.js";
 
 export interface ClarificationRecord {
@@ -111,7 +112,7 @@ export class ClarificationRepository {
 
   // Open questions past their due time (the sweep moves them one level up).
   async overdue(now: string): Promise<ClarificationRecord[]> {
-    return (await this.db.query("SELECT * FROM workforce.clarifications WHERE state = 'open' AND due_at IS NOT NULL AND due_at < $1 ORDER BY due_at LIMIT 100", [now])).map(recordOf);
+    return (await this.db.query(`SELECT * FROM workforce.clarifications WHERE state = 'open' AND due_at IS NOT NULL AND due_at < $1 AND ${notDeleting("clarifications.account_id")} ORDER BY due_at LIMIT 100`, [now])).map(recordOf);
   }
 
   // Leads in WAITING_FOR_SUBORDINATES with something to do -- a question open to them, a part's hand-in waiting for their
@@ -121,7 +122,7 @@ export class ClarificationRepository {
     const rows = await this.db.query(
       `SELECT l.account_id, l.id, EXISTS (SELECT 1 FROM workforce.assignments p WHERE p.account_id = l.account_id AND p.parent_id = l.id AND p.state = 'AWAITING_ACCEPTANCE') AS review
        FROM workforce.assignments l
-       WHERE l.state = 'WAITING_FOR_SUBORDINATES'
+       WHERE l.state = 'WAITING_FOR_SUBORDINATES' AND ${notDeleting("l.account_id")}
          AND NOT EXISTS (SELECT 1 FROM workforce.runs r WHERE r.account_id = l.account_id AND r.assignment_id = l.id AND r.state IN ('requested', 'waiting_for_resources', 'unschedulable', 'starting', 'running', 'unknown'))
          AND (EXISTS (SELECT 1 FROM workforce.clarifications c WHERE c.account_id = l.account_id AND c.addressee_assignment_id = l.id AND c.state = 'open' AND c.addressee = 'lead')
               OR EXISTS (SELECT 1 FROM workforce.assignments p WHERE p.account_id = l.account_id AND p.parent_id = l.id AND p.state = 'AWAITING_ACCEPTANCE')

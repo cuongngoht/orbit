@@ -615,4 +615,26 @@ print(len(pids), err)
     await assert.rejects(provider.prepareWorkspace(idsB(), "asg-b2", 256), /archived/);
     assert.equal((await provider.provisionEmployee(idsB(), { deskMiB: 256, cacheMiB: 0 })).state, "FAILED");
   });
+
+  // A COMPANY DELETED (ADR 0068): the account whose employee was archived (a frozen desk), whose workspaces were left and
+  // whose teams' rooms hold files. Another account's are as they were.
+  test("everything of one account goes -- a frozen desk, a workspace nobody removed, its teams' rooms -- once no attempt of it has a container; asked again it is gone; another account's stays, and a new desk can be made there", async () => {
+    const at = async (p: string) => await lab.allocator.storage.subdirs(p);
+    const [a, b] = [idsA(), idsB()];
+    const kept = (await at(`accounts/${a.orbitId}/employees`)).sort();
+    const c = { orbitId: b.orbitId, employeeId: randomUUID(), sandboxId: randomUUID() };
+    assert.equal((await provider.provisionEmployee(c, { deskMiB: 256, cacheMiB: 64 })).state, "READY");
+    await provider.prepareWorkspace(c, "asg-left", 256);
+    const running = await provider.startAttempt(spec(c, "run-left:1", "asg-left"));
+    const refused = await provider.deleteAccount(b.orbitId);
+    assert.deepEqual([refused.gone, /container\(s\) of this company's attempts still exist/.test(refused.detail)], [false, true], refused.detail);
+    assert.equal((await provider.remove(running)).gone, true);
+    assert.ok((await at(`accounts/${b.orbitId}/employees`)).length >= 2 && (await at(`accounts/${b.orbitId}/teams`)).length >= 2);
+    const gone = await provider.deleteAccount(b.orbitId);
+    assert.equal(gone.gone, true, gone.detail);
+    assert.ok(!(await at("accounts")).includes(b.orbitId));
+    assert.equal((await provider.deleteAccount(b.orbitId)).gone, true);
+    assert.deepEqual((await at(`accounts/${a.orbitId}/employees`)).sort(), kept);
+    assert.equal((await provider.provisionEmployee({ ...c, sandboxId: randomUUID() }, { deskMiB: 256, cacheMiB: 0 })).state, "READY", "nothing of the old one is in its way");
+  });
 });

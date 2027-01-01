@@ -18,9 +18,12 @@ import { PolicyService } from "../../../modules/governance/policy.service.js";
 import { ResourcesService } from "../../execution/application/resources.service.js";
 import type { RuntimeHostProbe } from "../../execution/infrastructure/sandbox/runtime-security-wire.js";
 import { isUuid, SecurityRepository, type IncidentRecord } from "../infrastructure/security.repository.js";
+import { enterCompany } from "../../shared/infrastructure/company-gate.js";
 import { appendEvents } from "../../shared/infrastructure/outbox.js";
 
 const DAY = 86_400_000;
+// About an employee and their work: the company's, not one of a person's chat or research.
+const isCompanys = (i: IncidentRecord): boolean => i.employeeId !== null || i.assignmentId !== null || i.missionId !== null;
 
 @Injectable()
 export class RuntimeSecurityService {
@@ -171,6 +174,7 @@ export class RuntimeSecurityService {
     const by = labelOf(ctx.principal);
     const updated = await this.db.tx(async () => {
       const was = await this.repo.incident(accountId, id);
+      if (was !== null && isCompanys(was.incident)) await enterCompany(this.db, accountId);
       const r = await this.repo.review(accountId, id, expectedVersion, req.decision, req.note, by, at);
       if (r === null) return null;
       await this.holdLifted(accountId, was?.incident ?? null, r, by);

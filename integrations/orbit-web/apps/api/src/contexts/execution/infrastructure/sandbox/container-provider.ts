@@ -64,6 +64,10 @@ export class ContainerSandboxProvider implements SandboxProvider {
     return this.allocator.deleteEmployee(ids);
   }
 
+  deleteAccount(orbitId: string): Promise<{ gone: boolean; detail: string }> {
+    return this.allocator.deleteAccount(orbitId);
+  }
+
   measure(ids: SandboxIds): Promise<AreaState[]> {
     return this.allocator.measure(ids);
   }

@@ -6,7 +6,7 @@
 // Then the company's integrations (AI connections, repository connectors, MCP servers, mailboxes: each as it stands, with
 // where it is connected), its execution defaults (the workforce page's own dialog), its resources and budgets (the same
 // section Settings shows) and the policies it is held to (kept in Governance). Every change is a person's, decided by the
-// account's policy and recorded; nothing here is copied into an employee.
+// account's policy and recorded; nothing here is copied into an employee. Deleting the whole company is in Settings (0.9.1).
 import { Badge, Button, Input, Link, MessageBar, MessageBarBody, Spinner, Tab, TabList, Text, makeStyles } from "@fluentui/react-components";
 import { Add16Regular, Archive16Regular, ShieldLock16Regular } from "@fluentui/react-icons";
 import { ACCESS_CONNECTOR_LABELS, ACCESS_CONNECTORS, type AccessConnector, type CompanyAccess, type RepositoryCatalogEntry, type RepositoryList, type Roster, type SourcesStatus } from "@orbit-web/contracts";
@@ -261,6 +261,9 @@ export function CompanySettingsPage({ section, go }: { section: string | null; g
           <RegisterRepositories catalog={access.data.repositories} onChanged={access.reload} />
         </>
       )}
+      <Text size={200} className={o.muted}>
+        {t("office.company.delete.ask")} <Link href={settingsHref("company")}>{t("office.company.delete.link")}</Link>
+      </Text>
     </div>
   );
 }

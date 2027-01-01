@@ -21,6 +21,7 @@ import type {
   ObjectiveProposalState,
   WorkProposalView,
 } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
@@ -479,7 +480,7 @@ export class ObjectivesRepository {
     const rows = await this.db.query(
       `SELECT account_id, id, next_eval_at
          FROM objectives.objectives
-        WHERE state = 'active' AND cadence <> 'manual' AND next_eval_at IS NOT NULL AND next_eval_at <= $1
+        WHERE state = 'active' AND cadence <> 'manual' AND next_eval_at IS NOT NULL AND next_eval_at <= $1 AND ${notDeleting("objectives.account_id")}
         ORDER BY next_eval_at ASC, id ASC
         LIMIT $2`,
       [now.toISOString(), limit],

@@ -604,6 +604,12 @@ export class RunBindingStore {
     await this.db.query("UPDATE run_bindings SET ended_at = $2 WHERE run_id = $1 AND ended_at IS NULL", [runId, at]);
   }
 
+  // (0.9.1) Every run of the account's company -- its employees' attempts and its CEO's answers, never a chat or research:
+  // from now on its token opens nothing.
+  async endCompanys(accountId: string, at: string): Promise<number> {
+    return this.db.run("UPDATE run_bindings SET ended_at = $2 WHERE account_id = $1 AND kind IN ('assignment', 'executive') AND ended_at IS NULL", [accountId, at]);
+  }
+
   // At a start nothing runs: every binding still open is ended.
   async endAll(at: string): Promise<number> {
     return this.db.run("UPDATE run_bindings SET ended_at = $1 WHERE ended_at IS NULL", [at]);
@@ -764,6 +770,12 @@ export class ApprovalStore {
   // settles, so that whatever waits on one hears it ended without anybody reading it.
   async due(now: string, limit: number): Promise<ApprovalRecord[]> {
     return (await this.db.query("SELECT * FROM approvals WHERE state IN ('pending', 'granted') AND expires_at <= $1 ORDER BY expires_at, id LIMIT $2", [now, limit])).map(approvalOf);
+  }
+
+  // (0.9.1) What the account's company asked and nobody carried out yet: everything but what a chat or a research workspace
+  // of a person's asked (those name their workspace).
+  async openCompanys(accountId: string, limit: number): Promise<ApprovalRecord[]> {
+    return (await this.db.query("SELECT * FROM approvals WHERE account_id = $1 AND workspace_id IS NULL AND state IN ('pending', 'granted') ORDER BY requested_at, id LIMIT $2", [accountId, limit])).map(approvalOf);
   }
 }
 

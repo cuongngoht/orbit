@@ -4,6 +4,7 @@
 // a worker that lost its lease -- or a run replaced by a newer attempt -- changes nothing.
 import { Inject, Injectable } from "@nestjs/common";
 import type { ExecutionProfile, RanCommand, ResourceEvidence, RunPurpose, RunState, SandboxAttestation, SchedulingClass, UsageView } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import type { AttemptHandle } from "../application/sandbox.port.js";
 
@@ -238,6 +239,7 @@ export class RunRepository {
            WHERE r2.account_id = a.account_id AND r2.assignment_id = a.id
              AND r2.state = ANY($2::text[])
          )
+         AND ${notDeleting("a.account_id")}
        ORDER BY a.updated_at LIMIT $3`,
       [[...TERMINAL_RUN_STATES], [...ACTIVE_OR_PENDING_RUN_STATES], limit],
     );
@@ -257,6 +259,7 @@ export class RunRepository {
            WHERE r.account_id = a.account_id AND r.assignment_id = a.id
              AND (r.fence = a.fence OR r.state = ANY($2::text[]))
          )
+         AND ${notDeleting("a.account_id")}
        ORDER BY a.updated_at LIMIT $3`,
       [graceSeconds, [...ACTIVE_OR_PENDING_RUN_STATES], limit],
     );
@@ -275,6 +278,7 @@ export class RunRepository {
            WHERE r.account_id = a.account_id AND r.assignment_id = a.id
              AND r.state = ANY($1::text[])
          )
+         AND ${notDeleting("a.account_id")}
        ORDER BY a.updated_at LIMIT $2`,
       [[...ACTIVE_OR_PENDING_RUN_STATES], limit],
     );
@@ -301,6 +305,15 @@ export class RunRepository {
   async requestStopOf(orbitId: string, runId: string, reason: string): Promise<boolean> {
     const r = await this.db.one("UPDATE workforce.runs SET stop_requested = $3, updated_at = $4 WHERE account_id = $1 AND id = $2 AND state IN ('starting', 'running') AND stop_requested IS NULL RETURNING id", [orbitId, runId, reason, new Date().toISOString()]);
     return r !== null;
+  }
+
+  // (0.9.1) Every attempt of the account's ends: what never started is cancelled here, and a live one is asked to stop (the
+  // first reason stays). Whether any was.
+  async endAll(orbitId: string, reason: string): Promise<boolean> {
+    const at = new Date().toISOString();
+    const waiting = await this.db.run("UPDATE workforce.runs SET state = 'cancelled', detail = $3, waiting_reason = NULL, waiting_code = NULL, ended_at = $4, updated_at = $4, version = version + 1 WHERE account_id = $1 AND state = ANY($2)", [orbitId, [...PENDING_RUN_STATES], reason, at]);
+    const live = await this.db.run("UPDATE workforce.runs SET stop_requested = $2, updated_at = $3 WHERE account_id = $1 AND state IN ('starting', 'running') AND stop_requested IS NULL", [orbitId, reason, at]);
+    return waiting + live > 0;
   }
 
   // The live attempts of an account (of one employee, when named) nobody asked to stop yet.

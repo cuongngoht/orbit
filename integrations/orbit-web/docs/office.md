@@ -470,6 +470,22 @@ lead sends back is not in its next `/input`; the part keeps its `/work` and work
   - reviews, with their notes;
   - Orbit's notices.
 
+### A company being deleted (Workforce)
+
+`[*] → stopping → volumes → files → records → (gone)`, and no way back (0.9.1, [ADR
+0068](../../../docs/adr/0068-orbit-web-0-9-1-a-company-is-deleted-whole.md)). It stands on the office's own row
+(`workforce.offices.deletion_*`), and one durable job of the account's own (`office.delete`) goes on with it, through a
+storage that does not answer and a server that stops. `CompanyDeletionService` has the steps.
+
+- **The gate** (`shared/infrastructure/company-gate.ts`): each command of the office enters first, and is refused (409
+  `company_deleting`) once its company is being deleted. Only Orbit Web itself goes on.
+- **The fence** (`infra/db/company-fence.ts`): whatever works by the clock asks `notDeleting(account)` in the statement that
+  chooses its next piece of work. Something new that works by the clock asks it too.
+- **The tables** (`workforce/domain/company-tables.ts`): each table with an `account_id` is the company's, in the order it is
+  emptied in, or kept. `company-tables.spec` reads the database's catalog and fails for one that is neither.
+- **The files** (`workforce/application/company-files.port.ts`): each keeper of files on the control plane's disk removes the
+  company's.
+
 ### An employee (Workforce)
 
 ```mermaid

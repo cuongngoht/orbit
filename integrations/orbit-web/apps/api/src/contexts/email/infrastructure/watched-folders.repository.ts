@@ -6,6 +6,7 @@
 // of it is its state alone.
 import { Inject, Injectable } from "@nestjs/common";
 import type { EmailConnectionState, EmailProviderKind, SourceMailboxView } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db } from "../../../infra/db/db.js";
 
 const s = (v: unknown): string => String(v);
@@ -104,7 +105,7 @@ export class WatchedFolderRepository {
       `SELECT DISTINCT w.account_id, w.connection_id FROM email.watched_folders w
          JOIN automation.event_sources src ON src.account_id = w.account_id AND src.id = w.source_id
          JOIN email.connections c ON c.account_id = w.account_id AND c.id = w.connection_id
-        WHERE src.state <> 'retired' AND c.state = 'connected' AND c.can_read
+        WHERE src.state <> 'retired' AND c.state = 'connected' AND c.can_read AND ${notDeleting("w.account_id")}
         ORDER BY w.account_id, w.connection_id`,
     );
     return rows.map((r) => ({ accountId: s(r.account_id), connectionId: s(r.connection_id) }));

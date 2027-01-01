@@ -2,7 +2,7 @@
 // grants and templates, and the company's departments -- said when one could not be read; a record's state and its
 // revisions; the confirmation an act that cannot be undone asks first; what an act on a record of a list answered, shown
 // over an older copy of it; a new record put where the list keeps it; and a time a line holds until.
-import { Badge, Button, Field, Input, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Spinner, Text } from "@fluentui/react-components";
+import { Badge, Button, Field, Input, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Spinner, Text, mergeClasses } from "@fluentui/react-components";
 import type { AutomationGrantView, EventSourceView, MissionTemplateView, OfficeOperations, TriggerRuleView } from "@orbit-web/contracts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useResource } from "../../hooks/useResource";
@@ -173,9 +173,9 @@ export function RevisionsToggle({ children }: { children: ReactNode }) {
 
 // ---- an act that cannot be undone, asked first -----------------------------------------------------------------------
 
-// The question takes the focus where it opens -- its reason, or else the way out of it, never the act itself -- and gives
-// it back, when it closes, to what held it before it was asked, if that is still on the page and the focus went nowhere
-// else meanwhile. (What held it is read as the question is first drawn, before the page changes around it.)
+// The question is seen whole where it opens and takes the focus -- its reason, or else the way out of it, never the act
+// itself -- and gives it back, when it closes, to what held it before it was asked, if that is still on the page and the
+// focus went nowhere else meanwhile. (What held it is read as the question is first drawn, before the page changes around it.)
 export function Confirm({
   title,
   body,
@@ -184,6 +184,8 @@ export function Confirm({
   onConfirm,
   onCancel,
   reason,
+  typed,
+  danger = false,
 }: {
   title: string;
   body: string;
@@ -193,30 +195,38 @@ export function Confirm({
   onCancel: () => void;
   // A reason the act is recorded with (required: the confirmation waits for one).
   reason?: { label: MessageKey; value: string; maxLength: number; onChange: (v: string) => void };
+  // (0.9.1) What is typed back before the act may be confirmed, `right` once it is: the name of what it is about to take.
+  typed?: { label: string; value: string; maxLength: number; right: boolean; onChange: (v: string) => void };
+  // An act that destroys: its button is red.
+  danger?: boolean;
 }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
-  const reasonInput = useRef<HTMLInputElement>(null);
+  const field = typed ?? (reason === undefined ? null : { label: t(reason.label), value: reason.value, maxLength: reason.maxLength, right: reason.value.trim() !== "", onChange: reason.onChange });
+  const held = busy || field?.right === false;
+  const input = useRef<HTMLInputElement>(null);
   const way = useRef<HTMLButtonElement>(null);
+  const whole = useRef<HTMLElement>(null);
   const [before] = useState<Element | null>(() => document.activeElement);
   useEffect(() => {
-    (reasonInput.current ?? way.current)?.focus();
+    (input.current ?? way.current)?.focus();
+    whole.current?.scrollIntoView?.({ block: "nearest" });
     return () => {
       const now = document.activeElement;
       if (before instanceof HTMLElement && before !== document.body && before.isConnected && (now === null || now === document.body)) before.focus();
     };
   }, [before]);
   return (
-    <section className={o.form} aria-label={title}>
+    <section ref={whole} className={o.form} aria-label={title}>
       <Text weight="semibold">{title}</Text>
       <Text size={200}>{body}</Text>
-      {reason !== undefined && (
-        <Field label={t(reason.label)} required>
-          <Input ref={reasonInput} value={reason.value} maxLength={reason.maxLength} onChange={(_, v) => reason.onChange(v.value)} />
+      {field !== null && (
+        <Field label={field.label} required>
+          <Input ref={input} value={field.value} maxLength={field.maxLength} onChange={(_, v) => field.onChange(v.value)} />
         </Field>
       )}
       <div className={o.row}>
-        <Button appearance="primary" className={o.touch} disabled={busy || (reason !== undefined && reason.value.trim() === "")} onClick={onConfirm}>
+        <Button appearance="primary" className={mergeClasses(o.touch, danger && !held && o.dangerButton)} disabled={held} onClick={onConfirm}>
           {confirm}
         </Button>
         <Button ref={way} className={o.touch} disabled={busy} onClick={onCancel}>

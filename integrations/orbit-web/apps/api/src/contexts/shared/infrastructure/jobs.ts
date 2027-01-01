@@ -24,6 +24,7 @@
 // retention sweep after a while; a dead one stays until it is requeued.
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { redactSecrets } from "../../../infra/security/redact.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
@@ -63,6 +64,9 @@ export type JobOutcome = undefined | { deferUntil: string };
 
 export interface JobHandler {
   kind: string;
+  // (0.9.1) Whose work it is: the company's, unless it says it is the account's own. Nothing of a company being deleted is
+  // begun (company-fence.ts), and its jobs go with it; the account's own go on.
+  of?: "account";
   // The longest one try may take; the lease is longer.
   deadlineMs: number;
   maxAttempts?: number;
@@ -85,6 +89,8 @@ const LEASE_MARGIN_MS = 30_000;
 // How long a shutdown waits for tries still running (one given up on may ignore its abort).
 const SHUTDOWN_GRACE_MS = 10_000;
 const KIND = /^[a-z][a-z0-9_.-]{0,63}$/;
+// A job somebody here may begin: one of the account's own kinds ($2), or any of a company nobody is deleting.
+const THEIRS_TO_RUN = `(kind = ANY($2) OR ${notDeleting("jobs.account_id")})`;
 // (The table allows twice as much: its check reads the payload as PostgreSQL prints it, with spaces.)
 const MAX_PAYLOAD_BYTES = 8192;
 
@@ -137,6 +143,11 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
   // Every kind of work somebody here does.
   kinds(): string[] {
     return [...this.handlers.keys()];
+  }
+
+  // Those that are the account's own, never its company's.
+  accountKinds(): string[] {
+    return [...this.handlers.values()].filter((h) => h.of === "account").map((h) => h.kind);
   }
 
   onApplicationBootstrap(): void {
@@ -196,6 +207,25 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
     return n;
   }
 
+  // (0.9.1) How many of the account's company's are in a worker's hands now: none is begun of a company being deleted, and
+  // those that had begun before are left to end.
+  async companysUnderWay(accountId: string): Promise<number> {
+    const row = await this.db.one("SELECT count(*) AS n FROM workforce.jobs WHERE account_id = $1 AND state = 'leased' AND lease_until > now() AND kind <> ALL($2)", [accountId, this.accountKinds()]);
+    return Number(row?.n ?? 0);
+  }
+
+  // (0.9.1) Work that must never be left undone, and does no harm done twice at once: its job is due again now, with every
+  // attempt, whatever became of it -- and, `taken`, even out of the hands of a worker (a process that is gone, at a start).
+  async beginAgain(accountId: string, kind: string, dedupKey: string, taken = false): Promise<boolean> {
+    const n = await this.db.run(
+      `UPDATE workforce.jobs SET state = 'ready', attempts = 0, run_at = now(), lease_token = NULL, lease_until = NULL, finished_at = NULL, updated_at = now()
+        WHERE account_id = $1 AND kind = $2 AND dedup_key = $3 AND state = ANY($4)`,
+      [accountId, kind, dedupKey, ["done", "dead", "cancelled", ...(taken ? ["leased"] : [])]],
+    );
+    if (n > 0) this.db.afterCommit(() => this.kick());
+    return n > 0;
+  }
+
   async get(accountId: string, id: string): Promise<JobRecord | null> {
     const row = await this.db.one("SELECT * FROM workforce.jobs WHERE account_id = $1 AND id = $2", [accountId, id]);
     return row === null ? null : jobOf(row);
@@ -249,7 +279,7 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
     for (;;) {
       await this.sweeping;
       await Promise.allSettled([...this.running]);
-      const row = await this.db.one("SELECT count(*) AS n FROM workforce.jobs WHERE kind = ANY($1) AND ((state IN ('ready', 'retry_wait') AND run_at <= now()) OR state = 'leased')", [[...this.handlers.keys()]]);
+      const row = await this.db.one("SELECT count(*) AS n FROM workforce.jobs WHERE kind = ANY($1) AND ((state IN ('ready', 'retry_wait') AND run_at <= now()) OR state = 'leased') AND " + THEIRS_TO_RUN, [[...this.handlers.keys()], this.accountKinds()]);
       if (Number(row?.n ?? 0) === 0 && this.running.size === 0) return;
       if (Date.now() > until) throw new Error("jobs are still due or under way");
       this.kick();
@@ -279,13 +309,13 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
     const rows = await this.db.query(
       `WITH due AS (
          SELECT id, kind, state AS was FROM workforce.jobs
-         WHERE kind = ANY($1) AND ((state IN ('ready', 'retry_wait') AND run_at <= now()) OR (state = 'leased' AND lease_until < now() AND attempts < max_attempts))
-         ORDER BY run_at, id LIMIT $2 FOR UPDATE SKIP LOCKED
-       ), lease AS (SELECT * FROM unnest($1::text[], $3::double precision[]) AS l(kind, secs))
+         WHERE kind = ANY($1) AND ((state IN ('ready', 'retry_wait') AND run_at <= now()) OR (state = 'leased' AND lease_until < now() AND attempts < max_attempts)) AND ${THEIRS_TO_RUN}
+         ORDER BY run_at, id LIMIT $3 FOR UPDATE SKIP LOCKED
+       ), lease AS (SELECT * FROM unnest($1::text[], $4::double precision[]) AS l(kind, secs))
        UPDATE workforce.jobs j SET state = 'leased', lease_token = gen_random_uuid(), lease_until = now() + make_interval(secs => lease.secs),
          attempts = j.attempts + 1, updated_at = now()
        FROM due JOIN lease ON lease.kind = due.kind WHERE j.id = due.id RETURNING j.*, due.was`,
-      [kinds, limit, leaseSecs],
+      [kinds, this.accountKinds(), limit, leaseSecs],
     );
     return rows.map((r) => ({ job: jobOf(r), token: String(r.lease_token), reclaimed: String(r.was) === "leased" || r.uncertain === true }));
   }
@@ -297,10 +327,10 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
     for (;;) {
       const reaped = await this.db.tx(async () => {
         const row = await this.db.one(
-          `UPDATE workforce.jobs SET state = 'dead', lease_token = NULL, lease_until = NULL, updated_at = now(), last_error = $2, uncertain = true
-           WHERE id = (SELECT id FROM workforce.jobs WHERE kind = ANY($1) AND state = 'leased' AND lease_until < now() AND attempts >= max_attempts ORDER BY lease_until, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+          `UPDATE workforce.jobs SET state = 'dead', lease_token = NULL, lease_until = NULL, updated_at = now(), last_error = $3, uncertain = true
+           WHERE id = (SELECT id FROM workforce.jobs WHERE kind = ANY($1) AND state = 'leased' AND lease_until < now() AND attempts >= max_attempts AND ${THEIRS_TO_RUN} ORDER BY lease_until, id LIMIT 1 FOR UPDATE SKIP LOCKED)
            RETURNING *`,
-          [kinds, why],
+          [kinds, this.accountKinds(), why],
         );
         if (row === null) return false;
         await this.recordDead(jobOf(row), why);

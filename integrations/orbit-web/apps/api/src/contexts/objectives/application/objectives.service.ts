@@ -26,6 +26,7 @@ import { accepted } from "../../../common/errors.js";
 import { Db } from "../../../infra/db/db.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, invalid, missing, stale } from "../../shared/domain.js";
+import { enterCompany } from "../../shared/infrastructure/company-gate.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { MissionsService } from "../../work/application/missions.service.js";
 import { keyResultProgress, nextEvaluationAt, objectiveProgress, objectiveStatus } from "../domain/progress.js";
@@ -82,6 +83,7 @@ export class ObjectivesService {
     const at = now.toISOString();
     const nextEval = nextEvaluationAt(req.cadence, req.state, now);
     await this.db.tx(async () => {
+      await enterCompany(this.db, orbitId);
       // The account's audit chain first, then the office's version: every transaction takes them in that order.
       await this.governance.holdChain(actor);
       await this.repo.insertObjective({
@@ -122,6 +124,7 @@ export class ObjectivesService {
     const cadenceOrStateChanged = nextState !== existing.state || nextCadence !== existing.cadence;
     const nextEval = cadenceOrStateChanged ? nextEvaluationAt(nextCadence, nextState, now) : existing.nextEvalAt;
     await this.db.tx(async () => {
+      await enterCompany(this.db, orbitId);
       // The account's audit chain first, then the office's version: every transaction takes them in that order.
       await this.governance.holdChain(actor);
       const ok = await this.repo.updateObjective(orbitId, id, expectedVersion, {
@@ -159,6 +162,7 @@ export class ObjectivesService {
     const krId = randomUUID();
     const progressPct = keyResultProgress(req.direction, req.startValue, req.targetValue, req.currentValue);
     await this.db.tx(async () => {
+      await enterCompany(this.db, orbitId);
       // The account's audit chain first, then the office's version: every transaction takes them in that order.
       await this.governance.holdChain(actor);
       await this.repo.insertKeyResult({
@@ -204,6 +208,7 @@ export class ObjectivesService {
     const progressPct = keyResultProgress(direction, startValue, targetValue, kr.currentValue);
     const now = new Date();
     await this.db.tx(async () => {
+      await enterCompany(this.db, orbitId);
       // The account's audit chain first, then the office's version: every transaction takes them in that order.
       await this.governance.holdChain(actor);
       const ok = await this.repo.updateKeyResult(orbitId, objectiveId, krId, expectedVersion, {
@@ -234,6 +239,7 @@ export class ObjectivesService {
     await this.governance.authorize(actor, "objective.manage", objectiveId, { objective: objectiveId });
     const now = new Date();
     await this.db.tx(async () => {
+      await enterCompany(this.db, orbitId);
       // The account's audit chain first, then the office's version: every transaction takes them in that order.
       await this.governance.holdChain(actor);
       await this.repo.deleteKeyResult(orbitId, objectiveId, krId);
@@ -259,6 +265,7 @@ export class ObjectivesService {
     const at = now.toISOString();
     const progressPct = keyResultProgress(kr.direction, kr.startValue, kr.targetValue, req.value);
     await this.db.tx(async () => {
+      await enterCompany(this.db, orbitId);
       // The account's audit chain first, then the office's version: every transaction takes them in that order.
       await this.governance.holdChain(actor);
       await this.repo.updateKeyResultMeasurement(orbitId, krId, req.value, progressPct, at);
@@ -290,6 +297,7 @@ export class ObjectivesService {
     const id = randomUUID();
     const at = new Date().toISOString();
     await this.db.tx(async () => {
+      await enterCompany(this.db, orbitId);
       // The account's audit chain first, then the office's version: every transaction takes them in that order.
       await this.governance.holdChain(actor);
       await this.repo.insertProposal({
@@ -348,6 +356,7 @@ export class ObjectivesService {
     const nextState = req.decision === "accept" ? "accepted" : req.decision === "reject" ? "rejected" : "withdrawn";
     const at = new Date().toISOString();
     await this.db.tx(async () => {
+      await enterCompany(this.db, orbitId);
       // The account's audit chain first, then the office's version: every transaction takes them in that order.
       await this.governance.holdChain(actor);
       const ok = await this.repo.settleProposal(orbitId, objectiveId, proposalId, expectedVersion, {

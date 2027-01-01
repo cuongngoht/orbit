@@ -46,7 +46,7 @@ export class TodayBriefingMaker implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    this.jobs.register({ kind: TODAY_BRIEFING_JOB, deadlineMs: 60_000, handle: (job) => this.make(job.accountId) });
+    this.jobs.register({ kind: TODAY_BRIEFING_JOB, of: "account", deadlineMs: 60_000, handle: (job) => this.make(job.accountId) });
   }
 
   // Gives every account whose briefing is due its job. The key is the briefing's, and the hour's: a job that died does not

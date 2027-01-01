@@ -15,7 +15,7 @@ import type { ProcessPort } from "../../../../infra/process/process.port.js";
 import { EXPERIENCE_FILES_PER_READ, EXPERIENCE_FILES_PER_REMOVAL, type AreaState, type AttemptEvidence, type AttemptHandle, type AttemptSpec, type AttemptStatus, type DeskCleaned, type DeskCleanOrder, type DeskListing, type DeskRead, type ExecRequest, type ExecResult, type ExperienceFile, type ExperiencePut, type ExperienceRemoved, type FileEntry, type HostCapabilities, type ProvisionResult, type RepositoryClone, type RepositoryCloned, type RepositoryPromoted, type RepositoryPromotion, type RepositorySynced, type RepositoryTransfer, type SandboxIds } from "../../application/sandbox.port.js";
 import type { SandboxProvider } from "../../application/sandbox.port.js";
 import { AllocatorError, CHANGED_PATHS, checkAttemptSpec, checkBranch, checkCommitter, checkDeskOrder, checkExperienceContent, checkExperienceIds, checkInputName, checkPromotion, checkQuotas, checkRepositoryClones, checkSandboxIds, checkToolPath, checkTransfer, clonedOf, cutShort, deniedOf, deskRefusal, experienceFileOf, experienceRefused, failedOf, failedPublish, FILE_ROOTS, FROZEN_REPOSITORIES, frozenDesk, intIn, KEPT_APART, markerOf, MAX_FILE_BYTES, movedSince, ownPhase, partWayOf, promotedOf, promotionRefused, promotionRefusalOf, PUBLISH_MARKER, seededAtOf, syncedOf, syncRefused, syncRefusalOf, unreadableTree, type Committer, type PublishRefusal, type PublishResult, type WireExperienceFile } from "./allocator-protocol.js";
-import { attemptHash, cacheArea, checkDispatchKey, checkId, connectionSubpath, deskArea, employeeDir, experienceArea, repositoryDir, REPOSITORY_GIT, sandboxMeta, SCRATCH_DIRS, scratchArea, teamArea, workspaceMeta, assignmentDir, type EmployeeIds } from "./ids.js";
+import { accountDir, attemptHash, cacheArea, checkDispatchKey, checkId, connectionSubpath, deskArea, employeeDir, experienceArea, repositoryDir, REPOSITORY_GIT, sandboxMeta, SCRATCH_DIRS, scratchArea, teamArea, workspaceMeta, assignmentDir, type EmployeeIds } from "./ids.js";
 import { deskScript, experienceScript, nodeScript, repositoryScript, syncScript } from "../../../../allocator/scripts/node-scripts.js";
 
 const MiB = 1024 * 1024;
@@ -257,6 +257,12 @@ export class ProcessSandboxProvider implements SandboxProvider {
     const dir = this.at(employeeDir(ids));
     rmSync(dir, { recursive: true, force: true });
     return existsSync(dir) ? { gone: false, detail: "the employee's directory is still there" } : { gone: true, detail: "the employee's directory is gone (read back)" };
+  }
+
+  async deleteAccount(orbitId: string): Promise<{ gone: boolean; detail: string }> {
+    const dir = this.at(accountDir(orbitId));
+    rmSync(dir, { recursive: true, force: true });
+    return existsSync(dir) ? { gone: false, detail: "the company's directory is still there" } : { gone: true, detail: "the company's directory is gone (read back)" };
   }
 
   async removeWorkspace(idsIn: SandboxIds, assignmentIdIn: string): Promise<{ gone: boolean; detail: string }> {

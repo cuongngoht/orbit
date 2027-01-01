@@ -25,6 +25,7 @@ import { OfficeGovernance, type Actor } from "../../contexts/shared/application/
 import { conflictWith, invalid, missing, refused, unprocessable } from "../../contexts/shared/domain.js";
 import type { ConnectorTools, RunToolScope } from "../../contexts/execution/application/connector-tools.port.js";
 import type { ToolAnswer, ToolSpec } from "../../contexts/execution/application/tools.service.js";
+import type { CompanyFiles } from "../../contexts/workforce/application/company-files.port.js";
 import { FactoryRepository } from "../../contexts/factory/infrastructure/factory.repository.js";
 import { attestPostgresReadRole, pgSslConfig } from "./pg-attestation.js";
 import { functionsAllowed, relationsAllowed, validateReadOnlySql, type ReadStatement, type SqlAllowlistPolicy } from "./sql-allowlist.js";
@@ -159,7 +160,8 @@ export const alone = (text: string, values: unknown[]): { text: string; values: 
 export const tablesOf = (args: Record<string, unknown>): string[] => (Array.isArray(args.tables) ? args.tables.filter((t): t is string => typeof t === "string") : []);
 
 @Injectable()
-export class PgBrokerService implements OnModuleInit, OnModuleDestroy, ConnectorTools {
+export class PgBrokerService implements OnModuleInit, OnModuleDestroy, ConnectorTools, CompanyFiles {
+  readonly companyFiles = "the sign-ins of its databases";
   private readonly logger = new Logger("PgBroker");
   private readonly pools = new Map<string, PoolEntry>();
 
@@ -357,6 +359,14 @@ export class PgBrokerService implements OnModuleInit, OnModuleDestroy, Connector
     // Neither sign-in is of use to anybody any more: the reader's, nor the writer's where it was given one.
     for (const ref of [conn.credentialRef, ...writers.map((w) => String(w.credential_ref))]) this.credentials.remove(ref);
     this.accessHooks.changed(orbitId, { cause: `database:${conn.id}:archived` });
+  }
+
+  // (0.9.1) The sign-ins of every database the company was ever let read, and of those it may write to: gone before the
+  // rows that name them are.
+  async removeCompanys(orbitId: string): Promise<void> {
+    await this.evictForAccount(orbitId);
+    const named = await this.db.query("SELECT credential_ref FROM db_intelligence.connections WHERE account_id = $1 UNION SELECT credential_ref FROM db_intelligence.write_credentials WHERE account_id = $1", [orbitId]);
+    for (const r of named) this.credentials.remove(str(r.credential_ref));
   }
 
   // ---- governed read operations -------------------------------------------------------------------------------------

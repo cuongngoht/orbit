@@ -6,6 +6,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { IncidentActionView, IncidentCategory, IncidentDecision, IncidentSeverity, IncidentState, IncidentView, ProtectionEvidence, ProtectionState, RuntimeEventKind, RuntimeEventView, RuntimeOutcome, WatchedRunKind, WorkloadProtectionView } from "@orbit-web/contracts";
 import type { RuntimeControlId, RuntimeMode } from "@orbit-web/governance-core";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import type { WireProtection, WireSensor } from "../../execution/infrastructure/sandbox/runtime-security-wire.js";
 import type { Response } from "../domain/rules.js";
@@ -168,11 +169,13 @@ export class SecurityRepository {
 
   // The accounts of `ids` this database holds. An event of any other is nobody's here -- what an allocator remembers of
   // a database that was reset since -- and is dropped by the caller, never refused by the foreign key, which would fail
-  // the whole pull and replay it forever.
-  async knownAccounts(ids: readonly string[]): Promise<Set<string>> {
+  // the whole pull and replay it forever. `company`: whether it has one nobody is deleting -- what is heard late of an
+  // employee's run whose company went with it (0.9.1) is nobody's either.
+  async knownAccounts(ids: readonly string[]): Promise<Map<string, { company: boolean }>> {
     const asked = [...new Set(ids.filter((id) => isUuid(id)))];
-    if (asked.length === 0) return new Set();
-    return new Set((await this.db.query("SELECT id FROM app.accounts WHERE id = ANY($1::uuid[])", [asked])).map((row) => s(row.id)));
+    if (asked.length === 0) return new Map();
+    const rows = await this.db.query("SELECT a.id, EXISTS (SELECT 1 FROM workforce.offices o WHERE o.account_id = a.id AND o.deletion_id IS NULL) AS company FROM app.accounts a WHERE a.id = ANY($1::uuid[])", [asked]);
+    return new Map(rows.map((row) => [s(row.id), { company: row.company === true }]));
   }
 
   // Kept up to `cap` per run of what is information and, apart, up to `cap` of what is notable -- a flood of the one
@@ -277,7 +280,7 @@ export class SecurityRepository {
   // Incidents whose response is still owed, of every account, in turns: never tried first, then the longest since its
   // last try -- one that cannot finish never holds the place of another (the ingestion carries each out as its own).
   async dueResponses(limit: number): Promise<IncidentRecord[]> {
-    return (await this.db.query("SELECT * FROM security.incidents WHERE response_due ORDER BY response_tried_at NULLS FIRST, first_seen LIMIT $1", [limit])).map(incidentOf);
+    return (await this.db.query(`SELECT * FROM security.incidents WHERE response_due AND ${notDeleting("incidents.account_id")} ORDER BY response_tried_at NULLS FIRST, first_seen LIMIT $1`, [limit])).map(incidentOf);
   }
 
   async responseTried(accountId: string, id: string, at: string): Promise<void> {

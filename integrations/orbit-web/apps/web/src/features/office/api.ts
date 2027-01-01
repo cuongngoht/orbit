@@ -10,6 +10,7 @@ import type {
   ArchiveDepartmentRequest,
   CommandResult,
   CompanyAccess,
+  CompanyDeletionView,
   CreateMissionRequest,
   CreateScheduleRequest,
   DelegationGrantView,
@@ -118,6 +119,10 @@ export const office = {
   // Every employee's operational status with the company's and each department's counts, from one snapshot (0.8.2).
   operations: (cursor: string | null = null, signal?: AbortSignal) => get<OfficeOperations>(`/api/office/operations${query({ cursor })}`, signal),
   setUp: (body: SetUpOfficeRequest) => send<Office>("POST", "/api/office/setup", body),
+  // (0.9.1, ADR 0068) The company deleted by its owner: what goes with it, or how far that is; and the ask itself, its name
+  // typed back, against the version read.
+  companyDeletion: (signal?: AbortSignal) => get<CompanyDeletionView>("/api/office/deletion", signal),
+  deleteCompany: (version: number, confirmName: string) => send<CompanyDeletionView>("DELETE", "/api/office", { confirmName }, ifMatch(version)),
   createDepartment: (name: string) => send<Department>("POST", "/api/office/departments", { name }),
   renameDepartment: (d: Department, name: string) => send<Department>("PATCH", `/api/office/departments/${id(d.id)}`, { name }, ifMatch(d.version)),
   archiveDepartment: (d: Department, body: ArchiveDepartmentRequest) => send<Department>("POST", `/api/office/departments/${id(d.id)}/archive`, body, ifMatch(d.version)),
@@ -307,3 +312,6 @@ export function useOfficeRead<T>(load: Loader<T> | null, deps: unknown[], areas:
   }, []);
   return res;
 }
+
+// What deleting the company takes, or how far that is: read again at each of its steps, and once it is gone.
+export const useCompanyDeletion = (): Resource<CompanyDeletionView> => useOfficeRead((signal) => office.companyDeletion(signal), [], ["roster"]);

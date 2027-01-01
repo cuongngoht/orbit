@@ -28,7 +28,7 @@ const ceo = (over: Partial<NonNullable<ExecutiveState["ceo"]>> = {}): NonNullabl
   holding: null,
   ...over,
 });
-const available: ExecutiveState = { company: { id: "o1", name: "Chat Co" }, state: "available", ceo: ceo(), converse: { ok: true, code: null, reason: null }, assign: { ok: true, code: null, reason: null }, recruit: { ok: true, code: null, reason: null } };
+const available: ExecutiveState = { company: { id: "o1", name: "Chat Co", deleting: false }, state: "available", ceo: ceo(), converse: { ok: true, code: null, reason: null }, assign: { ok: true, code: null, reason: null }, recruit: { ok: true, code: null, reason: null } };
 
 const message = (over: Partial<ExecutiveMessage>): ExecutiveMessage => ({
   id: "m1",

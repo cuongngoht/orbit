@@ -497,11 +497,27 @@ describe("signed in: the workspace, as in Claude Code", () => {
     expect(within(sidebar).queryByRole("button", { name: "CEO Chat" })).toBeNull();
   });
 
+  test("a company being deleted has no CEO Chat, Desk or objectives to go to: their addresses lead to the office, which says how far it is", async () => {
+    const no = { ok: false, code: "company_deleting", reason: "This company is being deleted: nothing of it changes any more." };
+    window.location.hash = "#/ceo";
+    signedIn()
+      .on("GET", "/api/executive", () => ({ company: { id: "o1", name: "Chat Co", deleting: true }, state: "unavailable", ceo: null, converse: no, assign: no, recruit: no }))
+      .on("GET", "/api/office/deletion", () => ({ company: { id: "o1", name: "Chat Co", version: 3 }, holds: null, deletion: { step: "volumes", requestedAt: "2026-12-30T08:00:00.000Z", requestedBy: "owner:x", waiting: null } }));
+    render(<App />);
+    expect(await screen.findByRole("region", { name: "Chat Co is being deleted" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/office");
+    const sidebar = await screen.findByRole("navigation", { name: "Orbit" });
+    for (const name of ["CEO Chat", "CEO Desk", "Objectives"]) expect(within(sidebar).queryByRole("button", { name })).toBeNull();
+    expect(within(sidebar).getByRole("button", { name: "Office" })).toBeInTheDocument();
+    window.location.hash = "#/objectives";
+    await waitFor(() => expect(window.location.hash).toBe("#/office"));
+  });
+
   test("with a company and its CEO, CEO Chat is in the company section and opens its home", async () => {
     window.location.hash = "#/";
     signedIn()
       .on("GET", "/api/executive", () => ({
-        company: { id: "o1", name: "Chat Co" },
+        company: { id: "o1", name: "Chat Co", deleting: false },
         state: "available",
         ceo: { employeeId: EMP_ANA, name: "An", title: "Chief executive", employment: "active", appointment: { id: "ap1", revision: 1, state: "active", since: "2026-11-20T00:00:00.000Z" }, execution: { runtime: "claude", connectionId: null, connectionName: null, model: "claude-sonnet-5-5", effort: null, sources: { connection: "runtime", model: "employee", effort: "runtime" } }, holding: null },
         converse: { ok: true, code: null, reason: null },

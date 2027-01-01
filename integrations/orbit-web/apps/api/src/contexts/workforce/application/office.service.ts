@@ -396,7 +396,8 @@ export class OfficeService {
     const version = await this.outbox.version(orbitId);
     const asOf = new Date().toISOString();
     const decisions = countsOf(await openDecisionKinds(this.db, orbitId));
-    if (office === null) return { office: null, ceo: null, departments: [], cards: [], keys: new Map(), decisions, openMissions: new Map(), version, asOf };
+    // Of a company being deleted nobody works, and nothing waits for anybody: what is left of it is on its way out.
+    if (office === null || office.deletion !== null) return { office, ceo: null, departments: [], cards: [], keys: new Map(), decisions: countsOf([]), openMissions: new Map(), version, asOf };
     const records = await this.departments.list(orbitId);
     const incumbents = await this.appointments.incumbents(orbitId);
     const members = await this.departments.members(orbitId);

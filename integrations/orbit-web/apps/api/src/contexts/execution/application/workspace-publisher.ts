@@ -30,6 +30,7 @@
 // itself -- what its owner accepted is the hand-in -- and the employee's next work waits for nothing of it.
 import { Inject, Injectable, Optional, type OnModuleInit } from "@nestjs/common";
 import { isWorkforceId, type DeskKeptResult, type IntegrationEvent } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { redactSecrets } from "../../../infra/security/redact.js";
 import { systemActor, type Actor } from "../../shared/application/commands.js";
@@ -162,6 +163,7 @@ export class WorkspacePublisher implements OnModuleInit {
        ) w
        JOIN workforce.sandboxes s ON s.account_id = w.account_id AND s.employee_id = w.employee_id AND s.state IN ('READY', 'ARCHIVED')
        WHERE NOT EXISTS (SELECT 1 FROM workforce.jobs j WHERE j.account_id = w.account_id AND j.kind = $2 AND j.dedup_key = 'sweep:' || w.employee_id || ':' || $3)
+         AND ${notDeleting("w.account_id")}
        GROUP BY w.account_id, w.employee_id
        ORDER BY since, w.account_id, w.employee_id
        LIMIT 200`,

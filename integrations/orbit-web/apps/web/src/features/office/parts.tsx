@@ -104,6 +104,8 @@ export const useOfficeStyles = makeStyles({
     },
   },
   dangerMenuItem: { color: tokens.colorPaletteRedForeground1 },
+  // The button of an act that destroys, while it may be pressed.
+  dangerButton: { backgroundColor: tokens.colorPaletteRedBackground3, color: tokens.colorNeutralForegroundOnBrand, ":hover": { backgroundColor: tokens.colorPaletteRedBorderActive, color: tokens.colorNeutralForegroundOnBrand } },
   row: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: 0 },
   between: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", minWidth: 0 },
   stack: { display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 },

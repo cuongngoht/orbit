@@ -6,6 +6,7 @@
 // is asked.
 import { Inject, Injectable } from "@nestjs/common";
 import type { ActionKind } from "@orbit-web/governance-core";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Param, type Row } from "../../../infra/db/db.js";
 import type { AttemptState, DispatchIntentRecord, EffectStep, ExternalAttemptRecord, ExternalOperationKind, ExternalProposalRecord, IntentState, ProposalState } from "../domain/external-effects.js";
 import type { SeenPullRequest } from "../domain/pull-request.js";
@@ -202,7 +203,7 @@ export class EffectsRepository {
          JOIN workforce.missions m ON m.account_id = o.account_id AND m.id = o.mission_id
          JOIN workforce.assignments a ON a.account_id = o.account_id AND a.id = o.root_assignment_id
          LEFT JOIN LATERAL (SELECT c.candidate_tree FROM factory.checkpoints c WHERE c.account_id = o.account_id AND c.order_id = o.id ORDER BY c.created_at DESC, c.id DESC LIMIT 1) c ON true
-        WHERE p.state = 'approval_requested' AND p.operation_kind = 'pull_request'
+        WHERE p.state = 'approval_requested' AND p.operation_kind = 'pull_request' AND ${notDeleting("p.account_id")}
           AND (p.expires_at <= $1 OR o.state = 'CANCELLED' OR m.state IN ('cancelled', 'failed') OR a.state IN ('CANCELLING', 'CANCELLED', 'FAILED_FINAL') OR c.candidate_tree IS DISTINCT FROM p.payload->>'candidateTree'
                OR NOT EXISTS (SELECT 1 FROM factory.verification_receipts v WHERE v.account_id = p.account_id AND v.order_id = p.order_id AND v.candidate_tree = p.payload->>'candidateTree' AND v.verdict = 'PASS'))
         ORDER BY p.seq LIMIT $2`,
@@ -251,7 +252,7 @@ export class EffectsRepository {
   async due(now: string, limit: number): Promise<{ orbitId: string; id: string }[]> {
     const rows = await this.db.query(
       `SELECT i.account_id, i.id FROM factory.dispatch_intents i JOIN app.accounts a ON a.id = i.account_id AND a.status = 'active'
-        WHERE i.due_at <= $1 ORDER BY i.due_at, i.id LIMIT $2`,
+        WHERE i.due_at <= $1 AND ${notDeleting("i.account_id")} ORDER BY i.due_at, i.id LIMIT $2`,
       [now, limit],
     );
     return rows.map((r) => ({ orbitId: str(r.account_id), id: str(r.id) }));
@@ -266,7 +267,7 @@ export class EffectsRepository {
 
   // Whose accounts have any (but for those that were suspended).
   async accountsUnderWay(): Promise<string[]> {
-    const rows = await this.db.query("SELECT DISTINCT i.account_id FROM factory.dispatch_intents i JOIN app.accounts a ON a.id = i.account_id AND a.status = 'active' WHERE i.state IN ('pending', 'in_flight', 'unknown') AND i.step IN ('branch', 'pull_request')");
+    const rows = await this.db.query(`SELECT DISTINCT i.account_id FROM factory.dispatch_intents i JOIN app.accounts a ON a.id = i.account_id AND a.status = 'active' WHERE i.state IN ('pending', 'in_flight', 'unknown') AND i.step IN ('branch', 'pull_request') AND ${notDeleting("i.account_id")}`);
     return rows.map((r) => str(r.account_id));
   }
 

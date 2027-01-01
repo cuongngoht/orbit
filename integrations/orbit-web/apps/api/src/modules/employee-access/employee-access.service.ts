@@ -14,6 +14,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { checkUpdateEmployeeAccess, type EmployeeAccess } from "@orbit-web/contracts";
 import { accepted } from "../../common/errors.js";
 import type { Actor } from "../../contexts/shared/application/commands.js";
+import { enterCompany } from "../../contexts/shared/infrastructure/company-gate.js";
 import { missing, refused } from "../../contexts/shared/domain.js";
 import { Db } from "../../infra/db/db.js";
 import { AccessHooks } from "../governance/access-hooks.js";
@@ -72,6 +73,7 @@ export class EmployeeAccessService {
     for (const m of asked.mailboxes) writes.push(await this.mailboxes.prepare(actor, holder, m));
     for (const c of asked.conversations) writes.push(await this.conversations.prepare(actor, holder, c));
     await this.db.tx(async () => {
+      await enterCompany(this.db, accountId);
       await this.audit.holdChain(accountId);
       // One employee's access changes one at a time: a change made meanwhile waits for this one.
       await this.db.one("SELECT id FROM workforce.employees WHERE account_id = $1 AND id = $2 FOR NO KEY UPDATE", [accountId, employeeId]);

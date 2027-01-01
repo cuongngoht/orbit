@@ -4,6 +4,7 @@
 // never writes its source's row: a busy source's events would wait on each other).
 import { Inject, Injectable } from "@nestjs/common";
 import { HOOK_PATH_PREFIX, isWebhookKind, type EventSourceKind, type EventSourceRevisionView, type EventSourceSettings, type EventSourceState, type EventSourceView } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 
 const s = (v: unknown): string => String(v);
@@ -155,14 +156,14 @@ export class EventSourceRepository {
   }
 
   // A source a hook's address names, whatever account it is of -- an account that is active: one that is suspended takes
-  // no event at any address.
+  // no event at any address, and neither does a company being deleted.
   async forHook(id: string): Promise<HookSource | null> {
     const r = await this.db.one(
       `SELECT s.id, s.account_id, s.kind, s.state, s.revision, s.secret_sealed, s.previous_secret_sealed, s.previous_secret_until, r.settings
          FROM automation.event_sources s
          JOIN automation.event_source_revisions r ON r.account_id = s.account_id AND r.source_id = s.id AND r.revision = s.revision
          JOIN app.accounts a ON a.id = s.account_id AND a.kind = 'customer' AND a.status = 'active'
-        WHERE s.id = $1`,
+        WHERE s.id = $1 AND ${notDeleting("s.account_id")}`,
       [id],
     );
     if (r === null) return null;

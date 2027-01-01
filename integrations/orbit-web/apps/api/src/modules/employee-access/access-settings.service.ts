@@ -8,6 +8,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { ACCESS_LIMITS, checkAccessRules, checkRegisterRepository, checkUpdateDepartmentAccess, type AccessRule, type CompanyAccess, type DepartmentAccess, type RepositoryCatalogEntry } from "@orbit-web/contracts";
 import { accepted } from "../../common/errors.js";
 import type { Actor } from "../../contexts/shared/application/commands.js";
+import { enterCompany } from "../../contexts/shared/infrastructure/company-gate.js";
 import { conflictWith, missing, refused } from "../../contexts/shared/domain.js";
 import { Db } from "../../infra/db/db.js";
 import { AccessHooks } from "../governance/access-hooks.js";
@@ -50,6 +51,7 @@ export class AccessSettingsService {
     await this.decide(actor, "company:access", "change what the company lets its employees use");
     await this.rules.check(orbitId, { scope: "company" }, asked.rules);
     const changed = await this.db.tx(async () => {
+      await enterCompany(this.db, orbitId);
       await this.audit.holdChain(orbitId);
       const applied = await this.rules.apply(actor, { scope: "company" }, asked.rules);
       await this.conversations.lookAgain(orbitId, null);
@@ -73,6 +75,7 @@ export class AccessSettingsService {
     await this.decide(actor, "company:repositories", "register the company's repositories");
     const repo = await this.sources.authorized(asked.source, asked.id);
     const entry = await this.db.tx(async () => {
+      await enterCompany(this.db, orbitId);
       await this.audit.holdChain(orbitId);
       await this.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`repository-catalog:${orbitId}`]);
       const had = await this.store.entryOf(orbitId, repo.source, repo.id, true);
@@ -92,6 +95,7 @@ export class AccessSettingsService {
     const orbitId = actor.command.orbitId;
     await this.decide(actor, "company:repositories", "archive the company's repositories");
     const entry = await this.db.tx(async () => {
+      await enterCompany(this.db, orbitId);
       await this.audit.holdChain(orbitId);
       const e = await this.store.entry(orbitId, id, true);
       if (e === null) throw missing("That repository");
@@ -131,6 +135,7 @@ export class AccessSettingsService {
     for (const m of asked.mailboxes) writes.push(await this.mailboxes.prepare(actor, holder, m));
     for (const c of asked.conversations) writes.push(await this.conversations.prepare(actor, holder, c));
     await this.db.tx(async () => {
+      await enterCompany(this.db, orbitId);
       await this.audit.holdChain(orbitId);
       const row = await this.db.one("SELECT archived_at FROM workforce.departments WHERE account_id = $1 AND id = $2 FOR NO KEY UPDATE", [orbitId, d.id]);
       if (row === null || row.archived_at !== null) throw conflictWith("department_archived", `${d.name} was archived meanwhile: its access is nobody's to change.`);

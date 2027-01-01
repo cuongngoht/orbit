@@ -22,6 +22,7 @@ import { EmployeeTools } from "../modules/employee-access/employee-tools.js";
 import { EmployeeAccessModule } from "../modules/employee-access/employee-access.module.js";
 import { DbIntelligenceController } from "../modules/db-intelligence/db-intelligence.controller.js";
 import { PgBrokerService } from "../modules/db-intelligence/pg-broker.service.js";
+import { RepositoryMirror } from "../modules/employee-access/repository-mirror.js";
 import { PgWriteBrokerService } from "../modules/db-intelligence/pg-write-broker.service.js";
 import { GovernanceModule } from "../modules/governance/governance.module.js";
 import { MicrosoftModule } from "../modules/microsoft/microsoft.module.js";
@@ -49,6 +50,7 @@ import { ResourcesService } from "./execution/application/resources.service.js";
 import { ResearchInputs } from "./execution/application/research-inputs.js";
 import { ATTEMPT_DATA, RUN_OUTCOMES } from "./execution/application/run-outcomes.port.js";
 import { RunRequests } from "./execution/application/run-requests.js";
+import { CompanyStop } from "./execution/application/company-stop.js";
 import { RunViews } from "./execution/application/run-views.js";
 import { ToolsService } from "./execution/application/tools.service.js";
 import { WorkspacePublisher } from "./execution/application/workspace-publisher.js";
@@ -111,6 +113,9 @@ import { AppointmentsService } from "./workforce/application/appointments.servic
 import { AssistantReleases } from "./workforce/application/assistant-releases.js";
 import { EmployeeEligibility } from "./workforce/application/eligibility.js";
 import { DeskService } from "./workforce/application/desk.service.js";
+import { CompanyDeletionService } from "./workforce/application/company-deletion.service.js";
+import { COMPANY_FILES, type CompanyFiles } from "./workforce/application/company-files.port.js";
+import { CompanyDeletionRepository } from "./workforce/infrastructure/company-deletion.repository.js";
 import { ManagedRepositoriesService } from "./workforce/application/managed-repositories.service.js";
 import { EmployeeQueries } from "./workforce/application/employee.queries.js";
 import { HiringService } from "./workforce/application/hiring.service.js";
@@ -387,6 +392,11 @@ const PROVIDERS: Provider[] = [
   DeskService,
   ManagedRepositoriesService,
   SandboxProvisioner,
+  // The company deleted by its owner (0.9.1, ADR 0068): what of it runs is ended, and whoever keeps files of it lets go.
+  CompanyDeletionRepository,
+  CompanyStop,
+  { provide: COMPANY_FILES, useFactory: (...keepers: CompanyFiles[]) => keepers, inject: [ArtifactStore, ReviewFiles, RepositoryMirror, PgBrokerService] },
+  CompanyDeletionService,
   AssistantReleases,
   // work
   MissionRepository,

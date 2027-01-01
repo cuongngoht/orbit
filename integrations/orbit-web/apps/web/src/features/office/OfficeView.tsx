@@ -27,6 +27,7 @@ import { CeoPlanPage } from "../today/CeoPlan";
 import { briefingIn, planIn } from "../today/day";
 import { TodayItemPage } from "../today/TodayItemPage";
 import { TodayPage } from "../today/TodayPage";
+import { CompanyGoingPage } from "./CompanyGoing";
 import { CompanySettingsPage } from "./CompanySettingsPage";
 import { DepartmentSettingsPage } from "./DepartmentSettingsPage";
 import { EmployeePage } from "./EmployeePage";
@@ -166,7 +167,9 @@ const useStyles = makeStyles({
 
 // `opened` keys a page with filters: the filters it was opened with, by a link, Back or a reload -- never those it wrote
 // back itself, so writing them never opens it again.
-function Page({ page, item, tab, params, opened, go, keep, account }: { page: OfficePage; item: string | null; tab: string | null; params: OfficeParams | null; opened: string; go: Go; keep: OfficeKeep; account: AuthAccount | null }) {
+function Page({ page, item, tab, params, opened, go, keep, account, deleting }: { page: OfficePage; item: string | null; tab: string | null; params: OfficeParams | null; opened: string; go: Go; keep: OfficeKeep; account: AuthAccount | null; deleting: boolean }) {
+  // Today is the person's own, company or not; every other page is of the company that is going.
+  if (deleting && page !== "today") return <CompanyGoingPage />;
   const briefing = page === "today" && item !== null ? briefingIn(item) : null;
   if (briefing !== null) return <TodayBriefingPage key={briefing} period={briefing} go={go} />;
   const plan = page === "today" && item !== null ? planIn(item) : null;
@@ -253,6 +256,7 @@ export function OfficeView({
   go,
   keepParams,
   account,
+  deleting = false,
   onOpenNav,
 }: {
   page: OfficePage;
@@ -262,6 +266,8 @@ export function OfficeView({
   go: Go;
   keepParams?: OfficeKeep;
   account: AuthAccount | null;
+  // The company is being deleted (0.9.1): none of its pages is there to work on any more.
+  deleting?: boolean;
   onOpenNav?: () => void;
 }) {
   const { t } = useI18n();
@@ -323,7 +329,7 @@ export function OfficeView({
         </div>
       )}
       <div className={s.content}>
-        <Page page={page} item={item} tab={tab} params={params} opened={opened.key} go={goTracked} keep={keep} account={account} />
+        <Page page={page} item={item} tab={tab} params={params} opened={opened.key} go={goTracked} keep={keep} account={account} deleting={deleting} />
       </div>
     </div>
   );

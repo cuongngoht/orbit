@@ -178,6 +178,30 @@ export class FakeSandboxProvider implements SandboxProvider {
     return this.deleteGone ? { gone: true, detail: "the fake sandbox is gone" } : { gone: false, detail: "1 container(s) of this employee's attempts still exist: they are removed first" };
   }
 
+  // A whole company's removal, as a test controls it: an allocator that cannot be reached, or of an earlier release (the
+  // error it gives), until the test takes it away. Refused while one of its attempts runs. Each that was asked for.
+  deleteAccountFails: Error | null = null;
+  readonly accountsDeleted: string[] = [];
+
+  async deleteAccount(orbitId: string): Promise<{ gone: boolean; detail: string }> {
+    this.accountsDeleted.push(orbitId);
+    if (this.deleteAccountFails !== null) throw this.deleteAccountFails;
+    const live = [...this.attempts.values()].filter((a) => a.spec.orbitId === orbitId && !a.removed).length;
+    if (live > 0) return { gone: false, detail: `${live} container(s) of this company's attempts still exist: they are removed first` };
+    const sandboxes = this.sandboxesOf(orbitId);
+    for (const id of sandboxes) {
+      for (const assignmentId of [...this.workspaceOf].filter(([, s]) => s === id).map(([a]) => a)) await this.removeWorkspace({ orbitId, employeeId: "", sandboxId: id }, assignmentId);
+      for (const kept of [this.desks, this.quotas, this.kept, this.caches, this.markers, this.archived, this.owners]) kept.delete(id);
+      if (this.repoRoot !== null) rmSync(join(this.repoRoot, "repos", id), { recursive: true, force: true });
+    }
+    return { gone: true, detail: `${sandboxes.length} desk(s) are gone` };
+  }
+
+  // The sandboxes an account has here, by what they were provisioned for.
+  sandboxesOf(orbitId: string): string[] {
+    return [...this.owners].filter(([, o]) => o.orbitId === orbitId).map(([id]) => id);
+  }
+
   async measure(ids: SandboxIds): Promise<AreaState[]> {
     const quotas = this.quotas.get(ids.sandboxId);
     if (quotas === undefined) throw new AllocatorError("not_found", "no such sandbox");

@@ -12,6 +12,9 @@
 //     message is looked for in its chat first: it is theirs to say once that found nothing.)
 //
 // And, for a while, what of it was settled: the decisions and the approvals that ended, each with how.
+//
+// Of a company being deleted (0.9.1, ADR 0068) nothing waits and nothing was settled: what is still here is what a chat or a
+// research workspace of the person's asked.
 import { Inject, Injectable } from "@nestjs/common";
 import { isWorkforceId, NOTICE_KINDS, type ApprovalView, type InboxItem, type PendingReview } from "@orbit-web/contracts";
 import { Db } from "../../../infra/db/db.js";
@@ -50,6 +53,7 @@ export class OrbitWorkReader {
 
   waiting(orbitId: string): Promise<OrbitWorkRead> {
     return this.db.snapshot(async () => {
+      if (await this.deleted(orbitId)) return this.toApprove(orbitId, true);
       const read = [await this.toDecide(orbitId), await this.toApprove(orbitId), await this.withLeads(orbitId), await this.unknownMail(orbitId), await this.unknownMessages(orbitId)];
       return { work: read.flatMap((r) => r.work), more: read.some((r) => r.more) };
     });
@@ -58,10 +62,15 @@ export class OrbitWorkReader {
   // What of it ended since then, the last first. What was delivered to be read is not among it: nothing was settled.
   settled(orbitId: string, since: string): Promise<OrbitWork[]> {
     return this.db.snapshot(async () => {
-      const decided = (await this.decisions.settledSince(orbitId, since, SETTLED_LIMIT)).filter((d) => !NOTICE_KINDS.includes(d.kind));
       const approved = await this.approvals.settledSince(orbitId, since, SETTLED_LIMIT);
+      if (await this.deleted(orbitId)) return this.asApprovals(orbitId, approved.filter(ofAPerson));
+      const decided = (await this.decisions.settledSince(orbitId, since, SETTLED_LIMIT)).filter((d) => !NOTICE_KINDS.includes(d.kind));
       return [...(await this.asDecisions(orbitId, decided)), ...(await this.asApprovals(orbitId, approved))];
     });
+  }
+
+  private async deleted(orbitId: string): Promise<boolean> {
+    return (await this.db.one("SELECT workforce.company_deleting($1) AS going", [orbitId]))?.going === true;
   }
 
   private async toDecide(orbitId: string): Promise<OrbitWorkRead> {
@@ -96,9 +105,9 @@ export class OrbitWorkReader {
   }
 
   // Those that can still be given: one past its time is no longer asked, and reading it here changes nothing.
-  private async toApprove(orbitId: string): Promise<OrbitWorkRead> {
+  private async toApprove(orbitId: string, aPersonsOnly = false): Promise<OrbitWorkRead> {
     const { approvals, nextCursor } = await this.approvals.page(orbitId, { state: "pending", before: null, limit: LIMIT });
-    return { work: await this.asApprovals(orbitId, approvals), more: nextCursor !== null };
+    return { work: await this.asApprovals(orbitId, aPersonsOnly ? approvals.filter(ofAPerson) : approvals), more: nextCursor !== null };
   }
 
   private async asApprovals(orbitId: string, approvals: readonly ApprovalView[]): Promise<OrbitWork[]> {
@@ -205,6 +214,9 @@ export class OrbitWorkReader {
     };
   }
 }
+
+// An approval a chat or a research workspace of the person's asked for; the company's names none.
+const ofAPerson = (a: ApprovalView): boolean => a.workspaceId !== null;
 
 // What became of an approval that is not asked for any more, in a word or two.
 function endedAs(a: ApprovalView): string {

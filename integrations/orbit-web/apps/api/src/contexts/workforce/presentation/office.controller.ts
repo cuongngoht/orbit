@@ -6,6 +6,8 @@
 //   GET   /api/office/operations?cursor=                      every employee's operational status, with the counts
 //   POST  /api/office/setup                                    activate the company, empty (idempotent)
 //   PATCH /api/office/defaults                                 the company's execution defaults (If-Match)
+//   GET   /api/office/deletion                                 what the company holds; being deleted, how far that is
+//   DELETE /api/office                                         delete it with all it holds, its name typed back (If-Match)
 //   POST  /api/office/departments                              create a department
 //   PATCH /api/office/departments/:id                          rename / reorder / defaults   (If-Match)
 //   POST  /api/office/departments/:id/archive                  archive, moving its members   (If-Match)
@@ -22,14 +24,15 @@
 //   POST  /api/employees/:id/department                        move to a department          (If-Match)
 //   POST  /api/employees/:id/employment                        probation, activate, suspend… (If-Match)
 //   GET   /api/office/desks                                    Governance → Employee desks: who left, what desk each holds
-import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Query, Req } from "@nestjs/common";
-import { checkUpdateBudget, type Department, type EmployeeDeskList, type EmployeeDetail, type EmployeeProfile, type EmployeeTemplate, type Office, type OfficeOperations, type ResourcePreset, type ResourceSummary, type Roster } from "@orbit-web/contracts";
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Query, Req } from "@nestjs/common";
+import { checkUpdateBudget, type CompanyDeletionView, type Department, type EmployeeDeskList, type EmployeeDetail, type EmployeeProfile, type EmployeeTemplate, type Office, type OfficeOperations, type ResourcePreset, type ResourceSummary, type Roster } from "@orbit-web/contracts";
 import type { Request } from "express";
 import { accepted } from "../../../common/errors.js";
 import { ResourcesService } from "../../execution/application/resources.service.js";
 import { OfficeGovernance, ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
+import { CompanyDeletionService } from "../application/company-deletion.service.js";
 import { EmployeeQueries } from "../application/employee.queries.js";
 import { HiringService } from "../application/hiring.service.js";
 import { OfficeService } from "../application/office.service.js";
@@ -45,6 +48,7 @@ export class OfficeController {
     @Inject(ResourcesService) private readonly resources: ResourcesService,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
+    @Inject(CompanyDeletionService) private readonly deletion: CompanyDeletionService,
   ) {}
 
   @Get("office/roster")
@@ -63,6 +67,18 @@ export class OfficeController {
   @HttpCode(HttpStatus.OK)
   activate(@Body() body: unknown): Promise<Office> {
     return this.office.activate(ownerActor(), body);
+  }
+
+  @Get("office/deletion")
+  deletionView(): Promise<CompanyDeletionView> {
+    return this.deletion.view(ownerActor().command.orbitId);
+  }
+
+  // It goes on after this answer: what it says is how far it is.
+  @Delete("office")
+  @HttpCode(HttpStatus.ACCEPTED)
+  deleteCompany(@Body() body: unknown, @Req() req: Request): Promise<CompanyDeletionView> {
+    return this.deletion.request(ownerActor(), body, expectedVersion(req));
   }
 
   @Patch("office/defaults")

@@ -178,10 +178,15 @@ ORBIT_WEB_COOKIE_SECURE=1
 then `docker compose up -d`. Orbit Web refuses to start on an origin that is not https, or whose host it does not answer
 to, and says which. Orbit Web's own sign-in is then the gate ([Security model](#security-model)).
 
-**A fresh start (0.8.x was experimental: nothing of it is migrated).** 0.9.0 starts from an empty PostgreSQL database. A
-database made by 0.8.2 or before, by a release candidate or by an **earlier build of 0.9.0** is refused at start and left
-exactly as it is, with the command that empties it. Nothing is ever emptied by itself. To start afresh, take each step
-yourself:
+**Upgrading from 0.9.0.** Orbit Web 0.9.1 upgrades a 0.9.0 database at start, in one transaction: start the new image, and
+everything is where it was. Afterwards 0.9.0 refuses that database, so there is no way back without a copy of it: [back up the
+database and the data volume](#back-up-and-restore) first.
+
+**A fresh start (0.8.x was experimental: nothing of it is migrated).** A database made by 0.8.2 or before, by a release
+candidate of it or by a build of 0.9.0 from before its first release candidate is refused at start and left exactly as it is,
+with the command that empties it. Nothing is ever emptied by itself. To begin again with another company you need none of
+this: [delete the company](#starting-over-deleting-the-company) in Settings. To start the whole installation afresh, take
+each step yourself:
 
 1. Back up what you want to keep: the database and the data volume ([Back up and restore](#back-up-and-restore)), and
    the employees' storage if you want their desks.
@@ -1024,6 +1029,28 @@ periods missed while Orbit Web was down is yours to choose (the latest, each, or
 delivered -- to *Needs me*, or to an external channel this installation does not have yet, where it waits *for a
 channel*. A delivery is *sent* only with a receipt; one that may or may not have reached its receiver is settled by a
 person.
+
+### Starting over: deleting the company
+
+**Settings → Company** (0.9.1) says what your company holds, and deletes all of it: type its name, and press *Delete for
+good*. What runs is stopped, and nothing of it begins any more. Then its employees' desks, its files and its records are
+removed, in that order. The page says how far it is and what it waits for; you can close it, and a restart of the server
+does not stop it. **It cannot be undone or stopped.** As soon as nothing is left you can create a company again, by the same
+name if you like.
+
+| Goes with the company | Stays |
+|---|---|
+| its CEO, managers, employees and departments, and their desks, toolboxes, repositories and team rooms | your account, its users and sign-ins, and your AI connections |
+| missions, hand-ins, records, questions, schedules, objectives and conversations with the CEO | chats, research, MCP servers, skills and plugins |
+| registered repositories, what each may use, and declared databases | your mailboxes, your provider connections and what you watch |
+| automation, service accounts and their keys, destinations, the Software Factory, drafts of reviews | Orbit Today, but for what it said of the company's work |
+| | your policy and the audit log, which says who deleted it and when |
+
+Nothing that was sent is taken back: a pull request, a mail or a Teams message stays where it is. A webhook you registered at
+GitHub or Azure DevOps goes on calling, and is answered as one nobody knows: remove it there.
+
+Only somebody signed in to the account can do it, never an API key or an employee (`DELETE /api/office`, with the name and
+the version that was read; [ADR 0068](../../docs/adr/0068-orbit-web-0-9-1-a-company-is-deleted-whole.md)).
 
 ## CEO Chat
 
@@ -2091,7 +2118,8 @@ For one person, on their own machine, by default:
 | `too_many_attempts` (HTTP 429) | too many failed sign-ins for that username or from that address: wait the time the page says (it doubles with each failure) |
 | Every browser of a user was signed out | the password was changed, *Sign out everywhere* was used, or `owner revoke-sessions` ran: sign in again |
 | Orbit Web refuses to start: *ORBIT_WEB_TRIAL=1 refused: …* | trial mode runs only where nobody else can reach it: the message names what to remove (an allowed host, an access token, the governed deployment, a public origin or the Secure cookie setting) |
-| *This database was created by an earlier release or build of Orbit Web* | 0.9.0 starts from an empty database and migrates nothing: back up what you need, then follow *A fresh start* ([Run it](#run-it)) |
+| *This database was created by an earlier release or build of Orbit Web* | nothing from before 0.9.0 is migrated: back up what you need, then follow *A fresh start* ([Run it](#run-it)) |
+| A company *is being deleted* and it does not go on | its page (**Settings → Company**) says what it waits for. *The sandbox service does not answer*: `docker compose ps orbit-allocator`. *… has to be updated*: the allocator runs an older image than Orbit Web; start both from the same one. It goes on by itself |
 | The chats and governance of an earlier Orbit Web are gone after upgrading | by design: 0.8.0 starts on an empty PostgreSQL database and imports nothing from the SQLite files, which stay in the data volume |
 | *Connect Claude Code (or another CLI) in Settings → AI Connections first* | a chat, a research question and an employee's work run on your account's own connection: add one, and sign it in (the card shows the terminal command for a subscription) |
 | A connection says *Authentication required* | its login ended, was signed out, or its CLI now names another identity: sign it in again (*Reconnect*); one identity is connected to one account at a time |

@@ -3,6 +3,7 @@
 // version, so two moves of one record are made one after the other by its row lock.
 import { Inject, Injectable } from "@nestjs/common";
 import { noteBodyOf, type ExperienceCounts, type ExperienceEvidenceEntry, type ExperienceHistoryEntry, type ExperienceKind, type ExperienceState, type ExperienceSummary } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Param, type Row } from "../../../infra/db/db.js";
 import type { PageQuery } from "../../shared/application/paging.js";
 import { searchVectorOf } from "../domain/recall.js";
@@ -548,9 +549,11 @@ export class ExperienceRepository {
   // Accounts that currently hold any open note or deferred experience job (for deployment-wide sweep).
   async accountsToSweep(): Promise<string[]> {
     const rows = await this.db.query(
-      `SELECT DISTINCT account_id FROM intelligence.experiences WHERE state IN ('accepted', 'published', 'active')
-       UNION
-       SELECT DISTINCT account_id FROM workforce.jobs WHERE kind IN ('experience.publish', 'experience.unpublish') AND state = 'retry_wait' AND run_at > now()`,
+      `SELECT s.account_id FROM (
+         SELECT account_id FROM intelligence.experiences WHERE state IN ('accepted', 'published', 'active')
+         UNION
+         SELECT account_id FROM workforce.jobs WHERE kind IN ('experience.publish', 'experience.unpublish') AND state = 'retry_wait' AND run_at > now()
+       ) s WHERE ${notDeleting("s.account_id")}`,
     );
     return rows.map((r) => String(r.account_id));
   }

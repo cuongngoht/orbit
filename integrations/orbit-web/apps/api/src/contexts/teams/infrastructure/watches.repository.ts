@@ -8,6 +8,7 @@
 // Times here are this server's clock, except those of messages (began_at, read_to): they are Microsoft's.
 import { Inject, Injectable } from "@nestjs/common";
 import type { TeamsConversation, TodayConnectionState, TodayTalkType } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, type Row } from "../../../infra/db/db.js";
 import { READ_AT_TEAMS } from "../../today/infrastructure/teams-subscriptions.repository.js";
 
@@ -60,9 +61,11 @@ const watchOf = (r: Row): Watch => ({
 });
 
 const WATCHES = `SELECT w.*, n.login, n.state AS connection_state FROM teams.watches w JOIN today.connections n ON n.account_id = w.account_id AND n.id = w.connection_id`;
-// `w`, of a source that is not retired and whose account reads the place of it now, and is not asked to wait ($1: now).
+// `w`, of a source that is not retired and whose account reads the place of it now, and is not asked to wait ($1: now) --
+// and not of a company being deleted.
 const LISTENING = `EXISTS (SELECT 1 FROM automation.event_sources e WHERE e.account_id = w.account_id AND e.id = w.source_id AND e.state <> 'retired')
-  AND EXISTS (SELECT 1 FROM ${READ_AT_TEAMS.sources} WHERE s.account_id = w.account_id AND s.connection_id = w.connection_id AND s.scope_key = w.scope_key AND ${READ_AT_TEAMS.isRead} AND (c.wait_until IS NULL OR c.wait_until <= $1))`;
+  AND EXISTS (SELECT 1 FROM ${READ_AT_TEAMS.sources} WHERE s.account_id = w.account_id AND s.connection_id = w.connection_id AND s.scope_key = w.scope_key AND ${READ_AT_TEAMS.isRead} AND (c.wait_until IS NULL OR c.wait_until <= $1))
+  AND ${notDeleting("w.account_id")}`;
 
 @Injectable()
 export class WatchRepository {

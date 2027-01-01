@@ -1,9 +1,9 @@
 // SETTINGS, over whatever page is open: on the left a search and the sections -- Account, Appearance, Code, Today, AI
-// Connections, Compute & storage, Connections, Connectors, Claude connectors, Skills, Plugins, Activity, System -- and on the right the one chosen. Which one is open is the URL's (`?settings=<section>`), so
+// Connections, Compute & storage, Connections, Connectors, Claude connectors, Skills, Plugins, Company, Activity, System -- and on the right the one chosen. Which one is open is the URL's (`?settings=<section>`), so
 // a reload or a link comes back to it. The connectors' status is read here, and again whenever the app stream says a
 // connector changed (or reopens, since it replays nothing).
 import { Button, Dialog, DialogSurface, DialogTitle, SearchBox, Spinner, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
-import { Apps20Regular, ArrowLeft20Regular, BookDatabase20Regular, BrainCircuit20Regular, CalendarCheckmark20Regular, ChevronRight16Regular, Code20Regular, DataUsage20Regular, Dismiss20Regular, Key20Regular, Lightbulb20Regular, PaintBrush20Regular, PeopleLink20Regular, Person20Regular, PersonStar20Regular, PlugConnected20Regular, Pulse20Regular, PuzzlePiece20Regular, Server20Regular } from "@fluentui/react-icons";
+import { Apps20Regular, ArrowLeft20Regular, BookDatabase20Regular, BrainCircuit20Regular, Building20Regular, CalendarCheckmark20Regular, ChevronRight16Regular, Code20Regular, DataUsage20Regular, Dismiss20Regular, Key20Regular, Lightbulb20Regular, PaintBrush20Regular, PeopleLink20Regular, Person20Regular, PersonStar20Regular, PlugConnected20Regular, Pulse20Regular, PuzzlePiece20Regular, Server20Regular } from "@fluentui/react-icons";
 import type { AuthStatus, AuthUser, ConnectorName, SetupStatus, Settings } from "@orbit-web/contracts";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import type { SettingsSection } from "../../hooks/useHashRoute";
@@ -23,6 +23,7 @@ import { AccessLinkCard } from "./AccessLinkCard";
 import { ApiAccessSection } from "./ApiAccessSection";
 import { AccountSection } from "./AccountSection";
 import { ClaudeConnectorsSection } from "./ClaudeConnectorsSection";
+import { CompanySection } from "./CompanySection";
 import { ConnectorsSection } from "./ConnectorsSection";
 import { McpServersSection } from "./McpServersSection";
 import { PluginsSection, SkillsSection } from "./CustomizeSections";
@@ -218,6 +219,7 @@ const SECTIONS: Section[] = [
   { id: "claude-connectors", group: "integrations", labelKey: "settings.dialog.section.claudeConnectors.label", icon: <Apps20Regular />, aboutKey: "settings.dialog.section.claudeConnectors.about", wordsKey: "settings.dialog.section.claudeConnectors.words" },
   { id: "skills", group: "extensions", labelKey: "settings.dialog.section.skills.label", icon: <Lightbulb20Regular />, aboutKey: "settings.dialog.section.skills.about", wordsKey: "settings.dialog.section.skills.words" },
   { id: "plugins", group: "extensions", labelKey: "settings.dialog.section.plugins.label", icon: <PuzzlePiece20Regular />, aboutKey: "settings.dialog.section.plugins.about", wordsKey: "settings.dialog.section.plugins.words" },
+  { id: "company", group: "admin", labelKey: "settings.dialog.section.company.label", icon: <Building20Regular />, aboutKey: "settings.dialog.section.company.about", wordsKey: "settings.dialog.section.company.words" },
   { id: "api-access", group: "admin", labelKey: "settings.dialog.section.apiAccess.label", icon: <Key20Regular />, aboutKey: "settings.dialog.section.apiAccess.about", wordsKey: "settings.dialog.section.apiAccess.words" },
   { id: "activity", group: "admin", labelKey: "settings.dialog.section.activity.label", icon: <Pulse20Regular />, aboutKey: "settings.dialog.section.activity.about", wordsKey: "settings.dialog.section.activity.words" },
   { id: "system", group: "admin", labelKey: "settings.dialog.section.system.label", icon: <Server20Regular />, aboutKey: "settings.dialog.section.system.about", wordsKey: "settings.dialog.section.system.words" },
@@ -269,6 +271,7 @@ function Body({ p, status, reloadStatus }: { p: SettingsDialogProps; status: Set
   if (p.section === "claude-connectors") return <ClaudeConnectorsSection />;
   if (p.section === "skills") return <SkillsSection />;
   if (p.section === "plugins") return <PluginsSection onOpenCode={() => p.onSection("code")} />;
+  if (p.section === "company") return <CompanySection />;
   if (p.section === "api-access") return <ApiAccessSection />;
   if (p.section === "activity") return <ActivitySection />;
   if (p.section === "system") return <SystemCard status={status} />;

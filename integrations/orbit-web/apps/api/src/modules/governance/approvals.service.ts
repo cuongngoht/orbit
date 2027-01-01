@@ -31,6 +31,7 @@ import { accountAudience, EventBus } from "../../core/events/event-bus.js";
 import { accepted, ApiError, conflict, notFound } from "../../common/errors.js";
 import { Db } from "../../infra/db/db.js";
 import { ApprovalStore, type ApprovalRecord } from "../../infra/governance/stores.js";
+import { enterCompany } from "../../contexts/shared/infrastructure/company-gate.js";
 import { appendEvents } from "../../contexts/shared/infrastructure/outbox.js";
 import { auditPrincipalOf, labelOf, systemContext, type GovernanceContext } from "../auth/principal.js";
 import { redactSecrets } from "../../infra/security/redact.js";
@@ -72,6 +73,8 @@ const brief = (err: unknown, max: number): string => redactSecrets(err instanceo
 
 // An approval's aggregate in the office journal: the uuid its id is made of (`apr-<uuid>`).
 const aggregateOf = (approvalId: string): string => (approvalId.startsWith("apr-") ? approvalId.slice(4) : approvalId);
+// The company's -- an employee's, or what Orbit Web asks of its work -- and not one of a person's chat (which is a workspace).
+export const isCompanys = (a: ApprovalRecord): boolean => a.workspaceId === null;
 
 export interface ApprovalAsk {
   action: ActionKind;
@@ -218,6 +221,7 @@ export class ApprovalService {
       throw new ApiError(HttpStatus.FORBIDDEN, "decider_not_a_person", "Only the account's owner decides an approval: never an agent, never the run that asked.");
     }
     await this.db.tx(async () => {
+      if (isCompanys(a)) await enterCompany(this.db, accountId);
       if (a.fingerprint !== fingerprint) throw conflict("fingerprint_mismatch", "This is not the action you read: read the approval again.");
       const refusal = decideRefusal(a, now, decider);
       if (refusal !== null) throw conflict(refusal.toLowerCase(), notDecided(a, refusal));
@@ -313,6 +317,7 @@ export class ApprovalService {
     const at = new Date().toISOString();
     const outcome = await this.db.tx(async (): Promise<{ approval: ApprovalRecord; result: ExecutionResult | null } | { refused: string; why: string | null; over: string | null }> => {
       const a = await this.existing(accountId, id);
+      if (isCompanys(a)) await enterCompany(this.db, accountId);
       const about = this.about(a);
       const now = before ?? (await this.current(executor, a));
       const notNow = now.why ?? unfit;
@@ -373,6 +378,14 @@ export class ApprovalService {
   async withdraw(accountId: string, id: string, why: string): Promise<boolean> {
     const a = await this.store.get(accountId, id);
     return a !== null && (a.state === "pending" || a.state === "granted") && this.expire(a, brief(why, 300));
+  }
+
+  // (0.9.1) Everything its company asked of the account's owner, taken back: nobody decides on it any more. Returns how many
+  // it took back of at most `limit`.
+  async withdrawCompanys(accountId: string, why: string, limit = 100): Promise<number> {
+    let moved = 0;
+    for (const a of await this.store.openCompanys(accountId, limit)) if (await this.expire(a, brief(why, 300))) moved += 1;
+    return moved;
   }
 
   // (0.8.2) THE EXPIRY SWEEP: approvals past their time are expired now -- not only when somebody next reads one -- so

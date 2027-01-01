@@ -319,6 +319,7 @@ export const GIVEN_UP: Readonly<Record<string, { feature: ActivityFeature | null
   "records.publish": null,
   "experience.publish": null,
   "desk.publish": null,
+  "office.delete": null,
   "maintenance.retention": null,
   "maintenance.audit-verify": null,
 };

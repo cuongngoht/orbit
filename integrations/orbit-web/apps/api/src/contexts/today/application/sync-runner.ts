@@ -107,7 +107,7 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
   private now = (): string => this.clock.now().toISOString();
 
   onModuleInit(): void {
-    this.jobs.register({ kind: TODAY_SYNC_JOB, deadlineMs: DEADLINE_MS, maxAttempts: 2, handle: (job, ctx) => this.handle(job, ctx), dead: (job, why) => this.died(job.accountId, job.payload.runId, why) });
+    this.jobs.register({ kind: TODAY_SYNC_JOB, of: "account", deadlineMs: DEADLINE_MS, maxAttempts: 2, handle: (job, ctx) => this.handle(job, ctx), dead: (job, why) => this.died(job.accountId, job.payload.runId, why) });
   }
 
   onApplicationBootstrap(): void {

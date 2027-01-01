@@ -2,7 +2,8 @@
 // revisions, and their Personal Sandboxes. Every method takes the OrbitId first; a save names the version it read.
 import { Inject, Injectable } from "@nestjs/common";
 import type { AreaState } from "../../execution/application/sandbox.port.js";
-import type { AppointmentSummary, Department, EmployeeProfile, ExecutionDefaults, Office, ResourceProfile, SandboxState, SystemDepartmentKind } from "@orbit-web/contracts";
+import type { AppointmentSummary, CompanyDeletion, Department, EmployeeProfile, ExecutionDefaults, Office, ResourceProfile, SandboxState, SystemDepartmentKind } from "@orbit-web/contracts";
+import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, pgCode, UNIQUE_VIOLATION, type Row } from "../../../infra/db/db.js";
 import { conflictWith, stale } from "../../shared/domain.js";
 import { Employee, type EmployeeData } from "../domain/employee.js";
@@ -101,13 +102,17 @@ const sandboxOf = (r: Row): SandboxRecord => ({
   updatedAt: str(r.updated_at),
 });
 
+// (0.9.1) The company's deletion, on its office's own row (null: nobody is deleting it).
+export const deletionOf = (r: Row): CompanyDeletion | null =>
+  r.deletion_id === null ? null : { step: str(r.deletion_step) as CompanyDeletion["step"], requestedAt: str(r.deletion_requested_at), requestedBy: str(r.deletion_requested_by), waiting: strOrNull(r.deletion_waiting) };
+
 @Injectable()
 export class OfficeRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
 
   async get(orbitId: string): Promise<Office | null> {
     const row = await this.db.one("SELECT * FROM workforce.offices WHERE account_id = $1", [orbitId]);
-    return row === null ? null : { id: str(row.id), name: str(row.name), version: Number(row.version), createdAt: str(row.created_at), defaults: (row.defaults ?? {}) as ExecutionDefaults };
+    return row === null ? null : { id: str(row.id), name: str(row.name), version: Number(row.version), createdAt: str(row.created_at), defaults: (row.defaults ?? {}) as ExecutionDefaults, deletion: deletionOf(row) };
   }
 
   // The company's execution defaults, whole, against the office's version (If-Match).
@@ -282,7 +287,7 @@ export class EmployeeRepository {
   }
 
   async expiredAssistants(limit: number): Promise<{ orbitId: string; id: string }[]> {
-    return (await this.db.query(`SELECT account_id, id FROM workforce.employees WHERE ${LIVE_ASSISTANT} AND expires_at <= now() ORDER BY expires_at, id LIMIT $1`, [limit])).map((r) => ({ orbitId: str(r.account_id), id: str(r.id) }));
+    return (await this.db.query(`SELECT account_id, id FROM workforce.employees WHERE ${LIVE_ASSISTANT} AND expires_at <= now() AND ${notDeleting("employees.account_id")} ORDER BY expires_at, id LIMIT $1`, [limit])).map((r) => ({ orbitId: str(r.account_id), id: str(r.id) }));
   }
 
   async save(e: Employee, expectedVersion: number): Promise<number> {

@@ -18,7 +18,7 @@ const HIRED = ["e2000000-0000-4000-8000-000000000001", "e2000000-0000-4000-8000-
 const OK: ExecutiveCapability = { ok: true, code: null, reason: null };
 
 const state = (recruit: ExecutiveCapability = OK): ExecutiveState => ({
-  company: { id: "o1", name: "Octo office" },
+  company: { id: "o1", name: "Octo office", deleting: false },
   state: "available",
   ceo: { employeeId: EMP_ANA, name: "Ana", title: "Chief executive", employment: "active", appointment: { id: APPOINTMENT_ID, revision: 1, state: "active", since: AS_OF }, execution: { runtime: "claude", connectionId: CONN_CLAUDE, connectionName: "Claude subscription", model: "sonnet", effort: "medium", sources: { connection: "employee", model: "employee", effort: "employee" } }, holding: null },
   converse: OK,

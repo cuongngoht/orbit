@@ -3,6 +3,12 @@
 import type { ResponsibilityDocument } from "@orbit-web/contracts";
 import { canonicalJson } from "@orbit-web/governance-core";
 import { createHash } from "node:crypto";
+import { askedOf } from "../domain/reading.js";
 import { covered } from "../domain/responsibility.js";
 
-export const digestOf = (employeeId: string, document: ResponsibilityDocument): string => createHash("sha256").update(canonicalJson({ employeeId, covered: covered(document) })).digest("hex");
+const sha256 = (v: unknown): string => createHash("sha256").update(canonicalJson(v)).digest("hex");
+
+export const digestOf = (employeeId: string, document: ResponsibilityDocument): string => sha256({ employeeId, covered: covered(document) });
+
+// What an AI is asked about one thing, in one name: the same again is the same question.
+export const readingKeyOf = (...of: Parameters<typeof askedOf>): string => sha256(askedOf(...of));

@@ -1,6 +1,6 @@
 // THE CEO PREPARES THE PLAN OF ITS OWNER'S DAY (Executive, application; 0.9.0, ADR 0067 F6). A run nobody watches: Orbit
 // asked for it (day-planner.ts), the admission pass admitted it behind every review and every mission, and the CEO's AI is
-// run as for an answer -- with no tool, in a sandbox of its own (ceo-runs.ts). No message is written for it, and none in
+// run as for an answer -- with no tool, in a sandbox of its own (toolless-runs.ts). No message is written for it, and none in
 // the owner's name: what it is asked is Orbit's, and what comes of it is a plan, or the reason there is none.
 //
 // It is given what waits for the owner a moment before it starts, if that may be given to that AI then. Its words are read
@@ -22,10 +22,11 @@ import { dayPlanBlocks, readDayPlan, type DayPlanWords } from "../domain/day-pla
 import { dayOutcomeOf, NOT_NEEDED, type DayFailure } from "../domain/day.js";
 import { DayRepository, type DayPlanAuthor, type DayPlanRecord } from "../infrastructure/day.repository.js";
 import { executivePrompt, newNonce } from "../infrastructure/executive-prompt.js";
-import { CeoRuns, NotStarted, stopReasonOf, type CeoAtWork, type CeoErrand, type CeoRunEnd } from "./ceo-runs.js";
+import { CeoInOffice } from "./ceo-in-office.js";
 import { DayReading, EXECUTIVE_ACTOR, type DayGiven } from "./day-reading.js";
 import { ExecutiveContext } from "./executive-context.js";
 import { ExecutiveReports } from "./executive-reports.js";
+import { NotStarted, stopReasonOf, ToollessRuns, type AtWork, type RunEnd, type ToollessErrand } from "./toolless-runs.js";
 import { digestOf, personaOf } from "./turn-runner.js";
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -51,7 +52,8 @@ export class DayPlanRunner implements ConversationDispatch {
 
   constructor(
     @Inject(Db) private readonly db: Db,
-    @Inject(CeoRuns) private readonly ceo: CeoRuns,
+    @Inject(ToollessRuns) private readonly toolless: ToollessRuns,
+    @Inject(CeoInOffice) private readonly ceo: CeoInOffice,
     @Inject(ConversationRunRepository) private readonly runs: ConversationRunRepository,
     @Inject(DayRepository) private readonly days: DayRepository,
     @Inject(DayReading) private readonly reading: DayReading,
@@ -76,7 +78,7 @@ export class DayPlanRunner implements ConversationDispatch {
   }
 
   async interrupted(orbitId: string, runId: string, reason: string): Promise<void> {
-    if (this.ceo.holds(runId)) return;
+    if (this.toolless.holds(runId)) return;
     await (reason === DAY_OVER ? this.none(orbitId, runId, "stopped", NOT_NEEDED.over) : this.none(orbitId, runId, stopReasonOf(reason), null));
   }
 
@@ -86,8 +88,8 @@ export class DayPlanRunner implements ConversationDispatch {
     const run = await this.runs.get(orbitId, runId);
     const asked = await this.days.tryOfRun(orbitId, runId);
     const plan = asked === null ? null : await this.days.plan(orbitId, asked.planId);
-    if (run !== null && plan !== null && asked?.endedAt === null && run.stopRequested === null) return this.ceo.run(run, this.errandOf({ run, plan, author: await this.authorOf(run), labels: NO_LABELS, day: null }));
-    await this.ceo.letGo(orbitId, runId, "Its plan was not asked for any more, or was stopped before it started.");
+    if (run !== null && plan !== null && asked?.endedAt === null && run.stopRequested === null) return this.toolless.run(run, this.errandOf({ run, plan, author: await this.authorOf(run), labels: NO_LABELS, day: null }));
+    await this.toolless.letGo(orbitId, runId, "Its plan was not asked for any more, or was stopped before it started.");
     await this.interrupted(orbitId, runId, run?.stopRequested ?? "stopped");
   }
 
@@ -96,10 +98,10 @@ export class DayPlanRunner implements ConversationDispatch {
     return { employeeId, name, appointmentId: requested.appointmentId ?? "", appointmentRevision: requested.appointmentRevision ?? 0 };
   }
 
-  private errandOf(p: Preparing): CeoErrand {
+  private errandOf(p: Preparing): ToollessErrand {
     const { orbitId, id } = p.run;
     return {
-      ceo: p.author,
+      ...this.ceo.asked(orbitId, p.author),
       askedBy: "ceo-day",
       place: p.plan.id,
       waits: (reason) => this.waits(orbitId, id, reason),
@@ -121,7 +123,7 @@ export class DayPlanRunner implements ConversationDispatch {
 
   // What the CEO is asked, made now: the company as a question in CEO Chat would find it -- by what the owner's things are
   // about -- and those things. That they were given to it is written down before it is.
-  private async promptOf(p: Preparing, ceo: CeoAtWork): Promise<string> {
+  private async promptOf(p: Preparing, ceo: AtWork): Promise<string> {
     const { orbitId, id } = p.run;
     const receiver: CeoDayReceiver = { runtime: ceo.runtime, connectionId: ceo.connectionId };
     const allowed = await this.reading.grant(orbitId, receiver, `executive:day:${p.plan.period}`);
@@ -148,7 +150,7 @@ export class DayPlanRunner implements ConversationDispatch {
 
   // ---- its end --------------------------------------------------------------------------------------------------------
 
-  private async ended(p: Preparing, end: CeoRunEnd): Promise<void> {
+  private async ended(p: Preparing, end: RunEnd): Promise<void> {
     const { orbitId, id } = p.run;
     if (end.state !== "completed" || p.day === null) return this.none(orbitId, id, end.code ?? "cli_error", end.detail);
     const { last } = dayPlanBlocks(end.answer);

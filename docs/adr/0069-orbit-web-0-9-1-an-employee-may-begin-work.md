@@ -112,8 +112,7 @@ moment is either seen or wakes it. Without that it would wait for the next quart
 A time nobody was there for is the responsibility's to answer: skip it, make up for all with one, or for the last few. A server
 that was down for a week begins one piece of work for it, not two thousand.
 
-An employee who is OFF is in no index. Rules decide first, AI is asked only where a responsibility says so, for what
-passed the rules, once per revision of it.
+An employee who is OFF is in no index.
 
 ### What a source says is asked, never believed
 
@@ -131,6 +130,24 @@ does, and the employee reads the rest with the tools it was let have.
 A source that cannot be read says so, and one that does not show everything says what it does not show. Neither is ever "nothing
 to do": the difference between a quiet day and a broken connection is the one thing an owner who is away cannot see for
 themselves.
+
+### Rules decide, an AI reads
+
+Most of what is found is decided by rules: what happened, when, where, under which label. An AI is asked only where somebody has
+to *understand* something, only where a responsibility says so, and only last: when the thing is still so and there is room to
+begin it. Each of the steps before is cheaper than an answer, and most of what is found ends at one of them.
+
+It is its employee's own AI, in one bounded run with no tool. So there is no service beside Orbit Web to pay for and to trust, and
+it can do nothing but answer. What it answers is read by rules, and is **advice**: it can end a matter or make it a question for
+a person, and there is no path from its words to a right, a limit, an approval or a place. That is not left to its instructions.
+What it reads was written by strangers, so its answer is treated as written by one of them: a closed list of fields, labels
+instead of names, and whatever it names that it was never given is taken out.
+
+Its words live in one row, and nowhere else. A decision, an approval and the audit are written once and never changed, and what is
+written there cannot be forgotten when a person takes their Orbit Today back. They say *that* it was not sure, never what it said.
+
+No AI is a state, not an accident. Rules, times and everything that needs no reading go on; what needs it waits, and says what for.
+Nothing is guessed in its place.
 
 ### A place of its own for self-started work
 
@@ -162,6 +179,9 @@ decides, and never their decision.
 | A grant the employee's tools check | Each tool would have to remember. One place that every act passes already exists. |
 | Budgets as counters that are reserved and released | Right only while nothing crashes. |
 | Ask GitHub and Azure DevOps themselves, for each responsibility | A second synchronization beside Orbit Today's, with a sign-in that is somebody's own, and a request each time nothing happened. What arrives by webhook and what Today has read anyway is enough, and what neither knows is said. |
+| Ask an AI about everything that is found, when it is found | It is paid for what rules say no to, for what may not begin today, and again for each look. An employee who watches a busy repository would think all day. |
+| A small model of Orbit Web's own to sort things | Another service, another bill and another place where a company's issues are read. The employee has an AI. |
+| Let a sure answer begin what an unsure one would ask about | How sure a model says it is, is a number it wrote. A rule of the policy, a mode and a grant say what may begin. |
 | Keep the text of a message with what was found | It would be in the database, in the mission and in every list of both, for whoever may see those. Its employee can read it where it is. |
 | Let self-started work go through the one lane, and let the employee go when it hands in (as reviews do) | It blocks what its owner gives while it works, and a revision waits in the queue. Kept as the way back if the lane of its own had not held. |
 | Let an employee take results in, when verification passes | The word "accepted" would then mean something else for half of the work. |

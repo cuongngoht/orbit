@@ -385,7 +385,7 @@ describe("an employee's autonomy, as the database keeps it", () => {
     for (const step of COMPANY_TABLES) while ((await deletion.removeSome(a, [], step)) > 0);
     assert.deepEqual(await deletion.left(a, []), []);
     const tables = (await db.query("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'autonomy' ORDER BY 1")).map((x) => String(x.t));
-    assert.deepEqual(tables, ["authorizations", "claims", "decisions", "moments", "occurrences", "profile_revisions", "profiles", "responsibilities", "responsibility_revisions", "source_reads", "stops"]);
+    assert.deepEqual(tables, ["authorizations", "claims", "decisions", "moments", "occurrences", "profile_revisions", "profiles", "readings", "responsibilities", "responsibility_revisions", "source_reads", "stops"]);
     for (const x of tables) assert.equal(Number((await db.one(`SELECT count(*) AS n FROM autonomy.${x} WHERE account_id = $1`, [a]))?.n), 0, x);
   });
 });

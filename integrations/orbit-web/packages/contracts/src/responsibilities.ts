@@ -268,8 +268,9 @@ export interface ResponsibilityDocument {
   // What a finding has to say ({ all: [] }: nothing else), over the fields FINDING_FIELDS names -- and `event.<path>` of a
   // generic webhook.
   conditions: ConditionGroup;
-  // Whether an AI reads what passed the rules and says what it is, before any work begins; `question` is what makes
-  // something worth it, in the owner's words. It decides on nothing it may do.
+  // Whether its employee's AI reads what passed the rules and says what it is, before any work begins (only of something
+  // found: a time that came asks nothing first); `question` is what makes something worth it, in the owner's words. It
+  // decides on nothing it may do.
   triage: { ai: boolean; question: string };
   work: { instructions: string; deliverables: Deliverable[]; acceptanceCriteria: string[] };
   actions: ResponsibilityAction[];
@@ -734,6 +735,7 @@ function agreement(d: ResponsibilityDocument, errors: string[]): void {
   const reachable = (from: readonly FindingOrigin[]): boolean => known.some((k) => k === null || from.includes(k));
   if (t.kind === "event") for (const e of t.events) if (!reachable(heardFrom(e))) errors.push(`trigger.events: none of its sources can tell ${e}`);
   if (t.kind === "condition" && !reachable(STANDING_FROM[t.condition.kind])) errors.push(`trigger.condition: none of its sources can tell ${t.condition.kind}`);
+  if (d.triage.ai && (t.kind === "time" || t.kind === "manual")) errors.push("triage.ai is only for what is found: a responsibility that begins at set times, or by hand, asks nothing first");
   const needs: [ResponsibilityAction, boolean, string][] = [
     ["repository.read", r.repositories.length > 0, "resources.repositories must name a repository for repository.read"],
     ["connector.write", r.repositories.length > 0, "resources.repositories must name a repository for connector.write"],

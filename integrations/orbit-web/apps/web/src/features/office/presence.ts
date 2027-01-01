@@ -43,6 +43,7 @@ const ACTIVITY: Record<ActivityKind, MessageKey> = {
   review: "office.presence.activity.review",
   answer: "office.presence.activity.answer",
   conversation: "office.presence.activity.conversation",
+  reading: "office.presence.activity.reading",
 };
 
 const WAIT: Record<WaitReason, MessageKey> = {

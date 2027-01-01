@@ -6,7 +6,8 @@
 //      taken in hand, for a while (meanwhile it is nobody else's turn)
 //   2  with none open: what the connectors say of the repositories it would bring
 //   3  in one transaction: everything asked again that could have changed since -- its employee, its responsibility, its
-//      limits, whether what was found is still so, what the policy in effect says -- and then it begins, or waits for its
+//      limits, whether what was found is still so; then what its employee's AI says of it, where that is asked (asking.ts:
+//      it waits until the AI has answered); and what the policy in effect says -- and then it begins, or waits for its
 //      owner's approval, or the reason why not is written down. Its mission and the step that says so are kept together or
 //      not at all.
 //
@@ -22,11 +23,14 @@ import type { ConnectorRefusals } from "../../work/application/mission-repositor
 import { asksFirst, triedAgainAt } from "../domain/evaluation.js";
 import { employeeHeld, responsibilityHeld, type Held } from "../domain/limits.js";
 import type { Occurrence } from "../domain/occurrence.js";
-import { reasonOf, REASONS } from "../domain/reasons.js";
+import { heeded, isAsked } from "../domain/reading.js";
+import { reasonOf, REASONS, type Reason } from "../domain/reasons.js";
+import type { Responsibility } from "../domain/responsibility.js";
 import { TIME } from "../domain/time-findings.js";
 import { AutonomyReader } from "../infrastructure/autonomy.reader.js";
 import { OccurrencesRepository, type StepNote } from "../infrastructure/occurrences.repository.js";
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
+import { Asking } from "./asking.js";
 import { Judging, type Case } from "./judging.js";
 import { ResponsibilityViews } from "./responsibility-views.js";
 import { Standings, type Stand } from "./standings.js";
@@ -56,6 +60,7 @@ export class Turns {
     @Inject(AutonomyReader) private readonly reader: AutonomyReader,
     @Inject(ResponsibilityViews) private readonly views: ResponsibilityViews,
     @Inject(Judging) private readonly judging: Judging,
+    @Inject(Asking) private readonly asking: Asking,
     @Inject(WorkStarts) private readonly starts: WorkStarts,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -98,20 +103,29 @@ export class Turns {
     return null;
   }
 
-  private async waits(orbitId: string, of: { employeeId: string; responsibilityId?: string }, held: Held, now: number): Promise<null> {
+  private async waits(orbitId: string, of: { employeeId: string; responsibilityId?: string; unread?: boolean }, held: Held, now: number): Promise<null> {
     if ((await this.occurrences.wait(orbitId, of, iso(now), iso(held.until ?? now + LATER_MS), held.reason)) > 0) await this.outbox.touched(orbitId, ["autonomy"]);
     return null;
   }
 
-  // The first of these whose responsibility may begin one, in hand from now on.
+  // The first of these whose responsibility may begin one, in hand from now on. (What its employee's AI has not read yet waits
+  // while that is asked about something else; what it has, and what nobody asks it about, does not.)
   private async among(orbitId: string, s: Stand, ready: readonly Occurrence[], now: number): Promise<Occurrence | null> {
     const passed = new Set<string>();
+    const unread = new Set<string>();
+    const isRead = await this.asking.answered(orbitId, ready);
     for (const o of ready) {
-      if (passed.has(o.responsibilityId)) continue;
-      const held = await this.responsibilityHeld(orbitId, s, o);
+      const of = { employeeId: s.e.id, responsibilityId: o.responsibilityId };
+      const r = passed.has(o.responsibilityId) || (unread.has(o.responsibilityId) && !isRead(o)) ? null : await this.responsibilities.get(orbitId, o.responsibilityId);
+      if (r === null) continue;
+      const held = await this.responsibilityHeld(orbitId, s, r, o);
+      const busy = held === null && isAsked(r.document, o) && !isRead(o) ? await this.asking.held(orbitId, s.e.id, now) : null;
       if (held !== null) {
-        passed.add(o.responsibilityId);
-        await this.waits(orbitId, { employeeId: s.e.id, responsibilityId: o.responsibilityId }, held, now);
+        passed.add(r.id);
+        await this.waits(orbitId, of, held, now);
+      } else if (busy !== null) {
+        unread.add(r.id);
+        await this.waits(orbitId, { ...of, unread: true }, busy, now);
       } else if (isStale(o, now)) {
         await this.occurrences.step(orbitId, o, "DEFERRED", "sweep", { decision: "DEFER", reason: reasonOf("too_old"), dueAt: iso(now) }, iso(now), BY_ITSELF);
       } else {
@@ -127,9 +141,7 @@ export class Turns {
     return employeeHeld(s.settings.limits, { begunLastHour: await this.reader.begunLastHour(orbitId, s.e.id, iso(now)), startedToday: use?.startedToday ?? 0, minutesToday: use?.minutesToday ?? 0, atWork: use?.atWork ?? 0 }, s.dayEnds, now);
   }
 
-  private async responsibilityHeld(orbitId: string, s: Stand, o: Occurrence): Promise<Held | null> {
-    const r = await this.responsibilities.get(orbitId, o.responsibilityId);
-    if (r === null) return null;
+  private async responsibilityHeld(orbitId: string, s: Stand, r: Responsibility, o: Occurrence): Promise<Held | null> {
     const { limits } = r.document;
     const use = (await this.reader.ofResponsibilities(orbitId, [{ id: r.id, dayBegan: s.dayBegan }])).get(r.id)?.use;
     const held = responsibilityHeld(limits, { startedToday: use?.startedToday ?? 0, resultsWaiting: use?.resultsWaiting ?? 0 }, s.dayEnds);
@@ -168,20 +180,29 @@ export class Turns {
     if (s.digest !== taken.r.digest) return this.occurrences.step(orbitId, taken.o, "DEFERRED", "sweep", { decision: "DEFER", reason: reasonOf("changed", "What its responsibility says changed meanwhile."), dueAt: iso(now) }, iso(now), BY_ITSELF);
     const { c, verdict } = await this.judging.still(taken);
     if (verdict.to !== "READY") return this.judging.say(c, taken.o, verdict);
-    const held = (await this.employeeHeld(orbitId, c.s, now)) ?? (await this.responsibilityHeld(orbitId, c.s, c.o));
+    const held = (await this.employeeHeld(orbitId, c.s, now)) ?? (await this.responsibilityHeld(orbitId, c.s, c.r, c.o));
     // (Something was before it after all: it waits for its turn again, like everything that is ready.)
     if (held !== null) return this.occurrences.step(orbitId, c.o, "READY", "sweep", { decision: "CREATE_NEW_WORK", reason: held.reason, dueAt: iso(held.until ?? now + LATER_MS) }, iso(now), { ...BY_ITSELF, again: true });
-    return this.decided(c, { ...s, o: c.o }, against);
+    // (What its owner approved is theirs to have begun, whatever its AI would say of it.)
+    const approved = await this.starts.approved({ ...s, o: c.o });
+    const told = approved ? { reading: s.reading } : await this.asking.about(c);
+    if ("waits" in told) return told.waits;
+    const o = { ...c.o, readingId: told.reading?.id ?? null };
+    const said = told.reading?.said ?? null;
+    const word = approved || said === null ? null : heeded(said);
+    if (word !== null && "no" in word) return this.judging.say({ ...c, o }, taken.o, { to: "NO_ACTION", reason: word.no, decision: "NO_ACTION" });
+    return this.decided({ ...c, o }, { ...s, o, reading: told.reading }, against, { approved, asks: word?.asks ?? null });
   }
 
-  // What the policy says of it, and whoever has to be asked first -- or its mission.
-  private async decided(c: Case, s: Start, against: ConnectorRefusals): Promise<Occurrence> {
+  // What the policy says of it, and whoever has to be asked first (`asks`: what its AI said makes it a question) -- or its
+  // mission.
+  private async decided(c: Case, s: Start, against: ConnectorRefusals, its: { approved: boolean; asks: Reason | null }): Promise<Occurrence> {
     const { orbitId, o, r, now } = c;
     const at = iso(now);
     const d = await this.starts.decide(s);
     const note: StepNote = { ...BY_ITSELF, evidence: { decision: d.decisionId } };
     if (d.verdict === "deny") return this.occurrences.step(orbitId, o, "BLOCKED", "sweep", { reason: reasonOf("policy_denies", `The account's policy does not let it begin (${d.reasonCodes.join(", ")}).`), failure: "AUTHORIZATION" }, at, note);
-    const asks = (await this.starts.approved(s)) ? null : d.verdict === "require_approval" ? reasonOf("policy_asks") : asksFirst(r.document, c.s.settings);
+    const asks = its.approved ? null : d.verdict === "require_approval" ? reasonOf("policy_asks") : (its.asks ?? asksFirst(r.document, c.s.settings));
     const authorizationId = o.authorizationId as string;
     if (asks !== null) {
       const approval = await this.starts.ask(s, d, `${s.e.name} would begin one piece of work for its responsibility "${s.document.name}"${o.reference === "" ? "" : `: ${o.reference}`}.`);

@@ -6517,6 +6517,64 @@ ALTER TABLE autonomy.source_reads
   ADD COLUMN missing text CONSTRAINT source_read_missing CHECK (length(missing) BETWEEN 1 AND 300);
 `;
 
+// 0.9.1, what an employee's AI says that something found is (ADR 0069):
+// - autonomy.readings: one question an employee's AI was asked, and what came of it. What is asked -- what the responsibility is
+//   for, and the thing as it stands -- has one digest (key), and is asked once: the same again has its answer here. A thing that
+//   says something else has another. One of an employee's is asked at a time.
+//   Its answer is advice, kept in the shape Orbit Web checked, naming other records only by their ids. What it was written from
+//   of its owner's Orbit Today (today) is let go of there and here at once.
+// - autonomy.occurrences.reading_id: the one it was looked at by.
+// - workforce.conversation_runs.purpose: it runs as the CEO's answers do, with no tool, after all else that waits to start.
+const AUTONOMY_READINGS = String.raw`
+ALTER TABLE workforce.conversation_runs
+  DROP CONSTRAINT conversation_runs_purpose_check,
+  ADD CONSTRAINT conversation_runs_purpose_check CHECK (purpose IN ('answer', 'day_plan', 'triage'));
+-- How long an employee's AI was asked about things found, on one day.
+CREATE INDEX conversation_runs_triage ON workforce.conversation_runs (account_id, employee_id, started_at) WHERE purpose = 'triage';
+
+CREATE TABLE autonomy.readings (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  responsibility_id uuid NOT NULL,
+  key text NOT NULL CHECK (key ~ '^[0-9a-f]{64}$'),
+  state text NOT NULL CHECK (state IN ('asked', 'read', 'failed', 'let_go')),
+  -- The run it is asked in, or was last, and how often it was asked.
+  run_id uuid NOT NULL,
+  tries integer NOT NULL DEFAULT 1 CHECK (tries >= 1),
+  model text NOT NULL CHECK (length(model) BETWEEN 1 AND 200),
+  with_text boolean NOT NULL DEFAULT false,
+  today uuid[] NOT NULL DEFAULT '{}' CHECK (cardinality(today) <= 100),
+  answer jsonb CHECK (jsonb_typeof(answer) = 'object' AND octet_length(answer::text) <= 32768),
+  -- What of its answer was not taken.
+  notes text[] NOT NULL DEFAULT '{}' CHECK (cardinality(notes) <= 20),
+  failure text CHECK (length(failure) BETWEEN 1 AND 40),
+  words text CHECK (length(words) BETWEEN 1 AND 500),
+  -- Its AI failed: until then it is asked nothing else either.
+  retry_at timestamptz,
+  asked_at timestamptz NOT NULL,
+  ended_at timestamptz,
+  UNIQUE (account_id, id),
+  CONSTRAINT reading_once UNIQUE (account_id, employee_id, key),
+  CONSTRAINT reading_of_a_run UNIQUE (account_id, run_id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, responsibility_id) REFERENCES autonomy.responsibilities (account_id, id),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.conversation_runs (account_id, id),
+  CONSTRAINT reading_ended CHECK ((state = 'asked') = (ended_at IS NULL)),
+  CONSTRAINT reading_said CHECK ((state = 'read') = (answer IS NOT NULL)),
+  CONSTRAINT reading_failed CHECK ((state = 'failed') = (failure IS NOT NULL) AND (failure IS NULL) = (words IS NULL) AND (retry_at IS NULL OR state = 'failed'))
+);
+CREATE UNIQUE INDEX readings_one_at_a_time ON autonomy.readings (account_id, employee_id) WHERE state = 'asked';
+CREATE INDEX readings_resting ON autonomy.readings (account_id, employee_id, retry_at) WHERE retry_at IS NOT NULL;
+CREATE INDEX readings_of_today ON autonomy.readings USING gin (today) WHERE today <> '{}';
+CREATE TRIGGER readings_account_fixed BEFORE UPDATE ON autonomy.readings FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+ALTER TABLE autonomy.occurrences
+  ADD COLUMN reading_id uuid,
+  ADD FOREIGN KEY (account_id, reading_id) REFERENCES autonomy.readings (account_id, id);
+CREATE INDEX occurrences_by_reading ON autonomy.occurrences (account_id, reading_id) WHERE reading_id IS NOT NULL;
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -6731,5 +6789,10 @@ ALTER TABLE workforce.assignments
     version: 36,
     name: "autonomy_sources",
     sql: AUTONOMY_SOURCES,
+  },
+  {
+    version: 37,
+    name: "autonomy_readings",
+    sql: AUTONOMY_READINGS,
   },
 ];

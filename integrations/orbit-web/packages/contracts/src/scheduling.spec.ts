@@ -40,5 +40,6 @@ test("only what is new waits for reviews: nothing under way, nothing a review or
 test("an answer a person waits for continues work under way; a plan nobody waits for comes last, after reviews", () => {
   assert.equal(conversationClassOf("answer"), "EXISTING_WORK_CONTINUATION");
   assert.equal(conversationClassOf("day_plan"), "BACKGROUND");
+  assert.equal(conversationClassOf("triage"), "BACKGROUND", "what something is that was found waits for everything a person does");
   assert.ok(HELD_FOR_REVIEWS.includes(conversationClassOf("day_plan")) && !HELD_FOR_REVIEWS.includes(conversationClassOf("answer")));
 });

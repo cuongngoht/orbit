@@ -28,6 +28,7 @@ import { cannotHave, CANNOT_WORDS } from "../domain/profile.js";
 import type { Responsibility } from "../domain/responsibility.js";
 import { depthOf, inputOf, titleOf, workedOn, workOf } from "../domain/work.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
+import { ReadingsRepository, type Reading } from "../infrastructure/readings.repository.js";
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
 import { ResponsibilityFitness } from "./fitness.service.js";
 
@@ -45,6 +46,8 @@ export interface Start {
   digest: string;
   // What it brings along of the company's repositories, as a mission names them.
   repositories: readonly MissionRepositoryRequest[];
+  // What its employee's AI said of it (null: nothing that is kept).
+  reading: Reading | null;
 }
 
 @Injectable()
@@ -52,6 +55,7 @@ export class WorkStarts {
   constructor(
     @Inject(AutonomyProfilesRepository) private readonly profiles: AutonomyProfilesRepository,
     @Inject(ResponsibilitiesRepository) private readonly responsibilities: ResponsibilitiesRepository,
+    @Inject(ReadingsRepository) private readonly readings: ReadingsRepository,
     @Inject(ResponsibilityFitness) private readonly fitness: ResponsibilityFitness,
     @Inject(AccessStore) private readonly catalog: AccessStore,
     @Inject(PolicyService) private readonly policy: PolicyService,
@@ -66,7 +70,7 @@ export class WorkStarts {
     const said = await this.responsibilities.revision(orbitId, o.responsibilityId, o.revision);
     const e = await this.profiles.employee(orbitId, o.employeeId);
     if (said === null || e === null) return null;
-    return { orbitId, o, e, document: said.document, digest: said.digest, repositories: await this.repositories(orbitId, said.document, o) };
+    return { orbitId, o, e, document: said.document, digest: said.digest, repositories: await this.repositories(orbitId, said.document, o), reading: o.readingId === null ? null : await this.readings.get(orbitId, o.readingId) };
   }
 
   // What its work brings along: of the repositories it names, those it is about (nothing, where it may read no repository).
@@ -120,11 +124,11 @@ export class WorkStarts {
   // Its mission, made and its employee at it. What the office refuses is thrown as the office says it, and nothing of it
   // is kept. (A try has a key of its own: what one was refused is no answer to the next.)
   async make(s: Start, against: ConnectorRefusals): Promise<string> {
-    const { o, document } = s;
+    const { o, document, reading } = s;
     const answer = await this.missions.create(
       this.actorOf(s), workOf(s.e.id, document, s.repositories), this.keyOf(s),
       { kind: "responsibility", responsibilityId: o.responsibilityId, occurrenceId: o.id, causalDepth: depthOf(o) },
-      { template: null, title: titleOf(document, o), input: inputOf(document, o), runCeiling: { timeoutMinutes: document.limits.minutesPerAttempt } }, null, against,
+      { template: null, title: titleOf(document, o), input: inputOf(document, o, reading?.said ?? null), runCeiling: { timeoutMinutes: document.limits.minutesPerAttempt } }, null, against,
     );
     const { missionId } = answer.body as { missionId?: unknown };
     if (typeof missionId !== "string") throw conflictWith("not_made", "The office did not make its mission.");
@@ -155,8 +159,8 @@ export class WorkStarts {
     return autonomyActor(orbitId, e, o.correlationId, o.id);
   }
 
-  private paramsOf({ o, e, document, repositories }: Start): ApprovalRecord["params"] {
-    const work = { work: workOf(e.id, document, repositories), title: titleOf(document, o), input: inputOf(document, o) };
+  private paramsOf({ o, e, document, repositories, reading }: Start): ApprovalRecord["params"] {
+    const work = { work: workOf(e.id, document, repositories), title: titleOf(document, o), input: inputOf(document, o, reading?.said ?? null) };
     return { occurrence: o.id, employee: o.employeeId, responsibility: o.responsibilityId, revision: o.revision, subject: o.subject, round: o.round, workDigest: sha256(canonicalJson(work)) };
   }
 }

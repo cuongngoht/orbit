@@ -193,7 +193,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     @Optional() @Inject(CONNECTION_SECRETS) private readonly secrets: ConnectionSecrets | null = null,
     // What says whether an OpenAI Codex model is held to Orbit's tools, and gives Orbit's entry for it (observed).
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
-    // Conversation runs (the CEO's answers in CEO Chat): admitted and recovered here, run by whoever binds the port.
+    // Conversation runs (an employee's answer with no tool: conversation-router.ts says to whom which goes): admitted and
+    // recovered here, run by whoever binds the port.
     @Optional() @Inject(ConversationRunRepository) private readonly conversationRuns: ConversationRunRepository | null = null,
     @Optional() @Inject(CONVERSATION_DISPATCH) private readonly conversations: ConversationDispatch | null = null,
     @Optional() @Inject(WorkerSignals) private readonly signals: WorkerSignals | null = null,

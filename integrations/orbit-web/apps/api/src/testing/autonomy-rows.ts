@@ -98,6 +98,16 @@ export class AutonomyRows {
     );
   };
 
+  // What its AI was asked, or its CEO: a run without tools.
+  readonly toolless = async (orbitId: string, employeeId: string, purpose: "answer" | "day_plan" | "triage", from: number | null, until: number | null): Promise<void> => {
+    const state = from === null ? "waiting" : until === null ? "running" : "succeeded";
+    await this.db.query(
+      `INSERT INTO workforce.conversation_runs (id, account_id, employee_id, state, requested, purpose, priority, waiting_since, started_at, ended_at, created_at, updated_at)
+       VALUES (gen_random_uuid(), $1, $2, $3, '{}', $4, 5, $5, $6, $7, $5, $5)`,
+      [orbitId, employeeId, state, purpose, at(from ?? 0), from === null ? null : at(from), until === null ? null : at(until)],
+    );
+  };
+
   readonly responsibility = async (orbitId: string, employeeId: string, over: Partial<Responsibility> = {}, d = document()): Promise<Responsibility> => {
     const r: Responsibility = { id: randomUUID(), employeeId, state: "draft", pause: null, revision: 1, document: d, problems: [], digest: digestOf(employeeId, d), copiedFrom: null, template: null, nextLookAt: null, lookedAt: null, createdBy: AN, createdAt: NOW, updatedBy: AN, updatedAt: NOW, retiredAt: null, since: null, version: 1, ...over };
     await this.responsibilities.insert(orbitId, { ...r, state: "draft" });

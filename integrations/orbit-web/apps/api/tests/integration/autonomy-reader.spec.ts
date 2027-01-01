@@ -15,7 +15,7 @@ const of = (zone: string, minutes: number): string => new Date(dayBegan(zone, Da
 
 describe("an employee's own work, counted", () => {
   const rows = new AutonomyRows();
-  const { account, employee, mission, assignment, run, responsibility, yes, found, began } = rows;
+  const { account, employee, mission, assignment, run, toolless, responsibility, yes, found, began } = rows;
   let reader: AutonomyReader;
   const facts = async (a: string, id: string, minutes = 0, zone = HANOI): Promise<EmployeeFacts> => {
     const f = (await reader.of(a, [{ id, dayBegan: of(zone, minutes) }], at(minutes))).get(id);
@@ -94,6 +94,25 @@ describe("an employee's own work, counted", () => {
     await began(a, r, grant, finding(3), -13 * 60, before);
     await run(a, done, david, 1, -13 * 60, -12 * 60);
     assert.equal((await facts(a, david)).use.minutesToday, 55 + 30);
+  });
+
+  test("and how long its AI was asked what things are: what it is asked for otherwise is none of it", async () => {
+    const a = await account();
+    const [david, mai] = [await employee(a), await employee(a, "Mai")];
+    await toolless(a, david, "triage", -30, -28);
+    await toolless(a, david, "triage", -9 * 60 - 1, -9 * 60 + 1);
+    await toolless(a, david, "triage", -20 * 60, -20 * 60 + 3);
+    await toolless(a, david, "triage", -5, null);
+    await toolless(a, david, "triage", null, null);
+    await toolless(a, david, "answer", -60, -40);
+    await toolless(a, david, "day_plan", -90, -80);
+    assert.deepEqual([(await facts(a, david)).use.minutesToday, (await facts(a, mai)).use.minutesToday], [2 + 1 + 5, 0]);
+    // Beside what it began by itself.
+    const r = await responsibility(a, david);
+    const m = await mission(a);
+    await began(a, r, await yes(a, r), finding(1), -20, m);
+    await run(a, await assignment(a, m, david, "RUNNING"), david, 1, -20, -10);
+    assert.equal((await facts(a, david)).use.minutesToday, 8 + 10);
   });
 
   test("what waits: for a yes, for its turn, and for somebody to put something right", async () => {

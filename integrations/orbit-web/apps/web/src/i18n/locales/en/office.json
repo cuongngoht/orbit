@@ -66,6 +66,7 @@
   "presence.activity.review": "Reviewing its team's parts",
   "presence.activity.answer": "Answering its team",
   "presence.activity.conversation": "Answering in CEO Chat",
+  "presence.activity.reading": "Reading what was found",
   "presence.wait.queued_admission": "Waiting for an execution slot",
   "presence.wait.employee_running": "Waiting for its other run to end",
   "presence.wait.previous_attempt": "Waiting for its previous attempt to stop",

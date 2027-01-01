@@ -26,6 +26,7 @@ export const EXECUTIVE_SYSTEM_PROMPT = [
 ].join("\n");
 
 export interface ExecutiveRunOptions {
+  systemPrompt: string;
   model: string;
   effort: string | null;
   maxBudgetUsd: number | null;
@@ -50,7 +51,7 @@ export function executiveArgs(o: ExecutiveRunOptions): string[] {
     "--permission-mode",
     "dontAsk",
     "--system-prompt",
-    EXECUTIVE_SYSTEM_PROMPT,
+    o.systemPrompt,
     ...(o.maxBudgetUsd !== null ? ["--max-budget-usd", String(o.maxBudgetUsd)] : []),
   ];
 }

@@ -8,12 +8,12 @@
 // RELEASE is idempotent (a reservation is released once: `released_at IS NULL`), and is done only once the attempt's
 // containers are verified gone -- never because a lease ran out.
 //
-// CONVERSATION RUNS (ADR 0062: the CEO's answer in CEO Chat, with no tool; ADR 0067: its plan of the owner's day, which
-// nobody waits for and so comes last) are candidates of the same pass, under the
-// same locks and the same decision, and count in the same budget (their demand: their runtime's model plane). ONE RUN
-// OF AN EMPLOYEE AT A TIME, both ways: a conversation run waits while an attempt of its employee is live, an attempt
-// waits while a conversation run of its employee is, and one pass admits at most one run of an employee. One that can
-// never start fails with why -- never a Needs-me item: its caller says it where it was asked.
+// CONVERSATION RUNS (ADR 0062: the CEO's answer in CEO Chat, with no tool; ADR 0067: its plan of the owner's day; ADR 0069:
+// what an employee is asked about something found -- nobody waits for either of these, so they come last) are candidates of
+// the same pass, under the same locks and the same decision, and count in the same budget (their demand: their runtime's
+// model plane). ONE RUN OF AN EMPLOYEE AT A TIME, both ways: a conversation run waits while an attempt of its employee is
+// live, an attempt waits while a conversation run of its employee is, and one pass admits at most one run of an employee.
+// One that can never start fails with why -- never a Needs-me item: its caller says it where it was asked.
 //
 // THE DESK FIRST (0.8.2): an attempt of an employee whose accepted work has not reached its desk waits -- for the
 // publication Orbit Web finishes, or for the owner to publish or let go a tree the desk could not take -- because once

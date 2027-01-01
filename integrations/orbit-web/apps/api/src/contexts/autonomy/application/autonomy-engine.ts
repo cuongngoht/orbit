@@ -1,7 +1,9 @@
 // THE ONE SWEEP OVER WHAT EVERYBODY LOOKS AFTER (0.9.1, ADR 0069): every few seconds, for the whole installation, what is due
 // -- responsibilities to look at, findings to judge, employees whose turn it is -- and nothing else. No employee has a timer,
 // a process or a session of an AI of its own, and one with nothing due costs nothing: what waits for an event, for its hour
-// or for a person is no row this finds (the indexes hold only what has a next time). No AI is asked anything here.
+// or for a person is no row this finds (the indexes hold only what has a next time). Nothing here asks an AI anything: an
+// employee's is asked what something is only where its responsibility says so, about one thing its rules let through and
+// that nothing else stands in the way of (asking.ts).
 //
 // Each of the three takes what is due a bounded number at a time, one of each account before the second of any and one of
 // each employee before the second of theirs, so that whoever has much due keeps nobody else waiting. Two servers may sweep

@@ -130,6 +130,7 @@ import { DeskController } from "./workforce/presentation/desk.controller.js";
 import { RepositoriesController } from "./workforce/presentation/repositories.controller.js";
 import { OfficeController } from "./workforce/presentation/office.controller.js";
 import { CONVERSATION_DISPATCH } from "./execution/application/conversation-dispatch.port.js";
+import { ConversationRouter } from "./execution/application/conversation-router.js";
 import { WorkerSignals } from "./execution/application/worker-signals.js";
 import { ConversationRunRepository } from "./execution/infrastructure/conversation-runs.repository.js";
 import { ExecutiveContext } from "./executive/application/executive-context.js";
@@ -138,8 +139,8 @@ import { ExecutiveReports } from "./executive/application/executive-reports.js";
 import { ExecutiveService } from "./executive/application/executive.service.js";
 import { ExecutiveNotices } from "./executive/application/notices.consumer.js";
 import { TurnRunner } from "./executive/application/turn-runner.js";
-import { CeoDispatch } from "./executive/application/ceo-dispatch.js";
-import { CeoRuns } from "./executive/application/ceo-runs.js";
+import { CeoInOffice } from "./executive/application/ceo-in-office.js";
+import { ToollessRuns } from "./executive/application/toolless-runs.js";
 import { DayGate } from "./executive/application/day-gate.js";
 import { DayKeepings } from "./executive/application/day-keepings.js";
 import { DayPlanRunner } from "./executive/application/day-plan-runner.js";
@@ -264,11 +265,13 @@ import { ProviderEffectDriver } from "./factory/infrastructure/provider-effect.d
 import { PullRequestHosts } from "./factory/infrastructure/pull-request.hosts.js";
 import { FactoryController } from "./factory/presentation/factory.controller.js";
 import { PULL_REVIEWS } from "./automation/application/pull-reviews.port.js";
+import { Asking } from "./autonomy/application/asking.js";
 import { AutonomyEngine } from "./autonomy/application/autonomy-engine.js";
 import { EmployeeAutonomyService } from "./autonomy/application/employee-autonomy.service.js";
 import { EmployeePolicy } from "./autonomy/application/employee-policy.js";
 import { AutonomyEmployment } from "./autonomy/application/employment.consumer.js";
 import { EVENT_READERS, EventSourceSource, type EventReader } from "./autonomy/application/event-sources.js";
+import { FindingText } from "./autonomy/application/finding-text.js";
 import { ResponsibilityFitness } from "./autonomy/application/fitness.service.js";
 import { Judging } from "./autonomy/application/judging.js";
 import { Looking } from "./autonomy/application/looking.js";
@@ -278,6 +281,7 @@ import { OrbitSource } from "./autonomy/application/orbit-source.js";
 import { OwnWork } from "./autonomy/application/own-work.js";
 import { Places } from "./autonomy/application/places.js";
 import { ProviderEvents } from "./autonomy/application/provider-events.js";
+import { ReadingRunner } from "./autonomy/application/reading-runner.js";
 import { ResponsibilitiesService } from "./autonomy/application/responsibilities.service.js";
 import { ResponsibilityViews } from "./autonomy/application/responsibility-views.js";
 import { RunOnce } from "./autonomy/application/run-once.service.js";
@@ -296,6 +300,7 @@ import { MomentsRepository } from "./autonomy/infrastructure/moments.repository.
 import { OccurrencesRepository } from "./autonomy/infrastructure/occurrences.repository.js";
 import { OrbitFactsReader } from "./autonomy/infrastructure/orbit-facts.reader.js";
 import { AutonomyProfilesRepository } from "./autonomy/infrastructure/profiles.repository.js";
+import { ReadingsRepository } from "./autonomy/infrastructure/readings.repository.js";
 import { ResponsibilitiesRepository } from "./autonomy/infrastructure/responsibilities.repository.js";
 import { SourceReadsRepository } from "./autonomy/infrastructure/source-reads.repository.js";
 import { TodayFindings } from "./autonomy/infrastructure/today-findings.repository.js";
@@ -570,13 +575,16 @@ const PROVIDERS: Provider[] = [
   DraftRepository,
   ProfileDrafts,
   TurnTasks,
+  // A run without tools, whoever it is asked of and whatever for: a CEO's words (ADR 0062), or what an employee's AI says
+  // that something is (0.9.1, ADR 0069).
+  ToollessRuns,
+  CeoInOffice,
   TurnRunner,
   ExecutiveService,
   ExecutiveNotices,
   // The owner's day and their CEO (0.9.0, ADR 0067 F6): what of Orbit Today it is given, the plan it prepares, and what
   // goes of its words when what they were written from does.
   DayRepository,
-  CeoRuns,
   DayReading,
   DayGate,
   DayPlanRunner,
@@ -588,8 +596,8 @@ const PROVIDERS: Provider[] = [
   // What work that began by itself was given by name, for the broker that lets it ask.
   { provide: DATABASES_GIVEN, useExisting: OwnWork },
   { provide: TODAY_WRITINGS, useFactory: (...all: TodayWritings[]) => everyWriting(all), inject: [DayKeepings, ReviewRepository, TodayFindings] },
-  CeoDispatch,
-  { provide: CONVERSATION_DISPATCH, useExisting: CeoDispatch },
+  // Whose a run without tools is, by what it is for.
+  { provide: CONVERSATION_DISPATCH, useFactory: (runs: ConversationRunRepository, answer: TurnRunner, day_plan: DayPlanRunner, triage: ReadingRunner) => new ConversationRouter(runs, { answer, day_plan, triage }), inject: [ConversationRunRepository, TurnRunner, DayPlanRunner, ReadingRunner] },
   // employee intelligence (0.8.2): the notes a hand-in takes, what its mission's end makes of them, the grants an
   // attempt used, the notes a person accepted kept in their employee's desk, what an employee recalls of them, their
   // lifecycle sweep, and what the owner inspects and moderates.
@@ -615,6 +623,7 @@ const PROVIDERS: Provider[] = [
   MomentsRepository,
   TodayToldReader,
   TodayFindings,
+  ReadingsRepository,
   EmployeePolicy,
   EmployeeAutonomyService,
   AutonomyEmployment,
@@ -640,6 +649,9 @@ const PROVIDERS: Provider[] = [
   Standings,
   Looking,
   Judging,
+  FindingText,
+  Asking,
+  ReadingRunner,
   Turns,
   AutonomyEngine,
   AutonomyWakes,

@@ -7,6 +7,7 @@ import { Db, jsonParam } from "../../../infra/db/db.js";
 import type { TodayWritings } from "../../today/application/writings.port.js";
 import { eventsLock } from "../../today/infrastructure/items.repository.js";
 import { TODAY } from "../domain/today-findings.js";
+import { ReadingsRepository } from "./readings.repository.js";
 
 const LET_GO = { title: "Something that was on your Orbit Today", url: null, facts: {} };
 // Shared: whoever writes the account's things waits until this transaction ends, and whoever only asks this does not.
@@ -14,7 +15,10 @@ const NOBODY_LETS_GO = "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,
 
 @Injectable()
 export class TodayFindings implements TodayWritings {
-  constructor(@Inject(Db) private readonly db: Db) {}
+  constructor(
+    @Inject(Db) private readonly db: Db,
+    @Inject(ReadingsRepository) private readonly readings: ReadingsRepository,
+  ) {}
 
   // Those of these things whose text Today keeps now, and as long as this transaction goes on: what was read of one that was
   // let go of meanwhile is not written down any more. (Asked before anything found is held: whoever lets go holds Today's
@@ -26,7 +30,7 @@ export class TodayFindings implements TodayWritings {
     return new Set(rows.map((r) => String(r.id)));
   }
 
-  // What is open of it is looked at again at once: there is nothing to do about it any more.
+  // What is open of it is looked at again at once: there is nothing to do about it any more. What an AI wrote of it goes too.
   async forget(orbitId: string, itemIds: readonly string[], at: string): Promise<void> {
     await this.db.query(
       `UPDATE autonomy.occurrences SET title = $3, url = NULL, facts = '{}', updated_at = $4, version = version + 1, due_at = CASE WHEN state IN ('DISCOVERED', 'DEFERRED', 'READY', 'BLOCKED') THEN LEAST(due_at, $4::timestamptz) ELSE due_at END
@@ -41,5 +45,6 @@ export class TodayFindings implements TodayWritings {
              AND EXISTS (SELECT 1 FROM jsonb_array_elements(g.gathered -> 'items') AS x (item) WHERE x.item -> 'facts' ->> 'today' = ANY($2::text[])) ORDER BY g.id FOR NO KEY UPDATE)`,
       [orbitId, itemIds, jsonParam(LET_GO)],
     );
+    await this.readings.forget(orbitId, itemIds, at);
   }
 }

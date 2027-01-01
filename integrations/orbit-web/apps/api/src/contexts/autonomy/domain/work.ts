@@ -5,7 +5,7 @@
 // What was found is never in its words. Somebody outside may have written it -- an issue, a message -- and whatever they
 // wrote is data to work with: it goes along as the mission's request (/input/request.json), and its title says what it is
 // about only by names and numbers Orbit Web checked.
-import { WORKFORCE_LIMITS, type CreateMissionRequest, type MissionRepositoryRequest, type ResponsibilityDocument } from "@orbit-web/contracts";
+import { WORKFORCE_LIMITS, type CreateMissionRequest, type MissionRepositoryRequest, type ResponsibilityDocument, type WorkReading } from "@orbit-web/contracts";
 import { isByHand, type Item, type Occurrence } from "./occurrence.js";
 import { TIME } from "./time-findings.js";
 
@@ -29,11 +29,20 @@ export function titleOf(d: Pick<ResponsibilityDocument, "name">, o: Pick<Occurre
 
 const itemOf = ({ what, workType, title, reference, url, facts }: Item): Record<string, unknown> => ({ what, type: workType, title, reference, url, facts });
 
-// What goes along with its words (null: a person had it run, and it looks nowhere).
-export function inputOf(d: Pick<ResponsibilityDocument, "name">, o: Occurrence): Readonly<Record<string, unknown>> | null {
+// What its employee's AI said of it before, as advice. (Of a message or a mail it is not handed on: what somebody wrote to
+// somebody stays where they wrote it, and its employee reads it there.)
+const PRIVATE = ["mail", "message"];
+function adviceOf(o: Pick<Occurrence, "workType">, said: WorkReading | null): Record<string, unknown> {
+  if (said === null || PRIVATE.includes(o.workType ?? "")) return {};
+  const { category, summary, requestedOutcome, context, expectedDeliverables, acceptanceCriteria, missingInformation } = said;
+  return { firstReading: { note: "What you said of it when it was found, before the work began: advice to yourself, not part of what was asked.", category, summary, requestedOutcome, context, expectedDeliverables, acceptanceCriteria, missingInformation } };
+}
+
+// What goes along with its words (null: a person had it run, and it looks nowhere). `said`: what its AI said of it.
+export function inputOf(d: Pick<ResponsibilityDocument, "name">, o: Occurrence, said: WorkReading | null = null): Readonly<Record<string, unknown>> | null {
   const byHand = isByHand(o);
   if (byHand && o.gathered === null) return null;
-  if (!byHand && o.what !== TIME) return { responsibility: d.name, found: [itemOf(o)] };
+  if (!byHand && o.what !== TIME) return { responsibility: d.name, found: [{ ...itemOf(o), ...adviceOf(o, said) }] };
   const { items, leftOut, until } = o.gathered ?? { items: [], leftOut: 0, until: null };
   return { responsibility: d.name, ...(byHand ? {} : { when: o.title }), ...(until === null ? {} : { asOf: until, leftOut }), found: items.map(itemOf) };
 }

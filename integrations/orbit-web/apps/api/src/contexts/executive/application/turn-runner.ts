@@ -1,6 +1,6 @@
 // THE CEO ANSWERS (Executive, application; ADR 0062): what a turn of CEO Chat asks of the CEO's AI once the admission pass
 // admitted its run, and what becomes of what it says. HOW it runs -- everything checked again as it is now, a sandbox of
-// its own, no tool, stopped where it must be -- is ceo-runs.ts's.
+// its own, no tool, stopped where it must be -- is toolless-runs.ts's.
 //
 // What the CEO is asked is made a moment before its AI is: who it is, the company's records, what it decides on (0.8.2:
 // executive-context.ts), what waits for the owner if they allow that (0.9.0: day-reading.ts), the conversation so far and
@@ -30,11 +30,12 @@ import { DayRepository, type DayPlanMade, type KeptDaySettings } from "../infras
 import { executivePrompt, newNonce, type PromptMessage } from "../infrastructure/executive-prompt.js";
 import { ExecutiveRepository, messageView, turnView, type TurnRecord } from "../infrastructure/executive.repository.js";
 import { ExecutiveStream } from "../infrastructure/executive-stream.js";
-import { CeoRuns, endStateOf, stopReasonOf, type CeoAtWork, type CeoErrand, type CeoRunEnd } from "./ceo-runs.js";
+import { CeoInOffice } from "./ceo-in-office.js";
 import { DayReading, type DayGiven } from "./day-reading.js";
 import { ExecutiveContext } from "./executive-context.js";
 import { ExecutivePlans } from "./executive-plans.js";
 import { ExecutiveReports } from "./executive-reports.js";
+import { endStateOf, stopReasonOf, ToollessRuns, type AtWork, type RunEnd, type ToollessErrand } from "./toolless-runs.js";
 import { TurnTasks, type AnswerBlocks } from "./turn-tasks.js";
 import { ExecutiveTurns } from "./turns.js";
 
@@ -78,7 +79,8 @@ export class TurnRunner implements ConversationDispatch {
 
   constructor(
     @Inject(Db) private readonly db: Db,
-    @Inject(CeoRuns) private readonly ceo: CeoRuns,
+    @Inject(ToollessRuns) private readonly toolless: ToollessRuns,
+    @Inject(CeoInOffice) private readonly ceo: CeoInOffice,
     @Inject(ExecutiveRepository) private readonly repo: ExecutiveRepository,
     @Inject(ExecutiveStream) private readonly stream: ExecutiveStream,
     @Inject(ExecutiveTurns) private readonly turns: ExecutiveTurns,
@@ -111,15 +113,18 @@ export class TurnRunner implements ConversationDispatch {
     if (waiting !== null) await this.stream.publish(orbitId, waiting.conversationId, "executive.turn.waiting", { turn: turnView(waiting) }, waiting.id);
   }
 
-  // What the CEO is at now: an attempt of a mission, or the plan of the owner's day.
+  // What the CEO is at now: an attempt of a mission, the plan of the owner's day, or (0.9.1) what it is asked about something
+  // that one of its responsibilities found.
   private async busyWith({ orbitId, employeeId, authorName }: TurnRecord): Promise<string> {
-    const plans = (await this.runs.liveOfEmployee(orbitId, employeeId))?.purpose === "day_plan";
-    return plans ? `${authorName} is preparing the plan of your day now: the answer starts once that is written.` : `${authorName} is working on a mission run now: the answer starts once that run ends.`;
+    const purpose = (await this.runs.liveOfEmployee(orbitId, employeeId))?.purpose;
+    if (purpose === "day_plan") return `${authorName} is preparing the plan of your day now: the answer starts once that is written.`;
+    if (purpose === "triage") return `${authorName} is reading what one of its responsibilities found now: the answer starts once that is read.`;
+    return `${authorName} is working on a mission run now: the answer starts once that run ends.`;
   }
 
   async interrupted(orbitId: string, runId: string, reason: string): Promise<void> {
     const turn = await this.repo.turnOfRun(orbitId, runId);
-    if (turn === null || this.ceo.holds(runId)) return;
+    if (turn === null || this.toolless.holds(runId)) return;
     const why = stopReasonOf(reason);
     await this.db.tx(() => this.turns.end(turn, endStateOf(why), why));
     await this.turns.next(orbitId, turn.conversationId);
@@ -130,17 +135,17 @@ export class TurnRunner implements ConversationDispatch {
   private async drive(orbitId: string, runId: string): Promise<void> {
     const run = await this.runs.get(orbitId, runId);
     const turn = await this.repo.turnOfRun(orbitId, runId);
-    if (run !== null && turn !== null && turn.state === "waiting" && run.stopRequested === null) return this.ceo.run(run, this.errandOf({ run, turn, messageId: randomUUID(), labels: NO_LABELS, day: null, given: null }));
-    await this.ceo.letGo(orbitId, runId, "Its answer was no longer waiting, or was stopped before it started.");
+    if (run !== null && turn !== null && turn.state === "waiting" && run.stopRequested === null) return this.toolless.run(run, this.errandOf({ run, turn, messageId: randomUUID(), labels: NO_LABELS, day: null, given: null }));
+    await this.toolless.letGo(orbitId, runId, "Its answer was no longer waiting, or was stopped before it started.");
     if (turn === null || turn.state !== "waiting") return;
     await this.db.tx(() => this.turns.end(turn, "cancelled", "stopped"));
     await this.turns.next(orbitId, turn.conversationId);
   }
 
-  private errandOf(a: Answering): CeoErrand {
+  private errandOf(a: Answering): ToollessErrand {
     const { orbitId, conversationId, employeeId, authorName, appointmentId, appointmentRevision } = a.turn;
     return {
-      ceo: { employeeId, name: authorName, appointmentId, appointmentRevision },
+      ...this.ceo.asked(orbitId, { employeeId, name: authorName, appointmentId, appointmentRevision }),
       askedBy: "ceo-chat",
       place: conversationId,
       waits: (reason) => this.held(orbitId, a.run.id, { kind: "wait", reason }),
@@ -157,7 +162,7 @@ export class TurnRunner implements ConversationDispatch {
 
   // Every line the CEO is given is kept on the turn (what its answer stands on), with what each label names -- but of the
   // owner's day only how much of it there was: what is there is theirs to see for as long as Orbit Today may show it.
-  private async promptOf(a: Answering, ceo: CeoAtWork): Promise<string> {
+  private async promptOf(a: Answering, ceo: AtWork): Promise<string> {
     const { turn } = a;
     const { orbitId } = turn;
     const request = await this.repo.message(orbitId, turn.requestMessageId);
@@ -179,7 +184,7 @@ export class TurnRunner implements ConversationDispatch {
   }
 
   // What waits for the owner, if this AI may be given it -- or why it is not.
-  private async dayOf(turn: TurnRecord, ceo: CeoAtWork, missions: ContextLabels["missions"]): Promise<{ lines: readonly string[]; labels: ContextLabels["work"]; given: GivenDay | null }> {
+  private async dayOf(turn: TurnRecord, ceo: AtWork, missions: ContextLabels["missions"]): Promise<{ lines: readonly string[]; labels: ContextLabels["work"]; given: GivenDay | null }> {
     const receiver: CeoDayReceiver = { runtime: ceo.runtime, connectionId: ceo.connectionId };
     const allowed = await this.reading.grant(turn.orbitId, receiver, `executive:turn:${turn.id}`);
     if (!allowed.ok) return { lines: [DAY_NOT_GIVEN[allowed.code]], labels: {}, given: null };
@@ -214,7 +219,7 @@ export class TurnRunner implements ConversationDispatch {
   // The answer kept (with what it proposed) and the turn's end said, in one transaction. What it proposed is checked
   // before: that reads the company, never inside the end. Whether what it was given of the owner's day may still be used
   // is asked inside it, with the account's things held.
-  private async ended(a: Answering, end: CeoRunEnd): Promise<void> {
+  private async ended(a: Answering, end: RunEnd): Promise<void> {
     const completed = end.state === "completed";
     const said = end.answer.trim().length === 0 || end.code === "withdrawn" ? null : await this.checked(a, readAnswer(end.answer, a.labels), completed);
     await this.db.tx(async () => {
@@ -252,7 +257,7 @@ export class TurnRunner implements ConversationDispatch {
     return read.ok ? read : { ok: false, why: `The CEO wrote a plan of your day that could not be used (${read.why}): ask for it again.` };
   }
 
-  private async keep(a: Answering, end: CeoRunEnd, k: Kept): Promise<void> {
+  private async keep(a: Answering, end: RunEnd, k: Kept): Promise<void> {
     const { turn } = a;
     const { said, completed } = k;
     const { orbitId, conversationId } = turn;
@@ -316,7 +321,7 @@ export class TurnRunner implements ConversationDispatch {
 export const digestOf = (lines: readonly string[]): string => createHash("sha256").update(lines.join("\n")).digest("hex");
 
 // Who the CEO is, and of which company, as the first of the records says it.
-export function personaOf(ceo: CeoAtWork, records: readonly string[]): { name: string; title: string; company: string; duties: string; instructions: string } {
+export function personaOf(ceo: AtWork, records: readonly string[]): { name: string; title: string; company: string; duties: string; instructions: string } {
   const company = (records[0] ?? "Company: the company").replace(/^Company: /, "").replace(/ \(records as of .*\)$/, "");
   return { name: ceo.name, title: ceo.title, company, duties: ceo.duties, instructions: ceo.instructions };
 }

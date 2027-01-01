@@ -12,7 +12,7 @@ import { MissionsService } from "../../work/application/missions.service.js";
 import { OfficeService } from "../../workforce/application/office.service.js";
 import { recordLines, reportOf, type CompanyRecords, type PersonRecord } from "../domain/records.js";
 
-const DOING: Record<ActivityKind, string> = { work: "Executing its work", review: "Reviewing its team's parts", answer: "Answering its team", conversation: "Answering in CEO Chat" };
+const DOING: Record<ActivityKind, string> = { work: "Executing its work", review: "Reviewing its team's parts", answer: "Answering its team", conversation: "Answering in CEO Chat", reading: "Reading what one of its responsibilities found" };
 
 // What the office says an employee is doing now, from its operational status (0.8.2): executing only with a live run.
 export function employeeState(e: EmployeeCard): string {

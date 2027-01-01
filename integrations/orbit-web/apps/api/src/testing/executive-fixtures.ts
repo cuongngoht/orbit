@@ -1,10 +1,14 @@
 // CEO CHAT in tests: the CEO's answer as the Claude CLI would stream it, or as OpenAI Codex gives it (no tool), each
-// recognised by its fixed system prompt.
+// recognised by its fixed system prompt -- and what an employee's AI says of something found (0.9.1), which runs the same.
+import { READING_SYSTEM_PROMPT } from "../contexts/autonomy/domain/reading-prompt.js";
 import { EXECUTIVE_SYSTEM_PROMPT } from "../contexts/executive/infrastructure/executive-prompt.js";
 import { program, type SpawnScript } from "./fake-process.js";
 
 // A CEO's answer in CEO Chat: the Claude CLI started with CEO Chat's own system prompt.
 export const executiveRun = (file: string, args: string[]): boolean => program("claude", "-p")(file, args) && args.includes(EXECUTIVE_SYSTEM_PROMPT);
+
+// What an employee's AI says of something one of its responsibilities found: the same CLI, told other fixed words.
+export const readingRun = (file: string, args: string[]): boolean => program("claude", "-p")(file, args) && args.includes(READING_SYSTEM_PROMPT);
 
 // The answer, streamed in two halves; `gate` holds it after the first half (a test stops it, or lets it finish);
 // `init` replaces what the CLI says it started with (a tool, say).

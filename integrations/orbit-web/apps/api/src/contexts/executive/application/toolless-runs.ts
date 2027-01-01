@@ -1,17 +1,19 @@
-// THE CEO'S AI, RUN WITH NO TOOL (Executive, application; ADR 0062, ADR 0067): the one way it runs, whatever it is asked
-// for -- an answer in CEO Chat (turn-runner.ts), or the plan of its owner's day (day-plan-runner.ts). What asks for it is
-// an ERRAND: who it was asked of, what they are asked, and what becomes of what they wrote.
+// AN EMPLOYEE'S AI, RUN WITH NO TOOL (Executive, application; ADR 0062, ADR 0067, ADR 0069): the one way it runs, whatever it
+// is asked for -- the CEO's answer in CEO Chat (turn-runner.ts), the plan of their owner's day (day-plan-runner.ts), or what
+// something is that an employee's responsibility found (autonomy's reading-runner.ts). What asks for it is an ERRAND: whom
+// it is asked of and whether they may answer it now, the fixed words they are told first, what they are asked, and what
+// becomes of what they wrote.
 //
-// Before anything starts, everything is checked again as it is NOW: the CEO in office is still the one it was asked of
-// (else `ceo_changed` -- never another employee's words), the employee can work, its runtime has a strategy here
-// (executive-runtimes.ts: Claude Code, OpenAI Codex or Google Antigravity) that PROVES its connection answers with that
-// model holding no tool, its connection is connected and offers its model, and the company's policy lets it run, as the
-// employee, on that model (governance run kind `executive`). Then a sandbox of its own (its connection's home alone) --
-// and, since the wait for one can be long, the CEO is looked at once more and WHAT IT IS ASKED IS MADE LAST: it is given
-// what may be given at that moment, and not what might have been when it was asked for. The CLI runs with NO tool: one
-// that starts with a tool or tries one is stopped. The end is decided from the process's real exit and the CLI's own
-// result line, never from the text. No line below names a runtime: what differs per CLI is its strategy's. What the run
-// held is given back once its process is gone.
+// Before anything starts, everything is checked again as it is NOW: whoever it was asked of may still answer it (the errand
+// says so: a CEO who is not in office any more answers nothing -- never another employee's words), the employee can work,
+// its runtime has a strategy here (executive-runtimes.ts: Claude Code, OpenAI Codex or Google Antigravity) that PROVES its
+// connection answers with that model holding no tool, its connection is connected and offers its model, and the company's
+// policy lets it run, as the employee, on that model (governance run kind `executive`). Then a sandbox of its own (its
+// connection's home alone) -- and, since the wait for one can be long, whether they may answer is asked once more and WHAT
+// THEY ARE ASKED IS MADE LAST: they are given what may be given at that moment, and not what might have been when it was
+// asked for. The CLI runs with NO tool: one that starts with a tool or tries one is stopped. The end is decided from the
+// process's real exit and the CLI's own result line, never from the text. No line below names a runtime: what differs per
+// CLI is its strategy's. What the run held is given back once its process is gone.
 //
 // Its lease is renewed from the moment it was admitted, and a Stop asked anywhere (or a connection gone) is read with it,
 // also while it still waits for its sandbox.
@@ -29,6 +31,7 @@ import { decideOutcome } from "../../../modules/claude-runner/outcome.js";
 import { TEXT_LIMIT, type MappedEvent } from "../../../modules/claude-runner/stream-mapper.js";
 import { ConnectionProbe } from "../../../modules/connections/probe.js";
 import { RunConnections, type RunConnection } from "../../../modules/connections/run-connections.js";
+import { contextOf, type GovernanceContext } from "../../../modules/auth/principal.js";
 import { RunGovernanceService, type RunPlan } from "../../../modules/governance/run-governance.service.js";
 import { SESSION_SANDBOXES, type SessionLease, type SessionSandboxes } from "../../../modules/session-sandbox/session-sandboxes.js";
 import { AdmissionService } from "../../execution/application/admission.service.js";
@@ -36,14 +39,11 @@ import { workerTimings, type WorkerTimings } from "../../execution/application/e
 import { WorkerSignals } from "../../execution/application/worker-signals.js";
 import { stillWaited, waitsFor } from "../../execution/domain/run-failure.js";
 import { ConversationRunRepository, type ConversationRunRecord } from "../../execution/infrastructure/conversation-runs.repository.js";
-import { OrgReader } from "../../work/infrastructure/org.reader.js";
-import { EmployeeEligibility, type Eligibility } from "../../workforce/application/eligibility.js";
-import { TURN_FAILURES, type TurnFailure } from "../domain/conversation.js";
-import { executiveRuntimeOf, type ChatStreamMapper, type ExecutiveRuntime, type ExecutiveStart } from "../infrastructure/executive-runtimes.js";
+import type { Eligibility } from "../../workforce/application/eligibility.js";
+import type { TurnFailure } from "../domain/conversation.js";
+import { executiveRuntimeOf, type ChatStreamMapper, type ExecutiveRuntime, type ExecutiveStart, type ToollessScript } from "../infrastructure/executive-runtimes.js";
 
 const STDERR_LIMIT = 16 * 1024;
-// How long one run may take before it is stopped where it is.
-const TURN_LIMIT_MINUTES = 10;
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -68,8 +68,8 @@ export class NotStarted extends Error {
   }
 }
 
-// The CEO as it is at work now, and the AI it runs on.
-export interface CeoAtWork {
+// An employee as they are at work now, and the AI they run on.
+export interface AtWork {
   name: string;
   title: string;
   duties: string;
@@ -79,7 +79,7 @@ export interface CeoAtWork {
   connectionId: string;
 }
 
-export interface CeoRunEnd {
+export interface RunEnd {
   state: "completed" | "failed" | "interrupted";
   // Why it did not complete (null: it did), and what the CLI said of it.
   code: TurnFailure | null;
@@ -90,22 +90,30 @@ export interface CeoRunEnd {
   effort: string | null;
 }
 
-export interface CeoErrand {
-  // Whom it was asked of, as their appointment stood then: nobody else answers for them.
-  readonly ceo: { employeeId: string; name: string; appointmentId: string; appointmentRevision: number };
-  // What asks for it, as governance is told, and what its sandbox is named after.
+export interface ToollessErrand {
+  // Whom it is asked of: nobody else answers for them. Whether they may, as it is now (NotStarted: why not).
+  readonly who: { employeeId: string; name: string };
+  stands(): Promise<Eligibility>;
+  // What they are told first, and how long they may take before they are stopped where they are.
+  readonly script: ToollessScript;
+  readonly minutes: number;
+  // What asks for it and in whose name, as governance is told, and what its sandbox is named after.
   readonly askedBy: string;
+  readonly startedBy: string;
   readonly place: string;
+  // Why it came to nothing, as its run's row says it.
+  readonly words: Readonly<Record<TurnFailure, string>>;
   // It was admitted, and still waits.
   waits(reason: string): Promise<void>;
-  // What the CEO is asked. NotStarted: why it is not asked after all.
-  prompt(ceo: CeoAtWork): Promise<string>;
+  // What they are asked (`governance`: the run's own, for whatever is looked up for it as them). NotStarted: why they are
+  // not asked after all.
+  prompt(who: AtWork, governance: GovernanceContext): Promise<string>;
   // Its CLI runs. False: it is not wanted any more, and is stopped.
   began(model: string): Promise<boolean>;
   // A piece of what it writes, from where on.
   says(offset: number, text: string): void;
   // It ended -- or never started, and why.
-  ended(end: CeoRunEnd): Promise<void>;
+  ended(end: RunEnd): Promise<void>;
   refused(code: TurnFailure, detail: string | null): Promise<void>;
   // Everything it held was given back.
   after(): Promise<void>;
@@ -117,7 +125,7 @@ interface Starting {
 
 interface Active {
   run: ConversationRunRecord;
-  errand: CeoErrand;
+  errand: ToollessErrand;
   handle: ProcessHandle;
   rt: ExecutiveRuntime;
   mapper: ChatStreamMapper;
@@ -142,7 +150,7 @@ interface Active {
 interface Ready {
   rt: ExecutiveRuntime;
   plan: RunPlan;
-  ceo: CeoAtWork;
+  who: AtWork;
   // The connection's own home (where its sign-in is).
   connectionHome: string;
   env: Record<string, string>;
@@ -171,8 +179,8 @@ function modelFileOf(rc: RunConnection, entry: string | null): string | null {
 }
 
 @Injectable()
-export class CeoRuns implements BeforeApplicationShutdown {
-  private readonly logger = new Logger("CeoRuns");
+export class ToollessRuns implements BeforeApplicationShutdown {
+  private readonly logger = new Logger("ToollessRuns");
   private readonly starting = new Map<string, Starting>();
   private readonly active = new Map<string, Active>();
   private readonly timings: WorkerTimings;
@@ -181,8 +189,6 @@ export class CeoRuns implements BeforeApplicationShutdown {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(ConversationRunRepository) private readonly runs: ConversationRunRepository,
     @Inject(AdmissionService) private readonly admission: AdmissionService,
-    @Inject(OrgReader) private readonly org: OrgReader,
-    @Inject(EmployeeEligibility) private readonly eligibility: EmployeeEligibility,
     @Inject(RunConnections) private readonly connections: RunConnections,
     @Inject(RunGovernanceService) private readonly governance: RunGovernanceService,
     @Inject(SESSION_SANDBOXES) private readonly sandboxes: SessionSandboxes,
@@ -196,7 +202,7 @@ export class CeoRuns implements BeforeApplicationShutdown {
 
   // One run, from its admission to the end of all it held. What stands in its way is its errand's to say; nothing is
   // thrown.
-  async run(run: ConversationRunRecord, errand: CeoErrand): Promise<void> {
+  async run(run: ConversationRunRecord, errand: ToollessErrand): Promise<void> {
     const s: Starting = { stopped: null };
     this.starting.set(run.id, s);
     const beat = setInterval(() => void this.beat(run, (why) => (s.stopped ??= why)), this.timings.heartbeatMs).unref();
@@ -206,16 +212,16 @@ export class CeoRuns implements BeforeApplicationShutdown {
       const ready = await this.ready(run, errand);
       plan = ready.plan;
       place = await this.placed(run, errand, ready);
-      await this.inOffice(run.orbitId, errand.ceo);
+      await errand.stands();
       if (s.stopped !== null) throw new NotStarted(s.stopped);
-      const prompt = await errand.prompt(ready.ceo);
+      const prompt = await errand.prompt(ready.who, contextOf({ kind: "agent", binding: ready.plan.binding }));
       if (s.stopped !== null) throw new NotStarted(s.stopped);
       this.start(run, errand, ready, place, prompt);
     } catch (err) {
       await place?.lease.release().catch(() => undefined);
       if (plan !== null) await this.governance.finished(plan, run.id, "failed", null).catch(() => undefined);
       const why = err instanceof NotStarted ? err : new NotStarted("cli_error", message(err));
-      await this.endRun(run.orbitId, run.id, endStateOf(why.code), why.detail ?? TURN_FAILURES[why.code]);
+      await this.endRun(run.orbitId, run.id, endStateOf(why.code), why.detail ?? errand.words[why.code]);
       await errand.refused(why.code, why.detail);
       await errand.after();
     } finally {
@@ -256,52 +262,43 @@ export class CeoRuns implements BeforeApplicationShutdown {
 
   // ---- before it starts ---------------------------------------------------------------------------------------------------
 
-  // The CEO in office is the one it was asked of, and may work.
-  private async inOffice(orbitId: string, asked: CeoErrand["ceo"]): Promise<Eligibility> {
-    const ceo = (await this.org.slot(orbitId, { kind: "ceo" }, false)).incumbent;
-    if (ceo === null || ceo.appointmentId !== asked.appointmentId || ceo.slotRevision !== asked.appointmentRevision || ceo.employeeId !== asked.employeeId) throw new NotStarted("ceo_changed");
-    if (ceo.state === "suspended") throw new NotStarted("ceo_unavailable", `${ceo.employeeName}'s appointment as CEO is suspended.`);
-    const el = await this.eligibility.of(orbitId, asked.employeeId, false);
-    if (el === null || !el.eligible) throw new NotStarted("ceo_unavailable", el?.reason ?? "The employee no longer exists.");
-    return el;
-  }
-
-  // Everything checked again as it is now, and what it runs on.
-  private async ready(run: ConversationRunRecord, errand: CeoErrand): Promise<Ready> {
+  // Everything checked again as it is now, and what it runs on. (`ceo_unavailable`: whoever was asked cannot answer now. The
+  // word is kept in the turns of CEO Chat.)
+  private async ready(run: ConversationRunRecord, errand: ToollessErrand): Promise<Ready> {
     const { orbitId, requested } = run;
-    const { ceo } = errand;
-    const el = await this.inOffice(orbitId, ceo);
+    const { who } = errand;
+    const el = await errand.stands();
     const rt = executiveRuntimeOf(requested.runtime);
-    if (rt === null) throw new NotStarted("runtime_unsupported", `${ceo.name} runs on ${requested.runtime}.`);
+    if (rt === null) throw new NotStarted("runtime_unsupported", `${who.name} runs on ${requested.runtime}.`);
     const refusal = rt.refusal(this.config);
     if (refusal !== null) throw new NotStarted("runtime_unsupported", refusal);
     const rc = await this.connections.readyChat(orbitId, requested.connectionId);
-    if (rc === null) throw new NotStarted("ceo_unavailable", `${ceo.name}'s AI connection is not connected: check it in Settings → AI Connections.`);
+    if (rc === null) throw new NotStarted("ceo_unavailable", `${who.name}'s AI connection is not connected: check it in Settings → AI Connections.`);
     const model = rc.connection.catalog.models.find((m) => m.id === requested.model);
-    if (model === undefined) throw new NotStarted("ceo_unavailable", `${ceo.name}'s model ${requested.model} is not offered by its connection now: choose another on the profile.`);
+    if (model === undefined) throw new NotStarted("ceo_unavailable", `${who.name}'s model ${requested.model} is not offered by its connection now: choose another on the profile.`);
     const effort = model.efforts.length === 0 ? null : requested.effort !== null && model.efforts.includes(requested.effort) ? requested.effort : null;
     if (model.efforts.length > 0 && requested.effort !== null && effort === null) throw new NotStarted("ceo_unavailable", `${requested.model} takes no effort ${requested.effort}: choose another on the profile.`);
-    const proof = await rt.toolless(this.probe, rc, requested.model);
+    const proof = await rt.toolless(this.probe, rc, requested.model, errand.script);
     if (!proof.ok) throw new NotStarted("runtime_unsupported", `${rt.label} cannot answer with ${requested.model} holding no tool: ${proof.reason}.`);
-    const prepared = await this.governance.prepareExecutive({ accountId: orbitId, employeeId: ceo.employeeId, title: ceo.name, departmentId: el.departmentId }, run.id, { startedBy: { kind: "system", id: errand.askedBy, accountId: orbitId }, startedByLabel: `owner:${orbitId}`, runtime: rt.kind, model: requested.model });
+    const prepared = await this.governance.prepareExecutive({ accountId: orbitId, employeeId: who.employeeId, title: who.name, departmentId: el.departmentId }, run.id, { startedBy: { kind: "system", id: errand.askedBy, accountId: orbitId }, startedByLabel: errand.startedBy, runtime: rt.kind, model: requested.model });
     if (!prepared.ok) throw new NotStarted("governance", prepared.message);
-    const atWork: CeoAtWork = { name: el.name, title: el.profile.title, duties: el.profile.duties, instructions: el.profile.instructions, runtime: rt.kind, connectionId: rc.connection.id };
-    return { rt, plan: prepared.plan, ceo: atWork, connectionHome: rc.configDir, env: { ...rt.env(this.config, rc), ...prepared.plan.env }, effort, modelFile: modelFileOf(rc, proof.modelEntry) };
+    const atWork: AtWork = { name: el.name, title: el.profile.title, duties: el.profile.duties, instructions: el.profile.instructions, runtime: rt.kind, connectionId: rc.connection.id };
+    return { rt, plan: prepared.plan, who: atWork, connectionHome: rc.configDir, env: { ...rt.env(this.config, rc), ...prepared.plan.env }, effort, modelFile: modelFileOf(rc, proof.modelEntry) };
   }
 
   // Its own sandbox (its connection's home alone), or the agent's place -- and what the runtime makes where it runs, before
   // it starts (Google Antigravity: a HOME of the answer's own, and the mode it starts in).
-  private async placed(run: ConversationRunRecord, errand: CeoErrand, ready: Ready): Promise<Place> {
+  private async placed(run: ConversationRunRecord, errand: ToollessErrand, ready: Ready): Promise<Place> {
     const waiting = (running: number) => void errand.waits(`Waiting for a sandbox to answer in: all ${running} are in use by other runs.`).catch(() => undefined);
     let lease: SessionLease;
     try {
-      lease = await this.sandboxes.acquire({ accountId: run.orbitId, sessionId: errand.place, connectionId: ready.ceo.connectionId, runId: run.id, kind: "executive", workspace: "none", switches: { github: false, azure: false } }, waiting);
+      lease = await this.sandboxes.acquire({ accountId: run.orbitId, sessionId: errand.place, connectionId: ready.who.connectionId, runId: run.id, kind: "executive", workspace: "none", switches: { github: false, azure: false } }, waiting);
     } catch (err) {
       throw new NotStarted("ceo_unavailable", `No sandbox could be made to answer in (${message(err)}).`);
     }
     if (ready.rt.prepare === undefined) return { lease, env: ready.env, cwd: null };
     try {
-      const made = await ready.rt.prepare({ port: lease.port, sandboxed: lease.sandboxed, config: this.config, connectionHome: ready.connectionHome, runId: run.id, connectionId: ready.ceo.connectionId, model: run.requested.model, env: ready.env, probe: this.probe });
+      const made = await ready.rt.prepare({ script: errand.script, port: lease.port, sandboxed: lease.sandboxed, config: this.config, connectionHome: ready.connectionHome, runId: run.id, connectionId: ready.who.connectionId, model: run.requested.model, env: ready.env, probe: this.probe });
       return { lease: made.cleanup === null ? lease : withRoom(lease, made.cleanup), env: { ...ready.env, ...made.env }, cwd: made.cwd, ...(made.start !== undefined ? { start: made.start } : {}) };
     } catch (err) {
       await lease.release().catch(() => undefined);
@@ -311,12 +308,12 @@ export class CeoRuns implements BeforeApplicationShutdown {
 
   // ---- while it runs ------------------------------------------------------------------------------------------------------
 
-  private start(run: ConversationRunRecord, errand: CeoErrand, ready: Ready, place: Place, prompt: string): void {
+  private start(run: ConversationRunRecord, errand: ToollessErrand, ready: Ready, place: Place, prompt: string): void {
     const { rt, effort, plan, modelFile } = ready;
     const { lease, env, start } = place;
     const model = run.requested.model;
     const cwd = place.cwd ?? this.config.data.home;
-    const handle = lease.port.spawn(rt.binary(this.config), rt.args({ model, effort, maxBudgetUsd: this.config.maxBudgetUsd, modelFile, runId: run.id, ...(start !== undefined ? { start } : {}) }), { cwd, env });
+    const handle = lease.port.spawn(rt.binary(this.config), rt.args({ script: errand.script, model, effort, maxBudgetUsd: this.config.maxBudgetUsd, modelFile, runId: run.id, ...(start !== undefined ? { start } : {}) }), { cwd, env });
     let resolveDone: () => void = () => undefined;
     const a: Active = {
       run,
@@ -343,13 +340,13 @@ export class CeoRuns implements BeforeApplicationShutdown {
     handle.onStderr((chunk) => (a.stderr = (a.stderr + chunk).slice(-STDERR_LIMIT)));
     handle.onExit((exit) => void this.finalize(a, exit).finally(() => resolveDone()));
     a.timers.push(setInterval(() => void (a.finalizing || this.beat(a.run, (why) => this.stop(a, why))), this.timings.heartbeatMs));
-    a.timers.push(setTimeout(() => this.stop(a, "time_limit"), TURN_LIMIT_MINUTES * this.timings.minuteMs));
+    a.timers.push(setTimeout(() => this.stop(a, "time_limit"), errand.minutes * this.timings.minuteMs));
     for (const t of a.timers) t.unref();
     // The CLI is given its prompt once its start is said: nothing it answers can be said before it. One nobody wants any
     // more is never given it.
     void this.began(a)
       .catch((err: unknown) => {
-        this.logger.warn(`The start of the CEO's run ${run.id} was not recorded: ${message(err)}`);
+        this.logger.warn(`The start of run ${run.id} was not recorded: ${message(err)}`);
         return true;
       })
       .then((wanted) => {
@@ -393,14 +390,14 @@ export class CeoRuns implements BeforeApplicationShutdown {
     }
     if (!isRecord(parsed)) return;
     a.waiting = waitsFor(a.waiting, parsed);
-    const violation = a.rt.violation(parsed);
+    const violation = a.rt.violation(parsed, a.errand.script.answer);
     if (violation !== null) return this.refuse(a, violation);
     for (const e of a.mapper.push(parsed)) this.onMapped(a, e);
   }
 
   private onMapped(a: Active, e: MappedEvent): void {
     if (a.refused !== null) return;
-    if (e.type === "tool.started" || e.type === "plan.proposed" || e.type === "permission.denied") return this.refuse(a, TURN_FAILURES.tool_refused);
+    if (e.type === "tool.started" || e.type === "plan.proposed" || e.type === "permission.denied") return this.refuse(a, a.errand.words.tool_refused);
     if (e.type === "message.started" && e.data.role === "assistant" && e.data.parentToolUseId === null) return this.segment(a, e.data.messageId);
     if (e.type === "message.delta") return this.delta(a, e.data.messageId, e.data.offset, e.data.text);
     if (e.type === "message.completed" && e.data.role === "assistant" && e.data.parentToolUseId === null) return this.completed(a, e.data.messageId, e.data.text);
@@ -438,14 +435,14 @@ export class CeoRuns implements BeforeApplicationShutdown {
   private refuse(a: Active, reason: string): void {
     if (a.refused !== null) return;
     a.refused = reason;
-    this.logger.warn(`The CEO's run ${a.run.id} was stopped: ${reason}`);
+    this.logger.warn(`Run ${a.run.id} was stopped: ${reason}`);
     a.handle.kill("SIGKILL");
   }
 
   // ---- its end --------------------------------------------------------------------------------------------------------------
 
   // How it ended: completed, interrupted (stopped, restarted, timed out, a connection gone) or failed.
-  private outcomeOf(a: Active, exit: ExitInfo): Pick<CeoRunEnd, "state" | "code" | "detail"> {
+  private outcomeOf(a: Active, exit: ExitInfo): Pick<RunEnd, "state" | "code" | "detail"> {
     if (a.refused !== null) return { state: "failed", code: "tool_refused", detail: null };
     const o = decideOutcome({ stoppedBy: a.stoppedBy === null ? null : a.stoppedBy === "server_restart" || a.stoppedBy === "lost" ? "server_restart" : "user_stop", exit, result: a.mapper.result, stderrTail: tail(a.stderr, 6), cli: a.rt.label });
     if (o.type === "session.completed") return { state: "completed", code: null, detail: null };
@@ -466,14 +463,14 @@ export class CeoRuns implements BeforeApplicationShutdown {
     try {
       await a.errand.ended({ ...outcome, answer: a.answer, model: a.run.requested.model, effort: a.run.requested.effort });
     } catch (err) {
-      this.logger.error(`The end of the CEO's run ${id} could not be written: ${message(err)}`);
+      this.logger.error(`The end of run ${id} could not be written: ${message(err)}`);
     } finally {
       this.active.delete(id);
       await a.lease.release().catch(() => undefined);
     }
-    await this.endRun(orbitId, id, outcome.state === "completed" ? "succeeded" : outcome.state, outcome.detail).catch((err: unknown) => this.logger.error(`The CEO's run ${id} was not released: ${message(err)}`));
-    await this.governance.finished(a.plan, id, outcome.state === "completed" ? "completed" : outcome.state, exit.code).catch((err: unknown) => this.logger.error(`The end of the CEO's run ${id} was not recorded: ${message(err)}`));
-    await a.errand.after().catch((err: unknown) => this.logger.warn(`What follows the CEO's run ${id} did not start: ${message(err)}`));
+    await this.endRun(orbitId, id, outcome.state === "completed" ? "succeeded" : outcome.state, outcome.detail).catch((err: unknown) => this.logger.error(`Run ${id} was not released: ${message(err)}`));
+    await this.governance.finished(a.plan, id, outcome.state === "completed" ? "completed" : outcome.state, exit.code).catch((err: unknown) => this.logger.error(`The end of run ${id} was not recorded: ${message(err)}`));
+    await a.errand.after().catch((err: unknown) => this.logger.warn(`What follows run ${id} did not start: ${message(err)}`));
   }
 
   // The run's end, and what it held given back (its process is gone) -- and a pass asked for now, since what waited for

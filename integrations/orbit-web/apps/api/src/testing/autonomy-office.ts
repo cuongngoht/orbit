@@ -24,6 +24,7 @@ import { JobQueue } from "../contexts/shared/infrastructure/jobs.js";
 import { AzureAuthService } from "../modules/azure-auth/azure-auth.service.js";
 import { AcceptanceOffice, HCM } from "./acceptance-office.js";
 import { document } from "./autonomy-rows.js";
+import { executiveAnswer, readingRun } from "./executive-fixtures.js";
 import type { GitHubRepo } from "./fake-github.js";
 import { GitRepository } from "./git-repository.js";
 import { AZURE_REPOSITORY, eventually, ghApi, type Browser, type Harness, type Reply } from "./harness.js";
@@ -44,7 +45,50 @@ export const timed = (rule: Timed["rule"], over: Partial<Timed> = {}): Timed => 
 export const report = (over: Partial<ResponsibilityDocument> = {}): ResponsibilityDocument =>
   document({ name: "Prepare a daily report", objective: "Everybody knows where things stand.", kind: "report", trigger: timed({ kind: "daily", at: "09:00" }), sources: [], workTypes: [], work: { instructions: "Say what was done and what is open.", deliverables: [{ name: "summary.md", required: true }], acceptanceCriteria: ["Somebody can tell"] }, ...over });
 
+// What an employee's AI says of something found, as it is asked to say it: a plain bug, but for what a test has it say.
+export const aReading = (over: Record<string, unknown> = {}): string =>
+  `\`\`\`orbit-reading\n${JSON.stringify({ category: "BUG", actionable: true, summary: "Something is broken.", requiresClarification: false, confidence: 0.9, ...over })}\n\`\`\``;
+
 export class AutonomyOffice extends AcceptanceOffice {
+  // What its employees' AIs were asked about things found, whole, the first first -- and what each answers (null: its CLI
+  // fails before it says anything).
+  readonly questions: string[] = [];
+  says: (question: string) => string | null = () => aReading();
+  private slow: Promise<void> = Promise.resolve();
+  private reading = 0;
+  // How many were asked at one time, at most.
+  readingAtOnce = 0;
+
+  constructor() {
+    super();
+    this.fake.on(readingRun, {
+      spawn: (c, call) => {
+        c.onInputClosed(() => {
+          const question = c.written.join("");
+          this.questions.push(question);
+          const answer = this.says(question);
+          this.readingAtOnce = Math.max(this.readingAtOnce, (this.reading += 1));
+          void c.exited.then(() => (this.reading -= 1));
+          if (answer === null) c.exit(1);
+          else executiveAnswer(() => answer, { gate: () => this.slow })(c, call);
+        });
+      },
+    });
+  }
+
+  // Every answer stays half said until it is let go on.
+  readsSlowly(): () => void {
+    let go = (): void => undefined;
+    this.slow = new Promise<void>((resolve) => (go = resolve));
+    this.staying.push(() => go());
+    return () => go();
+  }
+  // Nobody is asked anything any more, and everybody knows what was said.
+  async answered(): Promise<void> {
+    await eventually(() => this.h.sql("SELECT count(*)::int AS n FROM autonomy.readings WHERE state = 'asked'", []), ([r]) => r?.n === 0, 30_000);
+    await this.delivered();
+  }
+
   // ---- an employee, and what it looks after -------------------------------------------------------------------------------
 
   private readonly of = (name: string): string => `/api/employees/${this.who[name]}`;
@@ -194,6 +238,7 @@ export class AutonomyOffice extends AcceptanceOffice {
   async clears(): Promise<void> {
     for (const go of this.staying.splice(0)) go();
     this.does.clear();
+    this.says = () => aReading();
     const ids = async (of: string): Promise<string[]> => (await this.h.sql(`SELECT id FROM ${of} ORDER BY id`, [this.an.b.accountId])).map((r) => String(r.id));
     for (const id of await ids("autonomy.responsibilities WHERE account_id = $1 AND state <> 'retired'")) await this.acts(id, "retire");
     await this.delivered();

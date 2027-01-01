@@ -39,6 +39,58 @@ export type WorkDecision = (typeof WORK_DECISIONS)[number];
 export const FAILURE_CLASSES = ["TRANSIENT", "PERMANENT", "AUTHORIZATION", "RESOURCE", "STALE_INPUT", "HUMAN_DECISION", "EXTERNAL_UNKNOWN", "VERIFICATION"] as const;
 export type FailureClass = (typeof FAILURE_CLASSES)[number];
 
+// ---- what its employee's AI said of it ------------------------------------------------------------------------------
+
+// What kind of work it is, in one word of a closed list.
+export const WORK_CATEGORIES = ["BUG", "INCIDENT", "FEATURE", "TASK", "REVIEW", "QUESTION", "REQUEST", "INFORMATION", "OTHER"] as const;
+export type WorkCategory = (typeof WORK_CATEGORIES)[number];
+
+// WHAT AN AI SAYS IT IS: asked only where its responsibility says so, and only once the rules let it pass. It is advice: a
+// word of it can keep work from beginning, or have its owner asked first -- and none can let it begin, give a permission,
+// or name anybody or anything Orbit Web does not know.
+export interface WorkReading {
+  category: WorkCategory;
+  // Whether there is something in it for this responsibility to do.
+  actionable: boolean;
+  summary: string;
+  // What whoever wrote it wants to come of it, and what of the business it touches.
+  requestedOutcome: string | null;
+  context: string | null;
+  expectedDeliverables: string[];
+  acceptanceCriteria: string[];
+  missingInformation: string[];
+  // Whether somebody has to be asked before anybody could do it.
+  requiresClarification: boolean;
+  // 0 to 1, by its own word.
+  confidence: number;
+}
+
+// asked    its AI is being asked, or waits to be
+// read     it answered, and the answer could be used
+// failed   it could not be asked, or its answer could not be used: nothing is made up in its place
+// let_go   it answered, and what it was written from may not be kept any more
+export const READING_STATES = ["asked", "read", "failed", "let_go"] as const;
+export type ReadingState = (typeof READING_STATES)[number];
+
+export interface AutonomyReadingView {
+  state: ReadingState;
+  said: WorkReading | null;
+  // Of what was found beside it, what it may depend on, and what its word rests on; and of the employees, who may have to be
+  // involved. (Each is a record of Orbit Web's: a name the AI was not given is not taken.)
+  dependsOn: { occurrenceId: string; title: string }[];
+  restsOn: { occurrenceId: string; title: string }[];
+  involves: { employeeId: string; name: string }[];
+  // What of its answer was not taken, and why.
+  notes: string[];
+  // Whether it was given the text of it, beyond what is known of it -- and by whose eyes: its employee's own tools.
+  withText: boolean;
+  model: string | null;
+  askedAt: string;
+  endedAt: string | null;
+  // Why there is no answer.
+  failure: string | null;
+}
+
 export interface AutonomyReason {
   // Of OCCURRENCE_REASONS (the API's own list; the page shows the words).
   code: string;
@@ -70,6 +122,8 @@ export interface AutonomyOccurrenceView {
   missionId: string | null;
   // Whether that mission was begun for it (false: it was there).
   began: boolean;
+  // What its employee's AI said it is (null: nobody asked it).
+  reading: AutonomyReadingView | null;
   foundAt: string;
   settledAt: string | null;
   updatedAt: string;

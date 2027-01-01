@@ -58,6 +58,8 @@ export interface Occurrence extends Found {
   tries: number;
   // What was gathered for it (null: it is about what was found, and nothing else).
   gathered: Gathering | null;
+  // What its employee's AI was asked about it (reading.ts; null: nothing).
+  readingId: string | null;
   // How often it could not go on, since it was found or somebody last changed what was in its way.
   failures: number;
   authorizationId: string | null;
@@ -117,6 +119,7 @@ export interface Shows {
   // Whether that mission was made for it.
   began?: boolean;
   gathered?: Gathering;
+  readingId?: string;
 }
 
 const THERE: Record<Shown, (o: Occurrence, s: Shows) => boolean> = {
@@ -150,6 +153,7 @@ export function moved(o: Occurrence, to: AutonomyOccurrenceState, by: Mover, s: 
     takenBy: inHand ? (s.hand ?? null) : null,
     tries: inHand ? o.tries + 1 : settled || to === "READY" ? 0 : o.tries,
     gathered: s.gathered ?? o.gathered,
+    readingId: s.readingId ?? o.readingId,
     failures: to === "BLOCKED" ? o.failures + 1 : o.failures,
     authorizationId: s.authorizationId ?? o.authorizationId,
     approvalId: s.approvalId ?? o.approvalId,

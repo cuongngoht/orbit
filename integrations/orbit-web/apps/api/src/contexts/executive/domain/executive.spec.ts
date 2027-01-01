@@ -114,7 +114,7 @@ describe("CEO Chat, pure", () => {
   });
 
   test("the CEO's CLI has no tool, no MCP and no session; its fixed system prompt takes nothing a person wrote", () => {
-    const args = executiveArgs({ model: "sonnet", effort: null, maxBudgetUsd: null });
+    const args = executiveArgs({ model: "sonnet", effort: null, maxBudgetUsd: null, systemPrompt: EXECUTIVE_SYSTEM_PROMPT });
     assert.equal(args[args.indexOf("--tools") + 1], "");
     for (const flag of ["--restricted", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]) assert.ok(args.includes(flag), flag);
     assert.ok(!args.includes("--effort") && !args.includes("--mcp-config"));

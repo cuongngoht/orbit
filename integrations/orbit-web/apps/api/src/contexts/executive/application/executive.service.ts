@@ -78,7 +78,7 @@ import { titleOf } from "../domain/conversation.js";
 import { routeOf } from "../domain/intent.js";
 import { ExecutiveRepository, messageView, summaryOf, turnView, withoutWords, type ConversationRecord } from "../infrastructure/executive.repository.js";
 import { ExecutiveStream } from "../infrastructure/executive-stream.js";
-import { CeoRuns } from "./ceo-runs.js";
+import { ToollessRuns } from "./toolless-runs.js";
 import { DayReading } from "./day-reading.js";
 import { ExecutivePlans } from "./executive-plans.js";
 import { ExecutiveReports } from "./executive-reports.js";
@@ -100,7 +100,7 @@ export class ExecutiveService {
     @Inject(ExecutiveStream) private readonly stream: ExecutiveStream,
     @Inject(ExecutiveTurns) private readonly turns: ExecutiveTurns,
     @Inject(ExecutiveReports) private readonly reports: ExecutiveReports,
-    @Inject(CeoRuns) private readonly ceo: CeoRuns,
+    @Inject(ToollessRuns) private readonly toolless: ToollessRuns,
     @Inject(OfficeRepository) private readonly offices: OfficeRepository,
     @Inject(OrgReader) private readonly org: OrgReader,
     @Inject(EmployeeEligibility) private readonly eligibility: EmployeeEligibility,
@@ -292,7 +292,7 @@ export class ExecutiveService {
       await this.conversationRuns.requestStop(orbitId, t.runId, "stopped");
       return { turn: t, next: false };
     });
-    if (out.turn.runId !== null) this.ceo.stopLocal(out.turn.runId);
+    if (out.turn.runId !== null) this.toolless.stopLocal(out.turn.runId);
     if (out.next) await this.turns.next(orbitId, conversationId);
     return { turn: turnView(out.turn) };
   }

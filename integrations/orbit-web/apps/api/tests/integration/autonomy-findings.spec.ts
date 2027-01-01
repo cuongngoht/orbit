@@ -273,8 +273,11 @@ describe("what employees find, and when they begin", () => {
     assert.match(first.title, /^3 results wait for the owner: more than 2$/);
     await office.accepts(mine);
     await office.accepts(first.missionId as string);
-    office.later(31);
-    await office.sweep();
+    // (Looks are spread a little apart: within two of its half hours there is one.)
+    for (let i = 0; i < 2; i += 1) {
+      office.later(31);
+      await office.sweep();
+    }
     const again = [];
     for (const n of [1, 2, 3]) again.push(await office.gives(["Binh", "Tam", "Vy"][n - 1] as string, `More ${n}`, "Count the chairs."));
     for (const id of again) await office.rootWhen(id, "AWAITING_ACCEPTANCE");

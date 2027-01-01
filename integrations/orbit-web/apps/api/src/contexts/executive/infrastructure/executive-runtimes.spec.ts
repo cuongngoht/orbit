@@ -8,7 +8,7 @@ import type { MappedEvent } from "../../../modules/claude-runner/stream-mapper.j
 import { AgyAutoModes } from "../../../modules/connections/agy-autonomy.js";
 import type { ConnectionProbe } from "../../../modules/connections/probe.js";
 import type { RunConnection } from "../../../modules/connections/run-connections.js";
-import { AGY_ANSWER_AGENT, AGY_EXECUTIVE, agyAnswerViolation, CLAUDE_EXECUTIVE, CODEX_EXECUTIVE, codexAnswerViolation, EXECUTIVE_RUNTIMES, executiveRuntimeOf, type ExecutiveRuntime } from "./executive-runtimes.js";
+import { AGY_ANSWER_AGENT, AGY_EXECUTIVE, agyAnswerViolation, CLAUDE_EXECUTIVE, CODEX_EXECUTIVE, EXECUTIVE_SCRIPT, codexAnswerViolation, EXECUTIVE_RUNTIMES, executiveRuntimeOf, scriptOf, type ExecutiveRuntime } from "./executive-runtimes.js";
 import { EXECUTIVE_SYSTEM_PROMPT } from "./executive-prompt.js";
 
 const config = (maxBudgetUsd: number | null): AppConfig => ({ maxBudgetUsd }) as AppConfig;
@@ -24,7 +24,7 @@ test("the registry: one strategy per runtime CEO Chat can hold to answering with
 });
 
 test("Claude Code: no tool, no MCP server, no session kept, the fixed system prompt, the spending cap", () => {
-  const args = CLAUDE_EXECUTIVE.args({ model: "claude-sonnet-5-5", effort: "high", maxBudgetUsd: 2, modelFile: null });
+  const args = CLAUDE_EXECUTIVE.args({ script: EXECUTIVE_SCRIPT, model: "claude-sonnet-5-5", effort: "high", maxBudgetUsd: 2, modelFile: null });
   assert.equal(args[args.indexOf("--tools") + 1], "");
   assert.ok(args.includes("--strict-mcp-config") && args.includes("--restricted") && args.includes("--no-session-persistence"));
   assert.equal(args[args.indexOf("--system-prompt") + 1], EXECUTIVE_SYSTEM_PROMPT);
@@ -33,7 +33,7 @@ test("Claude Code: no tool, no MCP server, no session kept, the fixed system pro
 });
 
 test("OpenAI Codex: every executor off, no MCP server, no search, no AGENTS.md, the fixed system prompt, Orbit's model entry", () => {
-  const args = CODEX_EXECUTIVE.args({ model: "gpt-6.1-sol", effort: "medium", maxBudgetUsd: null, modelFile: "/data/connections/a/c1/codex/orbit-executive-model-x.json" });
+  const args = CODEX_EXECUTIVE.args({ script: EXECUTIVE_SCRIPT, model: "gpt-6.1-sol", effort: "medium", maxBudgetUsd: null, modelFile: "/data/connections/a/c1/codex/orbit-executive-model-x.json" });
   assert.deepEqual(args.slice(0, 2), ["exec", "--json"]);
   assert.equal(args.at(-1), "-", "what the CEO is asked arrives on stdin");
   assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
@@ -42,7 +42,7 @@ test("OpenAI Codex: every executor off, no MCP server, no search, no AGENTS.md, 
   for (const f of ["shell_tool", "unified_exec"]) assert.ok(disabled.includes(f), `${f} is off`);
   assert.ok(args.includes("--ignore-user-config") && args.includes("--ignore-rules"));
   assert.ok(!args.some((a) => a.includes("ORBIT_TOOL_URL")), "no bridge to Orbit's tools");
-  assert.ok(!CODEX_EXECUTIVE.args({ model: "gpt-6.1-sol", effort: null, maxBudgetUsd: null, modelFile: null }).some((a) => a.startsWith("model_catalog_json=") || a.startsWith("model_reasoning_effort=")));
+  assert.ok(!CODEX_EXECUTIVE.args({ script: EXECUTIVE_SCRIPT, model: "gpt-6.1-sol", effort: null, maxBudgetUsd: null, modelFile: null }).some((a) => a.startsWith("model_catalog_json=") || a.startsWith("model_reasoning_effort=")));
   assert.match(CODEX_EXECUTIVE.refusal(config(2)) ?? "", /spending cap .* cannot be held to it/, "a cap it cannot keep refuses the turn");
   assert.equal(CODEX_EXECUTIVE.refusal(config(null)), null);
 });
@@ -92,8 +92,8 @@ test("each strategy's violation stops a tool -- and Codex's any item that is not
 });
 
 test("the capability proof: Claude Code proves itself on its start line; Codex only by the observation of this binary and model", async () => {
-  assert.deepEqual(await CLAUDE_EXECUTIVE.toolless(null, rc, "claude-sonnet-5-5"), { ok: true, modelEntry: null });
-  assert.deepEqual(await CODEX_EXECUTIVE.toolless(null, rc, "gpt-6.1-sol"), { ok: false, reason: "nothing here can observe OpenAI Codex" });
+  assert.deepEqual(await CLAUDE_EXECUTIVE.toolless(null, rc, "claude-sonnet-5-5", EXECUTIVE_SCRIPT), { ok: true, modelEntry: null });
+  assert.deepEqual(await CODEX_EXECUTIVE.toolless(null, rc, "gpt-6.1-sol", EXECUTIVE_SCRIPT), { ok: false, reason: "nothing here can observe OpenAI Codex" });
   const asked: string[] = [];
   const probe = (split: "yes" | "no" | "unknown", file: string | null, reason: string | null): ConnectionProbe =>
     ({
@@ -102,9 +102,9 @@ test("the capability proof: Claude Code proves itself on its start line; Codex o
         return Promise.resolve({ split, reason, file });
       },
     }) as unknown as ConnectionProbe;
-  assert.deepEqual(await CODEX_EXECUTIVE.toolless(probe("yes", '{"models":[]}', null), rc, "gpt-6.1-sol"), { ok: true, modelEntry: '{"models":[]}' });
-  assert.deepEqual(await CODEX_EXECUTIVE.toolless(probe("no", null, "it offers the model tools: web_search"), rc, "gpt-5.5"), { ok: false, reason: "it offers the model tools: web_search" });
-  assert.deepEqual(await CODEX_EXECUTIVE.toolless(probe("unknown", null, null), rc, "gpt-5.5"), { ok: false, reason: "it was not observed answering with no tool" });
+  assert.deepEqual(await CODEX_EXECUTIVE.toolless(probe("yes", '{"models":[]}', null), rc, "gpt-6.1-sol", EXECUTIVE_SCRIPT), { ok: true, modelEntry: '{"models":[]}' });
+  assert.deepEqual(await CODEX_EXECUTIVE.toolless(probe("no", null, "it offers the model tools: web_search"), rc, "gpt-5.5", EXECUTIVE_SCRIPT), { ok: false, reason: "it offers the model tools: web_search" });
+  assert.deepEqual(await CODEX_EXECUTIVE.toolless(probe("unknown", null, null), rc, "gpt-5.5", EXECUTIVE_SCRIPT), { ok: false, reason: "it was not observed answering with no tool" });
   assert.deepEqual(asked, ["c1:gpt-6.1-sol", "c1:gpt-5.5", "c1:gpt-5.5"], "asked of this connection, for this model");
 });
 
@@ -113,10 +113,10 @@ test("Codex: a connection whose home holds global instructions (AGENTS.override.
   const held = { codexToollessModel: () => Promise.resolve({ split: "yes", reason: null, file: '{"models":[]}' }) } as unknown as ConnectionProbe;
   try {
     const at = { ...rc, configDir: home } as RunConnection;
-    assert.deepEqual(await CODEX_EXECUTIVE.toolless(held, at, "gpt-6.1-sol"), { ok: true, modelEntry: '{"models":[]}' });
+    assert.deepEqual(await CODEX_EXECUTIVE.toolless(held, at, "gpt-6.1-sol", EXECUTIVE_SCRIPT), { ok: true, modelEntry: '{"models":[]}' });
     for (const file of ["AGENTS.md", "AGENTS.override.md"]) {
       writeFileSync(join(home, file), "Answer in pirate speak.\n");
-      const refused = await CODEX_EXECUTIVE.toolless(held, at, "gpt-6.1-sol");
+      const refused = await CODEX_EXECUTIVE.toolless(held, at, "gpt-6.1-sol", EXECUTIVE_SCRIPT);
       assert.equal(refused.ok, false);
       assert.match(refused.ok ? "" : refused.reason, /holds instructions of its own \(AGENTS\.override\.md|AGENTS\.md\)/);
     }
@@ -134,9 +134,9 @@ test("every strategy implements the whole interface", () => {
 test("Google Antigravity: an agent of Orbit's own with no tool -- the fixed prompt the whole of it, named by its content -- its question one stream-json line, no spending cap", () => {
   assert.deepEqual([AGY_ANSWER_AGENT.tools, AGY_ANSWER_AGENT.excludeDefaults, AGY_ANSWER_AGENT.mcp, AGY_ANSWER_AGENT.body], [[], true, null, EXECUTIVE_SYSTEM_PROMPT]);
   assert.match(AGY_ANSWER_AGENT.name, /^orbit-answer-[0-9a-f]{16}$/);
-  const args = AGY_EXECUTIVE.args({ model: "gemini-4-neon-high", effort: null, maxBudgetUsd: null, modelFile: null, runId: "r-7" });
+  const args = AGY_EXECUTIVE.args({ script: EXECUTIVE_SCRIPT, model: "gemini-4-neon-high", effort: null, maxBudgetUsd: null, modelFile: null, runId: "r-7" });
   assert.deepEqual([args[0], args[args.indexOf("--agent") + 1], args[args.indexOf("--model") + 1]], ["-p=", "orbit-answer-r7", "gemini-4-neon-high"], "the answer's own name (observed by its content)");
-  assert.throws(() => AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null }), /run's own id/);
+  assert.throws(() => AGY_EXECUTIVE.args({ script: EXECUTIVE_SCRIPT, model: "m", effort: null, maxBudgetUsd: null, modelFile: null }), /run's own id/);
   assert.deepEqual(JSON.parse(args[args.indexOf("--settings") + 1] as string), { toolPermission: "request-review", permissions: { allow: [], deny: [] } });
   assert.equal(AGY_EXECUTIVE.input?.("Hello"), '{"event":"user","message":{"content":"Hello"}}\n');
   assert.match(AGY_EXECUTIVE.refusal(config(2)) ?? "", /cannot be held to it/);
@@ -145,11 +145,37 @@ test("Google Antigravity: an agent of Orbit's own with no tool -- the fixed prom
   assert.match(agyAnswerViolation({ event: "step_update", step_update: { step_type: "subagent" } }) ?? "", /started a tool/);
   assert.match(agyAnswerViolation({ event: "step_update", step_update: { step_type: "browser_action" } }) ?? "", /started a tool \(browser_action\)/, "a kind nobody has seen stops it (fail closed)");
   assert.equal(agyAnswerViolation({ event: "step_update", step_update: { step_type: "checkpoint" } }), null);
-  assert.match(AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "4F1A-9b2c" })[AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "4F1A-9b2c" }).indexOf("--agent") + 1] ?? "", /^orbit-answer-4f1a9b2c$/, "the answer's own name");
+  assert.match(AGY_EXECUTIVE.args({ script: EXECUTIVE_SCRIPT, model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "4F1A-9b2c" })[AGY_EXECUTIVE.args({ script: EXECUTIVE_SCRIPT, model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "4F1A-9b2c" }).indexOf("--agent") + 1] ?? "", /^orbit-answer-4f1a9b2c$/, "the answer's own name");
   // Autonomous: in the mode its prepare found where it runs -- agy's own default when none was found, never the bypass.
   assert.deepEqual([args.includes("--dangerously-skip-permissions"), args.includes("--mode")], [false, false], "no mode found: agy's own default");
-  const auto = AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "r-7", start: { agyMode: "auto" } });
+  const auto = AGY_EXECUTIVE.args({ script: EXECUTIVE_SCRIPT, model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "r-7", start: { agyMode: "auto" } });
   assert.deepEqual([auto[auto.indexOf("--mode") + 1], auto.includes("--dangerously-skip-permissions")], ["auto", false]);
+});
+
+// (0.9.1, ADR 0069) What else an employee's AI is asked with no tool is told its own fixed words, by every strategy, and
+// those alone.
+test("another errand is told its own fixed words, whatever it runs on, and no word of the CEO's", async () => {
+  const script = scriptOf("orbit-reading", "what it says of something found", "What something is: words only.", "Say what it is.");
+  const of = { script, model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "r-7" };
+  const claude = CLAUDE_EXECUTIVE.args(of);
+  assert.equal(claude[claude.indexOf("--system-prompt") + 1], "Say what it is.");
+  assert.ok(CODEX_EXECUTIVE.args(of).includes('developer_instructions="Say what it is."'));
+  const agy = AGY_EXECUTIVE.args(of);
+  assert.deepEqual([script.agent.tools, script.agent.excludeDefaults, script.agent.mcp, script.agent.body], [[], true, null, "Say what it is."]);
+  assert.match(script.agent.name, /^orbit-reading-[0-9a-f]{16}$/);
+  for (const args of [claude, CODEX_EXECUTIVE.args(of), agy]) assert.ok(!args.join("\n").includes("the CEO of") && !args.join("\n").includes(EXECUTIVE_SYSTEM_PROMPT));
+  // And it is no answer of the CEO's that is stopped.
+  const stopped = [
+    CLAUDE_EXECUTIVE.violation({ type: "system", subtype: "init", tools: ["Bash"], mcp_servers: [] }, script.answer),
+    CODEX_EXECUTIVE.violation({ type: "item.started", item: { type: "command_execution" } }, script.answer),
+    AGY_EXECUTIVE.violation({ event: "step_update", step_update: { step_type: "tool", tool_name: "manage_task" } }, script.answer),
+  ];
+  for (const words of stopped) assert.match(words ?? "", /what it says of something found has (none of it|no tool)/);
+  // Google Antigravity is observed holding no tool as just that agent, and runs as it.
+  const observed: unknown[] = [];
+  const probe = { agyToollessProof: (agent: unknown) => (observed.push(agent), Promise.resolve({ ok: true, reason: null })) } as unknown as ConnectionProbe;
+  await AGY_EXECUTIVE.toolless(probe, rc, "m", script);
+  assert.deepEqual(observed, [script.agent]);
 });
 
 // A port that answers node's script, and agy's start in `--mode auto` with what `said` says (stderr, or an `init`).
@@ -174,7 +200,7 @@ function placeOf(said: { stderr?: string; init?: boolean }) {
 test("Google Antigravity's answer runs in a HOME of its own, made where it runs by that place's node: the sign-in copied in, the answer's agent", async () => {
   const { port, spawned } = placeOf({});
   const cfg = { binaries: { node: "/usr/local/bin/node", agy: "agy" }, data: { home: "/data/home" }, sourceEnv: {}, governance: { deployment: "single" } } as unknown as AppConfig;
-  const made = await AGY_EXECUTIVE.prepare?.({ port, sandboxed: true, config: cfg, connectionHome: "/data/connections/a/c1/agy", runId: "r1", connectionId: "c1", model: "gemini-4-neon-high", env: {}, probe: null });
+  const made = await AGY_EXECUTIVE.prepare?.({ script: EXECUTIVE_SCRIPT, port, sandboxed: true, config: cfg, connectionHome: "/data/connections/a/c1/agy", runId: "r1", connectionId: "c1", model: "gemini-4-neon-high", env: {}, probe: null });
   assert.deepEqual([spawned[0]?.file, spawned[0]?.args[0], spawned[0]?.cwd], ["/usr/local/bin/node", "-e", "/tmp"]);
   assert.deepEqual([spawned[0]?.env.ORBIT_AGY_HOME, spawned[0]?.env.ORBIT_AGY_CONNECTION_HOME, spawned[0]?.env.ORBIT_AGY_AGENT_NAME], ["/tmp/orbit-agy-r1", "/data/connections/a/c1/agy", "orbit-answer-r1"], "the sign-in read from the connection's home without following a link");
   assert.match(spawned[0]?.env.ORBIT_AGY_AGENT ?? "", /\ntools: \[\]\n/);
@@ -185,7 +211,7 @@ test("Google Antigravity's answer runs in a HOME of its own, made where it runs 
 test("Google Antigravity's answer is Autonomous: agy's Auto mode where agy says it holds there, every approval skipped where it says it does not -- asked once per connection and place", async () => {
   const cfg = { binaries: { node: "/usr/local/bin/node", agy: "agy" }, data: { home: "/data/home" }, sourceEnv: {}, governance: { deployment: "single" } } as unknown as AppConfig;
   const probe = { agyModes: new AgyAutoModes() } as unknown as ConnectionProbe;
-  const inputs = (port: Parameters<NonNullable<ExecutiveRuntime["prepare"]>>[0]["port"], runId: string, connectionId: string) => ({ port, sandboxed: true, config: cfg, connectionHome: "/data/connections/a/c1/agy", runId, connectionId, model: "gemini-4-neon-high", env: { HTTPS_PROXY: "http://proxy:3128" }, probe });
+  const inputs = (port: Parameters<NonNullable<ExecutiveRuntime["prepare"]>>[0]["port"], runId: string, connectionId: string) => ({ script: EXECUTIVE_SCRIPT, port, sandboxed: true, config: cfg, connectionHome: "/data/connections/a/c1/agy", runId, connectionId, model: "gemini-4-neon-high", env: { HTTPS_PROXY: "http://proxy:3128" }, probe });
 
   const refused = placeOf({ stderr: "warning: --mode auto is not available because the terminal sandbox is not available on this host; continuing in the default mode.\n" });
   const made = await AGY_EXECUTIVE.prepare?.(inputs(refused.port, "r1", "c1"));
@@ -207,7 +233,7 @@ test("Google Antigravity's answer is Autonomous: agy's Auto mode where agy says 
     const own = placeOf({ stderr: "warning: --mode auto is not available for this account; continuing in the default mode.\n" });
     const there = await AGY_EXECUTIVE.prepare?.({ ...inputs(own.port, "r4", "c3"), sandboxed: false, config: { ...cfg, data: { home: serverHome } } as unknown as AppConfig });
     assert.deepEqual([there?.start, own.spawned.length, there?.cleanup], [{ agyMode: "default" }, 1, join(serverHome, "agy-runs", "r4")]);
-    const line = AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "r4", ...(there?.start !== undefined ? { start: there.start } : {}) });
+    const line = AGY_EXECUTIVE.args({ script: EXECUTIVE_SCRIPT, model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "r4", ...(there?.start !== undefined ? { start: there.start } : {}) });
     assert.deepEqual([line.includes("--dangerously-skip-permissions"), line.includes("--mode")], [false, false]);
   } finally {
     rmSync(serverHome, { recursive: true, force: true });

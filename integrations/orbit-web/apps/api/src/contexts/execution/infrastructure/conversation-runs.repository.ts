@@ -1,7 +1,8 @@
 // CONVERSATION RUNS (Execution, ADR 0062): one bounded inference of an employee with no tool -- the CEO answering in CEO
-// Chat, or (0.9.0, ADR 0067) preparing the plan of its owner's day. Requested by the executive context, admitted by the same pass as the attempts (admission.service.ts), driven by
-// the process its lease names, and released once its process is gone. Every write is held to the state it moves from,
-// so two processes never both drive one.
+// Chat, or (0.9.0, ADR 0067) preparing the plan of its owner's day; or (0.9.1, ADR 0069) any employee, asked what something
+// is that one of its responsibilities found. Requested by the context it is for, admitted by the same pass as the attempts
+// (admission.service.ts), driven by the process its lease names, and released once its process is gone. Every write is held
+// to the state it moves from, so two processes never both drive one.
 import { Inject, Injectable } from "@nestjs/common";
 import type { ConversationPurpose } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";

@@ -108,6 +108,9 @@ describe("the operational state", () => {
     assert.deepEqual([pending.state, pending.waiting?.reason], ["waiting", "queued_admission"]);
     const both = status({ held: held("ASSIGNED"), attempt: attempt("requested"), conversation: { id: "cr-1", state: "starting", since: AT, waitingReason: null } });
     assert.equal(both.activity?.kind, "conversation");
+    // (0.9.1) What its AI is asked about something one of its responsibilities found is no answer in CEO Chat.
+    const reading = status({ conversation: { id: "cr-2", state: "running", since: AT, waitingReason: null, reading: true } });
+    assert.deepEqual([reading.state, reading.activity, reading.availability], ["executing", { kind: "reading", runId: "cr-2", since: AT }, "available"]);
   });
 
   test("an employee answering in CEO Chat whose claim path would refuse work is never called available", () => {

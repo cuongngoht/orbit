@@ -83,6 +83,22 @@ export class Judging {
     return { c, verdict: nothing ?? (await this.permitted(c)) };
   }
 
+  // One that is ready, as it stands now, where it may still begin (null: not any more). It is in nobody's hand for that, and
+  // nothing is written down: whoever's turn it is finds the same.
+  async ready(orbitId: string, id: string): Promise<Case | null> {
+    const now = this.clock.now().getTime();
+    return this.db.tx(async () => {
+      if (!(await entered(this.db, orbitId))) return null;
+      const was = await this.occurrences.get(orbitId, id);
+      const s = was === null ? null : await this.standings.of(orbitId, was.employeeId, now, true);
+      const r = was === null ? null : await this.responsibilities.get(orbitId, was.responsibilityId, true);
+      const o = await this.occurrences.get(orbitId, id);
+      if (s === null || r === null || o === null || o.state !== "READY") return null;
+      const { c, verdict } = await this.still({ orbitId, o, r, s, started: await this.views.started(orbitId, r.id), now });
+      return verdict.to === "READY" ? c : null;
+    });
+  }
+
   // What its sources say there is to do about now, beyond what was handed over before; and how far each was read, kept.
   async gather(c: Pick<Case, "orbitId" | "r" | "s" | "now">): Promise<Exclude<Gathered, null>> {
     const { orbitId, r, now } = c;

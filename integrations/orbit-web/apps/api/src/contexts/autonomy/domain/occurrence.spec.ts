@@ -8,7 +8,7 @@ const LATER = "2027-01-01T03:00:00.000Z";
 const inState = (state: AutonomyOccurrenceState, over: Partial<Occurrence> = {}): Occurrence => ({
   id: "o", responsibilityId: "r", employeeId: "e", revision: 1, subject: "github:issue:1:2", round: "1", what: "github.issue_assigned", workType: "issue", title: "Rounding is wrong", url: null,
   facts: {}, source: "event_source:s", entry: "e1", correlationId: "c", causalDepth: 0, reference: "octo/app#2", repositories: [], gathered: null, failures: 0, state, decision: null, reason: null, failure: null, dueAt: AT, takenBy: null, tries: 0,
-  authorizationId: null, approvalId: null, missionId: null, beganAt: null, foundAt: AT, settledAt: null, updatedAt: AT, version: 1, ...over,
+  authorizationId: null, approvalId: null, missionId: null, readingId: null, beganAt: null, foundAt: AT, settledAt: null, updatedAt: AT, version: 1, ...over,
 });
 // Everything a step could ask to be shown.
 const ALL: Shows = { reason: { code: "why", words: "Because." }, dueAt: LATER, hand: "h", failure: "TRANSIENT", authorizationId: "a", approvalId: "p", missionId: "m" };

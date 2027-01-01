@@ -3,10 +3,11 @@
 // Nothing counts beside it, so nothing has to be put right after a crash, a cancel or a change of a limit: what was never
 // begun is not counted, and what has ended is counted as ended.
 import { Inject, Injectable } from "@nestjs/common";
-import { isSettledOccurrence, RESPONSIBILITY_STATES, type AutonomyActivityFilter, type AutonomyOccurrenceState, type AutonomyOccurrenceView, type AutonomyUse, type FailureClass, type ResponsibilityCounts, type ResponsibilityView, type WorkDecision, type WorkType } from "@orbit-web/contracts";
+import { isSettledOccurrence, RESPONSIBILITY_STATES, type AutonomyActivityFilter, type AutonomyOccurrenceState, type AutonomyOccurrenceView, type AutonomyReadingView, type AutonomyUse, type FailureClass, type ResponsibilityCounts, type ResponsibilityView, type WorkDecision, type WorkReading, type WorkType } from "@orbit-web/contracts";
 import { Db, type Row } from "../../../infra/db/db.js";
 import { nextCursorOf, type PageQuery } from "../../shared/application/paging.js";
 import { BY_HAND } from "../domain/occurrence.js";
+import type { Said } from "../domain/reading.js";
 
 const s = (v: unknown): string => String(v);
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : s(v));
@@ -48,6 +49,26 @@ const BEGUN = `WITH begun AS (
     FROM unnest($2::uuid[], $3::timestamptz[]) AS d (employee_id, day)
     JOIN autonomy.occurrences o ON o.account_id = $1 AND o.employee_id = d.employee_id AND o.began_at IS NOT NULL)`;
 
+// What its employee's AI said of it. (What was found beside it and is gone since, and whoever is, is not named.)
+function readingViewOf(r: Row): AutonomyReadingView | null {
+  if (r.reading_state === null) return null;
+  const { dependsOn: _d, restsOn: _r, involves: _i, ...said } = (r.answer ?? {}) as Partial<Said>;
+  const things = (names: unknown): AutonomyReadingView["dependsOn"] => ((names ?? []) as { id: string; title: string }[]).map(({ id, title }) => ({ occurrenceId: id, title }));
+  return {
+    state: s(r.reading_state) as AutonomyReadingView["state"],
+    said: r.answer === null ? null : (said as WorkReading),
+    dependsOn: things(r.depends_on),
+    restsOn: things(r.rests_on),
+    involves: ((r.involves ?? []) as { id: string; name: string }[]).map(({ id, name }) => ({ employeeId: id, name })),
+    notes: r.notes as string[],
+    withText: r.with_text === true,
+    model: text(r.model),
+    askedAt: iso(r.asked_at),
+    endedAt: maybeIso(r.ended_at),
+    failure: text(r.words),
+  };
+}
+
 const occurrenceViewOf = (r: Row): AutonomyOccurrenceView => ({
   id: s(r.id),
   responsibilityId: s(r.responsibility_id),
@@ -71,16 +92,21 @@ const occurrenceViewOf = (r: Row): AutonomyOccurrenceView => ({
   approvalId: text(r.approval_id),
   missionId: text(r.mission_id),
   began: r.began_at !== null,
+  reading: readingViewOf(r),
   foundAt: iso(r.found_at),
   settledAt: maybeIso(r.settled_at),
   updatedAt: iso(r.updated_at),
   version: Number(r.version),
 });
 
-const OCCURRENCES = `SELECT o.*, r.name AS responsibility_name, e.name AS employee_name
+const named = (table: string, name: string, ids: string): string => `(SELECT jsonb_agg(jsonb_build_object('id', n.id, '${name}', n.${name}) ORDER BY n.${name}, n.id) FROM ${table} n WHERE n.account_id = o.account_id AND x.answer IS NOT NULL AND n.id::text IN (SELECT jsonb_array_elements_text(x.answer -> '${ids}')))`;
+const OCCURRENCES = `SELECT o.*, r.name AS responsibility_name, e.name AS employee_name,
+              x.state AS reading_state, x.answer, x.notes, x.with_text, x.model, x.asked_at, x.ended_at, x.words,
+              ${named("autonomy.occurrences", "title", "dependsOn")} AS depends_on, ${named("autonomy.occurrences", "title", "restsOn")} AS rests_on, ${named("workforce.employees", "name", "involves")} AS involves
          FROM autonomy.occurrences o
          JOIN autonomy.responsibilities r ON r.account_id = o.account_id AND r.id = o.responsibility_id
-         JOIN workforce.employees e ON e.account_id = o.account_id AND e.id = o.employee_id`;
+         JOIN workforce.employees e ON e.account_id = o.account_id AND e.id = o.employee_id
+         LEFT JOIN autonomy.readings x ON x.account_id = o.account_id AND x.id = o.reading_id`;
 
 @Injectable()
 export class AutonomyReader {
@@ -94,7 +120,7 @@ export class AutonomyReader {
     const ids = employees.map((e) => e.id);
     const days = employees.map((e) => e.dayBegan);
     const hourAgo = new Date(Date.parse(now) - 3_600_000).toISOString();
-    const [begun, minutes, found, looks] = await Promise.all([
+    const [begun, minutes, read, found, looks] = await Promise.all([
       this.db.query(
         `${BEGUN}
          SELECT b.employee_id, count(*) FILTER (WHERE b.began_at > $4) AS last_hour, count(*) FILTER (WHERE b.began_at >= b.day) AS today,
@@ -115,6 +141,14 @@ export class AutonomyReader {
           GROUP BY b.employee_id`,
         [orbitId, ids, days, now],
       ),
+      // And what its AI was asked about what was found, whatever came of it. (None of that takes a day.)
+      this.db.query(
+        `SELECT d.employee_id, coalesce(sum(extract(epoch FROM least(coalesce(c.ended_at, $4), $4) - greatest(c.started_at, d.day))), 0) / 60 AS minutes
+           FROM unnest($2::uuid[], $3::timestamptz[]) AS d (employee_id, day)
+           JOIN workforce.conversation_runs c ON c.account_id = $1 AND c.employee_id = d.employee_id AND c.purpose = 'triage' AND c.started_at < $4 AND c.started_at > d.day - interval '1 day' AND coalesce(c.ended_at, $4) > d.day
+          GROUP BY d.employee_id`,
+        [orbitId, ids, days, now],
+      ),
       this.db.query(
         `SELECT employee_id, count(*) FILTER (WHERE state = 'WAITING_APPROVAL') AS approvals, count(*) FILTER (WHERE state = 'BLOCKED') AS blocked,
                 count(*) FILTER (WHERE state NOT IN ('WAITING_APPROVAL', 'BLOCKED')) AS waiting
@@ -125,7 +159,9 @@ export class AutonomyReader {
     ]);
     const of = (r: Row): EmployeeFacts => facts.get(s(r.employee_id)) as EmployeeFacts;
     for (const r of begun) Object.assign(of(r).use, { startedLastHour: Number(r.last_hour), startedToday: Number(r.today), atWork: Number(r.at_work), resultsWaiting: Number(r.results) });
-    for (const r of minutes) of(r).use.minutesToday = Math.round(Number(r.minutes));
+    const worked = new Map<string, number>();
+    for (const r of [...minutes, ...read]) worked.set(s(r.employee_id), (worked.get(s(r.employee_id)) ?? 0) + Number(r.minutes));
+    for (const [id, n] of worked) (facts.get(id) as EmployeeFacts).use.minutesToday = Math.round(n);
     for (const r of found) Object.assign(of(r), { approvalsWaiting: Number(r.approvals), blocked: Number(r.blocked), occurrencesWaiting: Number(r.waiting) });
     for (const r of looks) {
       const f = of(r);

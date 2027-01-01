@@ -23,8 +23,10 @@ const TOGETHER_MS = 3_000;
 const MOVED: readonly IntegrationEventType[] = [
   "HandoffSubmitted", "AssignmentDelegated", "AssignmentAccepted", "AssignmentCancelled", "AssignmentFailed", "AssignmentPaused", "AssignmentBlocked", "AssignmentHandedOver", "MissionCompleted",
 ];
-// An employee that could not go on for want of something may have it now -- one of them, or (a connection) any.
-const READY_AGAIN: readonly IntegrationEventType[] = ["SandboxReady", "EmployeeActivated", "SecurityHoldLifted", "ConnectionChanged"];
+// An employee that could not go on for want of something may have it now: one of them (it works with another AI, say) -- or
+// any, where it is the account's.
+const ANYBODYS: readonly IntegrationEventType[] = ["ConnectionChanged", "BudgetChanged"];
+const READY_AGAIN: readonly IntegrationEventType[] = ["SandboxReady", "EmployeeActivated", "EmployeeProfileRevised", "SecurityHoldLifted", ...ANYBODYS];
 const MAY_GO_ON: readonly FailureClass[] = ["RESOURCE", "TRANSIENT", "HUMAN_DECISION"];
 
 @Injectable()
@@ -59,8 +61,8 @@ export class AutonomyWakes implements OnModuleInit {
   private async room(e: IntegrationEvent): Promise<void> {
     const { accountId: orbitId, type } = e;
     if (MOVED.includes(type)) return this.occurrences.wakeAfter(orbitId, e.id, this.at(0));
-    const whose = type === "ConnectionChanged" ? null : employeeOf(e);
-    if (type === "ConnectionChanged" || whose !== null) await this.occurrences.wake(orbitId, { employeeId: whose ?? undefined, failures: MAY_GO_ON }, ["BLOCKED"], this.at(0), true);
+    const whose = ANYBODYS.includes(type) ? null : employeeOf(e);
+    if (ANYBODYS.includes(type) || whose !== null) await this.occurrences.wake(orbitId, { employeeId: whose ?? undefined, failures: MAY_GO_ON }, ["BLOCKED"], this.at(0), true);
   }
 
   // What is taken away needs nobody woken: it is asked for again before anything is read, and before anything begins.

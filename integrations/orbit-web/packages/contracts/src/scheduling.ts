@@ -45,12 +45,13 @@ export function schedulingClassOf(o: { purpose: RunPurpose; attemptNo: number; o
   return byPurpose[o.purpose];
 }
 
-// WHAT A BOUNDED ANSWER OF THE CEO IS FOR (0.9.0): it has no tool and no assignment, so it is no RunPurpose. A person waits
-// in CEO Chat for the one; the plan of a day is prepared by itself, after every review and all work.
-export const CONVERSATION_PURPOSES = ["answer", "day_plan"] as const;
+// WHAT A BOUNDED ANSWER OF AN EMPLOYEE IS FOR (0.9.0): it has no tool and no assignment, so it is no RunPurpose. A person
+// waits in CEO Chat for the CEO's; the plan of a day is prepared by itself, after every review and all work -- and so is
+// (0.9.1) what an employee's AI is asked about something one of their responsibilities found.
+export const CONVERSATION_PURPOSES = ["answer", "day_plan", "triage"] as const;
 export type ConversationPurpose = (typeof CONVERSATION_PURPOSES)[number];
 
-const CONVERSATION_CLASSES: Record<ConversationPurpose, SchedulingClass> = { answer: "EXISTING_WORK_CONTINUATION", day_plan: "BACKGROUND" };
+const CONVERSATION_CLASSES: Record<ConversationPurpose, SchedulingClass> = { answer: "EXISTING_WORK_CONTINUATION", day_plan: "BACKGROUND", triage: "BACKGROUND" };
 export const conversationClassOf = (purpose: ConversationPurpose): SchedulingClass => CONVERSATION_CLASSES[purpose];
 
 // The words a person reads for a class.

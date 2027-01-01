@@ -89,7 +89,7 @@ export class RunOnce {
       const after =
         gathered?.items.length === 0
           ? await this.occurrences.step(orbitId, o, "NO_ACTION", "sweep", { decision: "NO_ACTION", reason: reasonOf("nothing_found") }, at, { by })
-          : await this.begin({ orbitId, o, e, document: r.document, digest: r.digest, repositories }, await this.yes(orbitId, r, who, at), against, at, by);
+          : await this.begin({ orbitId, o, e, document: r.document, digest: r.digest, repositories, reading: null }, await this.yes(orbitId, r, who, at), against, at, by);
       await this.outbox.touched(orbitId, ["autonomy"]);
       await this.governance.recorded(actor, COMMAND, "responsibility", r.id, r.version, saidOf(after, e.name));
       const answer: StoredAnswer = { status: 201, body: await this.reader.occurrence(orbitId, o.id) };

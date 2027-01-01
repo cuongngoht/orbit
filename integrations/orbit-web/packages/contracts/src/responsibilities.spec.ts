@@ -104,6 +104,13 @@ describe("a responsibility's document", () => {
     for (const k of STANDING_KINDS) assert.ok(STANDING_FROM[k].length > 0);
   });
 
+  test("its employee's AI is asked only of what is found: what comes by the hour or by hand is asked about nothing first", () => {
+    assert.deepEqual(taken({ triage: { ai: true, question: "Is it about parcels?" } }).triage, { ai: true, question: "Is it about parcels?" });
+    taken({ triage: { ai: true, question: "" }, trigger: { kind: "condition", condition: { kind: "unresolved", hours: 24 }, everyMinutes: 60 } });
+    for (const trigger of [{ kind: "time", rule: { kind: "daily", at: "08:00" }, timezone: null, missed: "run_once" }, { kind: "manual" }]) refused({ triage: { ai: true, question: "" }, trigger }, /^triage\.ai is only for what is found/);
+    for (const triage of [undefined, null, { ai: "yes", question: "" }, { ai: true, question: "x".repeat(1001) }, { ai: true, question: "", model: "best" }]) refused({ triage }, /^triage must/);
+  });
+
   test("its sources are the account's, each once; the owner's own day names its repositories", () => {
     refused({ sources: [{ kind: "today", repositories: [] }] }, /must name at least one of the company's repositories/);
     refused({ sources: [{ kind: "event_source", sourceId: ID, repositories: [] }, { kind: "event_source", sourceId: ID, repositories: [OTHER] }] }, /the same source twice/);

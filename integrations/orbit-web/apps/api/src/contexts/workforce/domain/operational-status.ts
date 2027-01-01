@@ -79,6 +79,8 @@ export interface ConversationFacts {
   state: "requested" | "waiting" | "starting" | "running";
   since: string;
   waitingReason: string | null;
+  // Whether it is what its AI is asked about something found, and no answer in CEO Chat.
+  reading?: boolean;
 }
 
 export interface OperationalFacts {
@@ -86,7 +88,7 @@ export interface OperationalFacts {
   held: HeldFacts | null;
   // The newest attempt of the held assignment (null: none yet).
   attempt: AttemptFacts | null;
-  // The employee's CEO Chat answer not ended yet (null: none).
+  // Its run without tools not ended yet (null: none): an answer in CEO Chat, or what its AI is asked about something found.
   conversation: ConversationFacts | null;
   queue: { claimable: number; gated: number };
   // The open Needs-me item about accepted work its desk could not take (0.8.2; null: none): what its next attempt waits
@@ -112,7 +114,7 @@ const ORBIT: Responsible = { kind: "orbit" };
 function activityOf(f: OperationalFacts): Activity | null {
   const kind = f.held === null ? undefined : ACTING[f.held.state];
   if (kind !== undefined && f.attempt !== null && LIVE_ATTEMPT.includes(f.attempt.state)) return { kind, runId: f.attempt.id, since: f.attempt.startedAt ?? f.attempt.requestedAt };
-  if (f.conversation !== null && (f.conversation.state === "starting" || f.conversation.state === "running")) return { kind: "conversation", runId: f.conversation.id, since: f.conversation.since };
+  if (f.conversation !== null && (f.conversation.state === "starting" || f.conversation.state === "running")) return { kind: f.conversation.reading === true ? "reading" : "conversation", runId: f.conversation.id, since: f.conversation.since };
   return null;
 }
 
@@ -188,7 +190,7 @@ export function operationalStatusOf(f: OperationalFacts, now: number = Date.now(
   const warning = held !== null && !f.readiness.connection.ready ? `${f.readiness.name}'s AI connection cannot run work now: ${clause(f.readiness.connection.reason, "no reason given")}. New attempts wait.` : null;
   const base = { part: held?.part ?? false, queue: f.queue, connectionWarning: warning };
   const activity = activityOf(f);
-  // Answering in CEO Chat holds no work: whether it could take some is the claim path's answer, as for anyone idle.
+  // Answering with no tool holds no work: whether it could take some is the claim path's answer, as for anyone idle.
   if (activity !== null) return { ...base, state: "executing", activity, waiting: null, label: "working", availability: held !== null ? "busy" : idleAvailability(notReady), notReadyReason: held !== null ? null : notReady };
   if (held !== null) {
     const waiting = heldWait(f, held);

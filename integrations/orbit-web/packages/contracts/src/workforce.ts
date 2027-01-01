@@ -217,8 +217,9 @@ export const OPERATIONAL_STATES = ["executing", "waiting", "available", "not_rea
 export type OperationalState = (typeof OPERATIONAL_STATES)[number];
 
 // What a live run does: an assignment's attempt (`work`), a lead's attempt that reviews its team's parts (`review`) or
-// answers their questions (`answer`), or an answer in CEO Chat (`conversation`).
-export const ACTIVITY_KINDS = ["work", "review", "answer", "conversation"] as const;
+// answers their questions (`answer`), or an answer in CEO Chat (`conversation`) -- or (0.9.1) its AI says what something is
+// that one of its responsibilities found (`reading`).
+export const ACTIVITY_KINDS = ["work", "review", "answer", "conversation", "reading"] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
 // Why held work is not executing: a closed list, each with the party it waits for (`Responsible`).

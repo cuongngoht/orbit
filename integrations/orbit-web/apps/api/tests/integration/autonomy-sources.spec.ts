@@ -14,7 +14,7 @@ import { after, afterEach, before, beforeEach, describe, test } from "node:test"
 import { noResources, type AutonomyOccurrenceView, type EventSourceWithSecret, type ResponsibilityDocument, type ResponsibilityEvent, type ResponsibilitySource, type ResponsibilityView, type TodayConnectionView, type TodaySourceView } from "@orbit-web/contracts";
 import type { AzureRepo } from "../../src/testing/fake-azure-devops.js";
 import { HCM } from "../../src/testing/acceptance-office.js";
-import { AutonomyOffice, timed } from "../../src/testing/autonomy-office.js";
+import { AutonomyOffice, aReading, timed } from "../../src/testing/autonomy-office.js";
 import { document } from "../../src/testing/autonomy-rows.js";
 import { eventually, type Harness } from "../../src/testing/harness.js";
 import { ofAzurePull, ofBuild, ofCheck, ofIssue, ofItem, ofNewItem, ofPull, ofReview, ofWorkflow } from "../../src/testing/provider-events.js";
@@ -473,12 +473,20 @@ describe("what employees find at GitHub, at Azure DevOps and on Orbit Today", ()
     test("its owner takes the connection away: that is said, nothing begins, and what Today knew is forgotten here too", async () => {
       await office.sets("Binh", { readsToday: true });
       const r = await office.looksAfter("Binh", waits(["github.issue_assigned"], [from("today", "storefront")], { askBeforeStart: true }));
+      // And one whose AI is asked what it is: what that says of it is its owner's too.
+      const asks = await office.looksAfter("Binh", waits(["github.issue_assigned"], [from("today", "storefront")], { name: "Say what it is", askBeforeStart: true, triage: { ai: true, question: "" } }));
+      office.says = () => aReading({ summary: "An osprey sits on the crane." });
       await office.sweep();
       github.work.issue(storefront, "The osprey on the crane", { by: cara, assignees: [an.gh] });
       office.later(31);
       await office.reads();
-      await office.sweep();
+      for (let i = 0; i < 3; i += 1) {
+        await office.sweep();
+        await office.answered();
+      }
       assert.equal((await only(r.id, "WAITING_APPROVAL")).title, "The osprey on the crane");
+      assert.equal((await only(asks.id, "WAITING_APPROVAL")).reading?.said?.summary, "An osprey sits on the crane.");
+      assert.match(office.questions.at(-1) ?? "", /its text is not given to you/i);
       const missions = Number((await sql("SELECT count(*) AS n FROM workforce.missions"))[0]?.n);
       const c = await connection();
       ok(await an.b.send("POST", `/api/today/connections/${c.id}/disconnect`, undefined, ifMatch(c.version)));
@@ -490,7 +498,9 @@ describe("what employees find at GitHub, at Azure DevOps and on Orbit Today", ()
       await office.sweep();
       assert.deepEqual(await healthOf(r), [["Your Orbit Today does not watch acme/storefront.", null]]);
       assert.equal(Number((await sql("SELECT count(*) AS n FROM workforce.missions"))[0]?.n), missions);
-      for (const table of ["autonomy.occurrences", "autonomy.decisions", "autonomy.moments", "today.items"]) assert.ok(!JSON.stringify(await sql(`SELECT to_jsonb(t) AS t FROM ${table} t`)).includes("osprey"), table);
+      const [said] = await found(asks.id);
+      assert.deepEqual([said?.title, said?.reading?.state, said?.reading?.said, said?.missionId], ["Something that was on your Orbit Today", "let_go", null, null]);
+      for (const table of ["autonomy.occurrences", "autonomy.decisions", "autonomy.readings", "autonomy.moments", "governance.approvals", "today.items"]) assert.ok(!JSON.stringify(await sql(`SELECT to_jsonb(t) AS t FROM ${table} t`)).includes("osprey"), table);
       assert.ok(watched.storefront !== undefined);
     });
   });

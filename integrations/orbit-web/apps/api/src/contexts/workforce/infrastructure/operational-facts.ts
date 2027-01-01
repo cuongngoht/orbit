@@ -5,7 +5,8 @@
 //
 //   the employee   its row, profile revision, sandbox, appointment, and the assignment it holds (its reservation) with
 //                  the mission, the part's lead (the holder of its parent) and that assignment's newest attempt
-//   conversations  its CEO Chat answer not ended yet (a live one first)
+//   conversations  its CEO Chat answer not ended yet (a live one first) -- or, while that runs, what its AI is asked about
+//                  something found (0.9.1): nobody waits for one that has not begun
 //   queues         its QUEUED work: claimable now, or gated (not eligible yet: a part waiting for the parts before it;
 //                  or set aside: automated work while a security incident holds the employee) -- what it began by itself
 //                  is not in it (0.9.1): it waits for nothing its employee holds
@@ -79,17 +80,18 @@ export function attemptOf(r: Row): AttemptFacts | null {
   };
 }
 
-// Each employee's CEO Chat answer not ended yet: a live one first, else the oldest waiting.
+// Each employee's run without tools not ended yet: a live one first, else the oldest answer waiting.
 export async function conversations(db: Db, orbitId: string, only: string | null): Promise<Map<string, ConversationFacts>> {
   const rows = await db.query(
-    `SELECT DISTINCT ON (employee_id) employee_id, id, state, waiting_reason,
+    `SELECT DISTINCT ON (employee_id) employee_id, id, state, waiting_reason, purpose = 'triage' AS reading,
             CASE WHEN state IN ('starting', 'running') THEN COALESCE(started_at, reserved_at, waiting_since) ELSE waiting_since END AS since
      FROM workforce.conversation_runs
      WHERE account_id = $1 AND state IN ('requested', 'waiting', 'starting', 'running') AND ($2::uuid IS NULL OR employee_id = $2::uuid)
+       AND (purpose <> 'triage' OR state IN ('starting', 'running'))
      ORDER BY employee_id, (state IN ('starting', 'running')) DESC, waiting_since, id`,
     [orbitId, only],
   );
-  return new Map(rows.map((r) => [String(r.employee_id), { id: String(r.id), state: String(r.state) as ConversationFacts["state"], since: String(r.since), waitingReason: sn(r.waiting_reason) }]));
+  return new Map(rows.map((r) => [String(r.employee_id), { id: String(r.id), state: String(r.state) as ConversationFacts["state"], since: String(r.since), waitingReason: sn(r.waiting_reason), reading: r.reading === true }]));
 }
 
 // Each employee's queued work, as the claim path sees it: claimable now (`eligible_at` passed), or gated.

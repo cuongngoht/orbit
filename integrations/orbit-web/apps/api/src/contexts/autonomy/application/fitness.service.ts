@@ -7,9 +7,13 @@ import { CLOCK, type Clock } from "../../../core/clock.js";
 import { EffectiveAccessService, readable, writable, type AccessMap } from "../../../modules/employee-access/effective-access.service.js";
 import { ReadingRights } from "../../automation/application/reading-rights.js";
 import { EventSourceRepository } from "../../automation/infrastructure/sources.repository.js";
+import { ResourcesService } from "../../execution/application/resources.service.js";
 import { unprocessable, type DomainError } from "../../shared/domain.js";
+import { EmployeeEligibility } from "../../workforce/application/eligibility.js";
+import { EmployeeRepository } from "../../workforce/infrastructure/repositories.js";
 import { fitnessOf, type Fitness, type Held, type Surroundings } from "../domain/fitness.js";
 import { cannotHave } from "../domain/profile.js";
+import { CompanySettingsRepository } from "../infrastructure/company-settings.repository.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
 import { EmployeePolicy, NOTHING_HELD } from "./employee-policy.js";
 
@@ -32,6 +36,10 @@ export class ResponsibilityFitness {
     @Inject(EventSourceRepository) private readonly sources: EventSourceRepository,
     @Inject(ReadingRights) private readonly rights: ReadingRights,
     @Inject(EmployeePolicy) private readonly policy: EmployeePolicy,
+    @Inject(EmployeeEligibility) private readonly eligibility: EmployeeEligibility,
+    @Inject(EmployeeRepository) private readonly employees: EmployeeRepository,
+    @Inject(ResourcesService) private readonly resources: ResourcesService,
+    @Inject(CompanySettingsRepository) private readonly company: CompanySettingsRepository,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -49,7 +57,7 @@ export class ResponsibilityFitness {
 
   private async surroundings(orbitId: string, e: EmployeeOfProfile, d: ResponsibilityDocument, started: number): Promise<Surroundings> {
     const { reviewerId } = d.verification;
-    const [profile, zone, access, above, sources, reviewer, begins, says] = await Promise.all([
+    const [profile, zone, access, above, sources, reviewer, begins, neverStarts, says] = await Promise.all([
       this.profiles.get(orbitId, e.id),
       this.profiles.accountZone(orbitId),
       this.access.ofEmployee(orbitId, e.id),
@@ -57,6 +65,7 @@ export class ResponsibilityFitness {
       this.sources.named(orbitId, d.sources.flatMap((s) => (s.kind === "event_source" ? [s.sourceId] : []))),
       reviewerId === null ? null : this.profiles.employee(orbitId, reviewerId),
       this.policy.begins(orbitId, e),
+      this.neverStarts(orbitId, e.id),
       Promise.all(d.actions.map(async (a) => [a, (await this.policy.atWork(orbitId, e, a, e.id, null)).policy] as const)),
     ]);
     return {
@@ -68,8 +77,18 @@ export class ResponsibilityFitness {
       sources: await Promise.all(sources.map(async (s) => ({ ...s, unread: await this.rights.unread(orbitId, s, e) }))),
       reviewer: reviewer === null ? null : { id: reviewer.id, name: reviewer.name, cannot: cannotHave(reviewer), works: reviewer.employment === "active" || reviewer.employment === "probation" },
       policy: { begins: begins.policy, actions: new Map(says) },
+      neverStarts,
       started,
       now: this.clock.now().getTime(),
     };
+  }
+
+  // Said before anything is begun that would only wait for good.
+  private async neverStarts(orbitId: string, employeeId: string): Promise<string | null> {
+    const el = await this.eligibility.of(orbitId, employeeId, false);
+    const profile = el === null ? null : await this.employees.resources(orbitId, employeeId, el.resourceRevision);
+    if (el === null || profile === null) return null;
+    const { kept } = (await this.company.get(orbitId)).settings;
+    return (await this.resources.neverStartsByItself(orbitId, profile, el.execution.runtime, kept))?.reason ?? null;
   }
 }

@@ -159,7 +159,9 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     this.hiring.useHeldWork({
       holds: async (orbitId, employeeId) => (await this.assignments.claimedBy(orbitId, employeeId)).length > 0,
       // Work that stands still already, or is ending, is left as it is: whoever stops an employee is never refused for it.
-      pauseHeld: (actor, employeeId, reason) => this.onClaimed(actor, employeeId, async (a) => (a.state === "PAUSED" || a.state === "CANCELLING" ? null : this.pauseIn(actor, a, reason))),
+      // (What they began by themselves and handed in waits for its owner, and not for them: it stays where it can be taken.)
+      pauseHeld: (actor, employeeId, reason) =>
+        this.onClaimed(actor, employeeId, async (a) => (a.state === "PAUSED" || a.state === "CANCELLING" || (a.data.apart && a.state === "AWAITING_ACCEPTANCE") ? null : this.pauseIn(actor, a, reason))),
       cancelHeld: (actor, employeeId, reason) => this.onClaimed(actor, employeeId, async (a) => (a.state === "CANCELLING" ? null : this.cancelIn(actor, a, reason))),
       cancelOpen: (actor, employeeId, reason) => this.cancelOpen(actor, employeeId, reason),
     });

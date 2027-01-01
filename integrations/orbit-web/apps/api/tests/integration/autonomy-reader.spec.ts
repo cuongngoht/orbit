@@ -8,6 +8,7 @@ import type { Found } from "../../src/contexts/autonomy/domain/occurrence.js";
 import { dayBegan } from "../../src/contexts/autonomy/domain/working-time.js";
 import { pageOf } from "../../src/contexts/shared/application/paging.js";
 import { AutonomyReader, type EmployeeFacts } from "../../src/contexts/autonomy/infrastructure/autonomy.reader.js";
+import { OwnUseReader } from "../../src/contexts/autonomy/infrastructure/own-use.reader.js";
 import { at, AutonomyRows, finding, NOW } from "../../src/testing/autonomy-rows.js";
 
 const HANOI = "Asia/Ho_Chi_Minh";
@@ -16,7 +17,7 @@ const of = (zone: string, minutes: number): string => new Date(dayBegan(zone, Da
 describe("an employee's own work, counted", () => {
   const rows = new AutonomyRows();
   const { account, employee, mission, assignment, run, toolless, responsibility, yes, found, began } = rows;
-  let reader: AutonomyReader;
+  let [reader, own] = [] as unknown as [AutonomyReader, OwnUseReader];
   const facts = async (a: string, id: string, minutes = 0, zone = HANOI): Promise<EmployeeFacts> => {
     const f = (await reader.of(a, [{ id, dayBegan: of(zone, minutes) }], at(minutes))).get(id);
     assert.ok(f !== undefined);
@@ -25,7 +26,8 @@ describe("an employee's own work, counted", () => {
 
   before(async () => {
     await rows.open();
-    reader = new AutonomyReader(rows.db);
+    own = new OwnUseReader(rows.db);
+    reader = new AutonomyReader(rows.db, own);
   });
   after(() => rows.shut());
 
@@ -34,7 +36,7 @@ describe("an employee's own work, counted", () => {
     const david = await employee(a);
     assert.equal((await reader.of(a, [], NOW)).size, 0);
     assert.deepEqual(await facts(a, david), {
-      use: { startedLastHour: 0, startedToday: 0, minutesToday: 0, atWork: 0, resultsWaiting: 0 },
+      use: { startedLastHour: 0, startedToday: 0, minutesToday: 0, atWork: 0, resultsWaiting: 0 }, minutes: { worked: 0, running: 0, waiting: 0 },
       responsibilities: { draft: 0, disabled: 0, enabled: 0, paused: 0, retired: 0 }, approvalsWaiting: 0, occurrencesWaiting: 0, blocked: 0, nextLookAt: null,
     });
   });
@@ -113,6 +115,93 @@ describe("an employee's own work, counted", () => {
     await began(a, r, await yes(a, r), finding(1), -20, m);
     await run(a, await assignment(a, m, david, "RUNNING"), david, 1, -20, -10);
     assert.equal((await facts(a, david)).use.minutesToday, 8 + 10);
+  });
+
+  test("what goes on is counted with all it was given, and what waits for a place with what it will be: nobody spends a minute twice", async () => {
+    const a = await account();
+    const [david, mai] = [await employee(a), await employee(a, "Mai")];
+    const r = await responsibility(a, david);
+    const grant = await yes(a, r);
+    const m = await mission(a, { minutes: 60 });
+    await began(a, r, grant, finding(1), -50, m);
+    const root = await assignment(a, m, david, "WAITING_FOR_SUBORDINATES");
+    await run(a, root, david, 1, -50, -40, { given: 60 });
+    const part = await assignment(a, m, mai, "RUNNING", { parentId: root });
+    await run(a, part, mai, 1, -15, null, { given: 40 });
+    const waits = await mission(a, { minutes: 90 });
+    await began(a, r, grant, finding(2), -5, waits);
+    await run(a, await assignment(a, waits, david, "ASSIGNED"), david, 1, null, null);
+    assert.deepEqual((await facts(a, david)).minutes, { worked: 10 + 15, running: 25, waiting: 90 }, "what ended gave back what it did not take");
+    assert.deepEqual((await facts(a, david, 60)).minutes, { worked: 10 + 75, running: 0, waiting: 90 }, "and nothing takes less than nothing");
+    assert.deepEqual((await facts(a, mai)).minutes, { worked: 0, running: 0, waiting: 0 }, "whoever began it is who it is counted for");
+    // Over midnight in Hanoi: what it took before is another day's, and so is what it may no longer take.
+    const late = await mission(a, { minutes: 120 });
+    await began(a, r, grant, finding(3), -9 * 60 - 30, late);
+    await run(a, await assignment(a, late, david, "RUNNING"), david, 1, -9 * 60 - 30, null, { given: 600 });
+    const { worked, running } = (await facts(a, david)).minutes;
+    assert.deepEqual([worked, running], [25 + 540, 25 + 30]);
+    // A question its AI was asked: three minutes, whatever became of it.
+    await toolless(a, mai, "triage", -1, null);
+    await toolless(a, mai, "triage", null, null);
+    assert.deepEqual((await facts(a, mai)).minutes, { worked: 1, running: 2, waiting: 3 });
+  });
+
+  test("what was handed over is nobody's own work any more", async () => {
+    const a = await account();
+    const david = await employee(a);
+    const r = await responsibility(a, david);
+    const m = await mission(a);
+    await began(a, r, await yes(a, r), finding(1), -20, m);
+    const root = await assignment(a, m, david, "AWAITING_ACCEPTANCE");
+    await run(a, root, david, 1, -20, -10);
+    assert.deepEqual([(await facts(a, david)).use.minutesToday, (await facts(a, david)).use.resultsWaiting], [10, 1]);
+    await rows.db.query("UPDATE workforce.assignments SET apart = false, let_go = true WHERE id = $1", [root]);
+    assert.deepEqual([(await facts(a, david)).use.minutesToday, (await facts(a, david)).use.resultsWaiting, (await facts(a, david)).use.startedToday], [0, 0, 1], "that it began it stays so");
+  });
+
+  test("everybody of a company together, on the company's day, wherever they are now; and who began which mission", async () => {
+    const a = await account();
+    const [david, mai, idle] = [await employee(a), await employee(a, "Mai"), await employee(a, "Idle")];
+    const [r, hers] = [await responsibility(a, david), await responsibility(a, mai)];
+    const [grant, yesToHers] = [await yes(a, r), await yes(a, hers)];
+    const [first, second, old] = [await mission(a), await mission(a), await mission(a, { state: "completed", at: at(-40 * 60) })];
+    await began(a, r, grant, finding(1), -30, first);
+    await run(a, await assignment(a, first, david, "RUNNING"), david, 1, -30, null, { given: 60 });
+    await began(a, hers, yesToHers, finding(2), -3 * 60, second);
+    await run(a, await assignment(a, second, mai, "AWAITING_ACCEPTANCE"), mai, 1, -3 * 60, -2 * 60 - 30);
+    await began(a, hers, yesToHers, finding(3), -41 * 60, old);
+    // (The company's day is Greenwich's: it began two hours ago.)
+    const today = new Date(dayBegan("UTC", Date.parse(NOW))).toISOString();
+    const use = await own.company(a, today, NOW);
+    assert.deepEqual(use.map((u) => [u.employeeId, u.departmentId, u.startedToday, u.atWork, u.minutes]).sort(), [
+      [david, null, 1, 1, { worked: 30, running: 30, waiting: 0 }],
+      [mai, null, 0, 0, { worked: 0, running: 0, waiting: 0 }],
+    ].sort(), "what ended before the day began is none of its minutes");
+    assert.ok(!use.some((u) => u.employeeId === idle));
+    assert.deepEqual([...(await own.beginners(a, [first, second, await mission(a)]))].sort(), [[first, david], [second, mai]].sort());
+    assert.deepEqual([(await own.beginners(a, [])).size, (await own.beginners(await account(), [first])).size, (await own.company(await account(), today, NOW)).length], [0, 0, 0]);
+  });
+
+  test("what it cost is what was said, and how much nobody said anything of", async () => {
+    const a = await account();
+    const david = await employee(a);
+    const since = new Date(dayBegan("UTC", Date.parse(NOW))).toISOString();
+    assert.deepEqual(await own.cost(a, since), { usd: null, reported: 0, unknown: 0 });
+    const r = await responsibility(a, david);
+    const grant = await yes(a, r);
+    const m = await mission(a);
+    await began(a, r, grant, finding(1), -100, m);
+    const root = await assignment(a, m, david, "RUNNING");
+    await run(a, root, david, 1, -100, -90);
+    assert.deepEqual(await own.cost(a, since), { usd: null, reported: 0, unknown: 1 }, "never a nought");
+    await run(a, root, david, 2, -80, -70, { usd: 0.25 });
+    await run(a, root, david, 3, -60, null, { usd: 9 });
+    await toolless(a, david, "triage", -50, -49, 0.05);
+    await toolless(a, david, "triage", null, null);
+    await toolless(a, david, "answer", -40, -39, 7);
+    const given = await mission(a);
+    await run(a, await assignment(a, given, david, "RUNNING"), david, 1, -30, -20, { usd: 11 });
+    assert.deepEqual(await own.cost(a, since), { usd: 0.3, reported: 2, unknown: 1 }, "what goes on has said nothing yet, and what was given is none of it");
   });
 
   test("what waits: for a yes, for its turn, and for somebody to put something right", async () => {

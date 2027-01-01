@@ -15,6 +15,10 @@ import { isByHand, type Occurrence } from "./occurrence.js";
 import { reasonOf, type Reason } from "./reasons.js";
 import { TIME } from "./time-findings.js";
 
+// How long an employee's AI may take over one question, in minutes: it has no tool, and everything it is asked about is in the
+// question.
+export const READING_MINUTES = 3;
+
 // ---- whether it is asked, and when two questions are one ----------------------------------------------------------------
 
 // Only of something found. (A time that came says what is to be done by itself, and so does a person who has it run.)
@@ -190,3 +194,5 @@ export const NOT_READ: Record<NotRead, { failure: FailureClass; reason: Reason; 
   no_text: { failure: "TRANSIENT", reason: reasonOf("source_unavailable"), again: true },
   unusable: { failure: "HUMAN_DECISION", reason: reasonOf("not_understood"), again: true },
 };
+// It was never asked, for there was no sandbox to ask it in: nobody's failure, and what waits for its answer goes on waiting.
+export const NO_PLACE = "no_place";

@@ -84,14 +84,16 @@ describe("the engine keeps going: schedules, teams and attempts", () => {
     const r = await b.send("POST", `/api/assignments/${a.id}/${verb}`, verb === "resume" ? undefined : { reason: `the test's ${verb}` }, ifMatch(a.version));
     assert.equal(r.status, 200, `${verb}: ${r.status} ${JSON.stringify(r.body)}`);
   };
-  // A test's own clean-up: the mission's root cancelled, read again while the engine moves it (a run that starts or ends).
+  // A test's own clean-up: the mission's root cancelled, read again while the engine moves it (a run that starts or ends), and
+  // everybody free again: an attempt whose process has not ended yet still holds its employee, and the next test gives them work.
+  const over = (a: AssignmentView): boolean => ["COMPLETED", "CANCELLED", "FAILED_FINAL"].includes(a.state);
   const cancel = async (id: string): Promise<void> => {
     for (let i = 0; i < 20; i += 1) {
       const m = await mission(id);
       if (m.state !== "open") return;
       const a = root(m);
       const r = await b.send("POST", `/api/assignments/${a.id}/cancel`, { reason: "the test's clean-up" }, ifMatch(a.version));
-      if (r.status === 200) return;
+      if (r.status === 200) return void (await until(id, (x) => x.assignments.every(over)));
       assert.equal(r.status, 412, `cancel: ${r.status} ${JSON.stringify(r.body)}`);
     }
     assert.fail("the mission kept moving: it was never cancelled");

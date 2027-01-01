@@ -30,6 +30,17 @@ describe("CLI failure diagnostic classifier (execution domain)", () => {
     assert.ok(thirdParty.detail.includes("resets in 120h34m47s"));
   });
 
+  test("what a subscription says once it has no more is the same failure, whichever CLI says it", () => {
+    for (const text of ["You've hit your usage limit.", "You've hit your limit · resets 3pm (UTC)", "Claude AI usage limit reached"]) {
+      const res = classifyCliFailure({ isError: true, subtype: "error", text, signal: null, exitCode: 1, stderrTail: "" });
+      assert.equal(res.kind, "provider_quota", text);
+      assert.ok(res.detail.startsWith("AI model quota reached. Switch this employee's model or AI connection"), res.detail);
+    }
+    for (const text of ["The build hit its memory limit", "Too many files: the limit is 200"]) {
+      assert.equal(classifyCliFailure({ isError: true, subtype: "error", text, signal: null, exitCode: 1, stderrTail: "" }).kind, "cli_error", text);
+    }
+  });
+
   test("classifies authentication failures cleanly", () => {
     const res = classifyCliFailure({
       isError: true,

@@ -94,8 +94,9 @@ export interface SandboxConfig {
     reserve: { cpu: Reserve; memory: Reserve; storage: Reserve };
   };
   modelPlane: Record<RuntimeKind, Amount>;
-  // A chat's or a research session's run in a sandbox of its own: its limits, and how many at once.
-  session: { cpuMillis: number; memoryMiB: number; pids: number; max: number };
+  // A chat's or a research session's run in a sandbox of its own: its limits, how many at once, and how many of those are
+  // kept for what somebody waits to see.
+  session: { cpuMillis: number; memoryMiB: number; pids: number; max: number; kept: number };
   runtimeSecurity: RuntimeSecurityConfig;
 }
 
@@ -132,7 +133,7 @@ export const DEFAULT_IMAGES = {
   session: DEFAULT_IMAGE,
 } as const;
 
-export const SESSION_DEFAULTS = { cpuMillis: 1000, memoryMiB: 2048, pids: 1024, max: 4 } as const;
+export const SESSION_DEFAULTS = { cpuMillis: 1000, memoryMiB: 2048, pids: 1024, max: 4, kept: 1 } as const;
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -374,5 +375,6 @@ function sessionLimits(env: Env): SandboxConfig["session"] {
     memoryMiB: given(env.ORBIT_WEB_SESSION_SANDBOX_MEMORY) ? parseMiB(env.ORBIT_WEB_SESSION_SANDBOX_MEMORY, "ORBIT_WEB_SESSION_SANDBOX_MEMORY") : SESSION_DEFAULTS.memoryMiB,
     pids: wholeIn(env.ORBIT_WEB_SESSION_SANDBOX_PIDS, SESSION_DEFAULTS.pids, 64, 65_536, "ORBIT_WEB_SESSION_SANDBOX_PIDS"),
     max: wholeIn(env.ORBIT_WEB_SESSION_SANDBOX_MAX, SESSION_DEFAULTS.max, 1, 256, "ORBIT_WEB_SESSION_SANDBOX_MAX"),
+    kept: wholeIn(env.ORBIT_WEB_SESSION_SANDBOX_KEPT, SESSION_DEFAULTS.kept, 0, 256, "ORBIT_WEB_SESSION_SANDBOX_KEPT"),
   };
 }

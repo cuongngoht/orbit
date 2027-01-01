@@ -148,7 +148,7 @@ export class Turns {
         await this.occurrences.step(orbitId, o, "DEFERRED", "sweep", { decision: "DEFER", reason: reasonOf("changed"), dueAt: iso(now) }, iso(now), BY_ITSELF);
         continue;
       }
-      const held = await this.room.ofResponsibility(orbitId, s, r, o);
+      const held = await this.room.ofResponsibility(orbitId, s, r, o, now);
       const busy = held === null && isAsked(r.document, o) && !isRead(o) ? await this.asking.held(orbitId, s.e.id, now) : null;
       if (held !== null) {
         passed.add(r.id);
@@ -197,7 +197,7 @@ export class Turns {
     if (verdict.to !== "READY") return this.judging.say(c, taken.o, verdict);
     const before = goesBefore(await this.room.inHand(orbitId, c.s), next.p.standsAs);
     const first: Held | null = before.length === 0 ? null : { reason: otherWorkFirst(before), until: null };
-    const held = (await this.room.ofEmployee(orbitId, c.s, now)) ?? first ?? (await this.room.ofResponsibility(orbitId, c.s, c.r, c.o));
+    const held = (await this.room.ofEmployee(orbitId, c.s, now)) ?? first ?? (await this.room.ofResponsibility(orbitId, c.s, c.r, c.o, now));
     // (Something was before it after all: it waits for its turn again, like everything that is ready.)
     if (held !== null) return this.occurrences.step(orbitId, c.o, "READY", "sweep", { decision: "CREATE_NEW_WORK", reason: held.reason, dueAt: iso(held.until ?? now + LATER_MS) }, iso(now), { ...BY_ITSELF, again: true });
     // (What its owner approved is theirs to have begun, whatever its AI would say of it.)

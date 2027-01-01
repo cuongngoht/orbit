@@ -29,6 +29,7 @@ import {
   type AccountResourceBudget,
   type BudgetAuthorization,
   type InfrastructureCapacity,
+  type KeptFor,
   type PerEmployeeCeiling,
   type ResourcePreset,
   type ResourceProfile,
@@ -47,7 +48,8 @@ import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { refused, stale, unprocessable } from "../../shared/domain.js";
 import { loadSandboxConfig, MODEL_PLANE_DEFAULTS, type Reserve, type SandboxConfig } from "../../../config/sandbox-config.js";
 import { infrastructureCapacity, reserveOf } from "../infrastructure/sandbox/capacity.js";
-import { fitted, neverAdmitted, roomFor } from "../domain/admission.js";
+import { fitted, neverAdmitted, roomFor, type Demand, type HostRoom } from "../domain/admission.js";
+import { neverOwn } from "../domain/own-work.js";
 import type { RuntimeHostProbe } from "../infrastructure/sandbox/runtime-security-wire.js";
 import { systemContext } from "../../../modules/auth/principal.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
@@ -150,11 +152,16 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
 
   private planes: Record<RuntimeKind, { cpuMillis: number; memoryMiB: number }> | null = null;
 
+  // What a run without tools takes at most, whichever AI it is of: the most demanding model plane.
+  get answer(): { cpuMillis: number; memoryMiB: number } {
+    const planes = RUNTIME_KINDS.map((r) => this.modelPlane(r));
+    return { cpuMillis: Math.max(...planes.map((p) => p.cpuMillis)), memoryMiB: Math.max(...planes.map((p) => p.memoryMiB)) };
+  }
+
   // The presets this account is offered, each one's CPU and memory fitted to what one attempt can be given here on any
   // runtime (beside the most demanding model plane): a suggestion is never one that cannot start.
   async presets(orbitId: string): Promise<ResourcePreset[]> {
-    const planes = RUNTIME_KINDS.map((r) => this.modelPlane(r));
-    const room = await this.roomOf(orbitId, { cpuMillis: Math.max(...planes.map((p) => p.cpuMillis)), memoryMiB: Math.max(...planes.map((p) => p.memoryMiB)) });
+    const room = await this.roomOf(orbitId, this.answer);
     return DEFAULT_PRESETS.map((p) => ({ ...p, profile: fitted(p.profile, room) }));
   }
 
@@ -191,10 +198,25 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
   // Whether an attempt of this profile, on this runtime, could ever start here: admission's own rule, on its own numbers.
   async neverStarts(orbitId: string, profile: ResourceProfile, runtime: string, budget?: AccountResourceBudget): Promise<{ reason: string; code: string } | null> {
     const b = budget ?? (await this.budget(orbitId));
-    const c = await this.capacity();
+    return neverAdmitted(this.demandOf(profile, runtime), b, await this.hostRoom());
+  }
+
+  // Nor ever by itself (0.9.1): beside what its company keeps for a person, too. (One that is given the most there is takes what
+  // that leaves, whatever it is.)
+  async neverStartsByItself(orbitId: string, profile: ResourceProfile, runtime: string, kept: Record<KeptFor, number>): Promise<{ reason: string; code: string } | null> {
+    if (profile.strategy === "MAX_AUTHORIZED") return null;
+    const b = await this.budget(orbitId);
+    return (await this.neverStarts(orbitId, profile, runtime, b)) ?? neverOwn(this.demandOf(profile, runtime), b, await this.hostRoom(), { kept, answer: this.answer });
+  }
+
+  private demandOf(profile: ResourceProfile, runtime: string): Demand {
     const plane = this.modelPlane(runtime);
-    const demand = { cpuMillis: profile.cpuMillis + plane.cpuMillis, memoryMiB: profile.memoryMiB + plane.memoryMiB, scratchMiB: profile.scratchStorageMiB };
-    return neverAdmitted(demand, b, { usableCpu: c.usable.cpuMillis, usableMemory: c.usable.memoryMiB });
+    return { cpuMillis: profile.cpuMillis + plane.cpuMillis, memoryMiB: profile.memoryMiB + plane.memoryMiB, scratchMiB: profile.scratchStorageMiB };
+  }
+
+  private async hostRoom(): Promise<HostRoom> {
+    const { usable } = await this.capacity();
+    return { usableCpu: usable.cpuMillis, usableMemory: usable.memoryMiB };
   }
 
   // Refused when an attempt of this profile, on this runtime, could never start here -- said in admission's words.

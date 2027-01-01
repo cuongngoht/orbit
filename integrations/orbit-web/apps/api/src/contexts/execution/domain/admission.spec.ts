@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SchedulingClass } from "@orbit-web/contracts";
+import type { OwnRun, OwnTerms } from "./own-work.js";
 import { agedPriority, classNow, decideAdmissions, fitted, heldForReviews, neverAdmitted, resolveMaxAuthorized, roomFor, within, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "./admission.js";
 
 const NOW = Date.parse("2026-11-21T12:00:00Z");
@@ -334,4 +335,71 @@ test("storage guard holds back only attempts needing new scratch, never zero-scr
   const small = byId.get("small-scratch");
   assert.equal(codeOf(small), "held_for_older", "new-scratch attempt waits for older storage-blocked attempt");
   if (small?.kind === "wait") assert.match(small.reason, /Storage freed now/);
+});
+
+// ---- what nobody gave (0.9.1): each rule by itself is own-work.spec.ts's ------------------------------------------------
+
+const own = (c: Candidate, o: Partial<OwnRun> = {}, connectionId: string | null = null): Candidate => ({ ...c, schedulingClass: "BACKGROUND", connectionId, own: { minutes: 60, least: 15, critical: false, from: [], ...o } });
+const terms = (o: Partial<OwnTerms> = {}): OwnTerms => ({
+  kept: { people: 25, reviews: 25, factory: 0 }, held: { cpuMillis: 0, memoryMiB: 0, running: 0, storageMiB: 0 }, answer: { cpuMillis: 500, memoryMiB: 1024 }, connections: new Map(), budgets: new Map(), ...o,
+});
+const withOwn = (candidates: Candidate[], a: AccountState, t: OwnTerms, h: HostState = host()): Verdict[] => decideAdmissions(candidates, new Map([["A", a]]), h, policy, [], new Map([["A", t]]));
+
+test("own work starts after everything somebody gave, in its share, and what is given is held to none of that", () => {
+  const mine = [1, 2, 3].map((n) => own(want(`own-${n}`, "A", 1000, 1024, 10 - n)));
+  const given = [1, 2, 3].map((n) => want(`given-${n}`, "A", 1000, 1024, 1));
+  assert.deepEqual(order(withOwn([...mine, ...given.slice(0, 1)], account(), terms())), ["given-1:admit", "own-1:admit", "own-2:admit", "own-3:wait:own_share"]);
+  assert.deepEqual(order(withOwn(given, account({ reservedCpu: 1000, reservedMemory: 1024, running: 1 }), terms({ held: { cpuMillis: 1000, memoryMiB: 1024, running: 1, storageMiB: 0 } }))), ["given-1:admit", "given-2:admit", "given-3:admit"]);
+});
+
+test("the last place is a person's: own work waits for it, and an answer to them takes it in the same pass", () => {
+  const answer: Candidate = { ...want("answer", "A", 500, 1024, 0, 5, "EXISTING_WORK_CONTINUATION"), employeeId: "ceo" };
+  const a = account({ reservedCpu: 3000, reservedMemory: 3072, running: 3 });
+  assert.deepEqual(order(withOwn([own(want("own", "A", 500, 1024, 500))], a, terms())), ["own:wait:own_last_room"]);
+  assert.deepEqual(order(withOwn([own(want("own", "A", 500, 1024, 500)), answer], a, terms())), ["answer:admit", "own:wait:concurrency"]);
+});
+
+test("what could never start beside an answer to a person is said so, and an account that keeps nothing for people lets it", () => {
+  const all = own(want("own", "A", 4000, 2048));
+  const [v] = withOwn([all], account(), terms());
+  assert.deepEqual([v?.kind, codeOf(v)], ["unschedulable", "own_last_cpu"]);
+  assert.deepEqual(order(withOwn([all], account(), terms({ kept: { people: 0, reviews: 0, factory: 0 } }))), ["own:admit"]);
+  assert.deepEqual(order(withOwn([{ ...all, own: null, schedulingClass: "NEW_WORK" }], account(), terms())), ["own:admit"], "nothing of this is asked of what somebody gave");
+});
+
+test("no two of it ever spend the same minutes: what one may take is taken from what the next is given", () => {
+  const t = terms({ budgets: new Map([["david", { most: 240, left: 100, words: "David worked as long by itself as it may today." }]]) });
+  const verdicts = withOwn([1, 2, 3].map((n) => own({ ...want(`own-${n}`, "A", 500, 512, 10 - n), employeeId: `e${n}` }, { from: ["david"] })), account({ maxConcurrent: 10 }), t);
+  assert.deepEqual(verdicts.map((v) => (v.kind === "admit" ? v.minutes : v.code)), [60, 40, "own_minutes"]);
+  assert.equal(t.budgets.get("david")?.left, 0);
+  assert.match(reasonOf(verdicts[2]), /David worked as long/);
+});
+
+test("its AI connection is counted with everything that starts on it, whoever gave it", () => {
+  const connections = () => new Map([["c1", { running: 1, most: 3, limited: null }]]);
+  const given = { ...want("given", "A", 500, 512), connectionId: "c1" };
+  const mine = [1, 2].map((n) => own(want(`own-${n}`, "A", 500, 512, 10 - n), {}, "c1"));
+  assert.deepEqual(order(withOwn([...mine, given], account(), terms({ connections: connections() }))), ["given:admit", "own-1:admit", "own-2:wait:connection_busy"]);
+  const limited = new Map([["c1", { running: 0, most: null, limited: "Its provider has no more for now." }]]);
+  assert.deepEqual(order(withOwn([...mine.slice(0, 1), given], account(), terms({ connections: limited }))), ["given:admit", "own-1:wait:connection_limited"], "what somebody gave asks its provider itself");
+});
+
+test("one that waited long for room is next of its kind, and holds back nothing that somebody gave", () => {
+  const held = { cpuMillis: 1000, memoryMiB: 1024, running: 1, storageMiB: 0 };
+  const a = () => account({ reservedCpu: 1000, reservedMemory: 1024, running: 1 });
+  const big = (waited: number) => own(want("big", "A", 1500, 1024, waited, 9));
+  const small = own(want("small", "A", 500, 512, 0, 1));
+  const given = want("given", "A", 500, 512, 0, 1);
+  assert.deepEqual(order(withOwn([big(10), small, given], a(), terms({ held: { ...held } }))), ["given:admit", "big:wait:own_share", "small:admit"]);
+  assert.deepEqual(order(withOwn([big(90), small, given], a(), terms({ held: { ...held } }))), ["given:admit", "big:wait:own_share", "small:wait:held_for_older"]);
+  // It waited for more than a day, for room in the account itself: it stands with new work by now, and still holds none back.
+  const day = own(want("day", "A", 3000, 1024, 25 * 60, 9));
+  const full = account({ reservedCpu: 2000, reservedMemory: 1024, running: 1 });
+  const verdicts = withOwn([{ ...day, schedulingClass: classNow("BACKGROUND", day.waitingSince, NOW) }, small, given], full, terms());
+  assert.deepEqual(order(verdicts), ["day:wait:budget_cpu", "given:admit", "small:wait:held_for_older"]);
+});
+
+test("reviews that can start are left room by own work as by everything new, before its own share is asked about", () => {
+  const verdicts = decideAdmissions([own(want("own", "A", 1000, 1024))], new Map([["A", account()]]), host(), policy, [hold("A", null, 3500, 4096)], new Map([["A", terms()]]));
+  assert.deepEqual(order(verdicts), ["own:wait:reserved_for_reviews"]);
 });

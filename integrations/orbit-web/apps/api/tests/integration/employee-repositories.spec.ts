@@ -261,6 +261,11 @@ describe("an employee's managed repositories", () => {
     const notes = commits.get("NOTES") as string;
     const upstream1 = pushUpstream({ "CHANGELOG.md": "## 1.0.1\n" }, "a changelog");
     await eventually(async () => [...sandbox.attempts.values()].filter((a) => a.running && !a.removed).length, (n) => n === 0);
+    // (What was accepted just before is taken into the copy beside everything else: until that is settled, somebody is at it.)
+    await eventually(
+      async () => h.sql("SELECT 1 AS at FROM workforce.employee_repositories WHERE account_id = $1 AND claim IS NOT NULL UNION ALL SELECT 1 FROM workforce.assignment_repositories WHERE account_id = $1 AND outcome IS NULL", [h.accountId as string]),
+      (rows) => rows.length === 0,
+    );
     const before = syncs().length;
     const calls = h.fake.calls.length;
     const r = await b.send("POST", `/api/employees/${nam.id}/repositories/${repository.id}/sync`, {});

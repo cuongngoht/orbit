@@ -30,15 +30,17 @@ import { redactSecrets, tail } from "../../../infra/security/redact.js";
 import { decideOutcome } from "../../../modules/claude-runner/outcome.js";
 import { TEXT_LIMIT, type MappedEvent } from "../../../modules/claude-runner/stream-mapper.js";
 import { ConnectionProbe } from "../../../modules/connections/probe.js";
+import { ProviderLimits } from "../../../modules/connections/provider-limits.js";
 import { RunConnections, type RunConnection } from "../../../modules/connections/run-connections.js";
 import { contextOf, type GovernanceContext } from "../../../modules/auth/principal.js";
 import { RunGovernanceService, type RunPlan } from "../../../modules/governance/run-governance.service.js";
+import { NoPlace } from "../../../modules/session-sandbox/run-places.js";
 import { SESSION_SANDBOXES, type SessionLease, type SessionSandboxes } from "../../../modules/session-sandbox/session-sandboxes.js";
 import { AdmissionService } from "../../execution/application/admission.service.js";
 import { workerTimings, type WorkerTimings } from "../../execution/application/execution.worker.js";
 import { WorkerSignals } from "../../execution/application/worker-signals.js";
 import { stillWaited, waitsFor } from "../../execution/domain/run-failure.js";
-import { ConversationRunRepository, type ConversationRunRecord } from "../../execution/infrastructure/conversation-runs.repository.js";
+import { ConversationRunRepository, type ConversationRunRecord, type ModelUsage } from "../../execution/infrastructure/conversation-runs.repository.js";
 import type { Eligibility } from "../../workforce/application/eligibility.js";
 import type { TurnFailure } from "../domain/conversation.js";
 import { executiveRuntimeOf, type ChatStreamMapper, type ExecutiveRuntime, type ExecutiveStart, type ToollessScript } from "../infrastructure/executive-runtimes.js";
@@ -107,6 +109,9 @@ export interface ToollessErrand {
   readonly words: Readonly<Record<TurnFailure, string>>;
   // It was admitted, and still waits.
   waits(reason: string): Promise<void>;
+  // Nobody waits to see what they say (absent: somebody does): it has no place that is kept for what somebody waits to see, and
+  // after so many minutes without one it is let go -- and says so here, not to `refused`.
+  readonly unseen?: { patience: number; noPlace(): Promise<void> };
   // What they are asked (`governance`: the run's own, for whatever is looked up for it as them). NotStarted: why they are
   // not asked after all.
   prompt(who: AtWork, governance: GovernanceContext): Promise<string>;
@@ -127,6 +132,8 @@ interface Starting {
 
 interface Active {
   run: ConversationRunRecord;
+  connectionId: string;
+  began: string;
   errand: ToollessErrand;
   handle: ProcessHandle;
   rt: ExecutiveRuntime;
@@ -195,6 +202,7 @@ export class ToollessRuns implements BeforeApplicationShutdown {
     @Inject(RunGovernanceService) private readonly governance: RunGovernanceService,
     @Inject(SESSION_SANDBOXES) private readonly sandboxes: SessionSandboxes,
     @Inject(WorkerSignals) private readonly signals: WorkerSignals,
+    @Inject(ProviderLimits) private readonly limits: ProviderLimits,
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
   ) {
     this.timings = workerTimings(config.sourceEnv);
@@ -222,6 +230,11 @@ export class ToollessRuns implements BeforeApplicationShutdown {
     } catch (err) {
       await place?.lease.release().catch(() => undefined);
       if (plan !== null) await this.governance.finished(plan, run.id, "failed", null).catch(() => undefined);
+      if (err instanceof NoPlace) {
+        await this.endRun(run.orbitId, run.id, "cancelled", err.message);
+        await errand.unseen?.noPlace();
+        return await errand.after();
+      }
       const why = err instanceof NotStarted ? err : new NotStarted("cli_error", message(err));
       await this.endRun(run.orbitId, run.id, endStateOf(why.code), why.detail ?? errand.words[why.code]);
       await errand.refused(why.code, why.detail);
@@ -295,8 +308,9 @@ export class ToollessRuns implements BeforeApplicationShutdown {
     const waiting = (running: number) => void errand.waits(`Waiting for a sandbox to answer in: all ${running} are in use by other runs.`).catch(() => undefined);
     let lease: SessionLease;
     try {
-      lease = await this.sandboxes.acquire({ accountId: run.orbitId, sessionId: errand.place, connectionId: ready.who.connectionId, runId: run.id, kind: "executive", workspace: "none", switches: { github: false, azure: false } }, waiting);
+      lease = await this.sandboxes.acquire({ accountId: run.orbitId, sessionId: errand.place, connectionId: ready.who.connectionId, runId: run.id, kind: "executive", workspace: "none", switches: { github: false, azure: false } }, { waiting, ...(errand.unseen === undefined ? {} : { patienceMs: errand.unseen.patience * this.timings.minuteMs }) });
     } catch (err) {
+      if (err instanceof NoPlace) throw err;
       throw new NotStarted("ceo_unavailable", `No sandbox could be made to answer in (${message(err)}).`);
     }
     if (ready.rt.prepare === undefined) return { lease, env: ready.env, cwd: null };
@@ -320,6 +334,8 @@ export class ToollessRuns implements BeforeApplicationShutdown {
     let resolveDone: () => void = () => undefined;
     const a: Active = {
       run,
+      connectionId: ready.who.connectionId,
+      began: new Date().toISOString(),
       errand,
       handle,
       rt,
@@ -471,15 +487,18 @@ export class ToollessRuns implements BeforeApplicationShutdown {
       this.active.delete(id);
       await a.lease.release().catch(() => undefined);
     }
-    await this.endRun(orbitId, id, outcome.state === "completed" ? "succeeded" : outcome.state, outcome.detail).catch((err: unknown) => this.logger.error(`Run ${id} was not released: ${message(err)}`));
+    const { result, limit = null } = a.mapper;
+    await this.limits.ran(orbitId, a.connectionId, { began: a.began, answered: outcome.state === "completed", said: a.refused === null ? [outcome.detail, a.waiting].filter((x) => x !== null).join("\n") : "", told: limit });
+    const usage = result === null ? null : { costUsd: result.costUsd, turns: result.turns, durationMs: result.durationMs };
+    await this.endRun(orbitId, id, outcome.state === "completed" ? "succeeded" : outcome.state, outcome.detail, usage).catch((err: unknown) => this.logger.error(`Run ${id} was not released: ${message(err)}`));
     await this.governance.finished(a.plan, id, outcome.state === "completed" ? "completed" : outcome.state, exit.code).catch((err: unknown) => this.logger.error(`The end of run ${id} was not recorded: ${message(err)}`));
     await a.errand.after().catch((err: unknown) => this.logger.warn(`What follows run ${id} did not start: ${message(err)}`));
   }
 
   // The run's end, and what it held given back (its process is gone) -- and a pass asked for now, since what waited for
   // that compute (an employee's attempt, another answer) may start (not on the worker's next tick).
-  private async endRun(orbitId: string, runId: string, state: "succeeded" | "failed" | "interrupted" | "cancelled", detail: string | null): Promise<void> {
-    await this.runs.move(orbitId, runId, ["requested", "waiting", "starting", "running"], state, { detail, endedAt: new Date().toISOString() });
+  private async endRun(orbitId: string, runId: string, state: "succeeded" | "failed" | "interrupted" | "cancelled", detail: string | null, modelUsage: ModelUsage | null = null): Promise<void> {
+    await this.runs.move(orbitId, runId, ["requested", "waiting", "starting", "running"], state, { detail, endedAt: new Date().toISOString(), modelUsage });
     if (await this.admission.releaseConversation(orbitId, runId, state)) this.signals.kick();
   }
 }

@@ -23,6 +23,7 @@ import type { AppConfig } from "../../config/config.js";
 import { EventBus } from "../../core/events/event-bus.js";
 import { AGENT_PROCESS_PORT, APP_CONFIG } from "../../core/tokens.js";
 import { conflict, forbidden, notFound } from "../../common/errors.js";
+import type { ToldLimit } from "../../contexts/execution/domain/provider-limit.js";
 import { Db } from "../../infra/db/db.js";
 import { agyEnv, claudeEnv, codexEnv, orbitStoreOf } from "../../infra/process/env.js";
 import { LineSplitter } from "../../infra/process/lines.js";
@@ -47,6 +48,7 @@ import { agyChatAgent, agyChatSettings, AgyStreamMapper } from "./agy-chat.js";
 import { AGY_CHAT_PREP_SCRIPT, agyAgentName, agyChatPrepEnv, agyRunArgs, agyTurnLine, runAgyScript, type AgyMode, type AgySettings } from "../connections/agy-agent.js";
 import { agyFellBack, checkAgyAuto } from "../connections/agy-autonomy.js";
 import { ConnectionProbe } from "../connections/probe.js";
+import { ProviderLimits } from "../connections/provider-limits.js";
 import { Transcript } from "./transcript.js";
 
 const STDERR_LIMIT = 16 * 1024;
@@ -58,12 +60,14 @@ const message = (err: unknown): string => (err instanceof Error ? err.message : 
 interface ChatMapper {
   init: InitInfo | null;
   result: ResultInfo | null;
+  readonly limit?: ToldLimit | null;
   push(event: unknown): MappedEvent[];
   finish(): MappedEvent[];
 }
 
 interface ActiveRun {
   runId: string;
+  began: string;
   session: SessionRecord;
   handle: ProcessHandle;
   mapper: ChatMapper;
@@ -120,6 +124,7 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
     @Inject(Transcript) private readonly transcript: Transcript,
     @Inject(RunConnections) private readonly connections: RunConnections,
     @Inject(SESSION_SANDBOXES) private readonly sandboxes: SessionSandboxes,
+    @Inject(ProviderLimits) private readonly limits: ProviderLimits,
     // What agy said of its Auto mode, kept per connection (agy-autonomy.ts); with none, an Autonomous chat on Google
     // Antigravity starts with every approval skipped.
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
@@ -400,7 +405,7 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
   // the chat told, when every one is in use -- and given back once the run's end is recorded.
   private sandboxFor(session: SessionRecord, runId: string, connection: RunConnection, o: { workspace: "rw" | "ro"; github: boolean; azure: boolean }): Promise<SessionLease> {
     const waiting = (running: number) => void this.bus.publishSession(session.id, "run.notice", { kind: "info", message: `Waiting for a sandbox to run in: all ${running} are in use by other runs. This run starts when one of them ends.` }, runId).catch(() => undefined);
-    return this.sandboxes.acquire({ accountId: session.accountId, sessionId: session.id, connectionId: connection.connection.id, runId, kind: "chat", workspace: o.workspace, switches: { github: o.github, azure: o.azure } }, waiting);
+    return this.sandboxes.acquire({ accountId: session.accountId, sessionId: session.id, connectionId: connection.connection.id, runId, kind: "chat", workspace: o.workspace, switches: { github: o.github, azure: o.azure } }, { waiting });
   }
 
   // How the run's programs reach Orbit Web from its sandbox: the agent gateway by the name Orbit Web has there.
@@ -552,6 +557,7 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
     let resolveDone: () => void = () => undefined;
     const run: ActiveRun = {
       runId,
+      began: new Date().toISOString(),
       session,
       handle,
       mapper,
@@ -630,6 +636,7 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
     try {
       const outcome = decideOutcome({ stoppedBy: run.stoppedBy, exit, result: run.mapper.result, stderrTail: tail(run.stderr, 6), cli: RUNTIME_LABELS[run.session.runtime] });
       await this.bus.publishSession(run.session.id, outcome.type, outcome.data as never, run.runId);
+      await this.limits.ran(run.session.accountId, run.session.connectionId, { began: run.began, answered: outcome.type === "session.completed", said: outcome.type === "session.failed" ? outcome.data.message : "", told: run.mapper.limit ?? null });
       await this.runs.finish(run.runId, outcome.status, { exitCode: exit.code, signal: exit.signal, costUsd: run.mapper.result?.costUsd ?? null });
       await this.recordTurn(run, outcome.type === "session.failed" ? outcome.data.message : "");
       const reason = outcome.type === "session.failed" ? outcome.data.message.slice(0, 300) : outcome.type === "session.interrupted" ? outcome.data.reason : null;

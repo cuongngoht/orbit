@@ -115,10 +115,11 @@ export class AcceptanceOffice extends TeamsOffice {
 
   // ---- the installation ------------------------------------------------------------------------------------------------------
 
-  // What a test replaced when it began, which every server of it has.
+  // What a test replaced when it began, which every server of it has -- and what it set of their environment before.
   private replaced: [unknown, unknown][] = [];
+  readonly env: Record<string, string> = {};
   private own(o: HarnessOptions = {}): HarnessOptions {
-    return { ...o, user: this.an.user, overrides: [[SANDBOX_PROVIDER, this.sandbox], ...this.replaced], env: { ...FAST, ORBIT_WEB_GITHUB_URL: `file://${this.toolsGit.root}`, ORBIT_WEB_FACTORY_AUTO_PR: "true", ...o.env } };
+    return { ...o, user: this.an.user, overrides: [[SANDBOX_PROVIDER, this.sandbox], ...this.replaced], env: { ...FAST, ORBIT_WEB_GITHUB_URL: `file://${this.toolsGit.root}`, ORBIT_WEB_FACTORY_AUTO_PR: "true", ...this.env, ...o.env } };
   }
 
   // On a Monday, twenty minutes before eight in Ho Chi Minh City: both have an account, and An a company nobody works in yet.

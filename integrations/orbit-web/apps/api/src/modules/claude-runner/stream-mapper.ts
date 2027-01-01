@@ -14,6 +14,7 @@
 // Thinking blocks are not shown. Messages and tools inside a subagent carry `parentToolUseId`, the CLI's own link
 // to the Agent call that started them; no agent name is guessed.
 import type { EffortChoice, EventDataMap, ModeChoice, ModelChoice, PluginInfo, SessionEventType } from "@orbit-web/contracts";
+import { limitTold, type ToldLimit } from "../../contexts/execution/domain/provider-limit.js";
 import { bounded, redactSecrets } from "../../infra/security/redact.js";
 import { DeltaRedactor } from "./delta-redactor.js";
 
@@ -93,6 +94,8 @@ export function toolTitle(name: string, input: Json, cwd: string): string {
 export class StreamMapper {
   init: InitInfo | null = null;
   result: ResultInfo | null = null;
+  // What its provider said of a limit on the way (null: nothing).
+  limit: ToldLimit | null = null;
   // Text segments (one per text content block) still being written: what arrived, what was sent, and who wrote it.
   private readonly open = new Map<string, { raw: string; sent: number; redactor: DeltaRedactor; parent: string | null }>();
   private readonly startedByIndex = new Map<string, string>();
@@ -257,6 +260,7 @@ export class StreamMapper {
   }
 
   private onRateLimit(e: Json): MappedEvent[] {
+    this.limit = limitTold(e) ?? this.limit;
     const info = isRecord(e.rate_limit_info) ? e.rate_limit_info : {};
     const status = str(info.status);
     if (status === null || status === "allowed") return [];

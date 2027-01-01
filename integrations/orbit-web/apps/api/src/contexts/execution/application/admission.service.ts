@@ -34,15 +34,25 @@
 // written. Before, the pass locked an account's waiting runs and only then waited for its chain to record an admission,
 // while a command that held that chain waited for one of those runs: PostgreSQL aborted one of the two for a deadlock.
 // Releasing an attempt's compute takes the account's chain before its budget for the same reason (release).
+//
+// WHAT NOBODY GAVE (0.9.1, ADR 0069): an attempt at what an employee began by itself, and what its AI is asked about what it
+// found, are candidates like any other and come last -- and are held to what their company leaves such work beside (domain/
+// own-work.ts): a share of its budget and of this server, the last room kept for a person, as many runs on an AI connection, a
+// day's minutes. Where the minutes are short an attempt is given those that are left, pinned with its resources: it is stopped
+// by that time like by any other limit. An answer in CEO Chat does not wait for an attempt nobody gave its employee (every
+// other run of an employee still waits for the one before it).
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
-import { conversationClassOf, SCHEDULING_CLASSES, type AccountResourceBudget, type ResourceAllocationStrategy, type ResourceProfile, type RunCeiling, type SchedulingClass } from "@orbit-web/contracts";
+import { conversationClassOf, RESOURCE_BOUNDS, SCHEDULING_CLASSES, type AccountResourceBudget, type CompanyAutonomySettings, type ResourceAllocationStrategy, type ResourceProfile, type RunCeiling, type SchedulingClass } from "@orbit-web/contracts";
 import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import { systemActor } from "../../shared/application/commands.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { classNow, decideAdmissions, resolveMaxAuthorized, WAITED_LONG_HOURS, within, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "../domain/admission.js";
+import { keptFrom, leastMinutes, lessKept, together, type ConnectionLoad, type OwnRun, type OwnTerms } from "../domain/own-work.js";
 import { ConversationRunRepository, conversationRunOf, type ConversationRunRecord } from "../infrastructure/conversation-runs.repository.js";
+import { isApart, isOwnWork, OwnWorkReader, type ConnectionUseNow } from "../infrastructure/own-work.reader.js";
+import { OWN_WORK_ROOM, type OwnWorkRoom, type OwnWorkWaiting } from "./own-work-room.port.js";
 import { ResourcesService, SYSTEM_ACCOUNT } from "./resources.service.js";
 import { SANDBOX_PROVIDER, type SandboxProvider } from "./sandbox.port.js";
 
@@ -114,6 +124,20 @@ interface PendingRow {
   desk: "kept" | "publishing" | null;
   // Its class (contracts/scheduling.ts), written when it was asked for.
   schedulingClass: SchedulingClass;
+  // The AI connection it was asked for with (null: its runtime's default one).
+  connectionId: string | null;
+  // (0.9.1) Nobody gave it; and whether a person marked what it is for as critical.
+  own: boolean;
+  critical: boolean;
+}
+
+// What own work is held to now, where any of it waits: of each company, and which budgets of minutes each run spends from.
+interface OwnWorkNow {
+  settings: Map<string, CompanyAutonomySettings>;
+  terms: Map<string, OwnTerms>;
+  from: Map<string, string[]>;
+  // The connection a run uses: the one it names, or its runtime's default one (null: there is none).
+  connectionOf: (orbitId: string, runtime: string, id: string | null) => string | null;
 }
 
 // A review's class: what holds capacity while it waits (its lead deciding on hand-ins, or integrating them -- of a critical
@@ -121,6 +145,22 @@ interface PendingRow {
 const REVIEW_CLASSES: readonly SchedulingClass[] = ["REVIEW", "FINALIZATION_PUBLICATION", "CRITICAL_INCIDENT"];
 
 type Held = Exclude<Verdict, { kind: "admit" }>;
+
+// What is left alone by an attempt that takes the most it may: by own work all that is kept, by the Software Factory what is kept
+// for people and for reviews where its company says so, by anything else nothing.
+function keptOf(p: PendingRow, settings: CompanyAutonomySettings | undefined): number {
+  if (settings === undefined) return 0;
+  if (p.own) return keptFrom(settings.kept, p.critical);
+  return p.factoryStrategy !== null && settings.factoryLeavesKept ? settings.kept.people + settings.kept.reviews : 0;
+}
+
+const loadOf = ({ label, running, limitedUntil }: ConnectionUseNow, most: number | null): ConnectionLoad =>
+  ({ running, most, limited: limitedUntil === null ? null : `The provider of its AI connection "${label}" said there is no more for now: this starts once there is.` });
+
+const LOWER = "Lower the employee's resources (Office → the employee → Sandbox & resources), or";
+// What a person may do about an attempt that can never start as configured.
+const adviceOn = (code: string): string =>
+  code.startsWith("own_last") ? `${LOWER} keep nothing for people beside what employees begin by themselves (the company's autonomy settings).` : `${LOWER} ask the operator to raise the account's authorization (cli/governance.js budget set).`;
 
 // Why an attempt that is no candidate waits: a tree kept for the owner first (a person's to answer), then another live
 // run of its employee or its own previous attempt, then a publication Orbit Web is finishing. Null: a candidate.
@@ -142,7 +182,9 @@ export class AdmissionService {
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(ConversationRunRepository) private readonly conversations: ConversationRunRepository,
+    @Inject(OwnWorkReader) private readonly ownWork: OwnWorkReader,
     @Optional() @Inject(SANDBOX_PROVIDER) private readonly provider: SandboxProvider | null = null,
+    @Optional() @Inject(OWN_WORK_ROOM) private readonly room: OwnWorkRoom | null = null,
   ) {}
 
   // One pass. The admitted runs are leased to `owner` (the worker that will dispatch them).
@@ -184,66 +226,9 @@ export class AdmissionService {
       const host: HostState = { usableCpu: capacity.usable.cpuMillis, usableMemory: capacity.usable.memoryMiB, reservedCpu: Number(held?.c ?? 0), reservedMemory: Number(held?.m ?? 0) };
       const byRun = new Map(pending.map((p) => [String(p.run.id), p]));
       const byConversation = new Map(free.map((c) => [c.run.id, c.run]));
-      const candidates: Candidate[] = [
-        ...pending.map((p): Candidate => {
-          const orbitId = String(p.run.account_id);
-          const mp = this.resources.modelPlane(p.runtime);
-          const strategy: ResourceAllocationStrategy = p.factoryStrategy ?? p.profile.strategy ?? "FIXED";
-          if (strategy === "MAX_AUTHORIZED") {
-            const b = budgets.get(orbitId) as AccountResourceBudget;
-            const resolved = resolveMaxAuthorized({
-              modelPlane: mp,
-              effectiveAccountBudget: b,
-              usableHost: host,
-              employeeCeiling: b.perEmployee,
-              workOrderCeiling:
-                p.workOrderCpuCeilingMillis !== null || p.workOrderMemoryCeilingMiB !== null
-                  ? { cpuMillis: p.workOrderCpuCeilingMillis, memoryMiB: p.workOrderMemoryCeilingMiB, scope: "total" }
-                  : null,
-            });
-            if (!resolved.ok) {
-              p.effectiveProfile = { ...p.profile, strategy: "MAX_AUTHORIZED", cpuMillis: resolved.tool.cpuMillis, memoryMiB: resolved.tool.memoryMiB };
-              return {
-                runId: String(p.run.id),
-                orbitId,
-                priority: Number(p.run.priority),
-                waitingSince: String(p.run.waiting_since ?? p.run.created_at),
-                demand: { cpuMillis: resolved.tool.cpuMillis + mp.cpuMillis, memoryMiB: resolved.tool.memoryMiB + mp.memoryMiB, scratchMiB: p.scratchCommitted ? 0 : p.profile.scratchStorageMiB },
-                employeeId: String(p.run.employee_id),
-                schedulingClass: p.schedulingClass,
-                impossible: { code: resolved.code, reason: resolved.reason },
-              };
-            }
-            p.effectiveProfile = { ...p.profile, strategy: "MAX_AUTHORIZED", cpuMillis: resolved.tool.cpuMillis, memoryMiB: resolved.tool.memoryMiB };
-            return {
-              runId: String(p.run.id),
-              orbitId,
-              priority: Number(p.run.priority),
-              waitingSince: String(p.run.waiting_since ?? p.run.created_at),
-              demand: { cpuMillis: resolved.total.cpuMillis, memoryMiB: resolved.total.memoryMiB, scratchMiB: p.scratchCommitted ? 0 : p.effectiveProfile.scratchStorageMiB },
-              employeeId: String(p.run.employee_id),
-              schedulingClass: p.schedulingClass,
-            };
-          }
-          p.effectiveProfile = { ...p.profile, strategy: "FIXED" };
-          return {
-            runId: String(p.run.id),
-            orbitId,
-            priority: Number(p.run.priority),
-            waitingSince: String(p.run.waiting_since ?? p.run.created_at),
-            demand: { cpuMillis: p.effectiveProfile.cpuMillis + mp.cpuMillis, memoryMiB: p.effectiveProfile.memoryMiB + mp.memoryMiB, scratchMiB: p.scratchCommitted ? 0 : p.effectiveProfile.scratchStorageMiB },
-            employeeId: String(p.run.employee_id),
-            schedulingClass: p.schedulingClass,
-          };
-        }),
-        // A conversation run needs its runtime's model plane alone: it has no tool plane and no scratch. Its class is
-        // what it is for: a person who waits in CEO Chat is never held for reviews, and a plan of the day is.
-        ...free.map((c): Candidate => {
-          const mp = this.resources.modelPlane(c.run.requested.runtime);
-          return { runId: c.run.id, orbitId: c.run.orbitId, priority: c.run.priority, waitingSince: c.run.waitingSince, demand: { cpuMillis: mp.cpuMillis, memoryMiB: mp.memoryMiB, scratchMiB: 0 }, employeeId: c.run.employeeId, schedulingClass: conversationClassOf(c.run.purpose, c.run.critical) };
-        }),
-      ];
-      const verdicts = decideAdmissions(candidates, accounts, host, { now: Date.now(), ...policy }, reviews);
+      const own = await this.ownNow(pending, free, host);
+      const candidates: Candidate[] = [...pending.map((p) => this.candidateOf(p, budgets.get(String(p.run.account_id)) as AccountResourceBudget, host, own)), ...free.map((c) => this.answerOf(c.run, own))];
+      const verdicts = decideAdmissions(candidates, accounts, host, { now: Date.now(), ...policy }, reviews, own.terms);
       const admitted: Admitted[] = [];
       for (const v of verdicts) {
         const conversation = byConversation.get(v.runId);
@@ -259,12 +244,83 @@ export class AdmissionService {
         }
         const p = byRun.get(v.runId) as PendingRow;
         if (v.kind === "admit") {
+          if (v.minutes !== undefined) p.effectiveProfile = { ...p.effectiveProfile, timeoutMinutes: v.minutes };
           await this.admit(p, candidates.find((c) => c.runId === v.runId) as Candidate, owner, leaseMs);
           admitted.push({ runId: v.runId, orbitId: v.orbitId, kind: "attempt" });
         } else await this.hold(p, v);
       }
       return { admitted, held: waits };
     });
+  }
+
+  // What an attempt asks of the pass. One that takes the most it may is resolved here, once; own work and -- where its company
+  // says so -- the Software Factory take it of what is left beside what is kept.
+  private candidateOf(p: PendingRow, b: AccountResourceBudget, host: HostState, own: OwnWorkNow): Candidate {
+    const orbitId = String(p.run.account_id);
+    const runId = String(p.run.id);
+    const mp = this.resources.modelPlane(p.runtime);
+    const strategy: ResourceAllocationStrategy = p.factoryStrategy ?? p.profile.strategy ?? "FIXED";
+    const least = { cpuMillis: RESOURCE_BOUNDS.cpuMillis.min + mp.cpuMillis, memoryMiB: RESOURCE_BOUNDS.memoryMiB.min + mp.memoryMiB };
+    const kept = keptOf(p, own.settings.get(orbitId));
+    const usable = lessKept({ cpuMillis: host.usableCpu, memoryMiB: host.usableMemory }, kept, least);
+    const resolved = strategy !== "MAX_AUTHORIZED" ? null : resolveMaxAuthorized({
+      modelPlane: mp,
+      effectiveAccountBudget: lessKept(b, kept, least),
+      usableHost: { usableCpu: usable.cpuMillis, usableMemory: usable.memoryMiB },
+      employeeCeiling: b.perEmployee,
+      workOrderCeiling: p.workOrderCpuCeilingMillis === null && p.workOrderMemoryCeilingMiB === null ? null : { cpuMillis: p.workOrderCpuCeilingMillis, memoryMiB: p.workOrderMemoryCeilingMiB, scope: "total" },
+    });
+    p.effectiveProfile = resolved === null ? { ...p.profile, strategy: "FIXED" } : { ...p.profile, strategy: "MAX_AUTHORIZED", cpuMillis: resolved.tool.cpuMillis, memoryMiB: resolved.tool.memoryMiB };
+    const { cpuMillis, memoryMiB, scratchStorageMiB, timeoutMinutes } = p.effectiveProfile;
+    return {
+      runId,
+      orbitId,
+      priority: Number(p.run.priority),
+      waitingSince: String(p.run.waiting_since ?? p.run.created_at),
+      demand: { cpuMillis: cpuMillis + mp.cpuMillis, memoryMiB: memoryMiB + mp.memoryMiB, scratchMiB: p.scratchCommitted ? 0 : scratchStorageMiB },
+      employeeId: String(p.run.employee_id),
+      schedulingClass: p.schedulingClass,
+      connectionId: own.connectionOf(orbitId, p.runtime, p.connectionId),
+      own: p.own && own.terms.has(orbitId) ? { minutes: timeoutMinutes, least: leastMinutes(timeoutMinutes), critical: p.critical, from: own.from.get(runId) ?? [] } : null,
+      ...(resolved === null || resolved.ok ? {} : { impossible: { code: resolved.code, reason: resolved.reason } }),
+    };
+  }
+
+  // A conversation run needs its runtime's model plane alone: it has no tool plane and no scratch. Its class is what it is for:
+  // a person who waits in CEO Chat is never held for reviews, and a plan of the day is.
+  private answerOf(run: ConversationRunRecord, own: OwnWorkNow): Candidate {
+    const { runtime, connectionId } = run.requested;
+    const mp = this.resources.modelPlane(runtime);
+    const minutes = this.room?.questionMinutes ?? 0;
+    const asOwn: OwnRun | null = run.purpose === "triage" && own.terms.has(run.orbitId) ? { minutes, least: minutes, critical: run.critical, from: own.from.get(run.id) ?? [] } : null;
+    return {
+      runId: run.id, orbitId: run.orbitId, priority: run.priority, waitingSince: run.waitingSince, demand: { cpuMillis: mp.cpuMillis, memoryMiB: mp.memoryMiB, scratchMiB: 0 }, employeeId: run.employeeId,
+      schedulingClass: conversationClassOf(run.purpose, run.critical), connectionId: own.connectionOf(run.orbitId, runtime, connectionId), own: asOwn,
+    };
+  }
+
+  // What own work is held to, read while nobody else admits anything -- of the companies where any of it waits, and nothing
+  // where none does.
+  private async ownNow(pending: readonly PendingRow[], free: readonly PendingConversation[], host: HostState): Promise<OwnWorkNow> {
+    const waiting: OwnWorkWaiting[] = [
+      ...pending.filter((p) => p.own).map((p) => ({ runId: String(p.run.id), orbitId: String(p.run.account_id), employeeId: String(p.run.employee_id), missionId: p.missionId })),
+      ...free.filter((c) => c.run.purpose === "triage").map((c) => ({ runId: c.run.id, orbitId: c.run.orbitId, employeeId: c.run.employeeId, missionId: null })),
+    ];
+    const accounts = [...new Set(waiting.map((w) => w.orbitId))];
+    const factories = pending.filter((p) => p.factoryStrategy !== null).map((p) => String(p.run.account_id));
+    const settings = this.room === null ? new Map<string, CompanyAutonomySettings>() : await this.room.settings([...new Set([...accounts, ...factories])]);
+    if (this.room === null || accounts.length === 0) return { settings, terms: new Map(), from: new Map(), connectionOf: (_orbitId, _runtime, id) => id };
+    const held = await this.ownWork.held();
+    const storage = await this.ownWork.storage(accounts);
+    const connections = await this.ownWork.connections(accounts);
+    const { from, left } = await this.room.minutes(waiting, Date.now());
+    host.own = together(held.values());
+    const terms = new Map(accounts.map((id): [string, OwnTerms] => {
+      const { kept, perConnection } = settings.get(id) as CompanyAutonomySettings;
+      const loads = (connections.get(id) ?? []).map((c): [string, ConnectionLoad] => [c.id, loadOf(c, perConnection)]);
+      return [id, { kept, held: { ...(held.get(id) ?? together([])), storageMiB: storage.get(id) ?? 0 }, answer: this.resources.answer, connections: new Map(loads), budgets: left }];
+    }));
+    return { settings, terms, from, connectionOf: (orbitId, runtime, id) => id ?? connections.get(orbitId)?.find((c) => c.runtime === runtime)?.id ?? null };
   }
 
   // The accounts with work waiting to start -- an attempt asked for, waiting, or that cannot start as configured; a
@@ -282,11 +338,12 @@ export class AdmissionService {
   }
 
   // The conversation runs waiting to start (one asked to stop is its caller's to end, not a candidate), each said busy
-  // when a run of its employee is live now. Of the accounts whose chains the pass holds only.
+  // when a run of its employee is live now -- for an answer to a person, one that somebody gave it. Of the accounts whose chains
+  // the pass holds only.
   private async pendingConversations(accounts: readonly string[]): Promise<PendingConversation[]> {
     const rows = await this.db.query(
       `SELECT c.*,
-              (EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = c.account_id AND o.employee_id = c.employee_id AND o.state IN ('starting', 'running', 'unknown'))
+              (EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = c.account_id AND o.employee_id = c.employee_id AND o.state IN ('starting', 'running', 'unknown') AND NOT (c.purpose = 'answer' AND ${isApart("o")}))
                OR EXISTS (SELECT 1 FROM workforce.conversation_runs o WHERE o.account_id = c.account_id AND o.employee_id = c.employee_id AND o.id <> c.id AND o.state IN ('starting', 'running'))) AS busy
        FROM workforce.conversation_runs c
        WHERE c.state IN ('requested', 'waiting') AND c.stop_requested IS NULL AND c.account_id = ANY($1::uuid[])
@@ -338,7 +395,7 @@ export class AdmissionService {
   // Of the accounts whose chains the pass holds only.
   private async pending(accounts: readonly string[]): Promise<PendingRow[]> {
     const rows = await this.db.query(
-      `SELECT r.*, e.resource_revision AS current_resources, er.profile AS resource_profile, a.mission_id, COALESCE(m.confined->'run', m.run_ceiling) AS run_ceiling, b.busy, d.desk,
+      `SELECT r.*, e.resource_revision AS current_resources, er.profile AS resource_profile, a.mission_id, COALESCE(m.confined->'run', m.run_ceiling) AS run_ceiling, m.critical, ${isOwnWork("m")} AS own, b.busy, d.desk,
               fp.resource_strategy AS factory_strategy,
               fo.work_order_cpu_ceiling_millis, fo.work_order_memory_ceiling_mib,
               EXISTS (SELECT 1 FROM workforce.storage_usage su WHERE su.account_id = r.account_id AND su.category = 'scratch' AND su.owner_ref = r.assignment_id::text) AS scratch_committed,
@@ -385,6 +442,9 @@ export class AdmissionService {
         effectiveProfile: profile,
         resourceRevision: Number(r.current_resources),
         runtime: String((r.requested as { runtime?: string }).runtime ?? "claude"),
+        connectionId: (r.requested as { connectionId?: string | null }).connectionId ?? null,
+        own: r.own === true,
+        critical: r.critical === true,
         scratchCommitted: r.scratch_committed === true,
         missionId: String(r.mission_id),
         factoryStrategy: r.factory_strategy === null || r.factory_strategy === undefined ? null : (String(r.factory_strategy) as ResourceAllocationStrategy),
@@ -476,7 +536,7 @@ export class AdmissionService {
         `INSERT INTO workforce.decisions (id, account_id, kind, state, mission_id, assignment_id, run_id, title, reason, waiting, deadline, pin, dedup_key, created_at)
          VALUES (gen_random_uuid(), $1, 'unschedulable', 'open', $2, $3, $4, 'Work that can never start as configured', $5, NULL, NULL, $6::jsonb, $7, $8)
          ON CONFLICT (account_id, dedup_key) WHERE state = 'open' DO UPDATE SET reason = excluded.reason, version = workforce.decisions.version + 1`,
-        [orbitId, p.missionId, String(p.run.assignment_id), runId, `${v.reason} Lower the employee's resources (Office → the employee → Sandbox & resources), or ask the operator to raise the account's authorization (cli/governance.js budget set).`, jsonParam({ assignmentVersion: null, handoffDigest: null, deliveryId: null }), dedupKey, new Date().toISOString()],
+        [orbitId, p.missionId, String(p.run.assignment_id), runId, `${v.reason} ${adviceOn(v.code)}`, jsonParam({ assignmentVersion: null, handoffDigest: null, deliveryId: null }), dedupKey, new Date().toISOString()],
       );
     } else await this.db.query("UPDATE workforce.decisions SET state = 'withdrawn', resolution = 'it can fit now', resolved_at = $3 WHERE account_id = $1 AND dedup_key = $2 AND state = 'open'", [orbitId, dedupKey, new Date().toISOString()]);
     await this.outbox.touched(orbitId, ["roster", "missions", "inbox"], p.missionId);

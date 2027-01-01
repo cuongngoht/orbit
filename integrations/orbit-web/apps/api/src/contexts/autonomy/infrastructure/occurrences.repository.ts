@@ -369,8 +369,9 @@ export class OccurrencesRepository {
   }
 
   // Something happened in the office (an event of its journal): where it is about work an employee began by itself, what it
-  // has ready may have room now; what waited until anybody's work on it was over may be looked at; and so may what waited for
-  // other work of its employee's -- whose assignment or attempt it is about, who leads that, or who had it before.
+  // has ready may have room now, and so may what waits for what all of a department or of the company began together; what
+  // waited until anybody's work on it was over may be looked at; and so may what waited for other work of its employee's --
+  // whose assignment or attempt it is about, who leads that, or who had it before.
   async wakeAfter(orbitId: string, eventId: string, at: string): Promise<void> {
     const rows = await this.db.query(
       `SELECT DISTINCT o.employee_id, o.began_at IS NOT NULL AS own, e.mission_id FROM workforce.events e
@@ -382,6 +383,7 @@ export class OccurrencesRepository {
       const employeeId = s(r.employee_id);
       await (r.own === true ? this.wake(orbitId, { employeeId }, ["READY"], at) : this.wake(orbitId, { employeeId, missionId: s(r.mission_id) }, ["DEFERRED"], at));
     }
+    if (rows.some((r) => r.own === true)) await this.wakeTogether(orbitId, at);
     const whose = await this.db.query(
       `SELECT DISTINCT w.employee_id FROM workforce.events e CROSS JOIN LATERAL (
          SELECT a.employee_id FROM workforce.assignments a WHERE a.account_id = e.account_id AND a.id = e.aggregate_id
@@ -393,6 +395,15 @@ export class OccurrencesRepository {
       [orbitId, eventId],
     );
     for (const r of whose) await this.wake(orbitId, { employeeId: s(r.employee_id), reason: "other_work_first" }, ["READY"], at);
+  }
+
+  // What waits for what others began: each of them at a time, in one order.
+  private async wakeTogether(orbitId: string, at: string): Promise<void> {
+    const waiting = await this.db.query(
+      "SELECT DISTINCT employee_id, reason_code FROM autonomy.occurrences WHERE account_id = $1 AND settled_at IS NULL AND state = 'READY' AND reason_code IN ('limit_department', 'limit_company') AND due_at > $2 ORDER BY employee_id, reason_code",
+      [orbitId, at],
+    );
+    for (const r of waiting) await this.wake(orbitId, { employeeId: s(r.employee_id), reason: s(r.reason_code) as ReasonCode }, ["READY"], at);
   }
 
   // What an employee only observed of what may still be so: it may begin work from now on, so that is found again (what

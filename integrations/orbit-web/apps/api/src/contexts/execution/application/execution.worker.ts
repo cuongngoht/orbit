@@ -59,6 +59,7 @@ import { EXPERIENCE_INTAKE, type AttemptRef, type ExperienceIntake, type NoteFil
 import { GRANT_USES, type GrantUses } from "./grant-uses.port.js";
 import { WorkspacePublisher } from "./workspace-publisher.js";
 import { ConnectionProbe } from "../../../modules/connections/probe.js";
+import { ProviderLimits } from "../../../modules/connections/provider-limits.js";
 import { posix } from "node:path";
 
 type Json = Record<string, unknown>;
@@ -114,6 +115,11 @@ interface Active {
   stopTimer: NodeJS.Timeout | null;
   done: Promise<void>;
 }
+
+// What an attempt's CLI said as it ended, where it ended badly: of itself, and what it was waiting for -- never what the model
+// wrote, nor anything of a run Orbit Web stopped for what it did.
+const saidAtTheEnd = (w: { facts: StreamFacts; violation: string | null; stderr: string; waiting: string | null }): string =>
+  w.violation !== null ? "" : [w.facts.result?.isError === true ? w.facts.result.text : null, w.waiting, ...w.stderr.trim().split("\n").slice(-2)].filter((x) => x !== null).join("\n");
 
 // What a stop request written by the connections' hook asks for: its AI connection was disconnected or removed.
 export const CONNECTION_GONE = "disconnected";
@@ -205,6 +211,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     // What an attempt's work taught its employee, and the grants it was given its inputs under (Employee intelligence, 0.8.2).
     @Optional() @Inject(EXPERIENCE_INTAKE) private readonly experience: ExperienceIntake | null = null,
     @Optional() @Inject(GRANT_USES) private readonly grantUses: GrantUses | null = null,
+    // What a provider said of its limit, remembered of the connection an attempt ran on (0.9.1).
+    @Optional() @Inject(ProviderLimits) private readonly limits: ProviderLimits | null = null,
   ) {
     this.timings = workerTimings(config.sourceEnv);
     this.owner = signals?.owner ?? `${hostname()}:${process.pid}:${randomBytes(4).toString("hex")}`;
@@ -544,7 +552,9 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: told, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason, own: ctx.own } }), resolved.profile.webSearch, profile.timeoutMinutes));
     if (room !== null) await this.roomAfter(handle, run, room.id);
     if (ctx.confined === null) await this.notesAfter(handle, run);
-    await this.settle(entry, run, actor, prep.plan, watched, { ...this.endOf(entry, watched, profile), reviewedUnits: shownUnits });
+    const end = this.endOf(entry, watched, profile);
+    await this.limits?.ran(run.orbitId, resolved.connection.id, { began: watched.began, answered: end.state === "succeeded", said: saidAtTheEnd(watched), told: watched.facts.limit });
+    await this.settle(entry, run, actor, prep.plan, watched, { ...end, reviewedUnits: shownUnits });
   }
 
   // Pair each supervision unit's artifacts with the exact staged /input file names written for this attempt.
@@ -695,10 +705,11 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   // Runs the CLI to its end: its stream folded into facts, its init line checked, its time limit kept.
-  private async watch(entry: Active, handle: AttemptHandle, rt: EmployeeRuntime, args: string[], env: Record<string, string>, prompt: string, webSearch: boolean, timeoutMinutes: number): Promise<{ exit: ExitInfo; facts: StreamFacts; violation: string | null; stderr: string; waiting: string | null }> {
+  private async watch(entry: Active, handle: AttemptHandle, rt: EmployeeRuntime, args: string[], env: Record<string, string>, prompt: string, webSearch: boolean, timeoutMinutes: number): Promise<{ began: string; exit: ExitInfo; facts: StreamFacts; violation: string | null; stderr: string; waiting: string | null }> {
     const port = (this.provider as SandboxProvider).modelPlane(handle);
     // The development provider runs the CLI installed here; a container's model plane finds it on its own PATH.
     const program = handle.provider === "process" ? this.config.binaries[rt.runtime] : rt.program;
+    const began = new Date().toISOString();
     const child = port.spawn(program, args, { cwd: handle.modelPlaneCwd, env });
     entry.child = child;
     let facts = emptyFacts();
@@ -774,7 +785,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     clearTimeout(limit);
     if (facts.unnamed.length > 0) refuse(foreign("a step its stream did not name, never judged"));
     over = true;
-    return { exit, facts, violation, stderr, waiting };
+    return { began, exit, facts, violation, stderr, waiting };
   }
 
   // Orbit's model catalog entry (OpenAI Codex) or the attempt's agent (Google Antigravity), written into the model plane

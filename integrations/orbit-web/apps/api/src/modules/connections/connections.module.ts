@@ -18,6 +18,7 @@ import { ClaudeController, ConnectionsController } from "./connections.controlle
 import { ConnectionSignInService } from "./connection-sign-in.service.js";
 import { ConnectionsService } from "./connections.service.js";
 import { ConnectionProbe } from "./probe.js";
+import { ProviderLimits } from "./provider-limits.js";
 import { RunConnections } from "./run-connections.js";
 
 @Module({
@@ -31,6 +32,7 @@ import { RunConnections } from "./run-connections.js";
     },
     ConnectionHooks,
     RunConnections,
+    ProviderLimits,
     ClaudeModelsService,
     ClaudeConnectorsService,
     ConnectionsService,
@@ -38,6 +40,6 @@ import { RunConnections } from "./run-connections.js";
     ConnectionSignInService,
   ],
   controllers: [ConnectionsController, ClaudeController],
-  exports: [CredentialStore, ConnectionProbe, ConnectionHooks, RunConnections, ClaudeModelsService, ClaudeConnectorsService, ConnectionsService, ConnectionCatalogKeeper],
+  exports: [CredentialStore, ConnectionProbe, ConnectionHooks, RunConnections, ProviderLimits, ClaudeModelsService, ClaudeConnectorsService, ConnectionsService, ConnectionCatalogKeeper],
 })
 export class ConnectionsModule {}

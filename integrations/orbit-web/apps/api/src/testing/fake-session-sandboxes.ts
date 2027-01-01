@@ -1,10 +1,11 @@
 // A RUN'S SANDBOX, FAKED for the tests: every run's ask is recorded and answered with a port of its own that hands each
 // program to the process port given (a FakeProcessPort, whose scripts play the CLI) and records it in `spawned` -- so a
 // test tells a program started in the run's sandbox from one started anywhere else. `max` holds runs back the
-// way the real one does (a run beyond waits for one to end); `refuse` makes the next asks fail, as an allocator that
+// way the real one does (a run beyond waits for one to end), and `kept` of it what nobody waits to see; `refuse` makes the next asks fail, as an allocator that
 // cannot make a sandbox does.
 import type { BinaryResult, ProcessHandle, ProcessPort, RunOptions, RunResult, SpawnOptions } from "../infra/process/process.port.js";
-import type { SessionLease, SessionRunSpec, SessionSandboxes } from "../modules/session-sandbox/session-sandboxes.js";
+import { RunPlaces } from "../modules/session-sandbox/run-places.js";
+import type { SessionLease, SessionRunSpec, SessionSandboxes, SessionWait } from "../modules/session-sandbox/session-sandboxes.js";
 
 export class FakeSessionSandboxes implements SessionSandboxes {
   readonly kind = "container" as const;
@@ -13,21 +14,19 @@ export class FakeSessionSandboxes implements SessionSandboxes {
   // Every program started through a run's sandbox: the run's id and the program.
   readonly spawned: { runId: string; file: string; args: readonly string[] }[] = [];
   refuse: string | null = null;
-  private running = 0;
-  private readonly queue: (() => void)[] = [];
+  private readonly places: RunPlaces;
 
   constructor(
     private readonly port: ProcessPort,
-    private readonly max = Number.POSITIVE_INFINITY,
-  ) {}
+    max = Number.POSITIVE_INFINITY,
+    kept = 0,
+  ) {
+    this.places = new RunPlaces(max, kept);
+  }
 
-  async acquire(spec: SessionRunSpec, waiting: (running: number) => void): Promise<SessionLease> {
+  async acquire(spec: SessionRunSpec, { waiting, patienceMs }: SessionWait): Promise<SessionLease> {
     if (this.refuse !== null) throw new Error(this.refuse);
-    if (this.running >= this.max) {
-      waiting(this.running);
-      await new Promise<void>((resolve) => this.queue.push(resolve));
-    }
-    this.running += 1;
+    await this.places.take(patienceMs ?? null, waiting);
     this.acquired.push(spec);
     let given = false;
     return {
@@ -38,8 +37,7 @@ export class FakeSessionSandboxes implements SessionSandboxes {
         if (given) return Promise.resolve();
         given = true;
         this.released.push(spec.runId);
-        this.running -= 1;
-        this.queue.shift()?.();
+        this.places.free();
         return Promise.resolve();
       },
     };

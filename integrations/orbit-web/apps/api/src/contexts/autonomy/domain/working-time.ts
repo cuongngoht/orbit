@@ -72,3 +72,7 @@ export function localDay(zone: string, at: number): string {
 
 // When the local day `now` is in began.
 export const dayBegan = (zone: string, now: number): number => at(zone, dateIn(zone, now), "00:00");
+// (A day is never as long as this, and never half of it.)
+const INTO_THE_NEXT_MS = 30 * 3_600_000;
+// When the day is over that it is then.
+export const dayEnds = (zone: string, now: number): number => dayBegan(zone, dayBegan(zone, now) + INTO_THE_NEXT_MS);

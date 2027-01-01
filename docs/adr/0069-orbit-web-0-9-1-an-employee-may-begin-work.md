@@ -228,6 +228,43 @@ back. A yes they gave to exactly this, and a responsibility the company set up o
 
 And who had a part in something does not judge it, whoever's responsibility it would be.
 
+### One pool, and what a person asks for has its place in it
+
+Whatever begins by itself is paid for from what people use too: one budget, one server, one subscription. Nobody waits for it, and
+somebody waits for everything else. So it is held to what nobody else is held to, and nothing else changes: **all of it together**
+has a share, that share leaves room for reviews and for the people who ask for something, and it never takes the last place there is.
+Half of everything is kept until a person says otherwise. That is a guess, and a careful one: what was left alone for nothing costs
+an hour, and a chat that does not start costs trust.
+
+The share is not a pool of its own. A second pool would stand empty while somebody waits in front of it, and a place per employee
+would be paid for by those who are idle. It is a limit that one pass reads off the runs there are. So there is no reservation that a
+crash could leave behind.
+
+**A day's minutes are spent before they are worked.** Counting what was used would let five attempts begin on the last ten minutes.
+So an attempt takes what it may use at most, and what it did not use is free when it ends.
+
+**A provider that said "no more" is believed.** A subscription answers so for hours, and every attempt that asks again fails, waits
+and asks again. Somebody who asked for something should see that. Work nobody asked for has nobody to tell, so it does not ask until
+the time the provider named. What one run learns, all of them know, since it is kept with the connection.
+
+**An answer is not work.** One employee, one run at a time: this protects the desk and everything that says who is at what. But the
+CEO's own work would then close CEO Chat for as long as it lasts, and nobody gave it to them. An answer has no desk, no tools and no
+part in any work. So it may stand beside an attempt the CEO began by themselves, and beside nothing else. Everybody else still has
+one run at a time, and so has the CEO with what they were given.
+
+**Nothing is said in money that nobody said.** AI CLIs report a cost for some runs, and for a subscription it is not what is paid.
+Those reports are added up with how many runs reported nothing beside them, and there is no limit in money: it would hold on some
+days and not on others.
+
+**What can never start is refused when it is switched on**, not found out by waiting.
+
+### The desk was there
+
+Each employee has a sandbox, a volume and their own copy of each repository, and each assignment has a clone of that. Self-started
+work uses all of it as it is, with two differences from what somebody gave: its copy of the desk is never published back, and what it
+made in its clone never becomes the line its employee begins other work from. So nobody has to clean up after it, and nothing of it
+turns up where somebody else would take it for theirs.
+
 ### A person accepts
 
 Nothing that began by itself is accepted, merged or deployed by itself. A result can be *verified* first, by evidence that
@@ -254,6 +291,10 @@ decides, and never their decision.
 | Let what is critical stop what runs | What is stopped is begun again from the start, and may have written something outside. The next place is soon enough. |
 | Let everything an employee has in hand go before what it finds | Much of it waits for somebody who is away. The employee would wait with it. |
 | Let an employee take results in, when verification passes | The word "accepted" would then mean something else for half of the work. |
+| A pool of CPU and memory of its own for self-started work | It is empty when nothing is found and too small when much is, and people wait beside it in both cases. |
+| Stop self-started work when a person asks for something | It loses the work, and what it was writing outside is then uncertain. It takes a share small enough that it is not in the way. |
+| A limit in money | Nobody here knows what a subscription costs. A limit that counts a part of it would look like a promise. |
+| Try the next AI connection when one has no more | It is somebody's decision which account pays for what, and which account reads the company's issues. |
 | Let the software engineer of the Factory own responsibilities | The Factory takes work only from a requirement a person accepted. This is how it stays so. |
 
 ## Consequences

@@ -33,6 +33,7 @@ import { CODEX_GLOBAL_INSTRUCTIONS } from "../../../modules/connections/codex-sp
 import type { ConnectionProbe } from "../../../modules/connections/probe.js";
 import type { RunConnection } from "../../../modules/connections/run-connections.js";
 import { forbiddenInit } from "../../../modules/research/runner/research-runner.service.js";
+import type { ToldLimit } from "../../execution/domain/provider-limit.js";
 import { codexToollessArgs } from "../../execution/infrastructure/employee-runtimes.js";
 import { EXECUTIVE_SYSTEM_PROMPT, executiveArgs } from "./executive-prompt.js";
 
@@ -42,6 +43,8 @@ const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null 
 // What a CLI's JSON lines become: the chat's own events (stream-mapper.ts), and the CLI's own result line.
 export interface ChatStreamMapper {
   readonly result: ResultInfo | null;
+  // What its provider said of a limit on the way (absent: this CLI says nothing of one).
+  readonly limit?: ToldLimit | null;
   push(raw: unknown): MappedEvent[];
   finish(): MappedEvent[];
 }

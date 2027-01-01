@@ -47,11 +47,13 @@ x-employees: &employees
   # no backend stops both from running employees' work, and says why, until the floor is set back to disabled.
   ORBIT_WEB_RUNTIME_SECURITY_FLOOR: ${ORBIT_WEB_RUNTIME_SECURITY_FLOOR:-disabled}
   # Chats and research: each run in a sandbox of its own (this image's runner, holding that run's places alone) --
-  # its limits (read by the allocator) and how many at once (read by Orbit Web; a run beyond waits for one to end).
+  # its limits (read by the allocator) and how many at once (read by Orbit Web; a run beyond waits for one to end), with
+  # how many of those what nobody waits to see (an employee's AI asked about something it found) leaves free.
   ORBIT_WEB_SESSION_SANDBOX_CPU: ${ORBIT_WEB_SESSION_SANDBOX_CPU:-}
   ORBIT_WEB_SESSION_SANDBOX_MEMORY: ${ORBIT_WEB_SESSION_SANDBOX_MEMORY:-}
   ORBIT_WEB_SESSION_SANDBOX_PIDS: ${ORBIT_WEB_SESSION_SANDBOX_PIDS:-}
   ORBIT_WEB_SESSION_SANDBOX_MAX: ${ORBIT_WEB_SESSION_SANDBOX_MAX:-}
+  ORBIT_WEB_SESSION_SANDBOX_KEPT: ${ORBIT_WEB_SESSION_SANDBOX_KEPT:-}
   # The name an attempt reaches Orbit Web by, on the attempt's own networks (the allocator connects this container to
   # each of them, under this name: its egress proxies and the tool endpoint).
   ORBIT_WEB_SANDBOX_HOST: orbit-web

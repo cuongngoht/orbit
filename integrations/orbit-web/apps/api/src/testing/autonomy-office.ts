@@ -26,8 +26,10 @@ import { AcceptanceOffice, HCM } from "./acceptance-office.js";
 import { document } from "./autonomy-rows.js";
 import { executiveAnswer, readingRun } from "./executive-fixtures.js";
 import type { GitHubRepo } from "./fake-github.js";
+import { program } from "./fake-process.js";
+import { scriptedEmployee } from "./fake-sandbox.js";
 import { GitRepository } from "./git-repository.js";
-import { AZURE_REPOSITORY, eventually, ghApi, type Browser, type Harness, type Reply } from "./harness.js";
+import { AZURE_REPOSITORY, eventually, ghApi, type Browser, type Harness, type HarnessOptions, type Reply } from "./harness.js";
 import type { Said } from "./provider-events.js";
 import { ifMatch, ok } from "./today-kit.js";
 
@@ -58,6 +60,8 @@ export class AutonomyOffice extends AcceptanceOffice {
   private reading = 0;
   // How many were asked at one time, at most.
   readingAtOnce = 0;
+  // What the provider of its employees' AI says instead of doing any of their work (null: it does it).
+  refuses: string | null = null;
 
   constructor() {
     super();
@@ -74,6 +78,21 @@ export class AutonomyOffice extends AcceptanceOffice {
         });
       },
     });
+  }
+
+  override async start(o: HarnessOptions = {}): Promise<Harness> {
+    const h = await super.start(o);
+    const does = scriptedEmployee((t) => this.works(t));
+    this.sandbox.cli.on(program("claude"), {
+      spawn: (c, call) => {
+        if (this.refuses === null) return does(c, call);
+        c.onInputClosed(() => {
+          c.line({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, duration_ms: 10, result: this.refuses });
+          c.exit(1);
+        });
+      },
+    });
+    return h;
   }
 
   // Every answer stays half said until it is let go on.
@@ -238,6 +257,7 @@ export class AutonomyOffice extends AcceptanceOffice {
   async clears(): Promise<void> {
     for (const go of this.staying.splice(0)) go();
     this.does.clear();
+    this.refuses = null;
     this.says = () => aReading();
     const ids = async (of: string): Promise<string[]> => (await this.h.sql(`SELECT id FROM ${of} ORDER BY id`, [this.an.b.accountId])).map((r) => String(r.id));
     for (const id of await ids("autonomy.responsibilities WHERE account_id = $1 AND state <> 'retired'")) await this.acts(id, "retire");

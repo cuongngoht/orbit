@@ -6649,6 +6649,37 @@ ALTER TABLE governance.run_bindings
 CREATE INDEX run_bindings_of_own_work ON governance.run_bindings (account_id, authorization_id) WHERE authorization_id IS NOT NULL;
 `;
 
+// WHAT OWN WORK LEAVES OTHERS (Orbit Web 0.9.1, ADR 0069): what a company keeps for people, for reviews and for its Software
+// Factory, and how much of its employees' own work there may be at once and in a day; what an AI provider said of its limit,
+// beside the connection it said it of; and what an AI CLI reported of a run without tools, as it is kept of an attempt.
+//
+// What own work holds and what it used is kept nowhere: it is read from its runs. So nothing is given back either, when one
+// ends, is cut off, or what it may use is changed.
+const AUTONOMY_SHARES = String.raw`
+-- No row: what is usual holds.
+CREATE TABLE autonomy.company_settings (
+  account_id uuid PRIMARY KEY REFERENCES app.accounts (id),
+  settings jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object' AND octet_length(settings::text) <= 65536),
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  updated_at timestamptz NOT NULL,
+  updated_by text NOT NULL CHECK (length(updated_by) BETWEEN 1 AND 200)
+);
+
+-- Its provider said that there is no more: when it said so, until when, and how often in a row (a run begun since that ends
+-- well starts the count again).
+ALTER TABLE app.ai_connections
+  ADD COLUMN limited_since timestamptz,
+  ADD COLUMN limited_until timestamptz,
+  ADD COLUMN limit_hits integer NOT NULL DEFAULT 0 CHECK (limit_hits >= 0),
+  ADD CONSTRAINT connection_limited CHECK ((limited_since IS NULL) = (limited_until IS NULL) AND (limited_until IS NULL OR limit_hits > 0));
+
+ALTER TABLE workforce.conversation_runs ADD COLUMN model_usage jsonb;
+CREATE INDEX conversation_runs_held ON workforce.conversation_runs (account_id) WHERE reserved_at IS NOT NULL AND released_at IS NULL;
+
+CREATE INDEX missions_of_own_work ON workforce.missions (account_id, updated_at) WHERE origin_kind = 'responsibility';
+CREATE INDEX occurrences_begun_lately ON autonomy.occurrences (account_id, began_at) WHERE began_at IS NOT NULL;
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -6883,5 +6914,10 @@ ALTER TABLE workforce.assignments
     version: 40,
     name: "autonomy_authority",
     sql: AUTONOMY_AUTHORITY,
+  },
+  {
+    version: 41,
+    name: "autonomy_shares",
+    sql: AUTONOMY_SHARES,
   },
 ];

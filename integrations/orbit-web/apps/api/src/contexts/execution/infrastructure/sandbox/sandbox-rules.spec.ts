@@ -246,11 +246,12 @@ test("ids: a run's sandbox sees its own chat, its own connection and its own acc
   assert.deepEqual(sessionMounts(checkSessionSpec(session({ kind: "research", workspace: "none" }))).map(where), ["/data/connections/acct-1/conn-1<-connections/acct-1/conn-1"]);
 });
 
-test("config: a run's sandbox is the Orbit Web image by default, with limits of its own and at most four at once", () => {
+test("config: a run's sandbox is the Orbit Web image by default, with limits of its own and at most four at once, one of them kept for what somebody waits to see", () => {
   const d = loadSandboxConfig({});
   assert.equal(d.images.session, `ghcr.io/cuongngoht/orbit-web:${ORBIT_WEB_VERSION}`, "this release's own image");
-  assert.deepEqual(d.session, { cpuMillis: 1000, memoryMiB: 2048, pids: 1024, max: 4 });
-  const c = loadSandboxConfig({ ORBIT_WEB_SANDBOX_IMAGE_SESSION: "orbit-web:0.8.0-x", ORBIT_WEB_SESSION_SANDBOX_CPU: "2", ORBIT_WEB_SESSION_SANDBOX_MEMORY: "4g", ORBIT_WEB_SESSION_SANDBOX_PIDS: "2048", ORBIT_WEB_SESSION_SANDBOX_MAX: "8" });
-  assert.deepEqual([c.images.session, c.session], ["orbit-web:0.8.0-x", { cpuMillis: 2000, memoryMiB: 4096, pids: 2048, max: 8 }]);
+  assert.deepEqual(d.session, { cpuMillis: 1000, memoryMiB: 2048, pids: 1024, max: 4, kept: 1 });
+  const c = loadSandboxConfig({ ORBIT_WEB_SANDBOX_IMAGE_SESSION: "orbit-web:0.8.0-x", ORBIT_WEB_SESSION_SANDBOX_CPU: "2", ORBIT_WEB_SESSION_SANDBOX_MEMORY: "4g", ORBIT_WEB_SESSION_SANDBOX_PIDS: "2048", ORBIT_WEB_SESSION_SANDBOX_MAX: "8", ORBIT_WEB_SESSION_SANDBOX_KEPT: "0" });
+  assert.deepEqual([c.images.session, c.session], ["orbit-web:0.8.0-x", { cpuMillis: 2000, memoryMiB: 4096, pids: 2048, max: 8, kept: 0 }]);
   assert.throws(() => loadSandboxConfig({ ORBIT_WEB_SESSION_SANDBOX_MAX: "0" }), /ORBIT_WEB_SESSION_SANDBOX_MAX/);
+  assert.throws(() => loadSandboxConfig({ ORBIT_WEB_SESSION_SANDBOX_KEPT: "-1" }), /ORBIT_WEB_SESSION_SANDBOX_KEPT/);
 });

@@ -1,25 +1,26 @@
 // EMPLOYEES' OWN WORK, COUNTED AND LISTED (0.9.1, ADR 0069): how much an employee began by itself, how long that ran, what
 // of it goes on, and what it found that waits for somebody. Every number is read from the work itself when it is asked for.
 // Nothing counts beside it, so nothing has to be put right after a crash, a cancel or a change of a limit: what was never
-// begun is not counted, and what has ended is counted as ended.
+// begun is not counted, and what has ended is counted as ended. (What was handed over since goes on as somebody else's work,
+// and keeps whoever began it from nothing.)
 import { Inject, Injectable } from "@nestjs/common";
 import { isSettledOccurrence, RESPONSIBILITY_STATES, type AutonomyActivityFilter, type AutonomyOccurrenceState, type AutonomyOccurrenceView, type AutonomyReadingView, type AutonomyUse, type FailureClass, type ResponsibilityCounts, type ResponsibilityView, type WorkDecision, type WorkReading, type WorkType } from "@orbit-web/contracts";
 import { Db, type Row } from "../../../infra/db/db.js";
 import { nextCursorOf, type PageQuery } from "../../shared/application/paging.js";
+import { AT_WORK, NO_MINUTES, type OwnMinutes } from "../domain/limits.js";
 import { BY_HAND } from "../domain/occurrence.js";
 import type { Said } from "../domain/reading.js";
+import { OwnUseReader } from "./own-use.reader.js";
 
 const s = (v: unknown): string => String(v);
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : s(v));
 const maybeIso = (v: unknown): string | null => (v === null || v === undefined ? null : iso(v));
 const text = (v: unknown): string | null => (v === null || v === undefined ? null : s(v));
 
-// A piece of its own work is going on while its root is in one of these: not while it waits for a person, for its team or
-// for what blocks it, which takes nobody's time.
-export const AT_WORK = ["QUEUED", "ASSIGNED", "RUNNING", "REVIEWING", "ANSWERING", "RECOVERING", "CANCELLING"] as const;
-
 export interface EmployeeFacts {
   use: AutonomyUse;
+  // Its day's minutes, and what of them is spoken for.
+  minutes: OwnMinutes;
   responsibilities: ResponsibilityCounts;
   approvalsWaiting: number;
   occurrencesWaiting: number;
@@ -36,6 +37,7 @@ export interface ResponsibilityFacts {
 
 const nothing = (): EmployeeFacts => ({
   use: { startedLastHour: 0, startedToday: 0, minutesToday: 0, atWork: 0, resultsWaiting: 0 },
+  minutes: NO_MINUTES,
   responsibilities: Object.fromEntries(RESPONSIBILITY_STATES.map((x) => [x, 0])) as ResponsibilityCounts,
   approvalsWaiting: 0,
   occurrencesWaiting: 0,
@@ -115,7 +117,10 @@ const OCCURRENCES = `SELECT o.*, r.name AS responsibility_name, e.name AS employ
 
 @Injectable()
 export class AutonomyReader {
-  constructor(@Inject(Db) private readonly db: Db) {}
+  constructor(
+    @Inject(Db) private readonly db: Db,
+    @Inject(OwnUseReader) private readonly own: OwnUseReader,
+  ) {}
 
   // What each of these employees has going, as of `now`; `dayBegan`: when its own day began. Asked while the employee's
   // profile is held, the numbers stay true until the transaction ends: nothing else begins work of that employee.
@@ -125,34 +130,15 @@ export class AutonomyReader {
     const ids = employees.map((e) => e.id);
     const days = employees.map((e) => e.dayBegan);
     const hourAgo = new Date(Date.parse(now) - 3_600_000).toISOString();
-    const [begun, minutes, read, found, looks] = await Promise.all([
+    const [minutes, begun, found, looks] = await Promise.all([
+      this.own.minutes(orbitId, employees, now),
       this.db.query(
         `${BEGUN}
          SELECT b.employee_id, count(*) FILTER (WHERE b.began_at > $4) AS last_hour, count(*) FILTER (WHERE b.began_at >= b.day) AS today,
                 count(*) FILTER (WHERE a.state = ANY($5)) AS at_work, count(*) FILTER (WHERE a.state = 'AWAITING_ACCEPTANCE') AS results
-           FROM begun b LEFT JOIN workforce.assignments a ON a.account_id = $1 AND a.mission_id = b.mission_id AND a.parent_id IS NULL
+           FROM begun b LEFT JOIN workforce.assignments a ON a.account_id = $1 AND a.mission_id = b.mission_id AND a.parent_id IS NULL AND a.apart
           GROUP BY b.employee_id`,
         [orbitId, ids, days, hourAgo, AT_WORK],
-      ),
-      // Every attempt of those missions, whoever made it; one that began yesterday counts from midnight. (A mission that
-      // ended before today has none left to count.)
-      this.db.query(
-        `${BEGUN}
-         SELECT b.employee_id, coalesce(sum(extract(epoch FROM least(coalesce(r.ended_at, $4), $4) - greatest(r.started_at, b.day))), 0) / 60 AS minutes
-           FROM begun b
-           JOIN workforce.missions m ON m.account_id = $1 AND m.id = b.mission_id AND (m.state = 'open' OR m.updated_at >= b.day)
-           JOIN workforce.assignments a ON a.account_id = $1 AND a.mission_id = b.mission_id
-           JOIN workforce.runs r ON r.account_id = $1 AND r.assignment_id = a.id AND r.started_at < $4 AND coalesce(r.ended_at, $4) > b.day
-          GROUP BY b.employee_id`,
-        [orbitId, ids, days, now],
-      ),
-      // And what its AI was asked about what was found, whatever came of it. (None of that takes a day.)
-      this.db.query(
-        `SELECT d.employee_id, coalesce(sum(extract(epoch FROM least(coalesce(c.ended_at, $4), $4) - greatest(c.started_at, d.day))), 0) / 60 AS minutes
-           FROM unnest($2::uuid[], $3::timestamptz[]) AS d (employee_id, day)
-           JOIN workforce.conversation_runs c ON c.account_id = $1 AND c.employee_id = d.employee_id AND c.purpose = 'triage' AND c.started_at < $4 AND c.started_at > d.day - interval '1 day' AND coalesce(c.ended_at, $4) > d.day
-          GROUP BY d.employee_id`,
-        [orbitId, ids, days, now],
       ),
       this.db.query(
         `SELECT employee_id, count(*) FILTER (WHERE state = 'WAITING_APPROVAL') AS approvals, count(*) FILTER (WHERE state = 'BLOCKED') AS blocked,
@@ -164,9 +150,11 @@ export class AutonomyReader {
     ]);
     const of = (r: Row): EmployeeFacts => facts.get(s(r.employee_id)) as EmployeeFacts;
     for (const r of begun) Object.assign(of(r).use, { startedLastHour: Number(r.last_hour), startedToday: Number(r.today), atWork: Number(r.at_work), resultsWaiting: Number(r.results) });
-    const worked = new Map<string, number>();
-    for (const r of [...minutes, ...read]) worked.set(s(r.employee_id), (worked.get(s(r.employee_id)) ?? 0) + Number(r.minutes));
-    for (const [id, n] of worked) (facts.get(id) as EmployeeFacts).use.minutesToday = Math.round(n);
+    for (const [id, m] of minutes) {
+      const f = facts.get(id) as EmployeeFacts;
+      f.minutes = m;
+      f.use.minutesToday = Math.round(m.worked);
+    }
     for (const r of found) Object.assign(of(r), { approvalsWaiting: Number(r.approvals), blocked: Number(r.blocked), occurrencesWaiting: Number(r.waiting) });
     for (const r of looks) {
       const f = of(r);
@@ -184,7 +172,7 @@ export class AutonomyReader {
          FROM unnest($2::uuid[], $3::timestamptz[]) AS d (id, day)
          CROSS JOIN LATERAL (
            SELECT count(*) AS started, count(*) FILTER (WHERE o.began_at >= d.day) AS today, count(*) FILTER (WHERE a.state = ANY($4)) AS at_work, count(*) FILTER (WHERE a.state = 'AWAITING_ACCEPTANCE') AS results
-             FROM autonomy.occurrences o LEFT JOIN workforce.assignments a ON a.account_id = $1 AND a.mission_id = o.mission_id AND a.parent_id IS NULL
+             FROM autonomy.occurrences o LEFT JOIN workforce.assignments a ON a.account_id = $1 AND a.mission_id = o.mission_id AND a.parent_id IS NULL AND a.apart
             WHERE o.account_id = $1 AND o.responsibility_id = d.id AND o.began_at IS NOT NULL) n
          LEFT JOIN LATERAL (
            SELECT o.found_at, o.reason_code, o.reason, o.mission_id FROM autonomy.occurrences o
@@ -206,7 +194,7 @@ export class AutonomyReader {
   // The one a person had it run that is not over yet: it waits for an approval, or is being done (null: there is none).
   async byHand(orbitId: string, responsibilityId: string): Promise<{ id: string; missionId: string | null } | null> {
     const r = await this.db.one(
-      `SELECT o.id, o.mission_id FROM autonomy.occurrences o LEFT JOIN workforce.assignments a ON a.account_id = $1 AND a.mission_id = o.mission_id AND a.parent_id IS NULL
+      `SELECT o.id, o.mission_id FROM autonomy.occurrences o LEFT JOIN workforce.assignments a ON a.account_id = $1 AND a.mission_id = o.mission_id AND a.parent_id IS NULL AND a.apart
         WHERE o.account_id = $1 AND o.responsibility_id = $2 AND o.what = $3 AND (o.settled_at IS NULL OR a.state = ANY($4)) ORDER BY o.found_at DESC LIMIT 1`,
       [orbitId, responsibilityId, BY_HAND, AT_WORK],
     );

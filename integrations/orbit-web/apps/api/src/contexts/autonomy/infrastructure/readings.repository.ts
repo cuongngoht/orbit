@@ -7,11 +7,13 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { ReadingState } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
-import type { NotRead, Said } from "../domain/reading.js";
+import type { NO_PLACE, NotRead, Said } from "../domain/reading.js";
 
 const s = (v: unknown): string => String(v);
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : s(v));
 const maybeIso = (v: unknown): string | null => (v === null || v === undefined ? null : iso(v));
+
+type Unread = NotRead | typeof NO_PLACE;
 
 export interface Reading {
   id: string;
@@ -25,7 +27,7 @@ export interface Reading {
   withText: boolean;
   said: Said | null;
   notes: string[];
-  failure: { code: NotRead; words: string } | null;
+  failure: { code: Unread; words: string } | null;
   // Until when its AI is asked nothing else (null: it may be).
   retryAt: string | null;
   askedAt: string;
@@ -44,7 +46,7 @@ const readingOf = (r: Row): Reading => ({
   withText: r.with_text === true,
   said: (r.answer ?? null) as Said | null,
   notes: r.notes as string[],
-  failure: r.failure === null ? null : { code: s(r.failure) as NotRead, words: s(r.words) },
+  failure: r.failure === null ? null : { code: s(r.failure) as Unread, words: s(r.words) },
   retryAt: maybeIso(r.retry_at),
   askedAt: iso(r.asked_at),
   endedAt: maybeIso(r.ended_at),
@@ -112,7 +114,7 @@ export class ReadingsRepository {
     return (await this.db.run("UPDATE autonomy.readings SET state = 'read', answer = $3, notes = $4, ended_at = $5 WHERE account_id = $1 AND run_id = $2 AND state = 'asked'", [orbitId, runId, jsonParam(a.said), [...a.notes], at])) > 0;
   }
 
-  async failed(orbitId: string, runId: string, f: { code: NotRead; words: string; retryAt: string | null }, at: string): Promise<boolean> {
+  async failed(orbitId: string, runId: string, f: { code: Unread; words: string; retryAt: string | null }, at: string): Promise<boolean> {
     return (await this.db.run("UPDATE autonomy.readings SET state = 'failed', failure = $3, words = $4, retry_at = $5, ended_at = $6 WHERE account_id = $1 AND run_id = $2 AND state = 'asked'", [orbitId, runId, f.code, f.words.slice(0, 500), f.retryAt, at])) > 0;
   }
 

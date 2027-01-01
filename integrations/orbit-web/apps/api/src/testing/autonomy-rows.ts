@@ -75,18 +75,21 @@ export class AutonomyRows {
     return id;
   };
 
-  readonly mission = async (orbitId: string, o: { state?: string; at?: string } = {}): Promise<string> => {
+  // (`minutes`: how long each attempt of it may take.)
+  readonly mission = async (orbitId: string, o: { state?: string; at?: string; minutes?: number } = {}): Promise<string> => {
     const id = randomUUID();
-    await this.db.query("INSERT INTO workforce.missions (id, account_id, title, goal, state, created_by, acceptance_mode, acceptance_criteria, deliverables, source_revision_ids, created_at, updated_at) VALUES ($1, $2, 'M', 'G', $4, 'owner:x', 'owner_review', '[]', '[]', '[]', $3, $3)", [id, orbitId, o.at ?? NOW, o.state ?? "open"]);
+    await this.db.query("INSERT INTO workforce.missions (id, account_id, title, goal, state, created_by, acceptance_mode, acceptance_criteria, deliverables, source_revision_ids, created_at, updated_at, run_ceiling) VALUES ($1, $2, 'M', 'G', $4, 'owner:x', 'owner_review', '[]', '[]', '[]', $3, $3, $5::jsonb)", [id, orbitId, o.at ?? NOW, o.state ?? "open", o.minutes === undefined ? null : JSON.stringify({ timeoutMinutes: o.minutes })]);
     return id;
   };
 
   // Work of a mission: its root, or a part of one. (`letGo`: whoever handed it in is free for other work; `apart`: it holds
-  // nobody from the start.)
+  // nobody from the start, as what somebody began by themselves does.)
   readonly assignment = async (orbitId: string, missionId: string, employeeId: string, state: AssignmentState, o: { parentId?: string; letGo?: boolean; apart?: boolean } = {}): Promise<string> => {
     const id = randomUUID();
-    const [parent, letGo, apart] = [o.parentId ?? null, o.letGo ?? false, o.apart ?? false];
+    const [parent, letGo] = [o.parentId ?? null, o.letGo ?? false];
     await this.db.tx(async () => {
+      const own = (await this.db.one("SELECT 1 AS x FROM workforce.missions WHERE account_id = $1 AND id = $2 AND origin_kind = 'responsibility'", [orbitId, missionId])) !== null;
+      const apart = o.apart ?? (own && parent === null);
       await this.db.query(
         "INSERT INTO workforce.assignments (id, account_id, mission_id, parent_id, unit_key, employee_id, state, let_go, apart, brief, eligible_at, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '{}', $10, 'owner:x', $10, $10)",
         [id, orbitId, missionId, parent, parent === null ? null : id, employeeId, state, letGo, apart, NOW],
@@ -96,22 +99,28 @@ export class AutonomyRows {
     return id;
   };
 
-  // An attempt of it, from one minute to another (none: it goes on).
-  readonly run = async (orbitId: string, assignmentId: string, employeeId: string, no: number, from: number, until: number | null): Promise<void> => {
+  // An attempt of it, from one minute (none: it waits for a place) to another (none: it goes on). `given`: the minutes it was
+  // given when it started; `connectionId`: what its AI runs on; `usd`: what its CLI said it cost. Returns which it is.
+  readonly run = async (orbitId: string, assignmentId: string, employeeId: string, no: number, from: number | null, until: number | null, o: { given?: number; connectionId?: string; usd?: number } = {}): Promise<string> => {
+    const id = randomUUID();
+    const state = from === null ? "requested" : until === null ? "running" : "succeeded";
+    const requested = o.connectionId === undefined ? {} : { connectionId: o.connectionId };
+    const resources = o.given === undefined ? null : JSON.stringify({ requested: { timeoutMinutes: o.given } });
     await this.db.query(
-      `INSERT INTO workforce.runs (id, account_id, assignment_id, employee_id, attempt_no, state, dispatch_key, fence, requested, purpose, scheduling_class, started_at, ended_at, created_at, updated_at)
-       VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, gen_random_uuid()::text, 1, '{}', 'work', 'NEW_WORK', $6, $7, $6, $6)`,
-      [orbitId, assignmentId, employeeId, no, until === null ? "running" : "succeeded", at(from), until === null ? null : at(until)],
+      `INSERT INTO workforce.runs (id, account_id, assignment_id, employee_id, attempt_no, state, dispatch_key, fence, requested, purpose, scheduling_class, started_at, ended_at, created_at, updated_at, resources, model_usage)
+       VALUES ($1, $2, $3, $4, $5, $6, gen_random_uuid()::text, 1, $7::jsonb, 'work', 'NEW_WORK', $8, $9, $10, $10, $11::jsonb, $12::jsonb)`,
+      [id, orbitId, assignmentId, employeeId, no, state, JSON.stringify(requested), from === null ? null : at(from), until === null ? null : at(until), at(from ?? 0), resources, o.usd === undefined ? null : JSON.stringify({ costUsd: o.usd })],
     );
+    return id;
   };
 
   // What its AI was asked, or its CEO: a run without tools.
-  readonly toolless = async (orbitId: string, employeeId: string, purpose: "answer" | "day_plan" | "triage", from: number | null, until: number | null): Promise<void> => {
+  readonly toolless = async (orbitId: string, employeeId: string, purpose: "answer" | "day_plan" | "triage", from: number | null, until: number | null, usd: number | null = null): Promise<void> => {
     const state = from === null ? "waiting" : until === null ? "running" : "succeeded";
     await this.db.query(
-      `INSERT INTO workforce.conversation_runs (id, account_id, employee_id, state, requested, purpose, priority, waiting_since, started_at, ended_at, created_at, updated_at)
-       VALUES (gen_random_uuid(), $1, $2, $3, '{}', $4, 5, $5, $6, $7, $5, $5)`,
-      [orbitId, employeeId, state, purpose, at(from ?? 0), from === null ? null : at(from), until === null ? null : at(until)],
+      `INSERT INTO workforce.conversation_runs (id, account_id, employee_id, state, requested, purpose, priority, waiting_since, started_at, ended_at, created_at, updated_at, model_usage)
+       VALUES (gen_random_uuid(), $1, $2, $3, '{}', $4, 5, $5, $6, $7, $5, $5, $8::jsonb)`,
+      [orbitId, employeeId, state, purpose, at(from ?? 0), from === null ? null : at(from), until === null ? null : at(until), usd === null ? null : JSON.stringify({ costUsd: usd })],
     );
   };
 
@@ -137,14 +146,25 @@ export class AutonomyRows {
   // Found, and a mission begun for it at that minute.
   readonly began = async (orbitId: string, r: Responsibility, authorizationId: string, f: Found, minutes: number, missionId: string): Promise<Occurrence> => this.begun(orbitId, await this.found(orbitId, r, f, minutes), authorizationId, minutes, missionId);
 
-  // A mission begun for something that was found.
+  // A mission begun for something that was found: as the application makes it, it is of the responsibility that found that, and
+  // its root holds nobody.
   readonly begun = async (orbitId: string, { id }: Pick<Occurrence, "id">, authorizationId: string, minutes: number, missionId: string): Promise<Occurrence> => {
     const [hand, until] = [randomUUID(), at(minutes + 1)];
     const o = await this.occurrences.take(orbitId, id, "EVALUATING", hand, at(minutes), until);
     assert.ok(o !== null);
+    await this.ownWork(orbitId, missionId, o);
     const ready = await this.occurrences.step(orbitId, o, "READY", "sweep", { decision: "CREATE_NEW_WORK", authorizationId }, at(minutes));
     const dispatching = await this.occurrences.take(orbitId, ready.id, "DISPATCHING", hand, at(minutes), until);
     assert.ok(dispatching !== null);
     return this.occurrences.step(orbitId, dispatching, "LINKED", "sweep", { decision: "CREATE_NEW_WORK", reason: { code: "started", words: "Work was begun." }, missionId, began: true }, at(minutes));
   };
+
+  private async ownWork(orbitId: string, missionId: string, o: Occurrence): Promise<void> {
+    await this.db.tx(async () => {
+      const made = await this.db.run("UPDATE workforce.missions SET origin_kind = 'responsibility', origin_ref = $3, external_ref = $4 WHERE account_id = $1 AND id = $2 AND origin_kind IS NULL", [orbitId, missionId, o.responsibilityId, o.id]);
+      if (made === 0) return;
+      await this.db.query("DELETE FROM workforce.reservations WHERE account_id = $1 AND assignment_id IN (SELECT id FROM workforce.assignments WHERE account_id = $1 AND mission_id = $2 AND parent_id IS NULL)", [orbitId, missionId]);
+      await this.db.query("UPDATE workforce.assignments SET apart = true WHERE account_id = $1 AND mission_id = $2 AND parent_id IS NULL", [orbitId, missionId]);
+    });
+  }
 }

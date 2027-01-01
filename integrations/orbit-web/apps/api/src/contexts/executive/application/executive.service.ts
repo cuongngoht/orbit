@@ -175,12 +175,13 @@ export class ExecutiveService {
     return connections.some((c) => employeeUse(c).ready) ? OK : refusal(CONNECTION_ERRORS.connectionRequired, "No AI connection can run employees now: connect one in Settings → AI Connections, or reconnect one.");
   }
 
-  // What the CEO holds now: the mission, and whether an attempt of it runs (an answer then waits for it).
+  // What the CEO holds now: the mission, and whether an attempt of it runs (an answer then waits for it -- never for one of what
+  // the CEO began by themselves, which an answer runs beside).
   private async holdingOf(orbitId: string, employeeId: string): Promise<{ missionId: string; title: string; running: boolean } | null> {
     const held = await this.assignments.heldBy(orbitId, employeeId);
     if (held === null) return null;
     const mission = await this.missionRecords.get(orbitId, held.data.missionId);
-    return { missionId: held.data.missionId, title: mission?.data.title ?? "", running: (await this.attempts.liveOfEmployee(orbitId, employeeId)) !== null };
+    return { missionId: held.data.missionId, title: mission?.data.title ?? "", running: (await this.attempts.liveOfEmployee(orbitId, employeeId))?.assignmentId === held.data.id };
   }
 
   // ---- conversations ------------------------------------------------------------------------------------------------

@@ -849,7 +849,10 @@ export interface RunView {
   purpose: RunPurpose;
   schedulingClass: SchedulingClass;
   // What it waits on, as a code (reserved_for_reviews, concurrency, budget_cpu, employee_running ...): null while it
-  // waits on nothing.
+  // waits on nothing. What an employee began by itself may also wait for its share (own_share, own_storage), for room for an
+  // answer to a person (own_last_room), for minutes of its day (own_minutes) or for its AI connection (connection_busy,
+  // connection_limited); and where it could never leave that room, it is own_last_place, own_last_cpu or own_last_memory
+  // (0.9.1, docs/0.9.1-architecture.md).
   waitingCode: string | null;
 }
 

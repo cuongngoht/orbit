@@ -26,10 +26,15 @@
 // must act first, its employee is busy with another run whose capacity it takes over) holds nothing, so nothing is held
 // for what cannot come; and nothing a review waits for is ever held for it, so a reservation can never wait on itself.
 //
+// WHAT NOBODY GAVE (0.9.1) has a share of its own beside all this, and leaves the last room for a person (own-work.ts). Where it
+// is short of room, what frees is held for what of it waited longest against its own kind only: it never holds back work that
+// somebody gave.
+//
 // UNSCHEDULABLE IS ONE RULE (neverAdmitted), asked of a hire and of a change of resources or runtime too, so nothing is
 // accepted that admission would then hold forever; and what Orbit chooses itself (a preset it offers, an assistant's
 // resources) is FITTED to the room that rule leaves, never what a person typed. Admission never resizes an attempt.
 import { HELD_FOR_REVIEWS, RESOURCE_BOUNDS, schedulingRank, type Amounts, type ResourceProfile, type RunCeiling, type SchedulingClass } from "@orbit-web/contracts";
+import { neverOwn, ownRoom, takeOwn, type OwnHeld, type OwnRun, type OwnTerms, type OwnWait } from "./own-work.js";
 
 export interface Demand {
   cpuMillis: number;
@@ -50,6 +55,9 @@ export interface Candidate {
   schedulingClass: SchedulingClass;
   // Optional pre-admission impossibility (e.g. MAX_AUTHORIZED target fell below viable minimum): never clamped upward.
   impossible?: { code: string; reason: string } | null;
+  // (0.9.1) The AI connection it runs on, and what it is as work nobody gave (null: somebody gave it).
+  connectionId?: string | null;
+  own?: OwnRun | null;
 }
 
 // A review of a lead's team that could start and is not running: the capacity it needs is held back from what is new in
@@ -79,9 +87,12 @@ export interface HostState {
   usableMemory: number;
   reservedCpu: number;
   reservedMemory: number;
+  // (0.9.1) What own work of every account holds of it.
+  own?: OwnHeld;
 }
 
-export type Verdict = { runId: string; orbitId: string; kind: "admit" } | { runId: string; orbitId: string; kind: "wait" | "unschedulable"; reason: string; code: string };
+// (`minutes`: how long an attempt of own work may take at most, as its budgets have it.)
+export type Verdict = { runId: string; orbitId: string; kind: "admit"; minutes?: number } | { runId: string; orbitId: string; kind: "wait" | "unschedulable"; reason: string; code: string };
 
 export interface Policy {
   now: number;
@@ -227,9 +238,10 @@ function short(c: Candidate, a: AccountState, h: HostState): { reason: string; c
 // whose workspace is already committed and can free storage).
 type Held = "compute" | "storage";
 const heldOf = (code: string): Held => (code === "budget_storage" ? "storage" : "compute");
-const HELD_REASON: Record<Held, string> = {
+const HELD_REASON: Record<Held | "share", string> = {
   compute: "Capacity freed now is held for an attempt that has waited longer.",
   storage: "Storage freed now is held for an attempt that has waited longer.",
+  share: "What is freed of what employees' own work may have is held for one that has waited longer.",
 };
 
 const share = (a: AccountState): number => Math.max(a.cpuMillis === 0 ? 1 : a.reservedCpu / a.cpuMillis, a.memoryMiB === 0 ? 1 : a.reservedMemory / a.memoryMiB);
@@ -275,8 +287,8 @@ export function heldForReviews(c: Candidate, a: AccountState, h: HostState, hold
 
 // The verdicts, in the order the pass made them. `accounts` and `host` are updated as attempts are admitted. `reviews`:
 // the reviews that could start and are not running (the caller leaves out those that cannot) -- what each needs is held
-// back from new work of its account until its run is admitted.
-export function decideAdmissions(candidates: readonly Candidate[], accounts: Map<string, AccountState>, host: HostState, p: Policy, reviews: readonly ReviewHold[] = []): Verdict[] {
+// back from new work of its account until its run is admitted. `own`: what each account's own work may have, and holds now.
+export function decideAdmissions(candidates: readonly Candidate[], accounts: Map<string, AccountState>, host: HostState, p: Policy, reviews: readonly ReviewHold[] = [], own: ReadonlyMap<string, OwnTerms> = new Map()): Verdict[] {
   const queues = new Map<string, Candidate[]>();
   for (const c of candidates) queues.set(c.orbitId, [...(queues.get(c.orbitId) ?? []), c]);
   for (const q of queues.values()) q.sort(queueOrder(p));
@@ -285,16 +297,37 @@ export function decideAdmissions(candidates: readonly Candidate[], accounts: Map
   // or after waits only when it needs that same scarce resource; a more urgent class never waits for older lower work.
   const heldCompute = new Map<string, number>();
   const heldStorage = new Map<string, number>();
+  const heldShare = new Map<string, number>();
   const admittedEmployees = new Set<string>();
   const admittedRuns = new Set<string>();
   let hostHeldRank = Number.POSITIVE_INFINITY;
   const outstanding = (orbitId: string): ReviewHold[] => reviews.filter((r) => r.orbitId === orbitId && (r.runId === null || !admittedRuns.has(r.runId)));
+  const waitedLong = (c: Candidate): boolean => (p.now - Date.parse(c.waitingSince)) / 60_000 >= p.guardMinutes;
+  const holdIn = (map: Map<string, number>, c: Candidate): void => void map.set(c.orbitId, Math.min(map.get(c.orbitId) ?? Number.POSITIVE_INFINITY, schedulingRank(c.schedulingClass)));
   const guard = (c: Candidate, missing: { code: string; host: boolean }): void => {
-    if ((p.now - Date.parse(c.waitingSince)) / 60_000 < p.guardMinutes) return;
-    const held = schedulingRank(c.schedulingClass);
-    const map = heldOf(missing.code) === "storage" ? heldStorage : heldCompute;
-    map.set(c.orbitId, Math.min(map.get(c.orbitId) ?? Number.POSITIVE_INFINITY, held));
-    if (missing.host) hostHeldRank = Math.min(hostHeldRank, held);
+    if (!waitedLong(c)) return;
+    const what = heldOf(missing.code);
+    if (c.own && own.has(c.orbitId)) {
+      if (what === "compute") holdIn(heldShare, c);
+      return;
+    }
+    holdIn(what === "storage" ? heldStorage : heldCompute, c);
+    if (missing.host) hostHeldRank = Math.min(hostHeldRank, schedulingRank(c.schedulingClass));
+  };
+  // What own work is held to beside everything else: why it waits, or how long it may take (absent: as long as it asks).
+  const ofOwn = (c: Candidate, a: AccountState): { waits: OwnWait } | { minutes?: number } => {
+    const terms = own.get(c.orbitId);
+    if (!c.own || terms === undefined) return {};
+    if ((heldShare.get(c.orbitId) ?? Number.POSITIVE_INFINITY) <= schedulingRank(c.schedulingClass)) return { waits: { code: "held_for_older", reason: HELD_REASON.share } };
+    const room = ownRoom({ demand: c.demand, connectionId: c.connectionId ?? null, own: c.own }, a, host, terms);
+    if ("waits" in room && room.waits.ofShare === true && waitedLong(c)) holdIn(heldShare, c);
+    return room;
+  };
+  const taken = (c: Candidate, minutes: number): void => {
+    const terms = own.get(c.orbitId);
+    const ai = typeof c.connectionId === "string" ? terms?.connections.get(c.connectionId) : undefined;
+    if (ai !== undefined) ai.running += 1;
+    if (c.own && terms !== undefined) takeOwn({ demand: c.demand, connectionId: c.connectionId ?? null, own: c.own }, host, terms, minutes);
   };
   for (;;) {
     const ready = [...queues.entries()].filter(([, q]) => q.length > 0);
@@ -304,7 +337,8 @@ export function decideAdmissions(candidates: readonly Candidate[], accounts: Map
     const c = q.shift() as Candidate;
     const a = accounts.get(orbitId) as AccountState;
     const rank = schedulingRank(c.schedulingClass);
-    const impossible = c.impossible ?? neverAdmitted(c.demand, a, host);
+    const terms = c.own ? own.get(orbitId) : undefined;
+    const impossible = c.impossible ?? neverAdmitted(c.demand, a, host) ?? (terms === undefined ? null : neverOwn(c.demand, a, host, terms));
     if (impossible !== null) {
       verdicts.push({ runId: c.runId, orbitId, kind: "unschedulable", ...impossible });
       continue;
@@ -320,6 +354,11 @@ export function decideAdmissions(candidates: readonly Candidate[], accounts: Map
       continue;
     }
     const missingNow = short(c, a, host) ?? heldForReviews(c, a, host, outstanding(orbitId));
+    const room = missingNow === null ? ofOwn(c, a) : {};
+    if ("waits" in room) {
+      verdicts.push({ runId: c.runId, orbitId, kind: "wait", code: room.waits.code, reason: room.waits.reason });
+      continue;
+    }
     if (missingNow === null) {
       a.reservedCpu += c.demand.cpuMillis;
       a.reservedMemory += c.demand.memoryMiB;
@@ -329,7 +368,8 @@ export function decideAdmissions(candidates: readonly Candidate[], accounts: Map
       host.reservedMemory += c.demand.memoryMiB;
       if (c.employeeId !== undefined) admittedEmployees.add(c.employeeId);
       admittedRuns.add(c.runId);
-      verdicts.push({ runId: c.runId, orbitId, kind: "admit" });
+      taken(c, room.minutes ?? 0);
+      verdicts.push({ runId: c.runId, orbitId, kind: "admit", ...(room.minutes === undefined ? {} : { minutes: room.minutes }) });
       continue;
     }
     verdicts.push({ runId: c.runId, orbitId, kind: "wait", code: missingNow.code, reason: missingNow.reason });

@@ -35,6 +35,7 @@ export const COMPANY_TABLES: readonly Removal[] = [
     "autonomy.profile_revisions",
     "autonomy.profiles",
     "autonomy.stops",
+    "autonomy.company_settings",
     "automation.grant_revisions",
     "automation.trigger_executions",
     "db_intelligence.attestations",

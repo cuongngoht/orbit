@@ -16,6 +16,7 @@
 // a plugin outside the closed list kills the process before it acts), and the tool plane is a separate container.
 import { EXPERIENCE_DIR, EXPERIENCE_KINDS, EXPERIENCE_LIMITS } from "@orbit-web/contracts";
 import { runtimeDirIn } from "../../../infra/connections/homes.js";
+import { limitTold, type ToldLimit } from "../domain/provider-limit.js";
 
 export const BRIDGE_SERVER = "orbit_tools";
 export const BRIDGE_PREFIX = `mcp__${BRIDGE_SERVER}__`;
@@ -140,6 +141,8 @@ export interface StreamFacts {
   // The steps a stream said without naming them, each waiting for the CLI's own record of it (Google Antigravity's: the
   // worker reads it from the model plane and the runtime judges it -- agyRecalled); none is left when a run is judged.
   unnamed: readonly UnnamedStep[];
+  // What its provider said of a limit on the way (null: nothing).
+  limit: ToldLimit | null;
 }
 
 // A step as its first line said it: its kind, and the names a tool step carries.
@@ -156,7 +159,7 @@ export interface UnnamedStep {
   done: boolean;
 }
 
-export const emptyFacts = (): StreamFacts => ({ init: null, result: null, foreignTool: null, toolCalls: 0, webSearches: 0, opened: {}, unnamed: [] });
+export const emptyFacts = (): StreamFacts => ({ init: null, result: null, foreignTool: null, toolCalls: 0, webSearches: 0, opened: {}, unnamed: [], limit: null });
 
 // One line of the CLI's stream-json output, folded into what the run keeps (never a prompt's or a file's contents).
 export function foldLine(facts: StreamFacts, line: Json, webSearch: boolean): StreamFacts {
@@ -181,6 +184,8 @@ export function foldLine(facts: StreamFacts, line: Json, webSearch: boolean): St
     }
     return next;
   }
+  const limit = limitTold(line);
+  if (limit !== null) return { ...facts, limit };
   if (line.type === "result") {
     return { ...facts, result: { costUsd: num(line.total_cost_usd), turns: num(line.num_turns), durationMs: num(line.duration_ms), isError: line.is_error === true, subtype: typeof line.subtype === "string" ? line.subtype : null, text: typeof line.result === "string" ? line.result.slice(0, 2000) : null } };
   }

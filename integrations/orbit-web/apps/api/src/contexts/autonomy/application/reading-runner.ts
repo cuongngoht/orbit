@@ -23,7 +23,7 @@ import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { EmployeeEligibility, type Eligibility } from "../../workforce/application/eligibility.js";
 import { triedAgainAt } from "../domain/evaluation.js";
 import type { Occurrence } from "../domain/occurrence.js";
-import { NOT_READ, readAnswer, type Labels, type NotRead } from "../domain/reading.js";
+import { NO_PLACE, NOT_READ, readAnswer, READING_MINUTES, type Labels, type NotRead } from "../domain/reading.js";
 import { READING_SYSTEM_PROMPT, readingPrompt } from "../domain/reading-prompt.js";
 import { TODAY } from "../domain/today-findings.js";
 import { OccurrencesRepository } from "../infrastructure/occurrences.repository.js";
@@ -36,11 +36,13 @@ import { Judging, type Case } from "./judging.js";
 import { Standings } from "./standings.js";
 
 export const READING_SCRIPT = scriptOf("orbit-reading", "what it says of something found", "What something is that an employee's responsibility found: words only.", READING_SYSTEM_PROMPT);
-// How long it may take: it reads one thing, and answers with one block.
-const MINUTES = 3;
 // How much it is told of beside the thing itself.
 const BESIDE = 20;
 const COLLEAGUES = 60;
+// Nobody waits to see what it says: how many minutes it waits for a sandbox itself -- its employee does nothing else
+// meanwhile -- and when it asks for one again.
+const PATIENCE = 1;
+const NO_PLACE_MS = 5 * 60_000;
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -57,7 +59,7 @@ const CAME_OF: Record<TurnFailure, { why: NotRead | null; words: string }> = {
   governance: { why: "not_allowed", words: "The account's policy did not let it be asked." },
   cli_error: { why: "away", words: "Its AI CLI failed." },
   tool_refused: { why: "away", words: "It tried to use a tool, which it is never given." },
-  time_limit: { why: "away", words: `It took longer than ${MINUTES} minutes.` },
+  time_limit: { why: "away", words: `It took longer than ${READING_MINUTES} minutes.` },
   server_restart: { why: "away", words: "Orbit Web restarted while it was asked." },
   lost: { why: "away", words: "The process that asked it was lost." },
   withdrawn: { why: "no_text", words: "What is written in it could not be read." },
@@ -124,12 +126,13 @@ export class ReadingRunner implements ConversationDispatch {
       stands: () => this.stands(a),
       under: () => this.yesOf(a),
       script: READING_SCRIPT,
-      minutes: MINUTES,
+      minutes: READING_MINUTES,
       askedBy: "autonomy-reading",
       startedBy: `system:autonomy:${employeeId}`,
       place: a.reading.id,
       words: WORDS,
       waits: () => Promise.resolve(),
+      unseen: { patience: PATIENCE, noPlace: () => this.noPlace(orbitId, id, employeeId) },
       prompt: (who, governance) => this.promptOf(a, who, governance),
       began: async () => (await this.readings.ofRun(orbitId, id))?.state === "asked",
       says: () => undefined,
@@ -212,6 +215,17 @@ export class ReadingRunner implements ConversationDispatch {
       await this.occurrences.wake(orbitId, { employeeId }, ["READY"], at);
       await this.occurrences.wake(orbitId, { employeeId, reason: "not_read" }, ["BLOCKED"], at, true);
       if (await this.readings.answered(orbitId, id, read, at)) await this.outbox.touched(orbitId, ["autonomy"]);
+    });
+  }
+
+  // There was no sandbox for it: that is nobody's failure, and nothing found is the worse for it. Its AI is asked nothing for a
+  // while; what its employee has ready that needs no answer goes on.
+  private async noPlace(orbitId: string, runId: string, employeeId: string): Promise<void> {
+    const now = this.clock.now().getTime();
+    await this.db.tx(async () => {
+      if (!(await entered(this.db, orbitId))) return;
+      await this.occurrences.wake(orbitId, { employeeId }, ["READY"], iso(now));
+      if (await this.readings.failed(orbitId, runId, { code: NO_PLACE, words: "Every sandbox its AI could be asked in was in use.", retryAt: iso(now + NO_PLACE_MS) }, iso(now))) await this.outbox.touched(orbitId, ["autonomy"]);
     });
   }
 

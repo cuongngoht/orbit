@@ -29,7 +29,7 @@ const around = (over: Partial<Surroundings> = {}): Surroundings => ({
     repositories: [repository(TOOLS, "acme/tools", { writes: true }), repository(WEB, "Fabrikam/Fiber/web", { source: "azure" })],
     mcpServers: [held(MCP, "Docs")], databases: [held(DATABASE, "Orders")], mailboxes: [held(MAIL, "support@acme.example", { writes: true })], teamsAccounts: [held(TEAMS, "an@acme.example")],
   },
-  sources: [source()], reviewer: null, policy: { begins: "allow", actions: new Map() }, started: 0, now: NOW, ...over,
+  sources: [source()], reviewer: null, policy: { begins: "allow", actions: new Map() }, neverStarts: null, started: 0, now: NOW, ...over,
 });
 const heldBy = (over: Partial<Surroundings["held"]>): Partial<Surroundings> => ({ held: { ...around().held, ...over } });
 const said = (of: ResponsibilityProblem[]): string[] => of.map((p) => `${p.at} ${p.code}`);
@@ -68,6 +68,7 @@ describe("what it cannot be switched on with", () => {
     ["a policy that lets nothing begin", {}, { policy: { begins: "deny", actions: new Map() } }, ["actions policy_denies_start"]],
     ["a policy that lets its employee do nothing", {}, { policy: { begins: "allow", actions: new Map([["workspace.execute", "deny"]]) } }, ["actions policy_denies_work"]],
     ["no sandbox to work in", { actions: ["repository.read"] }, {}, ["actions no_workspace"]],
+    ["no room that anything it begins could ever have", {}, { neverStarts: "An answer to you takes what is left." }, ["employee never_starts"]],
     ["nothing it may write to, where it is to write", { actions: ["workspace.execute", "connector.write"], resources: { ...noResources(), repositories: [WEB] } }, { settings: { ...settings, mode: "governed_external" } }, ["resources.repositories nothing_to_write_to"]],
     ["parts to give away, and nobody to give them to", { actions: ["workspace.execute", "work.delegate"] }, {}, ["actions leads_nobody"]],
     ["its own employee to check its results", { verification: { by: "employee", reviewerId: TAM, evidence: [] } }, {}, ["verification.reviewerId reviews_itself"]],
@@ -141,4 +142,5 @@ test("a person who has it run once is held up by what its work needs, not by wha
   const f = read({ trigger: { kind: "event", events: ["azure.build_failed"] }, sources: [{ kind: "today", repositories: [TOOLS] }], actions: ["repository.read"] }, heldBy({ repositories: [repository(TOOLS, "acme/tools", { reads: false })] }));
   assert.deepEqual(said(f.problems), ["sources[0].repositories repository_not_readable", "sources[0] today_not_read", "trigger.events never_heard", "resources.repositories repository_not_readable", "actions no_workspace"]);
   assert.deepEqual(said(f.problems.filter(isOfWork)), ["resources.repositories repository_not_readable", "actions no_workspace"]);
+  assert.deepEqual(read({}, { neverStarts: "An answer to you takes what is left." }).problems.filter(isOfWork), [], "what a person has done has the room that what they give has");
 });

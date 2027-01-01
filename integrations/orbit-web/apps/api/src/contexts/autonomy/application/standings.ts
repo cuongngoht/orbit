@@ -4,7 +4,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { usualAutonomySettings, type AutonomySettings, type AutonomyStandingView } from "@orbit-web/contracts";
 import { standingOf, type AutonomyProfile } from "../domain/profile.js";
-import { dayBegan } from "../domain/working-time.js";
+import { dayBegan, dayEnds } from "../domain/working-time.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
 
 export interface Stand {
@@ -19,9 +19,6 @@ export interface Stand {
   dayEnds: number;
 }
 
-// A day is never as long as this, and never half of it.
-const INTO_THE_NEXT_MS = 30 * 3_600_000;
-
 @Injectable()
 export class Standings {
   constructor(@Inject(AutonomyProfilesRepository) private readonly profiles: AutonomyProfilesRepository) {}
@@ -34,9 +31,8 @@ export class Standings {
     if (e === null) return null;
     const stopped = (await this.profiles.stop(orbitId)).since !== null;
     const settings = profile?.settings ?? usualAutonomySettings(await this.profiles.accountZone(orbitId));
-    const began = dayBegan(settings.timezone, now);
     return {
-      e, profile, settings, mode: profile?.enabled === true ? settings.mode : null, state: standingOf(profile, e, stopped, now), dayBegan: new Date(began).toISOString(), dayEnds: dayBegan(settings.timezone, began + INTO_THE_NEXT_MS),
+      e, profile, settings, mode: profile?.enabled === true ? settings.mode : null, state: standingOf(profile, e, stopped, now), dayBegan: new Date(dayBegan(settings.timezone, now)).toISOString(), dayEnds: dayEnds(settings.timezone, now),
     };
   }
 }

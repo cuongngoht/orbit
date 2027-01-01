@@ -3,7 +3,8 @@
 // image's runner, holding that chat's workspace and project room, that connection's home and that account's Orbit store,
 // and nothing else of Orbit Web's data -- and the container is removed when the run ends, however it ends. Nothing here
 // names an image, a mount or a path: the allocator works those out from the ids it is given (sandbox/ids.ts
-// `sessionMounts`). At most `max` run at once; a run beyond waits, and is told so.
+// `sessionMounts`). At most `max` run at once; a run beyond waits, and is told so; `kept` of them are for runs somebody waits
+// to see (run-places.ts).
 //
 // Without an allocator (development) and in the governed deployment (its own agent container), a run starts where the
 // agent's programs always have: this lease is the agent's process port, `sandboxed` false. A configuration that names an
@@ -18,6 +19,7 @@ import { readSecret, type AllocatorApi } from "../../contexts/execution/infrastr
 import { runnerToken } from "../../contexts/execution/infrastructure/sandbox/ids.js";
 import type { ProcessPort } from "../../infra/process/process.port.js";
 import { RunnerProcessPort } from "../../infra/process/runner-port.js";
+import { RunPlaces } from "./run-places.js";
 
 export const SESSION_SANDBOXES = Symbol("SESSION_SANDBOXES");
 
@@ -35,6 +37,14 @@ export interface SessionRunSpec {
   switches: { github: boolean; azure: boolean };
 }
 
+// How a run waits for its sandbox: `waiting` is told, once, how many runs hold every sandbox when this one has to wait for one;
+// `patienceMs`: nobody waits to see it, and after so long without one it is let go (NoPlace; absent: somebody does, and it
+// waits as long as it takes).
+export interface SessionWait {
+  waiting(running: number): void;
+  patienceMs?: number;
+}
+
 export interface SessionLease {
   // Where the run's programs start.
   port: ProcessPort;
@@ -48,8 +58,7 @@ export interface SessionLease {
 
 export interface SessionSandboxes {
   readonly kind: "container" | "none" | "unavailable";
-  // `waiting` is told, once, how many runs hold every sandbox when this one has to wait for one.
-  acquire(spec: SessionRunSpec, waiting: (running: number) => void): Promise<SessionLease>;
+  acquire(spec: SessionRunSpec, wait: SessionWait): Promise<SessionLease>;
 }
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -79,6 +88,7 @@ export class UnavailableSessionSandboxes implements SessionSandboxes {
 export interface ContainerSessionOptions {
   secret: string;
   max: number;
+  kept: number;
   // Orbit Web's name on a run's network (the allocator connects it there under this alias).
   controlHost: string;
   // Orbit Web's own data root: the places a sandbox mounts are made here first (a mount needs its directory).
@@ -88,13 +98,14 @@ export interface ContainerSessionOptions {
 export class ContainerSessionSandboxes implements SessionSandboxes, OnApplicationBootstrap {
   readonly kind = "container" as const;
   private readonly logger = new Logger("RunSandboxes");
-  private running = 0;
-  private readonly queue: (() => void)[] = [];
+  private readonly places: RunPlaces;
 
   constructor(
     private readonly allocator: AllocatorApi,
     private readonly o: ContainerSessionOptions,
-  ) {}
+  ) {
+    this.places = new RunPlaces(o.max, o.kept);
+  }
 
   // A run Orbit Web was cut off from (a restart) is over: its sandbox goes too.
   async onApplicationBootstrap(): Promise<void> {
@@ -106,17 +117,17 @@ export class ContainerSessionSandboxes implements SessionSandboxes, OnApplicatio
     }
   }
 
-  async acquire(spec: SessionRunSpec, waiting: (running: number) => void): Promise<SessionLease> {
-    await this.slot(waiting);
+  async acquire(spec: SessionRunSpec, { waiting, patienceMs }: SessionWait): Promise<SessionLease> {
+    await this.places.take(patienceMs ?? null, waiting);
     const dispatchKey = `session:${spec.runId}`;
     try {
-      this.places(spec);
+      this.rooms(spec);
       const made = await this.allocator.startSession({ ...spec, dispatchKey });
       return this.lease(dispatchKey, new RunnerProcessPort(made.name, made.port, runnerToken(this.o.secret, dispatchKey)));
     } catch (err) {
       // Whatever was made of it goes, and its place is free again.
       await this.allocator.removeSession(dispatchKey).catch(() => undefined);
-      this.free();
+      this.places.free();
       throw err;
     }
   }
@@ -136,7 +147,7 @@ export class ContainerSessionSandboxes implements SessionSandboxes, OnApplicatio
         } catch (err) {
           this.logger.warn(`a run's sandbox could not be removed (${dispatchKey}): ${message(err)}`);
         } finally {
-          this.free();
+          this.places.free();
         }
       },
     };
@@ -144,28 +155,9 @@ export class ContainerSessionSandboxes implements SessionSandboxes, OnApplicatio
 
   // A chat's project room and its account's Orbit store exist before they are mounted (its workspace and the
   // connection's home already do).
-  private places(spec: SessionRunSpec): void {
+  private rooms(spec: SessionRunSpec): void {
     if (spec.kind !== "chat") return;
     for (const dir of [join(this.o.dataRoot, "sessions", spec.sessionId), join(this.o.dataRoot, "orbit", "accounts", spec.accountId)]) mkdirSync(dir, { recursive: true, mode: 0o700 });
-  }
-
-  private slot(waiting: (running: number) => void): Promise<void> {
-    if (this.running < this.o.max) {
-      this.running += 1;
-      return Promise.resolve();
-    }
-    waiting(this.running);
-    return new Promise<void>((resolve) =>
-      this.queue.push(() => {
-        this.running += 1;
-        resolve();
-      }),
-    );
-  }
-
-  private free(): void {
-    this.running -= 1;
-    this.queue.shift()?.();
   }
 }
 
@@ -177,7 +169,7 @@ export function sessionSandboxesFor(config: AppConfig, agent: ProcessPort): Sess
     const sandbox = loadSandboxConfig(config.sourceEnv);
     if (sandbox.provider !== "container" || sandbox.allocator === null) return new NoSessionSandboxes(agent);
     const secret = readSecret(sandbox.allocator.secretFile);
-    return new ContainerSessionSandboxes(new AllocatorClient(sandbox.allocator.url, secret), { secret, max: sandbox.session.max, controlHost: sandbox.control.alias, dataRoot: config.data.root });
+    return new ContainerSessionSandboxes(new AllocatorClient(sandbox.allocator.url, secret), { secret, max: sandbox.session.max, kept: sandbox.session.kept, controlHost: sandbox.control.alias, dataRoot: config.data.root });
   } catch (err) {
     return new UnavailableSessionSandboxes(message(err));
   }

@@ -48,6 +48,8 @@ export interface Surroundings {
   // The employee its document names to check its results (null: there is no such employee).
   reviewer: { id: string; name: string; cannot: NoAutonomyReason | null; works: boolean } | null;
   policy: { begins: Effect; actions: ReadonlyMap<ResponsibilityAction, Effect> };
+  // Why nothing it begins by itself could ever start, as resources are set up now (null: it could).
+  neverStarts: string | null;
   // How many pieces of work it has begun, ever.
   started: number;
   now: number;
@@ -61,9 +63,10 @@ export interface Fitness {
   next: string[];
 }
 
+const NEVER_STARTS = "never_starts";
 // What stops a piece of its work from being done, whatever it watches and whenever it looks: all that matters to one a person
-// has run now.
-export const isOfWork = (p: ResponsibilityProblem): boolean => !p.at.startsWith("trigger") && !p.at.startsWith("sources");
+// has run now. (That has the room what they give has.)
+export const isOfWork = (p: ResponsibilityProblem): boolean => !p.at.startsWith("trigger") && !p.at.startsWith("sources") && p.code !== NEVER_STARTS;
 
 interface Wrong {
   state: "missing" | "wanting";
@@ -106,6 +109,7 @@ function whose(d: ResponsibilityDocument, s: Surroundings, f: Findings): void {
   const { mode, limits } = s.settings;
   const off = s.on ? null : wanting("employee_off", `${name}'s autonomy is not on: nothing comes of this until it is, unless you have it run once.`);
   f.rests("employee", s.employee.id, name, "employee", off, `${name} works by itself: ${MODE_WORDS[mode]}.`);
+  if (s.neverStarts !== null) f.says("employee", missing(NEVER_STARTS, `Nothing ${name} begins by itself could ever start: ${s.neverStarts} Lower ${name}'s CPU or memory, raise the company's budget, or keep nothing for people beside what employees begin by themselves.`));
   if (s.on && mode === "observe") f.says("employee", wanting("only_observes", `${name} only writes down what it finds and begins nothing: its mode is ${MODE_WORDS.observe}.`));
   if (s.on && d.limits.startsPerDay > limits.dailyRuns) f.says("limits.startsPerDay", wanting("above_its_employees", `${name} begins at most ${limits.dailyRuns} pieces of work a day, all its responsibilities together.`));
   if (d.escalation.to !== "manager") return;

@@ -36,6 +36,7 @@ import { AGY_TOOLLESS_SETTINGS, agyAgentName, agyRunArgs, agyRunWorkdir, agyTurn
 import { agyAutonomousMode, checkAgyAuto } from "../../connections/agy-autonomy.js";
 import { ClaudeConnectorsService } from "../../connections/claude-connectors.service.js";
 import { ConnectionProbe } from "../../connections/probe.js";
+import { ProviderLimits } from "../../connections/provider-limits.js";
 import { ClaudeModelsService } from "../../connections/claude-models.service.js";
 import { RunConnections, type RunConnection } from "../../connections/run-connections.js";
 import { SESSION_SANDBOXES, type SessionLease, type SessionSandboxes } from "../../session-sandbox/session-sandboxes.js";
@@ -65,6 +66,7 @@ export const QUOTE_LIMIT = 4_000;
 
 interface ActiveRun {
   runId: string;
+  began: string;
   session: ResearchSessionRecord;
   handle: ProcessHandle;
   mapper: StreamMapper | AgyStreamMapper;
@@ -138,6 +140,7 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
     @Inject(ConnectionProbe) private readonly probe: ConnectionProbe,
     @Inject(RunConnections) private readonly connections: RunConnections,
     @Inject(SESSION_SANDBOXES) private readonly sandboxes: SessionSandboxes,
+    @Inject(ProviderLimits) private readonly limits: ProviderLimits,
   ) {}
 
   // After a restart nothing is running: a run the restart cut short is interrupted, never run again.
@@ -318,7 +321,7 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
     let lease: SessionLease;
     try {
       const waiting = (running: number) => void this.stream.publish(session.id, "research.run.notice", { kind: "info", message: `Waiting for a sandbox to run in: all ${running} are in use by other runs. This question is asked when one of them ends.` }, runId).catch(() => undefined);
-      lease = await this.sandboxes.acquire({ accountId: session.accountId, sessionId: session.id, connectionId: connection.connection.id, runId, kind: "research", workspace: "none", switches: { github: false, azure: false } }, waiting);
+      lease = await this.sandboxes.acquire({ accountId: session.accountId, sessionId: session.id, connectionId: connection.connection.id, runId, kind: "research", workspace: "none", switches: { github: false, azure: false } }, { waiting });
     } catch (err) {
       await this.notStarted(session, runId, `The question could not be asked: ${message(err)}`);
       await this.governance.finished(plan, runId, "failed", null);
@@ -383,6 +386,7 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
     let resolveDone: () => void = () => undefined;
     const run: ActiveRun = {
       runId,
+      began: new Date().toISOString(),
       session,
       handle,
       mapper: agy ? new AgyStreamMapper({ runId, requestedModel: session.model, requestedEffort: session.effort, requestedMode: "plan", resumed: false }) : new StreamMapper({ requestedModel: session.model, requestedEffort: session.effort, requestedMode: "plan", resumed: false, cwd }),
@@ -509,6 +513,7 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
     run.splitter.end();
     for (const e of run.mapper.finish()) this.onMapped(run, e);
     const outcome = this.outcomeOf(run, exit);
+    await this.limits.ran(run.session.accountId, run.session.connectionId, { began: run.began, answered: outcome.status === "completed", said: run.refused === null ? (outcome.error ?? "") : "", told: "limit" in run.mapper ? run.mapper.limit : null });
     try {
       const answered = run.answer.trim().length > 0 ? await this.keepAnswer(run, outcome.status !== "completed") : null;
       await this.runs.finish(run.runId, outcome.status, { answerId: answered, exitCode: exit.code, signal: exit.signal, costUsd: (outcome.data as { costUsd?: number | null }).costUsd ?? null, inputTokens: run.usage.input, outputTokens: run.usage.output, error: outcome.error });

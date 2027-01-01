@@ -551,7 +551,9 @@ connection's home and that account's own Orbit store, and nothing else of Orbit 
 account, no database, none of Orbit Web's own rooms (the GitHub or Azure sign-in only where the account turned that
 switch on; a research run holds its connection's home alone). The container is removed when the run ends, however it
 ends. At most `ORBIT_WEB_SESSION_SANDBOX_MAX` (4) run at once -- a run beyond waits and says so -- each with
-`ORBIT_WEB_SESSION_SANDBOX_CPU` / `_MEMORY` / `_PIDS` (1 vCPU, 2g, 1024). A run's start says *own sandbox*. There,
+`ORBIT_WEB_SESSION_SANDBOX_CPU` / `_MEMORY` / `_PIDS` (1 vCPU, 2g, 1024). What an employee's AI is asked about something
+they found by themselves leaves `ORBIT_WEB_SESSION_SANDBOX_KEPT` (1) of them free, so it never stands before a chat. A
+run's start says *own sandbox*. There,
 Codex's commands run, held by the container (Codex's own sandbox, which a container without user namespaces cannot
 start, is not asked for). Without an allocator (a development setup), a Codex chat's commands run only CONFINED: where
 Codex's own sandbox starts (`codex sandbox -- true`, asked once), a permission profile lets them read the system but

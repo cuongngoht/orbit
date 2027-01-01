@@ -24,6 +24,13 @@ export interface ConversationRunRequest {
   appointmentRevision: number | null;
 }
 
+// What its CLI said of what it took (null each: it did not).
+export interface ModelUsage {
+  costUsd: number | null;
+  turns: number | null;
+  durationMs: number | null;
+}
+
 export interface ConversationRunRecord {
   id: string;
   orbitId: string;
@@ -115,7 +122,7 @@ export class ConversationRunRepository {
   }
 
   // From `from` to `to`, with the fields given; false when it was no longer in `from` (someone else moved it first).
-  async move(orbitId: string, id: string, from: readonly ConversationRunState[], to: ConversationRunState, set: { detail?: string | null; waitingReason?: string | null; startedAt?: string; endedAt?: string } = {}): Promise<boolean> {
+  async move(orbitId: string, id: string, from: readonly ConversationRunState[], to: ConversationRunState, set: { detail?: string | null; waitingReason?: string | null; startedAt?: string; endedAt?: string; modelUsage?: ModelUsage | null } = {}): Promise<boolean> {
     const sets = ["state = $4", "updated_at = now()", "version = version + 1"];
     const params: unknown[] = [orbitId, id, [...from], to];
     const add = (column: string, v: unknown) => {
@@ -126,6 +133,7 @@ export class ConversationRunRepository {
     if (set.waitingReason !== undefined) add("waiting_reason", set.waitingReason);
     if (set.startedAt !== undefined) add("started_at", set.startedAt);
     if (set.endedAt !== undefined) add("ended_at", set.endedAt);
+    if (set.modelUsage !== undefined) add("model_usage", set.modelUsage === null ? null : jsonParam(set.modelUsage));
     return (await this.db.run(`UPDATE workforce.conversation_runs SET ${sets.join(", ")} WHERE account_id = $1 AND id = $2 AND state = ANY($3)`, params as never)) > 0;
   }
 

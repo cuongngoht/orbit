@@ -145,8 +145,9 @@ export class ConnectionStore {
     });
   }
 
+  // (What a provider said of a limit it said of another credential, and of another identity: below.)
   async setCredential(accountId: string, id: string, ref: string | null, at: string): Promise<void> {
-    await this.db.query("UPDATE ai_connections SET credential_ref = $3, updated_at = $4, version = version + 1 WHERE account_id = $1 AND id = $2", [accountId, id, ref, at]);
+    await this.db.query("UPDATE ai_connections SET credential_ref = $3, updated_at = $4, version = version + 1, limited_since = NULL, limited_until = NULL, limit_hits = 0 WHERE account_id = $1 AND id = $2", [accountId, id, ref, at]);
   }
 
   // What a status check says. The identity it names may be held by ONE live connection at a time (the partial unique
@@ -155,7 +156,10 @@ export class ConnectionStore {
     return this.db.tx(async () => {
       const before = await this.db.one(`SELECT * FROM ai_connections WHERE account_id = $1 AND id = $2 AND ${LIVE} FOR UPDATE`, [accountId, id]);
       const row = await this.db.one(
-        `UPDATE ai_connections SET auth_state = $3, reason = $4, reason_code = $10, identity = $5, identity_key = $6, catalog = $7::jsonb, capabilities = $8::jsonb, checked_at = $9, updated_at = $9, version = version + 1 WHERE account_id = $1 AND id = $2 AND ${LIVE} RETURNING *`,
+        `UPDATE ai_connections SET auth_state = $3, reason = $4, reason_code = $10, identity = $5, identity_key = $6, catalog = $7::jsonb, capabilities = $8::jsonb, checked_at = $9, updated_at = $9, version = version + 1,
+                limited_since = CASE WHEN identity_key IS NOT DISTINCT FROM $6 THEN limited_since END, limited_until = CASE WHEN identity_key IS NOT DISTINCT FROM $6 THEN limited_until END,
+                limit_hits = CASE WHEN identity_key IS NOT DISTINCT FROM $6 THEN limit_hits ELSE 0 END
+          WHERE account_id = $1 AND id = $2 AND ${LIVE} RETURNING *`,
         [accountId, id, s.authState, s.reason, s.identity, s.identityKey, jsonParam(s.catalog), jsonParam(s.capabilities), s.checkedAt, s.reasonCode],
       );
       if (row === null) return null;
@@ -189,6 +193,32 @@ export class ConnectionStore {
 
   async pluginsChanged(accountId: string, id: string, at: string): Promise<void> {
     await this.db.query("UPDATE ai_connections SET plugin_revision = plugin_revision + 1, updated_at = $3, version = version + 1 WHERE account_id = $1 AND id = $2", [accountId, id, at]);
+  }
+
+  // Its provider had no more for a run of it that began at `began` (0.9.1): remembered until `over` says, by how many times in a
+  // row it was so. What was running together and met the same limit met it once. It is the same connection as before, in the
+  // same version, and nobody is told: it is still signed in, and what a person asks of it still starts.
+  async limitMet(accountId: string, id: string, began: string, at: string, over: (times: number) => string): Promise<void> {
+    await this.db.tx(async () => {
+      const r = await this.db.one(`SELECT limited_since, limited_until, limit_hits FROM ai_connections WHERE account_id = $1 AND id = $2 AND ${LIVE} FOR UPDATE`, [accountId, id]);
+      if (r === null) return;
+      const since = r.limited_since === null ? null : Date.parse(str(r.limited_since));
+      const same = since !== null && Date.parse(began) <= since;
+      const times = Number(r.limit_hits) + (same ? 0 : 1);
+      const until = over(times);
+      const later = same && Date.parse(str(r.limited_until)) > Date.parse(until) ? str(r.limited_until) : until;
+      await this.db.query("UPDATE ai_connections SET limited_since = $3, limited_until = $4, limit_hits = $5 WHERE account_id = $1 AND id = $2", [accountId, id, same ? str(r.limited_since) : at, later, times]);
+    });
+  }
+
+  // A run of it that began since was given what it asked for.
+  async limitOver(accountId: string, id: string, began: string): Promise<void> {
+    await this.db.query("UPDATE ai_connections SET limited_since = NULL, limited_until = NULL, limit_hits = 0 WHERE account_id = $1 AND id = $2 AND limited_since <= $3", [accountId, id, began]);
+  }
+
+  // Those whose provider has no more for now.
+  async limited(accountId: string): Promise<{ id: string; label: string; until: string }[]> {
+    return (await this.db.query(`SELECT id, label, limited_until FROM ai_connections WHERE account_id = $1 AND limited_until > now() AND ${LIVE} ORDER BY id`, [accountId])).map((r) => ({ id: str(r.id), label: str(r.label), until: new Date(str(r.limited_until)).toISOString() }));
   }
 
   // How many of the account's employees (not archived) run on a connection.

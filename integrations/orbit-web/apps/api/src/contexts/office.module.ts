@@ -43,6 +43,8 @@ import { RuntimeSecurityService } from "./runtime-security/application/runtime-s
 import { SecurityRepository } from "./runtime-security/infrastructure/security.repository.js";
 import { RuntimeSecurityController } from "./runtime-security/presentation/runtime-security.controller.js";
 import { AdmissionService } from "./execution/application/admission.service.js";
+import { OWN_WORK_ROOM } from "./execution/application/own-work-room.port.js";
+import { OwnWorkReader } from "./execution/infrastructure/own-work.reader.js";
 import { CONNECTION_SECRETS } from "./execution/application/connection-secrets.port.js";
 import { SANDBOX_PROVIDER } from "./execution/application/sandbox.port.js";
 import { ConnectionWatch } from "./execution/application/connection-watch.js";
@@ -268,6 +270,8 @@ import { FactoryController } from "./factory/presentation/factory.controller.js"
 import { PULL_REVIEWS } from "./automation/application/pull-reviews.port.js";
 import { Asking } from "./autonomy/application/asking.js";
 import { AutonomyEngine } from "./autonomy/application/autonomy-engine.js";
+import { CompanyAutonomyService } from "./autonomy/application/company-autonomy.service.js";
+import { CompanyUse } from "./autonomy/application/company-use.js";
 import { EmployeeAutonomyService } from "./autonomy/application/employee-autonomy.service.js";
 import { EmployeePolicy } from "./autonomy/application/employee-policy.js";
 import { AutonomyEmployment } from "./autonomy/application/employment.consumer.js";
@@ -282,6 +286,7 @@ import { MessageEvents } from "./autonomy/application/message-events.js";
 import { OpenFindings } from "./autonomy/application/open-findings.js";
 import { OrbitSource } from "./autonomy/application/orbit-source.js";
 import { OwnDoing } from "./autonomy/application/own-doing.js";
+import { OwnRoom } from "./autonomy/application/own-room.js";
 import { OwnWork } from "./autonomy/application/own-work.js";
 import { Places } from "./autonomy/application/places.js";
 import { ProviderEvents } from "./autonomy/application/provider-events.js";
@@ -303,17 +308,20 @@ import { WorkStarts } from "./autonomy/application/work-starts.js";
 import { AutonomyReader } from "./autonomy/infrastructure/autonomy.reader.js";
 import { InHandReader } from "./autonomy/infrastructure/in-hand.reader.js";
 import { ClaimsRepository } from "./autonomy/infrastructure/claims.repository.js";
+import { CompanySettingsRepository } from "./autonomy/infrastructure/company-settings.repository.js";
 import { ExistingWorkReader } from "./autonomy/infrastructure/existing-work.reader.js";
 import { MomentsRepository } from "./autonomy/infrastructure/moments.repository.js";
 import { OccurrencesRepository } from "./autonomy/infrastructure/occurrences.repository.js";
 import { OrbitFactsReader } from "./autonomy/infrastructure/orbit-facts.reader.js";
 import { OutsideWritesRepository } from "./autonomy/infrastructure/outside-writes.repository.js";
+import { OwnUseReader } from "./autonomy/infrastructure/own-use.reader.js";
 import { AutonomyProfilesRepository } from "./autonomy/infrastructure/profiles.repository.js";
 import { ReadingsRepository } from "./autonomy/infrastructure/readings.repository.js";
 import { ResponsibilitiesRepository } from "./autonomy/infrastructure/responsibilities.repository.js";
 import { SourceReadsRepository } from "./autonomy/infrastructure/source-reads.repository.js";
 import { TodayFindings } from "./autonomy/infrastructure/today-findings.repository.js";
 import { TodayToldReader } from "./autonomy/infrastructure/today-told.reader.js";
+import { CompanyAutonomyController } from "./autonomy/presentation/company-autonomy.controller.js";
 import { EmployeeAutonomyController } from "./autonomy/presentation/employee-autonomy.controller.js";
 import { OccurrencesController } from "./autonomy/presentation/occurrences.controller.js";
 import { EmployeeResponsibilitiesController, ResponsibilitiesController } from "./autonomy/presentation/responsibilities.controller.js";
@@ -558,6 +566,9 @@ const PROVIDERS: Provider[] = [
   RunRequests,
   RunViews,
   ResourcesService,
+  OwnWorkReader,
+  // What employees' own work may have (0.9.1, ADR 0069), as the autonomy context keeps and counts it.
+  { provide: OWN_WORK_ROOM, useExisting: OwnRoom },
   AdmissionService,
   ArtifactStore,
   ResearchInputs,
@@ -631,6 +642,8 @@ const PROVIDERS: Provider[] = [
   ExistingWorkReader,
   OutsideWritesRepository,
   AutonomyReader,
+  OwnUseReader,
+  CompanySettingsRepository,
   InHandReader,
   OrbitFactsReader,
   MomentsRepository,
@@ -667,6 +680,9 @@ const PROVIDERS: Provider[] = [
   FindingText,
   Asking,
   ReadingRunner,
+  CompanyUse,
+  OwnRoom,
+  CompanyAutonomyService,
   Room,
   Turns,
   AutonomyQueues,
@@ -869,7 +885,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, McpServersModule, MicrosoftModule, SourcesModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController, EmployeeAutonomyController, OccurrencesController, EmployeeResponsibilitiesController, ResponsibilitiesController],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController, CompanyAutonomyController, EmployeeAutonomyController, OccurrencesController, EmployeeResponsibilitiesController, ResponsibilitiesController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],
     };
   }

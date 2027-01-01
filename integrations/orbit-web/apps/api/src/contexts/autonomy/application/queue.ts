@@ -119,7 +119,7 @@ export class AutonomyQueues {
     const rooms = new Map<string, Promise<Held | null>>();
     const roomOf = (o: Occurrence): Promise<Held | null> => {
       const key = `${o.responsibilityId}:${o.approvalId === null}`;
-      const asked = rooms.get(key) ?? this.room.ofResponsibility(orbitId, s, its.get(o.responsibilityId) as Responsibility, o);
+      const asked = rooms.get(key) ?? this.room.ofResponsibility(orbitId, s, its.get(o.responsibilityId) as Responsibility, o, now);
       rooms.set(key, asked);
       return asked;
     };

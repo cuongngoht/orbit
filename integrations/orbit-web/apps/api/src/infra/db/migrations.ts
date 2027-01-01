@@ -28,8 +28,8 @@
 //   workforce   the virtual office: departments, employees and their Personal Sandboxes, missions, assignments and
 //               reservations, runs, resources, handoffs and artifacts, decisions, the outbox, schedules
 //
-// Later releases add a schema per domain (executive, security, enterprise, automation, email, delivery, records, today),
-// each in the migration that introduces it.
+// Later releases add a schema per domain (executive, security, enterprise, automation, email, delivery, records, today,
+// autonomy), each in the migration that introduces it.
 
 export interface Migration {
   version: number;
@@ -6021,6 +6021,323 @@ CREATE INDEX factory_evidence_in_conflict ON factory.evidence_records (account_i
 CREATE INDEX factory_proposals_by_run ON factory.external_proposals (account_id, run_id);
 `;
 
+// EMPLOYEE AUTONOMY (Orbit Web 0.9.1, ADR 0069): whether one employee may begin work by itself, what it looks after, and
+// what came of it. It owns no execution: once there is a mission, the mission says how the work goes.
+//
+// Nobody is switched on by this, or by anything that is missing: an employee without a profile is off.
+const EMPLOYEE_AUTONOMY = String.raw`
+CREATE SCHEMA autonomy;
+
+-- What a revision, a yes or a decision said stays as it was. (Their rows go with the whole company, or -- decisions --
+-- once they are old.)
+CREATE FUNCTION autonomy.never_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'what %.% says is never changed or removed', TG_TABLE_SCHEMA, TG_TABLE_NAME USING ERRCODE = 'P0001';
+END $$;
+
+CREATE TABLE autonomy.profiles (
+  account_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  -- On only by a person's act on this employee, by name.
+  enabled boolean NOT NULL DEFAULT false,
+  mode text NOT NULL DEFAULT 'observe' CHECK (mode IN ('observe', 'recommend', 'internal', 'governed_external')),
+  background_allowed boolean NOT NULL DEFAULT false,
+  review_first boolean NOT NULL DEFAULT true,
+  reads_today boolean NOT NULL DEFAULT false,
+  timezone text NOT NULL CHECK (length(timezone) BETWEEN 1 AND 64),
+  -- Local days (1 Monday .. 7 Sunday) and local times of day; until before from: over midnight.
+  working_days smallint[] NOT NULL CHECK (cardinality(working_days) BETWEEN 1 AND 7 AND working_days <@ ARRAY[1, 2, 3, 4, 5, 6, 7]::smallint[]),
+  working_from text CHECK (working_from ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  working_until text CHECK (working_until ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  quiet_from text CHECK (quiet_from ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  quiet_until text CHECK (quiet_until ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  days_off date[] NOT NULL DEFAULT '{}' CHECK (cardinality(days_off) <= 60),
+  concurrent_runs integer NOT NULL DEFAULT 1 CHECK (concurrent_runs BETWEEN 1 AND 3),
+  hourly_runs integer NOT NULL CHECK (hourly_runs BETWEEN 1 AND 60),
+  daily_runs integer NOT NULL CHECK (daily_runs BETWEEN 1 AND 200),
+  daily_minutes integer NOT NULL CHECK (daily_minutes BETWEEN 10 AND 1440),
+  retry_attempts integer NOT NULL CHECK (retry_attempts BETWEEN 0 AND 5),
+  revision_cycles integer NOT NULL CHECK (revision_cycles BETWEEN 0 AND 5),
+  effective_from timestamptz,
+  expires_at timestamptz,
+  paused_at timestamptz,
+  -- Null while paused: until somebody resumes it.
+  pause_until timestamptz,
+  pause_reason text CHECK (length(pause_reason) <= 300),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  updated_by text NOT NULL CHECK (length(updated_by) BETWEEN 1 AND 200),
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  PRIMARY KEY (account_id, employee_id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  CONSTRAINT profile_hours CHECK (
+    (working_from IS NULL) = (working_until IS NULL) AND (working_from IS NULL OR working_from <> working_until)
+    AND (quiet_from IS NULL) = (quiet_until IS NULL) AND (quiet_from IS NULL OR quiet_from <> quiet_until)),
+  CONSTRAINT profile_runs CHECK (hourly_runs <= daily_runs),
+  CONSTRAINT profile_ends_after_it_begins CHECK (effective_from IS NULL OR expires_at IS NULL OR expires_at > effective_from),
+  CONSTRAINT profile_pause CHECK ((paused_at IS NULL) = (pause_reason IS NULL) AND (paused_at IS NOT NULL OR pause_until IS NULL))
+);
+CREATE TRIGGER profiles_account_fixed BEFORE UPDATE ON autonomy.profiles FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- The profile as each act left it: who did what, and what it was set to then.
+CREATE TABLE autonomy.profile_revisions (
+  account_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  version integer NOT NULL CHECK (version >= 1),
+  act text NOT NULL CHECK (act IN ('saved', 'enabled', 'disabled', 'paused', 'resumed', 'left')),
+  enabled boolean NOT NULL,
+  settings jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object' AND octet_length(settings::text) <= 16384),
+  reason text NOT NULL DEFAULT '' CHECK (length(reason) <= 300),
+  changed_by text NOT NULL CHECK (length(changed_by) BETWEEN 1 AND 200),
+  changed_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, employee_id, version),
+  FOREIGN KEY (account_id, employee_id) REFERENCES autonomy.profiles (account_id, employee_id)
+);
+
+CREATE TABLE autonomy.responsibilities (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  -- Whose it is.
+  employee_id uuid NOT NULL,
+  state text NOT NULL CHECK (state IN ('draft', 'disabled', 'enabled', 'paused', 'retired')),
+  paused_at timestamptz,
+  paused_until timestamptz,
+  pause_reason text CHECK (length(pause_reason) <= 300),
+  -- Its revision in force, and what of that revision is asked for without reading it.
+  revision integer NOT NULL CHECK (revision >= 1),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  kind text NOT NULL CHECK (length(kind) BETWEEN 1 AND 40),
+  trigger_kind text NOT NULL CHECK (trigger_kind IN ('time', 'event', 'condition', 'manual')),
+  priority smallint NOT NULL CHECK (priority BETWEEN 0 AND 9),
+  critical boolean NOT NULL,
+  expires_at timestamptz,
+  copied_from uuid,
+  template text CHECK (length(template) BETWEEN 2 AND 64),
+  -- When it is next looked at (null: nothing will by itself), and who is looking now: whoever comes after look_until takes
+  -- over from whoever did not come back.
+  next_look_at timestamptz,
+  looked_at timestamptz,
+  look_token uuid,
+  look_until timestamptz,
+  created_by text NOT NULL CHECK (length(created_by) BETWEEN 1 AND 200),
+  created_at timestamptz NOT NULL,
+  updated_by text NOT NULL CHECK (length(updated_by) BETWEEN 1 AND 200),
+  updated_at timestamptz NOT NULL,
+  retired_at timestamptz,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, copied_from) REFERENCES autonomy.responsibilities (account_id, id),
+  CONSTRAINT responsibility_pause CHECK ((state = 'paused') = (paused_at IS NOT NULL) AND (paused_at IS NULL) = (pause_reason IS NULL) AND (paused_at IS NOT NULL OR paused_until IS NULL)),
+  CONSTRAINT responsibility_retired CHECK ((state = 'retired') = (retired_at IS NOT NULL)),
+  -- What is not switched on is never looked at.
+  CONSTRAINT responsibility_looks CHECK (next_look_at IS NULL OR state IN ('enabled', 'paused')),
+  CONSTRAINT responsibility_looker CHECK ((look_token IS NULL) = (look_until IS NULL))
+);
+-- What is due, and nothing else: an employee who is off has no row here, and costs nothing.
+CREATE INDEX responsibilities_due ON autonomy.responsibilities (next_look_at) WHERE next_look_at IS NOT NULL;
+CREATE INDEX responsibilities_by_employee ON autonomy.responsibilities (account_id, employee_id, created_at);
+CREATE INDEX responsibilities_copied ON autonomy.responsibilities (account_id, copied_from) WHERE copied_from IS NOT NULL;
+CREATE TRIGGER responsibilities_account_fixed BEFORE UPDATE ON autonomy.responsibilities FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE autonomy.responsibility_revisions (
+  account_id uuid NOT NULL,
+  responsibility_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  -- Whose it was then.
+  employee_id uuid NOT NULL,
+  document jsonb NOT NULL CHECK (jsonb_typeof(document) = 'object' AND octet_length(document::text) <= 65536),
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  -- Whether a yes to the one before did not cover it: it changed what may be reached or done, or whose it is.
+  material boolean NOT NULL,
+  created_by text NOT NULL CHECK (length(created_by) BETWEEN 1 AND 200),
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, responsibility_id, revision),
+  FOREIGN KEY (account_id, responsibility_id) REFERENCES autonomy.responsibilities (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id)
+);
+
+-- A person's yes to one revision of a responsibility of one employee: what its work may use and do, until when. One is in
+-- force at a time; it only ever ends.
+CREATE TABLE autonomy.authorizations (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  responsibility_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  revision integer NOT NULL,
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  actions text[] NOT NULL,
+  scope jsonb NOT NULL CHECK (jsonb_typeof(scope) = 'object' AND octet_length(scope::text) <= 32768),
+  granted_by text NOT NULL CHECK (length(granted_by) BETWEEN 1 AND 200),
+  granted_at timestamptz NOT NULL,
+  expires_at timestamptz CHECK (expires_at > granted_at),
+  ended_at timestamptz,
+  ended_by text CHECK (length(ended_by) BETWEEN 1 AND 200),
+  end_reason text CHECK (length(end_reason) BETWEEN 1 AND 300),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, responsibility_id, revision) REFERENCES autonomy.responsibility_revisions (account_id, responsibility_id, revision),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  CHECK ((ended_at IS NULL) = (ended_by IS NULL) AND (ended_at IS NULL) = (end_reason IS NULL))
+);
+CREATE UNIQUE INDEX authorizations_one_in_force ON autonomy.authorizations (account_id, responsibility_id) WHERE ended_at IS NULL;
+CREATE INDEX authorizations_by_responsibility ON autonomy.authorizations (account_id, responsibility_id, granted_at DESC);
+CREATE FUNCTION autonomy.authorization_only_ends() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.ended_at IS NOT NULL OR NEW.ended_at IS NULL
+     OR (to_jsonb(NEW) - ARRAY['ended_at', 'ended_by', 'end_reason']) <> (to_jsonb(OLD) - ARRAY['ended_at', 'ended_by', 'end_reason']) THEN
+    RAISE EXCEPTION 'an authorization never changes: it ends, once' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER authorizations_only_end BEFORE UPDATE ON autonomy.authorizations FOR EACH ROW EXECUTE FUNCTION autonomy.authorization_only_ends();
+
+-- One subject in one round of it, as one responsibility found it: the same again is this row.
+CREATE TABLE autonomy.occurrences (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  responsibility_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  -- The revision it is looked at by.
+  revision integer NOT NULL,
+  subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 300),
+  round text NOT NULL CHECK (length(round) BETWEEN 1 AND 120),
+  -- What happened (an event of the contract's list), or that a time came, a condition became true, a person asked.
+  what text NOT NULL CHECK (length(what) BETWEEN 1 AND 60),
+  work_type text CHECK (length(work_type) BETWEEN 1 AND 40),
+  title text NOT NULL CHECK (length(title) BETWEEN 1 AND 300),
+  url text CHECK (length(url) BETWEEN 1 AND 1000),
+  -- The few plain facts its rules read, never what a source said in full.
+  facts jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(facts) = 'object' AND octet_length(facts::text) <= 16384),
+  -- Where it was found: the source, and the entry of that source's own journal.
+  source text NOT NULL CHECK (length(source) BETWEEN 1 AND 80),
+  entry text CHECK (length(entry) BETWEEN 1 AND 200),
+  correlation_id text NOT NULL CHECK (length(correlation_id) BETWEEN 1 AND 200),
+  causal_depth integer NOT NULL CHECK (causal_depth BETWEEN 0 AND 100),
+  state text NOT NULL CHECK (state IN ('DISCOVERED', 'EVALUATING', 'NO_ACTION', 'DEFERRED', 'WAITING_APPROVAL', 'READY', 'DISPATCHING', 'LINKED', 'BLOCKED', 'SUPERSEDED', 'CANCELLED')),
+  decision text CHECK (decision IN ('CREATE_NEW_WORK', 'LINK_EXISTING_WORK', 'JOIN_EXISTING_WORK', 'REQUEST_REVIEW', 'DEFER', 'IGNORE_DUPLICATE', 'ESCALATE_CONFLICT', 'NO_ACTION')),
+  reason_code text CHECK (length(reason_code) BETWEEN 1 AND 60),
+  reason text CHECK (length(reason) BETWEEN 1 AND 500),
+  failure text CHECK (failure IN ('TRANSIENT', 'PERMANENT', 'AUTHORIZATION', 'RESOURCE', 'STALE_INPUT', 'HUMAN_DECISION', 'EXTERNAL_UNKNOWN', 'VERIFICATION')),
+  -- When it is taken up next (null: not by itself). While somebody has it in hand, when that ends: whoever comes after
+  -- takes over from whoever did not come back.
+  due_at timestamptz,
+  taken_by uuid,
+  tries integer NOT NULL DEFAULT 0 CHECK (tries >= 0),
+  authorization_id uuid,
+  approval_id text,
+  mission_id uuid,
+  -- When its own mission was begun (null: none was, or the work was there before): what limits count.
+  began_at timestamptz,
+  found_at timestamptz NOT NULL,
+  settled_at timestamptz,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  CONSTRAINT occurrence_once UNIQUE (account_id, responsibility_id, subject, round),
+  FOREIGN KEY (account_id, responsibility_id, revision) REFERENCES autonomy.responsibility_revisions (account_id, responsibility_id, revision),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, authorization_id) REFERENCES autonomy.authorizations (account_id, id),
+  FOREIGN KEY (account_id, approval_id) REFERENCES governance.approvals (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  CONSTRAINT occurrence_in_hand CHECK ((state IN ('EVALUATING', 'DISPATCHING')) = (taken_by IS NOT NULL)),
+  CONSTRAINT occurrence_settled CHECK ((state IN ('NO_ACTION', 'LINKED', 'SUPERSEDED', 'CANCELLED')) = (settled_at IS NOT NULL) AND (settled_at IS NULL OR due_at IS NULL)),
+  CONSTRAINT occurrence_goes_on CHECK (state NOT IN ('DISCOVERED', 'EVALUATING', 'DEFERRED', 'READY', 'DISPATCHING') OR due_at IS NOT NULL),
+  CONSTRAINT occurrence_reason CHECK ((reason_code IS NULL) = (reason IS NULL) AND (state NOT IN ('NO_ACTION', 'DEFERRED', 'WAITING_APPROVAL', 'BLOCKED', 'SUPERSEDED', 'CANCELLED') OR reason_code IS NOT NULL)),
+  CONSTRAINT occurrence_failure CHECK ((state = 'BLOCKED') = (failure IS NOT NULL)),
+  CONSTRAINT occurrence_work CHECK ((state <> 'LINKED' OR mission_id IS NOT NULL) AND (began_at IS NULL OR mission_id IS NOT NULL) AND (state NOT IN ('READY', 'DISPATCHING') OR authorization_id IS NOT NULL)),
+  CONSTRAINT occurrence_approval CHECK (state <> 'WAITING_APPROVAL' OR approval_id IS NOT NULL)
+);
+CREATE INDEX occurrences_due ON autonomy.occurrences (due_at) WHERE due_at IS NOT NULL;
+CREATE INDEX occurrences_open ON autonomy.occurrences (account_id, employee_id) WHERE settled_at IS NULL;
+CREATE INDEX occurrences_by_employee ON autonomy.occurrences (account_id, employee_id, found_at DESC, id);
+CREATE INDEX occurrences_by_responsibility ON autonomy.occurrences (account_id, responsibility_id, found_at DESC, id);
+CREATE INDEX occurrences_begun ON autonomy.occurrences (account_id, employee_id, began_at) WHERE began_at IS NOT NULL;
+CREATE INDEX occurrences_by_mission ON autonomy.occurrences (account_id, mission_id) WHERE mission_id IS NOT NULL;
+CREATE INDEX occurrences_by_approval ON autonomy.occurrences (account_id, approval_id) WHERE approval_id IS NOT NULL;
+CREATE TRIGGER occurrences_account_fixed BEFORE UPDATE ON autonomy.occurrences FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- Who has the work about one subject, for one purpose: one at a time in the whole company, and once for each round of it.
+CREATE TABLE autonomy.claims (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 300),
+  purpose text NOT NULL CHECK (length(purpose) BETWEEN 1 AND 120),
+  round text NOT NULL CHECK (length(round) BETWEEN 1 AND 120),
+  occurrence_id uuid NOT NULL,
+  responsibility_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  mission_id uuid NOT NULL,
+  state text NOT NULL CHECK (state IN ('held', 'done', 'let_go')),
+  claimed_at timestamptz NOT NULL,
+  ended_at timestamptz,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, occurrence_id) REFERENCES autonomy.occurrences (account_id, id),
+  FOREIGN KEY (account_id, responsibility_id) REFERENCES autonomy.responsibilities (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  CHECK ((state = 'held') = (ended_at IS NULL))
+);
+CREATE UNIQUE INDEX claims_one_at_work ON autonomy.claims (account_id, subject, purpose) WHERE state = 'held';
+CREATE UNIQUE INDEX claims_once_a_round ON autonomy.claims (account_id, subject, purpose, round) WHERE state IN ('held', 'done');
+CREATE INDEX claims_by_mission ON autonomy.claims (account_id, mission_id);
+CREATE INDEX claims_by_occurrence ON autonomy.claims (account_id, occurrence_id);
+
+-- What was decided about an occurrence, when, by what, and why: one row for each step it took.
+CREATE TABLE autonomy.decisions (
+  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  account_id uuid NOT NULL,
+  occurrence_id uuid NOT NULL,
+  responsibility_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  revision integer NOT NULL,
+  from_state text CHECK (length(from_state) <= 20),
+  to_state text NOT NULL CHECK (length(to_state) BETWEEN 1 AND 20),
+  decision text CHECK (length(decision) <= 30),
+  reason_code text CHECK (length(reason_code) BETWEEN 1 AND 60),
+  reason text CHECK (length(reason) BETWEEN 1 AND 500),
+  -- What it rests on, by name: a policy decision, an approval, a mission, a number that was over its limit.
+  evidence jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(evidence) = 'object' AND octet_length(evidence::text) <= 8192),
+  by_kind text NOT NULL CHECK (by_kind IN ('system', 'person', 'employee')),
+  by_id text CHECK (length(by_id) BETWEEN 1 AND 200),
+  at timestamptz NOT NULL,
+  FOREIGN KEY (account_id, occurrence_id) REFERENCES autonomy.occurrences (account_id, id),
+  FOREIGN KEY (account_id, responsibility_id) REFERENCES autonomy.responsibilities (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id)
+);
+CREATE INDEX decisions_by_occurrence ON autonomy.decisions (account_id, occurrence_id, seq);
+CREATE INDEX decisions_by_employee ON autonomy.decisions (account_id, employee_id, seq DESC);
+
+-- The company's emergency stop: while it holds, nobody looks for work or begins any by itself. No row: it does not.
+CREATE TABLE autonomy.stops (
+  account_id uuid PRIMARY KEY REFERENCES app.accounts (id),
+  stopped_at timestamptz,
+  stopped_by text CHECK (length(stopped_by) BETWEEN 1 AND 200),
+  reason text NOT NULL DEFAULT '' CHECK (length(reason) <= 300),
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  CHECK ((stopped_at IS NULL) = (stopped_by IS NULL))
+);
+
+-- A decision is kept for at least as long as anybody asks what happened this month.
+DO $$
+DECLARE
+  kept record;
+BEGIN
+  FOR kept IN SELECT * FROM (VALUES
+    ('profile_revisions', true, 'NOT workforce.company_deleting(OLD.account_id)'),
+    ('responsibility_revisions', true, 'NOT workforce.company_deleting(OLD.account_id)'),
+    ('authorizations', false, 'NOT workforce.company_deleting(OLD.account_id)'),
+    ('decisions', true, 'OLD.at > now() - interval ''30 days'' AND NOT workforce.company_deleting(OLD.account_id)')
+  ) AS t (place, fixed, unless)
+  LOOP
+    IF kept.fixed THEN
+      EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE ON autonomy.%I FOR EACH ROW EXECUTE FUNCTION autonomy.never_changes()', kept.place || '_fixed', kept.place);
+    END IF;
+    EXECUTE format('CREATE TRIGGER %I BEFORE DELETE ON autonomy.%I FOR EACH ROW WHEN (%s) EXECUTE FUNCTION autonomy.never_changes()', kept.place || '_kept', kept.place, kept.unless);
+  END LOOP;
+END $$;
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -6215,5 +6532,10 @@ ALTER TABLE workforce.assignments
     version: 32,
     name: "company_deletion",
     sql: COMPANY_DELETION,
+  },
+  {
+    version: 33,
+    name: "employee_autonomy",
+    sql: EMPLOYEE_AUTONOMY,
   },
 ];

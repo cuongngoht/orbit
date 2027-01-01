@@ -99,9 +99,9 @@ passed the rules, once per revision of it.
 
 An employee holds one assignment until a person accepts it. This is a promise the database keeps, and much rests on it.
 Self-started work under the same promise would wait behind everything its owner has not looked at yet, and worse, would make
-what its owner gives wait behind *it*. So such an assignment is **apart**: it takes no reservation, and the database holds
-at most one of them at work per employee. Admission's rule, one attempt of an employee at a time, covers both, and what
-somebody gave goes first.
+what its owner gives wait behind *it*. So such an assignment is **apart**: it takes no reservation. How many of them an
+employee has at work is a limit of their profile (one, unless said otherwise), counted while the profile is held, before
+another begins. Admission's rule, one attempt of an employee at a time, covers both, and what somebody gave goes first.
 
 Its work tree is a copy of the desk that is never published back. What it made is in the hand-in, which a person decides
 on; a desk that changed under somebody's own work by something nobody asked for would be a surprise. Parts a manager gives

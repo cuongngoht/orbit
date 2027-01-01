@@ -30,7 +30,12 @@ const COMPANY_INCIDENT = "(employee_id IS NOT NULL OR assignment_id IS NOT NULL 
 const COMPANY_SUBJECT = "subject LIKE 'orbit:%' AND NOT EXISTS (SELECT 1 FROM governance.approvals a WHERE a.account_id = $1 AND subject = 'orbit:approval:' || a.id)";
 
 export const COMPANY_TABLES: readonly Removal[] = [
+  ...pieces("autonomy.decisions", "autonomy.claims", "autonomy.occurrences", "autonomy.authorizations", "autonomy.responsibility_revisions"),
+  together("autonomy.responsibilities"),
   ...pieces(
+    "autonomy.profile_revisions",
+    "autonomy.profiles",
+    "autonomy.stops",
     "automation.grant_revisions",
     "automation.trigger_executions",
     "db_intelligence.attestations",

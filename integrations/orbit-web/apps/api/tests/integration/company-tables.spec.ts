@@ -109,10 +109,12 @@ describe("a company's rows, and the account's", () => {
     const kept = (await db.query(
       `SELECT tgrelid::regclass::text AS t, pg_get_triggerdef(oid) AS d FROM pg_trigger WHERE NOT tgisinternal AND pg_get_triggerdef(oid) LIKE '%company_deleting%' ORDER BY 1`,
     )).map((r) => ({ table: whole(String(r.t)), def: String(r.d) }));
-    assert.equal(kept.length, 17);
+    assert.equal(kept.length, 21);
     const removable = new Set(steps.map((s) => s.table));
+    // (Why an employee's own work began, or did not, is let go of with age too: autonomy-persistence.spec.ts.)
+    const AGED = ["autonomy.decisions"];
     for (const k of kept) {
-      assert.match(k.def, /BEFORE DELETE ON .* FOR EACH ROW WHEN \(\(NOT (workforce\.)?company_deleting\(old\.account_id\)\)\)/, k.table);
+      assert.match(k.def, AGED.includes(k.table) ? /BEFORE DELETE ON .* FOR EACH ROW WHEN .* AND \(NOT (workforce\.)?company_deleting\(old\.account_id\)\)/ : /BEFORE DELETE ON .* FOR EACH ROW WHEN \(\(NOT (workforce\.)?company_deleting\(old\.account_id\)\)\)/, k.table);
       assert.ok(removable.has(k.table), `${k.table} is the company's`);
     }
     // No other table of the company's refuses a DELETE.

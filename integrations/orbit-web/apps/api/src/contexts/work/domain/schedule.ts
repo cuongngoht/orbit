@@ -31,7 +31,7 @@ function formatter(zone: string): Intl.DateTimeFormat {
 }
 
 // The wall clock of `zone` at an instant, as if it were UTC (milliseconds).
-function wallAt(zone: string, utc: number): number {
+export function wallAt(zone: string, utc: number): number {
   const parts = Object.fromEntries(formatter(zone).formatToParts(new Date(utc)).map((p) => [p.type, p.value]));
   return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour) % 24, Number(parts.minute), Number(parts.second));
 }
@@ -56,21 +56,24 @@ export function instantOf(zone: string, w: Wall): number {
   return hi;
 }
 
+// A day of the local calendar.
+export type Day = { y: number; m: number; d: number };
+
 // The local calendar date of an instant in `zone`.
-function dateIn(zone: string, utc: number): { y: number; m: number; d: number } {
+export function dateIn(zone: string, utc: number): Day {
   const w = new Date(wallAt(zone, utc));
   return { y: w.getUTCFullYear(), m: w.getUTCMonth() + 1, d: w.getUTCDate() };
 }
 
 const pad = (n: number, w = 2): string => String(n).padStart(w, "0");
-const iso = (y: number, m: number, d: number): string => `${pad(y, 4)}-${pad(m)}-${pad(d)}`;
-const addDays = (y: number, m: number, d: number, n: number): { y: number; m: number; d: number } => {
+export const iso = (y: number, m: number, d: number): string => `${pad(y, 4)}-${pad(m)}-${pad(d)}`;
+export const addDays = (y: number, m: number, d: number, n: number): Day => {
   const t = new Date(Date.UTC(y, m - 1, d) + n * DAY);
   return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() };
 };
 const lastDay = (y: number, m: number): number => new Date(Date.UTC(y, m, 0)).getUTCDate();
 // ISO weekday: 1 Monday .. 7 Sunday.
-const weekday = (y: number, m: number, d: number): number => ((new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7) + 1;
+export const weekday = (y: number, m: number, d: number): number => ((new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7) + 1;
 
 function isoWeek(y: number, m: number, d: number): { year: number; week: number } {
   const t = new Date(Date.UTC(y, m - 1, d));
@@ -115,7 +118,6 @@ export function periodOf(rule: ScheduleRule, y: number, m: number, d: number): {
   return { key: `${pad(pq.y, 4)}-Q${pq.q + 1}`, start: iso(pq.y, first, 1), end: iso(pq.y, first + 2, lastDay(pq.y, first + 2)) };
 }
 
-type Day = { y: number; m: number; d: number };
 const dayKey = (day: Day): number => Date.UTC(day.y, day.m - 1, day.d);
 const dueOn = (rule: ScheduleRule, day: Day): number => instantOf(rule.timezone, { ...day, h: hourOf(rule.localTime), mi: minuteOf(rule.localTime) });
 

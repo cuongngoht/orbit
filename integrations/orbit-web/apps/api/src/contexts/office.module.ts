@@ -262,6 +262,10 @@ import { ProviderEffectDriver } from "./factory/infrastructure/provider-effect.d
 import { PullRequestHosts } from "./factory/infrastructure/pull-request.hosts.js";
 import { FactoryController } from "./factory/presentation/factory.controller.js";
 import { PULL_REVIEWS } from "./automation/application/pull-reviews.port.js";
+import { ClaimsRepository } from "./autonomy/infrastructure/claims.repository.js";
+import { OccurrencesRepository } from "./autonomy/infrastructure/occurrences.repository.js";
+import { AutonomyProfilesRepository } from "./autonomy/infrastructure/profiles.repository.js";
+import { ResponsibilitiesRepository } from "./autonomy/infrastructure/responsibilities.repository.js";
 import { ReviewStanding } from "./pull-reviews/application/review-standing.js";
 import { ReviewAccess } from "./pull-reviews/application/review-access.js";
 import { ReviewChecks } from "./pull-reviews/application/review-checks.js";
@@ -560,6 +564,11 @@ const PROVIDERS: Provider[] = [
   // performance (0.8.2, P7): live company, department and employee performance measures governed by performance.read.
   PerformanceReader,
   PerformanceService,
+  // autonomy (0.9.1, ADR 0069): whether an employee may begin work by itself, what it looks after, and what it found.
+  AutonomyProfilesRepository,
+  ResponsibilitiesRepository,
+  OccurrencesRepository,
+  ClaimsRepository,
   // objectives (0.8.2, P8): company and department OKRs, key results, periodic/manual evaluations, and governed work proposals.
   ObjectivesRepository,
   ObjectiveEvaluator,

@@ -70,11 +70,14 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     assert.deepEqual(problems, []);
   });
 
-  test("what a record of automation, the Enterprise API, email, delivery, an employee's experience, objectives or Orbit Today names of its account -- an approval, a department, a template revision, a connection, a destination's revision, a hand-in too -- is tied to it by a key that starts with account_id", async () => {
+  test("what a record of automation, the Enterprise API, email, delivery, an employee's experience, objectives, Orbit Today or an employee's autonomy names of its account -- an approval, a department, a template revision, a connection, a destination's revision, a hand-in too -- is tied to it by a key that starts with account_id", async () => {
     // What names no row of Orbit Web's: a sender's own ids, a policy decision (kept in the audit chain), and a mail
     // provider's own ids for a message, a thread or a folder, or a Message-ID; a request's own correlation. And a mailbox
-    // sign-in's browser session, which is never followed: the finish matches it to the caller's own session.
+    // sign-in's browser session, which is never followed: the finish matches it to the caller's own session. And who decided
+    // something about an occurrence, a person's sign-in or an employee.
     const NAMES_NO_ROW = new Set([
+      "autonomy.decisions.by_id",
+      "autonomy.occurrences.correlation_id",
       "automation.incoming_events.correlation_id",
       "automation.incoming_events.external_event_id",
       "automation.trigger_executions.decision_id",
@@ -100,7 +103,7 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     const columns = await db.query(
       `SELECT c.table_schema AS s, c.table_name AS t, c.column_name AS col FROM information_schema.columns c
          JOIN information_schema.tables x ON x.table_schema = c.table_schema AND x.table_name = c.table_name AND x.table_type = 'BASE TABLE'
-        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery', 'intelligence', 'objectives', 'records', 'factory', 'db_intelligence', 'today', 'pull_reviews', 'teams') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
+        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery', 'intelligence', 'objectives', 'records', 'factory', 'db_intelligence', 'today', 'pull_reviews', 'teams', 'autonomy') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
         ORDER BY 1, 2, 3`,
     );
     assert.ok(columns.length > 10, String(columns.length));
@@ -160,11 +163,23 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
       const account = randomUUID();
       await at.query("INSERT INTO app.accounts (id, kind, display_name, company_name, contact_email, timezone, locale, status, created_at, updated_at) VALUES ($1, 'customer', 'Kept', 'Kept Ltd', NULL, 'UTC', 'en', 'active', now(), now())", [account]);
       await at.query("INSERT INTO workforce.offices (id, account_id, name, defaults, created_by, created_at, updated_at) VALUES (gen_random_uuid(), $1, 'Kept Ltd', '{}', 'owner:x', now(), now())", [account]);
+      const department = randomUUID();
+      const people = ["CEO", "Manager", "Employee"].map((name) => ({ name, id: randomUUID() }));
+      await at.query("INSERT INTO workforce.departments (id, account_id, name, position, created_at, updated_at) VALUES ($1, $2, 'Engineering', 0, now(), now())", [department, account]);
+      for (const e of people) await at.query("INSERT INTO workforce.employees (id, account_id, name, kind, department_id, employment, profile_revision, resource_revision, created_by, created_at, updated_at) VALUES ($1, $2, $3, 'permanent', $4, 'active', 1, 1, 'owner:x', now(), now())", [e.id, account, e.name, e.name === "CEO" ? null : department]);
+      for (const [role, e] of [["ceo", people[0]], ["manager", people[1]]] as const) await at.query("INSERT INTO workforce.appointments (id, account_id, role, department_id, employee_id, state, slot_revision, appointed_by, appointed_at, updated_at) VALUES (gen_random_uuid(), $1, $2, $3, $4, 'active', 1, 'owner:x', now(), now())", [account, role, role === "ceo" ? null : department, e?.id ?? null]);
+      const held = () => at.query("SELECT e.*, a.role, a.state AS appointed FROM workforce.employees e LEFT JOIN workforce.appointments a ON a.account_id = e.account_id AND a.employee_id = e.id WHERE e.account_id = $1 ORDER BY e.name", [account]);
+      const before = await held();
       const applied = await at.query("SELECT * FROM orbit.schema_migrations ORDER BY version");
       assert.equal((await migrate(at)).version, MIGRATIONS.length);
       await verifySchema(at);
       assert.deepEqual((await at.query("SELECT * FROM orbit.schema_migrations ORDER BY version")).slice(0, V090), applied, "what was applied stays as it was recorded");
       assert.deepEqual(await at.one("SELECT a.display_name, o.name, o.deletion_id FROM app.accounts a JOIN workforce.offices o ON o.account_id = a.id WHERE a.id = $1", [account]), { display_name: "Kept", name: "Kept Ltd", deletion_id: null });
+      // Whoever worked there works there as before, and nobody begins anything by themselves: there is no profile, no
+      // responsibility and no yes to one.
+      assert.deepEqual(await held(), before);
+      assert.equal(before.length, 3);
+      for (const t of ["profiles", "responsibilities", "authorizations", "occurrences"]) assert.equal(Number((await at.one(`SELECT count(*) AS n FROM autonomy.${t}`))?.n), 0, t);
       // The same database, whichever way it was come by: every column, constraint, index, trigger and function.
       const shape = async (d: Db) => ({
         columns: await d.query("SELECT table_schema AS s, table_name AS t, column_name AS c, data_type AS k, is_nullable AS n, column_default AS d FROM information_schema.columns WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2, 3"),

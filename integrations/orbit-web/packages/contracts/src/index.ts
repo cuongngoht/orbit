@@ -65,3 +65,6 @@ export * from "./executive-day.js";
 export * from "./pull-reviews.js";
 export * from "./activity.js";
 export * from "./company-deletion.js";
+export * from "./autonomy.js";
+export * from "./responsibilities.js";
+export * from "./occurrences.js";

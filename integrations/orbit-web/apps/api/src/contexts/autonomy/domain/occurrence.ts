@@ -1,0 +1,133 @@
+// THE STATES OF AN OCCURRENCE, AND THE ONLY WAYS BETWEEN THEM (pure). One table says what may follow what, who may say so
+// and what has to be shown for it; whatever is not in it is refused. What it says of each step:
+//
+//   from       the states it may be in before (none: it is found)
+//   by         `sweep`: the one sweep, which holds it · `person`: the owner's own act · `system`: what follows from
+//              something else that happened (its employee left, it was changed, an approval ended)
+//   shows      what the step has to bring with it, or it is refused
+//   recorded   whether a decision row is written for it (having something in hand for a moment is none)
+//
+// A step said again changes nothing: an occurrence is saved against the version it was read at, and only whoever has it in
+// hand may move it on. Having it in hand ends by itself (`dueAt`), so whoever did not come back blocks nobody.
+import { isSettledOccurrence, type AutonomyOccurrenceState, type FailureClass, type WorkDecision } from "@orbit-web/contracts";
+import { conflictWith } from "../../shared/domain.js";
+
+export type OccurrenceFacts = Record<string, string | number | boolean | null | string[]>;
+
+export interface Found {
+  subject: string;
+  round: string;
+  what: string;
+  workType: string | null;
+  title: string;
+  url: string | null;
+  facts: OccurrenceFacts;
+  source: string;
+  entry: string | null;
+  correlationId: string;
+  causalDepth: number;
+}
+
+export interface Occurrence extends Found {
+  id: string;
+  responsibilityId: string;
+  employeeId: string;
+  revision: number;
+  state: AutonomyOccurrenceState;
+  decision: WorkDecision | null;
+  reason: { code: string; words: string } | null;
+  failure: FailureClass | null;
+  dueAt: string | null;
+  takenBy: string | null;
+  tries: number;
+  authorizationId: string | null;
+  approvalId: string | null;
+  missionId: string | null;
+  beganAt: string | null;
+  foundAt: string;
+  settledAt: string | null;
+  updatedAt: string;
+  version: number;
+}
+
+export type Mover = "sweep" | "person" | "system";
+type Shown = "reason" | "due" | "hand" | "failure" | "authorization" | "approval" | "mission";
+
+interface Step {
+  from: readonly AutonomyOccurrenceState[];
+  by: readonly Mover[];
+  shows: readonly Shown[];
+  recorded: boolean;
+}
+
+const OPEN: readonly AutonomyOccurrenceState[] = ["DISCOVERED", "EVALUATING", "DEFERRED", "WAITING_APPROVAL", "READY", "DISPATCHING", "BLOCKED"];
+
+export const STEPS: Record<AutonomyOccurrenceState, Step> = {
+  DISCOVERED: { from: [], by: ["sweep", "person"], shows: [], recorded: true },
+  // (From itself, and from DISPATCHING: whoever had it in hand did not come back. A mission is made in one transaction
+  // with the step that says so, so an occurrence that says none has none.)
+  EVALUATING: { from: ["DISCOVERED", "EVALUATING", "DISPATCHING", "DEFERRED", "BLOCKED", "WAITING_APPROVAL"], by: ["sweep"], shows: ["hand"], recorded: false },
+  NO_ACTION: { from: ["EVALUATING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["reason"], recorded: true },
+  DEFERRED: { from: ["EVALUATING", "READY", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "person", "system"], shows: ["reason", "due"], recorded: true },
+  WAITING_APPROVAL: { from: ["EVALUATING", "DISPATCHING"], by: ["sweep"], shows: ["reason", "authorization", "approval"], recorded: true },
+  READY: { from: ["EVALUATING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["authorization"], recorded: true },
+  DISPATCHING: { from: ["READY"], by: ["sweep"], shows: ["hand", "authorization"], recorded: false },
+  LINKED: { from: ["EVALUATING", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["mission"], recorded: true },
+  BLOCKED: { from: ["EVALUATING", "READY", "DISPATCHING", "WAITING_APPROVAL"], by: ["sweep", "system"], shows: ["reason", "failure"], recorded: true },
+  SUPERSEDED: { from: OPEN, by: ["sweep", "system"], shows: ["reason"], recorded: true },
+  CANCELLED: { from: OPEN, by: ["person", "system"], shows: ["reason"], recorded: true },
+};
+
+// What a step brings with it.
+export interface Shows {
+  decision?: WorkDecision;
+  reason?: { code: string; words: string };
+  failure?: FailureClass;
+  dueAt?: string | null;
+  // Who has it in hand from now on (with `dueAt`: until when).
+  hand?: string;
+  authorizationId?: string;
+  approvalId?: string;
+  missionId?: string;
+  // Whether that mission was made for it.
+  began?: boolean;
+}
+
+const THERE: Record<Shown, (o: Occurrence, s: Shows) => boolean> = {
+  reason: (_, s) => s.reason !== undefined && s.reason.code !== "" && s.reason.words !== "",
+  due: (_, s) => typeof s.dueAt === "string",
+  hand: (_, s) => s.hand !== undefined && typeof s.dueAt === "string",
+  failure: (_, s) => s.failure !== undefined,
+  authorization: (o, s) => (s.authorizationId ?? o.authorizationId) !== null,
+  approval: (_, s) => s.approvalId !== undefined,
+  mission: (_, s) => s.missionId !== undefined,
+};
+
+export const maySay = (from: AutonomyOccurrenceState, to: AutonomyOccurrenceState, by: Mover): boolean => STEPS[to].from.includes(from) && STEPS[to].by.includes(by);
+
+// The occurrence after a step -- or the step's refusal, naming what it lacks. Nothing of the one given is changed.
+export function moved(o: Occurrence, to: AutonomyOccurrenceState, by: Mover, s: Shows, at: string): Occurrence {
+  const step = STEPS[to];
+  if (!maySay(o.state, to, by)) throw conflictWith("invalid_transition", `An occurrence that is ${o.state} cannot become ${to}${step.from.includes(o.state) ? ` by ${by === "person" ? "a person" : `the ${by}`}` : ""}.`, { from: o.state, to, by });
+  const lacks = step.shows.filter((x) => !THERE[x](o, s));
+  if (lacks.length > 0) throw conflictWith("invalid_transition", `An occurrence becomes ${to} only with its ${lacks.join(" and its ")}.`, { from: o.state, to, lacks });
+  const settled = isSettledOccurrence(to);
+  const inHand = to === "EVALUATING" || to === "DISPATCHING";
+  const now = to === "READY" || to === "DISCOVERED" ? at : null;
+  return {
+    ...o,
+    state: to,
+    decision: s.decision ?? (inHand ? o.decision : null),
+    reason: s.reason ?? (inHand ? o.reason : null),
+    failure: to === "BLOCKED" ? (s.failure ?? null) : null,
+    dueAt: settled ? null : (s.dueAt ?? now),
+    takenBy: inHand ? (s.hand ?? null) : null,
+    tries: inHand ? o.tries + 1 : settled || to === "READY" ? 0 : o.tries,
+    authorizationId: s.authorizationId ?? o.authorizationId,
+    approvalId: s.approvalId ?? o.approvalId,
+    missionId: s.missionId ?? o.missionId,
+    beganAt: s.missionId !== undefined && s.began === true ? at : o.beganAt,
+    settledAt: settled ? at : null,
+    updatedAt: at,
+  };
+}

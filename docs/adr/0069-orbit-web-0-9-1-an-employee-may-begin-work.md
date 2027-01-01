@@ -1,0 +1,145 @@
+# ADR 0069 — Orbit Web 0.9.1: an employee may begin work, within what a person gave them
+
+## Status
+
+Accepted (Orbit Web 0.9.1), 2027-01-01, on branch `0.9.1` from `main` at `ad7f34953ebfcb9411aee88bb4461ab403059664`
+(PR #27), after [ADR 0068](0068-orbit-web-0-9-1-a-company-is-deleted-whole.md). Extends
+[ADR 0061](0061-orbit-web-0-8-0.md) (the Office), [ADR 0064](0064-orbit-web-0-8-2-operational-hardening.md) (schedules,
+trigger rules, grants) and [ADR 0067](0067-orbit-web-0-9-0-orbit-today-and-exact-deliveries.md) (Orbit Today, reviews). The
+Orbit plugin is not touched.
+
+The parts, the tables and where each lives are in
+[0.9.1-architecture.md](../../integrations/orbit-web/docs/0.9.1-architecture.md). This record says why.
+
+## Context
+
+An employee of the Office works when somebody gives them work. What exists that begins by itself belongs to the company: a
+schedule makes one mission from fixed words, a trigger rule makes one mission from a template for one event, a review rule
+reviews. None of it is an employee's. Nobody can say "you look after the bugs of this repository", and have it looked after.
+
+What people ask for with "autonomy" is usually taken to be many things: an agent that plans, a loop that never stops, a
+company that runs itself. Taken apart, almost all of it is here already:
+
+| Part | Is it here? |
+|---|---|
+| doing the work, in a sandbox, with tools | yes |
+| what an employee may reach, and what an act needs | yes: access, policy, approvals |
+| handing in, reviewing, accepting, keeping | yes |
+| splitting work, and a lead for it | yes |
+| **beginning, without somebody giving it at that moment** | **no** |
+
+So the release is about one new power, and about everything that could go wrong with it. It can begin too much (again and
+again, for the same thing, for everybody), begin what it may not, take the place of what people asked for, or go on when it
+was told to stop. And it can look safe and not be: a grant that outlives what it was given for, an owner who is away.
+
+## Decision
+
+### To begin is the only thing that is added
+
+Employee Autonomy decides *whether work begins*. It does not do, review, approve, accept or send. What it begins is an
+ordinary mission, made through the one door missions are made through, with its origin said (`responsibility`). It has no
+state machine of its own for work, no policy engine, no scheduler of attempts, no second list of what waits for a person.
+
+### It belongs to an employee, and it is off
+
+There is no switch that makes a company autonomous. Each employee has a profile of their own, a CEO and a manager like
+everybody else, and **no profile means OFF**. So does anything that cannot be read: an unknown mode, a limit out of range,
+a broken date. One function says so and everything asks it. Hiring, a department's template, an import and an upgrade write
+no profile.
+
+### Three acts of a person, each about something they saw
+
+1. **The policy** has two actions. `autonomy.configure` is a person's alone. `autonomy.execute` is asked at every start,
+   and can answer "ask first". An installation that had a policy gets both as an upgrade draft its owner publishes: until
+   then nothing begins.
+2. **The profile** is switched on, in a mode. The mode is a ceiling, never a permission. Beginning without being asked is a
+   consent of its own.
+3. **The responsibility** is switched on. That act makes a *grant* for exactly the revision the person was shown, by its
+   digest: which actions, which sources, which repositories and recipients, how much, until when.
+
+A change of what a responsibility may reach or do ends its grant: what was waiting under the old one is taken back, and it
+stays still until a person switches the new revision on. A change of its words does not. An employee can do none of this,
+for themselves or for another: these commands take a person.
+
+### A grant is asked at the act, not only at the start
+
+The attempt's own binding, which Orbit Web writes and no agent can, says which responsibility it is for. Every act that
+reaches outside already passes one function, `PolicyService.evaluated`. There, and nowhere else, the grant is asked too: an
+act it does not hold is denied (`NO_GRANT`). So a grant taken back stops the next act of work that is already running, and
+no tool has to know about autonomy. It can only make less possible: a "deny" of the company, the department or the
+employee's access stands, and so does "ask first".
+
+### One occurrence, one claim, whoever looks
+
+A responsibility finds the same thing many times: a webhook twice, a webhook and a reading, two servers, a restart. So
+what it finds has a name (the subject, and the revision, round or period of it), unique for that responsibility in the
+database. Two employees who find the same thing are settled by a second name, the subject and the *purpose*: one of them
+has the work, the other is told who has it. Another purpose (one investigates, one verifies) is another work. What a
+person already gave away counts as being done.
+
+The occurrence, its claim and its mission are made in one transaction. A server that stops in the middle leaves none of
+the three, or all.
+
+### Nothing is counted that can be read
+
+A day's starts, the results that wait and the minutes used are read from the occurrences and the runs, while the
+employee's profile row is held. A counter would be a second truth: after a crash it is wrong, and somebody has to give back
+what was never used.
+
+### One sweep for everybody
+
+What is due is a time on a row. One sweep takes a bounded piece of it, fairly between accounts and then employees, each row
+under a lease. An event does not carry work: it moves a time to now, and what happened is read from the journal that has
+it, after a cursor. A burst is one look. A source that fails is never read as "nothing to do".
+
+An employee who is OFF is in no index. Rules decide first, AI is asked only where a responsibility says so, for what
+passed the rules, once per revision of it.
+
+### A place of its own for self-started work
+
+An employee holds one assignment until a person accepts it. This is a promise the database keeps, and much rests on it.
+Self-started work under the same promise would wait behind everything its owner has not looked at yet, and worse, would make
+what its owner gives wait behind *it*. So such an assignment is **apart**: it takes no reservation, and the database holds
+at most one of them at work per employee. Admission's rule, one attempt of an employee at a time, covers both, and what
+somebody gave goes first.
+
+Its work tree is a copy of the desk that is never published back. What it made is in the hand-in, which a person decides
+on; a desk that changed under somebody's own work by something nobody asked for would be a surprise. Parts a manager gives
+their team are ordinary work of that team.
+
+And results do not pile up: a responsibility with too many results that nobody has looked at (3, unless said otherwise)
+waits, and says so.
+
+### A person accepts
+
+Nothing that began by itself is accepted, merged or deployed by itself. A result can be *verified* first, by evidence that
+fits the kind of work and by somebody who did not do it, and sent back at most twice. That is help for the person who
+decides, and never their decision.
+
+## Alternatives
+
+| Instead | Why not |
+|---|---|
+| A loop per employee that thinks about what to do next | It costs when nothing happens, and nobody can say why it did something. A look that finds nothing must cost a row. |
+| Turn schedules and trigger rules into responsibilities | They do what their owners set them up for. An upgrade that changes who may begin what is not an upgrade. |
+| A grant the employee's tools check | Each tool would have to remember. One place that every act passes already exists. |
+| Budgets as counters that are reserved and released | Right only while nothing crashes. |
+| Let self-started work go through the one lane, and let the employee go when it hands in (as reviews do) | It blocks what its owner gives while it works, and a revision waits in the queue. Kept as the way back if the lane of its own had not held. |
+| Let an employee take results in, when verification passes | The word "accepted" would then mean something else for half of the work. |
+| Let the software engineer of the Factory own responsibilities | The Factory takes work only from a requirement a person accepted. This is how it stays so. |
+
+## Consequences
+
+- After an upgrade nothing behaves differently until an owner has done the three acts. The owner has to publish the policy
+  draft before anything begins.
+- A 0.9.0 server does not start on a database 0.9.1 has upgraded. Back it up first.
+- A self-started mission looks like any other in every list, with its origin said, and counts in the same resources.
+- What is not verifiable here is said so: the money a subscription costs, an account that was not connected.
+- Every new table is the company's, and is deleted with it (ADR 0068): a test reads the catalog.
+
+## How it is tested
+
+Rules are pure and tested without a clock. What the database promises is tested against PostgreSQL, with two servers at
+once, a server that stops between two steps, and access that is taken away while work runs. Time is given, so "the owner is
+away for a week" is a test. 160 acceptance cases and eight scenarios through the whole application are listed with what ran
+and what did not in [0.9.1-acceptance.md](../../integrations/orbit-web/docs/0.9.1-acceptance.md).

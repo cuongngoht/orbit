@@ -54,7 +54,7 @@ export class EmployeeQueries {
               EXISTS (SELECT 1 FROM workforce.reservations r WHERE r.account_id = e.account_id AND r.employee_id = e.id)
                 OR EXISTS (SELECT 1 FROM workforce.runs x WHERE x.account_id = e.account_id AND x.employee_id = e.id AND x.state IN ('starting', 'running', 'unknown'))
                 OR EXISTS (SELECT 1 FROM workforce.desk_publications p WHERE p.account_id = e.account_id AND p.employee_id = e.id AND p.state = 'publishing')
-                OR EXISTS (SELECT 1 FROM workforce.assignments a WHERE a.account_id = e.account_id AND a.employee_id = e.id AND a.state = 'COMPLETED'
+                OR EXISTS (SELECT 1 FROM workforce.assignments a WHERE a.account_id = e.account_id AND a.employee_id = e.id AND a.state = 'COMPLETED' AND NOT a.apart
                              AND NOT EXISTS (SELECT 1 FROM workforce.desk_publications p WHERE p.account_id = a.account_id AND p.assignment_id = a.id)) AS busy
        FROM workforce.employees e
        JOIN workforce.sandboxes s ON s.account_id = e.account_id AND s.employee_id = e.id

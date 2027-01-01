@@ -8,7 +8,9 @@ import {
   checkDuplicateResponsibility,
   checkEnableResponsibility,
   checkHandOverResponsibility,
+  checkPreviewResponsibility,
   checkResponsibilityDocument,
+  checkRunResponsibility,
   checkStandingCondition,
   checkTimeRule,
   checkTrigger,
@@ -175,4 +177,16 @@ test("saying yes names what it says yes to, by its digest; nothing else says yes
   assert.ok(!checkDuplicateResponsibility({ enable: true }).ok);
   assert.deepEqual(checkHandOverResponsibility({ employeeId: ID }), { ok: true, value: { employeeId: ID, reason: "" } });
   assert.ok(!checkHandOverResponsibility({ employeeId: "David" }).ok);
+});
+
+test("one is run once by the digest of what it says, as it was read", () => {
+  const digest = "b".repeat(64);
+  assert.deepEqual(checkRunResponsibility({ digest }), { ok: true, value: { digest } });
+  for (const body of [undefined, {}, [], { digest: "B".repeat(64) }, { digest: null }, { digest, document: document() }, { digest, actions: ["email.send"] }]) assert.ok(!checkRunResponsibility(body).ok, JSON.stringify(body));
+});
+
+test("what one would do is asked of what is kept, or of a whole document", () => {
+  for (const body of [undefined, null, {}, { document: null }]) assert.deepEqual(checkPreviewResponsibility(body), { ok: true, value: { document: null } });
+  assert.deepEqual(checkPreviewResponsibility({ document: document() }), { ok: true, value: { document: taken({}) } });
+  for (const body of [[], "x", { document: {} }, { document: document({ kind: "anything" }) }, { document: document(), enable: true }]) assert.ok(!checkPreviewResponsibility(body).ok, JSON.stringify(body).slice(0, 60));
 });

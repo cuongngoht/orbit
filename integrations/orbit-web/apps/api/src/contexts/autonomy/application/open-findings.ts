@@ -1,0 +1,82 @@
+// WHAT BECOMES OF WHAT WAS FOUND, when its responsibility is not what it was (0.9.1, ADR 0069): a person changed it, switched
+// it off, retired it or gave it to somebody else, or its employee left. What is not settled is settled then, in the same
+// transaction, or looked at again under what the responsibility says now. Work that was begun goes on: it is a mission like
+// any other.
+//
+// A yes to one piece of work (a person had it run once) is its own, and ends with that piece. Nobody is asked any more for an
+// approval of what was put aside: the end of the request cannot be one transaction with this (a decision takes an approval
+// first and the account's audit chain after it, and this goes the other way round), so a job left behind here does it. Until
+// then, an approval of what waits no more is refused when it is presented.
+import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
+import { isWorkforceId } from "@orbit-web/contracts";
+import { ApprovalService } from "../../../modules/governance/approvals.service.js";
+import { JobQueue } from "../../shared/infrastructure/jobs.js";
+import { isByHand, type Occurrence } from "../domain/occurrence.js";
+import { reasonOf, type ReasonCode } from "../domain/reasons.js";
+import { OccurrencesRepository, type StepNote } from "../infrastructure/occurrences.repository.js";
+import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
+
+const WITHDRAW_JOB = "autonomy.approval.withdraw";
+
+export interface Since {
+  orbitId: string;
+  // Who did it, and when.
+  by: StepNote["by"] & { id: string };
+  at: string;
+}
+
+@Injectable()
+export class OpenFindings implements OnModuleInit {
+  constructor(
+    @Inject(OccurrencesRepository) private readonly occurrences: OccurrencesRepository,
+    @Inject(ResponsibilitiesRepository) private readonly responsibilities: ResponsibilitiesRepository,
+    @Inject(ApprovalService) private readonly approvals: ApprovalService,
+    @Inject(JobQueue) private readonly jobs: JobQueue,
+  ) {}
+
+  onModuleInit(): void {
+    this.jobs.register({ kind: WITHDRAW_JOB, deadlineMs: 60_000, handle: (job) => this.takeBack(job.accountId, job.payload.occurrenceId, job.payload.approvalId) });
+  }
+
+  // Everything open of a responsibility is over (`which`: of it, only this). Returns how much that was.
+  async end(s: Since, responsibilityId: string, to: "SUPERSEDED" | "CANCELLED", why: ReasonCode, which: (o: Occurrence) => boolean = () => true): Promise<number> {
+    const open = (await this.occurrences.open(s.orbitId, responsibilityId)).filter(which);
+    for (const o of open) await this.putAside(s, o, to, why);
+    return open.length;
+  }
+
+  // What it says changed, and a person said yes to that too: what it found goes on, looked at again -- but what was asked, or
+  // was about to begin, was about what it said before.
+  async again(s: Since, responsibilityId: string): Promise<void> {
+    for (const o of await this.occurrences.open(s.orbitId, responsibilityId)) {
+      if (isByHand(o)) await this.putAside(s, o, "SUPERSEDED", "changed");
+      else if (o.state === "WAITING_APPROVAL" || o.state === "READY") {
+        await this.occurrences.step(s.orbitId, o, "DEFERRED", "system", { decision: "DEFER", reason: reasonOf("changed"), dueAt: s.at }, s.at, { by: s.by });
+        await this.askNoMore(s.orbitId, o);
+      }
+    }
+  }
+
+  // One of them is over, and with it the yes that was to it alone.
+  async over(s: Since, o: Occurrence, to: "SUPERSEDED" | "CANCELLED" | "NO_ACTION", reason: { code: ReasonCode; words: string }): Promise<void> {
+    await this.occurrences.step(s.orbitId, o, to, "system", { reason }, s.at, { by: s.by });
+    if (isByHand(o) && o.authorizationId !== null) await this.responsibilities.endOnce(s.orbitId, o.authorizationId, s.by.id, reason.words.slice(0, 300), s.at);
+  }
+
+  private async putAside(s: Since, o: Occurrence, to: "SUPERSEDED" | "CANCELLED", why: ReasonCode): Promise<void> {
+    await this.over(s, o, to, reasonOf(why));
+    await this.askNoMore(s.orbitId, o);
+  }
+
+  private async askNoMore(orbitId: string, o: Occurrence): Promise<void> {
+    if (o.state === "WAITING_APPROVAL" && o.approvalId !== null) await this.jobs.enqueue(orbitId, WITHDRAW_JOB, o.approvalId, { occurrenceId: o.id, approvalId: o.approvalId });
+  }
+
+  private async takeBack(orbitId: string, occurrenceId: unknown, approvalId: unknown): Promise<undefined> {
+    const o = isWorkforceId(occurrenceId) ? await this.occurrences.get(orbitId, occurrenceId) : null;
+    if (o === null || typeof approvalId !== "string" || (o.state === "WAITING_APPROVAL" && o.approvalId === approvalId)) return undefined;
+    // (One that was spent, rejected or ran out by now ended by itself.)
+    await this.approvals.withdraw(orbitId, approvalId, o.reason?.words ?? "What it was asked for waits no more.");
+    return undefined;
+  }
+}

@@ -300,10 +300,12 @@ export class MissionQueries {
       params as never,
     );
     const slice = rows.slice(0, PAGE);
-    const queuedEmployeeIds = [...new Set(slice.filter((r) => s(r.state) === "QUEUED").map((r) => s(r.employee_id)))];
+    // (What an employee began by itself is behind nothing they hold.)
+    const waits = (r: Row): boolean => s(r.state) === "QUEUED" && r.apart !== true;
+    const queuedEmployeeIds = [...new Set(slice.filter(waits).map((r) => s(r.employee_id)))];
     const blockers = await this.queuedBehindOf(orbitId, queuedEmployeeIds);
     const admissions = await this.admissionOf(orbitId, slice.map((r) => s(r.id)));
-    const page = slice.map((r) => this.missionSummaryOf(r, s(r.state) === "QUEUED" ? (blockers.get(s(r.employee_id)) ?? null) : null, admissions.get(s(r.id)) ?? null));
+    const page = slice.map((r) => this.missionSummaryOf(r, waits(r) ? (blockers.get(s(r.employee_id)) ?? null) : null, admissions.get(s(r.id)) ?? null));
     const last = rows.length > PAGE ? rows[PAGE - 1] : undefined;
     return { missions: page, nextCursor: last === undefined ? null : `${new Date(s(last.m_updated)).toISOString()}|${s(last.m_id)}`, version, asOf: new Date().toISOString() };
   }
@@ -457,7 +459,7 @@ export class MissionQueries {
     const root = assignments.find((a) => a.parentId === null) ?? assignments[0];
     if (root === undefined) throw missing("Mission");
     const handoffs = await this.handoffsOf(orbitId, assignments);
-    const queuedBehind = root.state === "QUEUED" ? ((await this.queuedBehindOf(orbitId, [root.employeeId])).get(root.employeeId) ?? null) : null;
+    const queuedBehind = root.state === "QUEUED" && rows.find((r) => s(r.id) === root.id)?.apart !== true ? ((await this.queuedBehindOf(orbitId, [root.employeeId])).get(root.employeeId) ?? null) : null;
     const admission = (await this.admissionOf(orbitId, [root.id])).get(root.id) ?? null;
     return {
       id: s(m.id),

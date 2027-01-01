@@ -1365,15 +1365,16 @@ export interface ResolveDeliveryRequest {
 // ---- mission origins and templates (0.8.2) ---------------------------------------------------------------------------
 
 // WHERE A MISSION CAME FROM: a person (the owner, in their browser), a schedule's occurrence, the owner's CEO conversation,
-// an external system's request through the Enterprise API, an automation's trigger rule, a business objective. A mission
-// made before 0.8.2 reads as a schedule's when a schedule made it, else as a person's.
-export const MISSION_ORIGIN_KINDS = ["person", "schedule", "ceo_chat", "enterprise", "trigger", "objective"] as const;
+// an external system's request through the Enterprise API, an automation's trigger rule, a business objective, a
+// responsibility of the employee who does it (0.9.1). A mission made before 0.8.2 reads as a schedule's when a schedule made
+// it, else as a person's.
+export const MISSION_ORIGIN_KINDS = ["person", "schedule", "ceo_chat", "enterprise", "trigger", "objective", "responsibility"] as const;
 export type MissionOriginKind = (typeof MISSION_ORIGIN_KINDS)[number];
 
 export interface MissionOriginView {
   kind: MissionOriginKind;
-  // The record that made it: its schedule, its CEO conversation, the intake request, the trigger rule, the objective
-  // (null: a person's).
+  // The record that made it: its schedule, its CEO conversation, the intake request, the trigger rule, the objective, the
+  // responsibility (null: a person's).
   ref: string | null;
   // The reference the external system gave it -- unique for its origin -- (null: none was given).
   externalRef: string | null;

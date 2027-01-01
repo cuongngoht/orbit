@@ -29,12 +29,12 @@ export class RunRequests {
   // ending, say, or a paused one still stopping) is asked to stop -- and admission starts the new one only once it has
   // ended, as it starts none beside another live run of its employee.
   // `purpose`: why it exists, typed (contracts/scheduling.ts) -- admission orders it by the class that follows from it.
-  // `wake`: the same, in words (kept on it, shown with it).
-  async request(o: { orbitId: string; assignmentId: string; missionId: string; employeeId: string; fence: number; priority: number; execution: ExecutionProfile; purpose: RunPurpose; wake?: string }): Promise<RaisedEvent> {
+  // `wake`: the same, in words (kept on it, shown with it). `own`: its employee began the work by itself (0.9.1).
+  async request(o: { orbitId: string; assignmentId: string; missionId: string; employeeId: string; fence: number; priority: number; execution: ExecutionProfile; purpose: RunPurpose; wake?: string; own?: boolean }): Promise<RaisedEvent> {
     await this.stop(o.orbitId, o.assignmentId, "replaced");
     const attemptNo = (await this.runs.attempts(o.orbitId, o.assignmentId)) + 1;
     const id = randomUUID();
-    const schedulingClass = schedulingClassOf({ purpose: o.purpose, attemptNo });
+    const schedulingClass = schedulingClassOf({ purpose: o.purpose, attemptNo, own: o.own });
     await this.runs.insert({ id, orbitId: o.orbitId, assignmentId: o.assignmentId, employeeId: o.employeeId, attemptNo, fence: o.fence, requested: { ...o.execution }, priority: o.priority, at: new Date().toISOString(), wake: o.wake ?? null, purpose: o.purpose, schedulingClass });
     return { type: "RunRequested", aggregateType: "run", aggregateId: id, aggregateVersion: 1, missionId: o.missionId, payload: { assignmentId: o.assignmentId, attemptNo, fence: o.fence, purpose: o.purpose, schedulingClass, ...(o.wake !== undefined ? { wake: o.wake.slice(0, 200) } : {}) } };
   }

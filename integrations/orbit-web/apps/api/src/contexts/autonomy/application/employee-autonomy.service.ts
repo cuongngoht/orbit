@@ -13,12 +13,12 @@
 // chain, a profile, its responsibilities, what they found.)
 import { Inject, Injectable } from "@nestjs/common";
 import {
-  AUTONOMY_ACTIVITY_FILTERS, AUTONOMY_LIMITS, checkAutonomySettings, checkNothing, checkPauseAutonomy, isOutsideAction, isWorkforceId, modeReaches, RESPONSIBILITY_ACTIONS, usualAutonomySettings,
-  type AutonomyAct, type AutonomyHistory, type AutonomyOccurrencePage, type AutonomySettings, type EffectiveAutonomyView, type EmployeeAutonomyView, type ResponsibilityAction,
+  AUTONOMY_ACTIVITY_FILTERS, AUTONOMY_LIMITS, checkAutonomySettings, checkNothing, checkPauseAutonomy, isWorkforceId, RESPONSIBILITY_ACTIONS, usualAutonomySettings,
+  type AutonomyAct, type AutonomyHistory, type AutonomyOccurrencePage, type AutonomySettings, type EffectiveAutonomyView, type EmployeeAutonomyView,
 } from "@orbit-web/contracts";
 import { accepted } from "../../../common/errors.js";
 import { CLOCK, type Clock } from "../../../core/clock.js";
-import { EffectiveAccessService, readable, viewsOf, writable, type AccessMap } from "../../../modules/employee-access/effective-access.service.js";
+import { EffectiveAccessService, viewsOf } from "../../../modules/employee-access/effective-access.service.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { idFilter, pageOf, stateFilter } from "../../shared/application/paging.js";
 import { conflictWith, missing, stale, unprocessable } from "../../shared/domain.js";
@@ -27,21 +27,7 @@ import { cannotHave, CANNOT_WORDS, standingOf, type AutonomyProfile } from "../d
 import { dayBegan } from "../domain/working-time.js";
 import { AutonomyReader } from "../infrastructure/autonomy.reader.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile, type ProfileWrite } from "../infrastructure/profiles.repository.js";
-import { EmployeePolicy } from "./employee-policy.js";
-
-// What an action of its work needs the employee to hold (not named here: nothing of the kind).
-const HOLDS: Partial<Record<ResponsibilityAction, (m: AccessMap, e: EmployeeOfProfile) => boolean>> = {
-  "repository.read": (m) => m.repositories.some((r) => readable(r.access)),
-  "tool.connector": (m) => m.repositories.some((r) => readable(r.access)) || m.mcpServers.some((s) => readable(s.access)),
-  "connector.write": (m) => m.repositories.some((r) => writable(r.access)),
-  "email.read": (m) => m.mailboxes.some((x) => readable(x.access)),
-  "email.send": (m) => m.mailboxes.some((x) => writable(x.access)),
-  "teams.read": (m) => m.teams.some((t) => readable(t.access)),
-  "teams.send": (m) => m.teams.some((t) => writable(t.access)),
-  "work.delegate": (_, e) => e.role !== null,
-};
-// What an action is asked of when nobody says of what: a host nobody named, for a connection; the employee, for the rest.
-const ANY_HOST = "example.com:443";
+import { EmployeePolicy, NOTHING_HELD } from "./employee-policy.js";
 
 const VERBS = {
   save: "sets how an employee works by itself",
@@ -129,17 +115,10 @@ export class EmployeeAutonomyService {
   // What it could do by itself now, and what says so -- the same answers its work would get, asked without deciding.
   async effective(orbitId: string, employeeId: string): Promise<EffectiveAutonomyView> {
     const e = await this.known(orbitId, employeeId);
-    const [profile, resolved, begins, byResource] = await Promise.all([this.profiles.get(orbitId, e.id), this.access.ofEmployee(orbitId, e.id), this.policy.begins(orbitId, e), this.policy.byResource(orbitId, e)]);
+    const [profile, resolved, begins] = await Promise.all([this.profiles.get(orbitId, e.id), this.access.ofEmployee(orbitId, e.id), this.policy.begins(orbitId, e)]);
     const mode = profile?.enabled === true ? profile.settings.mode : null;
-    const map = resolved?.map ?? { repositories: [], mcpServers: [], mailboxes: [], teams: [] };
-    const actions = await Promise.all(
-      RESPONSIBILITY_ACTIONS.map(async (action) => {
-        const holds = HOLDS[action]?.(map, e) ?? null;
-        const says = await this.policy.atWork(orbitId, e, action, action === "network.egress" ? ANY_HOST : e.id, holds);
-        return { action, external: isOutsideAction(action), inMode: modeReaches(mode, action), holds, ...says, byResource: byResource.has(action) };
-      }),
-    );
-    return { employeeId: e.id, mode, begins, actions, resources: viewsOf(map) };
+    const map = resolved?.map ?? NOTHING_HELD;
+    return { employeeId: e.id, mode, begins, actions: await this.policy.actions(orbitId, e, map, mode, RESPONSIBILITY_ACTIONS), resources: viewsOf(map) };
   }
 
   // ---- a person's commands -------------------------------------------------------------------------------------------

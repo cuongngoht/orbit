@@ -9,7 +9,7 @@ export type WorkingTime = Pick<AutonomySettings, "timezone" | "workingDays" | "w
 export type Span = readonly [from: number, until: number];
 
 // How far ahead anything is looked for: a year, and its days off.
-const AHEAD_DAYS = 430;
+export const AHEAD_DAYS = 430;
 
 const next = (d: Day, n = 1): Day => addDays(d.y, d.m, d.d, n);
 const at = (zone: string, d: Day, time: string): number => instantOf(zone, { ...d, h: Number(time.slice(0, 2)), mi: Number(time.slice(3, 5)) });

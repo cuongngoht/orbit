@@ -11,7 +11,9 @@
 // WHAT MAKES IT LOOK is its trigger: a time, something that happened, or something that has become true. Each is made of
 // closed words this file lists: nothing in a responsibility is ever code, a query or a command. What is found is called by
 // one name wherever it was found (`github:issue:<repository>:<number>`), so a webhook and a reading are one finding.
+import type { AccessResourceKind, EffectiveAccessView } from "./access.js";
 import { checkConditions, type ConditionGroup } from "./automation.js";
+import type { AutonomyActionView, AutonomyMode } from "./autonomy.js";
 import { isLocalDay, isLocalTime, todayInstant } from "./today.js";
 import type { Checked } from "./validate.js";
 import { isDeliverableName, isTimeZone, isWorkforceId, WORKFORCE_LIMITS, type Deliverable } from "./workforce.js";
@@ -323,6 +325,8 @@ export const WEBHOOK_FIELD_PREFIX = "event.";
 
 export interface ResponsibilityGrantView {
   id: string;
+  // For one piece of work alone: a person had it run once. (It lets it look for nothing.)
+  once: boolean;
   revision: number;
   actions: ResponsibilityAction[];
   resources: ResponsibilityResources;
@@ -382,14 +386,34 @@ export interface ResponsibilityView {
   version: number;
 }
 
+// What an employee looks after (the retired ones are asked for by themselves).
+export interface ResponsibilityList {
+  employeeId: string;
+  items: ResponsibilityView[];
+  // How many of it are retired.
+  retired: number;
+}
+
 export interface ResponsibilityRevisionView {
   revision: number;
+  // Whose it was then.
+  employeeId: string;
+  employeeName: string;
   document: ResponsibilityDocument;
   digest: string;
   // Whether it changed what it may reach or do (a yes to the one before did not cover it).
   material: boolean;
+  // Why it was handed over, where somebody said so ("": nobody did).
+  reason: string;
   createdBy: string;
   createdAt: string;
+}
+
+export interface ResponsibilityHistory {
+  responsibilityId: string;
+  // Newest first, each at most 200.
+  revisions: ResponsibilityRevisionView[];
+  grants: ResponsibilityGrantView[];
 }
 
 // Something about a document that stops it from being switched on, or that a person should know before they do.
@@ -412,6 +436,42 @@ export interface ResponsibilityPreview {
   change: { material: boolean; fields: string[] } | null;
 }
 
+// WHAT IT RESTS ON: everything its document names, and what has to be there for it to work -- each as it is now. What is
+// `missing` stops it from being switched on; what is `wanting` it can do without, or only for a while.
+export const DEPENDENCY_KINDS = ["employee", "manager", "reviewer", "event_source", "today", "orbit", "repository", "mcp_server", "database", "mailbox", "teams_account", "policy"] as const;
+export type DependencyKind = (typeof DEPENDENCY_KINDS)[number];
+export interface ResponsibilityDependency {
+  kind: DependencyKind;
+  // Null: there is one of its kind (the policy, Orbit Today).
+  id: string | null;
+  name: string;
+  state: "ready" | "wanting" | "missing";
+  words: string;
+}
+export interface ResponsibilityDependencies {
+  responsibilityId: string;
+  revision: number;
+  uses: ResponsibilityDependency[];
+}
+
+// WHAT ITS WORK COULD REACH NOW: of what it names, what its employee holds; of what it may do, what its employee's mode and
+// the account's policy let it. Less than its document says, never more.
+export interface ResponsibilityAccess {
+  responsibilityId: string;
+  employeeId: string;
+  revision: number;
+  // Its employee's mode (null: that is off, and only a person has it run).
+  mode: AutonomyMode | null;
+  // Whether a person's yes to what it says now is in force.
+  granted: boolean;
+  begins: { policy: "allow" | "require_approval" | "deny"; reasonCodes: string[] };
+  actions: AutonomyActionView[];
+  // Each resource it names, as its employee holds it now; `gone`: those that are not the company's any more.
+  resources: EffectiveAccessView[];
+  gone: { kind: AccessResourceKind; id: string }[];
+  recipients: string[];
+}
+
 // ---- requests ------------------------------------------------------------------------------------------------------
 
 // POST /api/employees/:id/responsibilities (Idempotency-Key): a new draft.
@@ -428,6 +488,18 @@ export interface ChangeResponsibilityRequest {
   authorize: string | null;
 }
 
+// POST .../preview, and /api/employees/:id/responsibilities/preview for one that is not kept yet: nothing is written.
+export interface PreviewResponsibilityRequest {
+  // Null: what it says now.
+  document: ResponsibilityDocument | null;
+}
+
+// POST .../run (Idempotency-Key): yes to one piece of work now, of exactly what it says now -- named by its digest --
+// whatever its trigger says, and whether or not it or its employee is switched on.
+export interface RunResponsibilityRequest {
+  digest: string;
+}
+
 // POST .../enable (If-Match): yes to what it says now, named by its digest (as the page showed it).
 export interface EnableResponsibilityRequest {
   digest: string;
@@ -435,14 +507,15 @@ export interface EnableResponsibilityRequest {
   expiresInDays: number | null;
 }
 
-// POST .../duplicate: for the same employee, or another one -- without its grant, its history or what another employee
-// cannot reach. Always switched off.
+// POST .../duplicate: for the same employee, or another one -- what it says, and neither its grant nor its history. Always
+// switched off: what whoever gets it cannot reach is in the way of switching it on, until a person settles that.
 export interface DuplicateResponsibilityRequest {
   employeeId: string | null;
   name: string | null;
 }
 
-// POST .../owner (If-Match): another employee looks after it from now on. Switched off, and its grant ends.
+// POST .../owner (If-Match): another employee looks after it from now on. Switched off, and its grant ends: what it found
+// stays where it was, and what the new one cannot reach is in the way of switching it on again.
 export interface HandOverResponsibilityRequest {
   employeeId: string;
   reason: string;
@@ -755,6 +828,22 @@ export function checkChangeResponsibility(body: unknown): Checked<ChangeResponsi
   const authorize = body.authorize ?? null;
   if (authorize !== null && !isDigest(authorize)) errors.push("authorize must be the digest of the document it says yes to, or null");
   return checked(errors, () => ({ document: (document as { value: ResponsibilityDocument }).value, authorize: authorize as string | null }));
+}
+
+export function checkPreviewResponsibility(body: unknown): Checked<PreviewResponsibilityRequest> {
+  const b = body === undefined || body === null ? {} : body;
+  if (!isRecord(b)) return NOT_OBJECT;
+  const errors = unknownFields(b, ["document"], "this request");
+  const document = b.document === undefined || b.document === null ? null : checkResponsibilityDocument(b.document);
+  if (document !== null && !document.ok) errors.push(...document.errors);
+  return checked(errors, () => ({ document: document === null ? null : (document as { value: ResponsibilityDocument }).value }));
+}
+
+export function checkRunResponsibility(body: unknown): Checked<RunResponsibilityRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["digest"], "this request");
+  if (!isDigest(body.digest)) errors.push("digest must be the digest of what it says now, as its page showed it");
+  return checked(errors, () => ({ digest: body.digest as string }));
 }
 
 export function checkEnableResponsibility(body: unknown): Checked<EnableResponsibilityRequest> {

@@ -48,8 +48,14 @@ export interface ResponsibilityRevision {
   document: ResponsibilityDocument;
   digest: string;
   material: boolean;
+  reason: string;
   by: string;
   at: string;
+}
+// What is kept of a new revision beside what it says: whether it changed what it may reach or do, and why (a hand-over's).
+export interface Revised {
+  material: boolean;
+  reason?: string;
 }
 
 // What a yes is to, beyond its actions: the responsibility's own sources, resources and limits as they were then.
@@ -60,6 +66,8 @@ export interface AuthorizationScope {
 }
 export interface Authorization {
   id: string;
+  // For one piece of work alone: a person had it run once.
+  once: boolean;
   responsibilityId: string;
   employeeId: string;
   revision: number;
@@ -75,6 +83,7 @@ export interface Authorization {
 }
 const authorizationOf = (r: Row): Authorization => ({
   id: s(r.id),
+  once: r.once === true,
   responsibilityId: s(r.responsibility_id),
   employeeId: s(r.employee_id),
   revision: Number(r.revision),
@@ -104,8 +113,9 @@ export class ResponsibilitiesRepository {
     return r === null ? null : responsibilityOf(r);
   }
 
-  async ofEmployee(orbitId: string, employeeId: string, hold = false): Promise<Responsibility[]> {
-    return (await this.db.query(`${SELECT} WHERE r.account_id = $1 AND r.employee_id = $2 ORDER BY r.created_at, r.id${hold ? " FOR UPDATE OF r" : ""}`, [orbitId, employeeId])).map(responsibilityOf);
+  // What an employee looks after -- or what of it is over.
+  async ofEmployee(orbitId: string, employeeId: string, o: { hold?: boolean; retired?: boolean } = {}): Promise<Responsibility[]> {
+    return (await this.db.query(`${SELECT} WHERE r.account_id = $1 AND r.employee_id = $2 AND (r.state = 'retired') = $3 ORDER BY r.created_at, r.id${o.hold === true ? " FOR UPDATE OF r" : ""}`, [orbitId, employeeId, o.retired === true])).map(responsibilityOf);
   }
 
   async counts(orbitId: string, employeeId: string): Promise<ResponsibilityCounts> {
@@ -121,15 +131,15 @@ export class ResponsibilitiesRepository {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $14, $15, 1)`,
         [r.id, orbitId, r.employeeId, r.state, r.revision, ...this.told(r.document), r.copiedFrom, r.template, r.createdBy, r.createdAt],
       );
-      await this.revise(orbitId, r, true);
+      await this.revise(orbitId, r, { material: true });
     });
   }
 
   // It as an act leaves it, against the version it was read at; with a new revision, where it says something new.
   // (`lease`: whoever was looking is not any more -- a person's act is the last word.)
-  async save(orbitId: string, r: Responsibility, revised: { material: boolean } | null = null): Promise<Responsibility> {
+  async save(orbitId: string, r: Responsibility, revised: Revised | null = null): Promise<Responsibility> {
     return this.db.tx(async () => {
-      if (revised !== null) await this.revise(orbitId, r, revised.material);
+      if (revised !== null) await this.revise(orbitId, r, revised);
       const n = await this.db.run(
         `UPDATE autonomy.responsibilities SET employee_id = $4, state = $5, paused_at = $6, paused_until = $7, pause_reason = $8, revision = $9, name = $10, kind = $11, trigger_kind = $12, priority = $13, critical = $14, expires_at = $15,
                 next_look_at = $16, look_token = NULL, look_until = NULL, updated_by = $17, updated_at = $18, retired_at = $19, version = version + 1
@@ -146,10 +156,10 @@ export class ResponsibilitiesRepository {
     return [d.name, d.kind, d.trigger.kind, d.priority, d.critical, d.expiry.at];
   }
 
-  private async revise(orbitId: string, r: Omit<Responsibility, "problems">, material: boolean): Promise<void> {
+  private async revise(orbitId: string, r: Omit<Responsibility, "problems">, { material, reason }: Revised): Promise<void> {
     await this.db.query(
-      "INSERT INTO autonomy.responsibility_revisions (account_id, responsibility_id, revision, employee_id, document, digest, material, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-      [orbitId, r.id, r.revision, r.employeeId, jsonParam(r.document), r.digest, material, r.updatedBy, r.updatedAt],
+      "INSERT INTO autonomy.responsibility_revisions (account_id, responsibility_id, revision, employee_id, document, digest, material, reason, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+      [orbitId, r.id, r.revision, r.employeeId, jsonParam(r.document), r.digest, material, reason ?? "", r.updatedBy, r.updatedAt],
     );
   }
 
@@ -160,22 +170,32 @@ export class ResponsibilitiesRepository {
   // What it said, newest first.
   async revisions(orbitId: string, id: string, only: number | null = null): Promise<ResponsibilityRevision[]> {
     const rows = await this.db.query("SELECT * FROM autonomy.responsibility_revisions WHERE account_id = $1 AND responsibility_id = $2 AND ($3::int IS NULL OR revision = $3) ORDER BY revision DESC LIMIT 200", [orbitId, id, only]);
-    return rows.map((r) => ({ revision: Number(r.revision), employeeId: s(r.employee_id), document: r.document as ResponsibilityDocument, digest: s(r.digest), material: r.material === true, by: s(r.created_by), at: iso(r.created_at) }));
+    return rows.map((r) => ({ revision: Number(r.revision), employeeId: s(r.employee_id), document: r.document as ResponsibilityDocument, digest: s(r.digest), material: r.material === true, reason: s(r.reason), by: s(r.created_by), at: iso(r.created_at) }));
   }
 
   // ---- a person's yes ----------------------------------------------------------------------------------------------
 
-  // One is in force at a time: whoever gives another ends the one before first.
+  // One it looks for work by is in force at a time: whoever gives another ends the one before first. (One for a single
+  // piece of work stands beside it.)
   async authorize(orbitId: string, a: Omit<Authorization, "endedAt" | "endedBy" | "endReason">): Promise<void> {
     await this.db.query(
-      "INSERT INTO autonomy.authorizations (id, account_id, responsibility_id, employee_id, revision, digest, actions, scope, granted_by, granted_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-      [a.id, orbitId, a.responsibilityId, a.employeeId, a.revision, a.digest, a.actions, jsonParam(a.scope), a.grantedBy, a.grantedAt, a.expiresAt],
+      "INSERT INTO autonomy.authorizations (id, account_id, responsibility_id, employee_id, revision, digest, actions, scope, granted_by, granted_at, expires_at, once) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+      [a.id, orbitId, a.responsibilityId, a.employeeId, a.revision, a.digest, a.actions, jsonParam(a.scope), a.grantedBy, a.grantedAt, a.expiresAt, a.once],
     );
   }
 
-  // The one that was never ended (it may have run out: whoever asks looks at `expiresAt`).
+  // The one each of these looks for work by, where it was never ended (it may have run out: whoever asks looks at
+  // `expiresAt`).
+  async inForce(orbitId: string, responsibilityIds: readonly string[]): Promise<Map<string, Authorization>> {
+    const rows = responsibilityIds.length === 0 ? [] : await this.db.query("SELECT * FROM autonomy.authorizations WHERE account_id = $1 AND responsibility_id = ANY($2) AND ended_at IS NULL AND NOT once", [orbitId, responsibilityIds]);
+    return new Map(rows.map(authorizationOf).map((a) => [a.responsibilityId, a]));
+  }
   async authorization(orbitId: string, responsibilityId: string): Promise<Authorization | null> {
-    const r = await this.db.one("SELECT * FROM autonomy.authorizations WHERE account_id = $1 AND responsibility_id = $2 AND ended_at IS NULL", [orbitId, responsibilityId]);
+    return (await this.inForce(orbitId, [responsibilityId])).get(responsibilityId) ?? null;
+  }
+  // One of them by its own id, ended or not.
+  async authorizationOf(orbitId: string, id: string): Promise<Authorization | null> {
+    const r = await this.db.one("SELECT * FROM autonomy.authorizations WHERE account_id = $1 AND id = $2", [orbitId, id]);
     return r === null ? null : authorizationOf(r);
   }
 
@@ -183,9 +203,13 @@ export class ResponsibilitiesRepository {
     return (await this.db.query("SELECT * FROM autonomy.authorizations WHERE account_id = $1 AND responsibility_id = $2 ORDER BY granted_at DESC, id LIMIT 200", [orbitId, responsibilityId])).map(authorizationOf);
   }
 
-  // Whether one was in force to end.
+  // Whether the one it looks for work by was in force to end.
   async endAuthorization(orbitId: string, responsibilityId: string, by: string, reason: string, at: string): Promise<boolean> {
-    return (await this.db.run("UPDATE autonomy.authorizations SET ended_at = $3, ended_by = $4, end_reason = $5 WHERE account_id = $1 AND responsibility_id = $2 AND ended_at IS NULL", [orbitId, responsibilityId, at, by, reason])) > 0;
+    return (await this.db.run("UPDATE autonomy.authorizations SET ended_at = $3, ended_by = $4, end_reason = $5 WHERE account_id = $1 AND responsibility_id = $2 AND ended_at IS NULL AND NOT once", [orbitId, responsibilityId, at, by, reason])) > 0;
+  }
+  // The same of one for a single piece of work.
+  async endOnce(orbitId: string, id: string, by: string, reason: string, at: string): Promise<boolean> {
+    return (await this.db.run("UPDATE autonomy.authorizations SET ended_at = $3, ended_by = $4, end_reason = $5 WHERE account_id = $1 AND id = $2 AND ended_at IS NULL AND once", [orbitId, id, at, by, reason])) > 0;
   }
 
   // ---- looking -----------------------------------------------------------------------------------------------------

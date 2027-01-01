@@ -50,6 +50,10 @@ export interface Occurrence extends Found {
   version: number;
 }
 
+// A person had it run once: nothing was found, and the yes it rests on may be to this one piece of work alone.
+export const BY_HAND = "manual";
+export const isByHand = (o: Pick<Found, "what">): boolean => o.what === BY_HAND;
+
 export type Mover = "sweep" | "person" | "system";
 type Shown = "reason" | "due" | "hand" | "failure" | "authorization" | "approval" | "mission";
 

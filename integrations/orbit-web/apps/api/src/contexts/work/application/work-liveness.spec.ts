@@ -42,6 +42,7 @@ function makeAssignment(over: Partial<AssignmentData> = {}): Assignment {
     blockedFrom: null,
     recoveredFrom: null,
     letGo: false,
+    apart: false,
     target: null,
     pinned: PINNED,
     priority: 0,

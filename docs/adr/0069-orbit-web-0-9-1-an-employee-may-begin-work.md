@@ -61,6 +61,17 @@ A change of what a responsibility may reach or do ends its grant: what was waiti
 stays still until a person switches the new revision on. A change of its words does not. An employee can do none of this,
 for themselves or for another: these commands take a person.
 
+**One piece of it, now.** A person can have a responsibility run once, whether or not anything is switched on. That is their
+word for one piece of work, to exactly what the responsibility says then: where no grant covers it, one is kept for that piece
+alone, and it opens nothing else. It is still the employee's own work, so the policy decides its start and every act of it, and
+where the policy asks for an approval it waits for one. What a person asks for is not held to how often anything may begin by
+itself. It is counted, so that what begins by itself afterwards is.
+
+**What belongs to somebody else is asked again.** A responsibility that is handed over, or copied for another employee, goes
+there switched off and without its grant. What the new employee cannot reach is said, and stops it from being switched on;
+nothing is quietly left out of what it says. An employee who leaves looks after nothing any more, and what they looked after
+waits for a person to give it to somebody.
+
 ### A grant is asked at the act, not only at the start
 
 The attempt's own binding, which Orbit Web writes and no agent can, says which responsibility it is for. Every act that

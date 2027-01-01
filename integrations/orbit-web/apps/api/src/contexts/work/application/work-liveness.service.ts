@@ -150,10 +150,10 @@ export class WorkLivenessService implements OnApplicationBootstrap, OnModuleDest
          AND e.employment IN ('probation', 'active')
          AND (e.expires_at IS NULL OR e.expires_at > now())
          AND s.state = 'READY'
-         AND NOT EXISTS (
+         AND (a.apart OR NOT EXISTS (
            SELECT 1 FROM workforce.reservations res
            WHERE res.account_id = a.account_id AND res.employee_id = a.employee_id
-         )
+         ))
          AND ${notDeleting("a.account_id")}
        LIMIT 100`,
     );

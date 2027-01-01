@@ -61,6 +61,7 @@ test("an attempt has its employee's own resources, and never more than its work 
   assert.deepEqual(within(own, { cpuMillis: 1000, memoryMiB: 2048, timeoutMinutes: 30 }), { ...own, cpuMillis: 1000, memoryMiB: 2048, timeoutMinutes: 30 });
   assert.deepEqual(within(own, { cpuMillis: 64_000, memoryMiB: 262_144, timeoutMinutes: 480 }), own, "it gives nobody more than they have");
   assert.deepEqual(within(own, { cpuMillis: 64_000, memoryMiB: 1024, timeoutMinutes: 480 }), { ...own, memoryMiB: 1024 }, "each by itself");
+  assert.deepEqual(within(own, { timeoutMinutes: 60 }), { ...own, timeoutMinutes: 60 }, "what it says nothing of stays");
 });
 
 test("an attempt that fits as configured but not now waits, with the reason -- nothing fails", () => {

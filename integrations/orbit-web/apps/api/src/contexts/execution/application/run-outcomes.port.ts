@@ -123,6 +123,8 @@ export interface AttemptContext {
   data: Pick<AttemptData, "handoffs" | "withheld" | "input" | "files">;
   // The mission is about something nobody here has approved, and what its work may have (null: it is ordinary work).
   confined: Confinement | null;
+  // Its employee began it by itself (0.9.1): done on a copy of their desk, and nothing of it comes back there.
+  own: boolean;
   // The repositories the mission brings in (the root assignment's attempts only).
   repositories: AttemptRepository[];
   // Its team: whether this employee may give parts of the work to colleagues (and who they are), the parts it gave and

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MissionTemplateDocument } from "@orbit-web/contracts";
 import { Mission } from "./mission.js";
-import { BY_A_PERSON, originRecord, originView, storedOrigin } from "./origin.js";
+import { BY_A_PERSON, isAutomated, originRecord, originView, storedOrigin } from "./origin.js";
 import { instantiate } from "./template.js";
 
 const S = "11111111-1111-4111-8111-111111111111";
@@ -17,6 +17,10 @@ test("an origin names what made the mission: nobody for a person, its schedule a
   assert.deepEqual(originRecord(BY_A_PERSON), { kind: "person", ref: null, externalRef: null, causalDepth: 0, template: null, scheduleId: null, occurrenceId: null });
   assert.deepEqual(originRecord({ kind: "schedule", scheduleId: S, occurrenceId: O }), { kind: "schedule", ref: S, externalRef: null, causalDepth: 0, template: null, scheduleId: S, occurrenceId: O });
   assert.deepEqual(originRecord({ kind: "ceo_chat", conversationId: C }, { id: T, revision: 3 }), { kind: "ceo_chat", ref: C, externalRef: null, causalDepth: 0, template: { id: T, revision: 3 }, scheduleId: null, occurrenceId: null });
+  // What an employee began by itself: the responsibility, and what it found -- nobody gave it in person.
+  const own = { kind: "responsibility", responsibilityId: S, occurrenceId: O, causalDepth: 2 } as const;
+  assert.deepEqual(originRecord(own), { kind: "responsibility", ref: S, externalRef: O, causalDepth: 2, template: null, scheduleId: null, occurrenceId: null });
+  assert.deepEqual([isAutomated(own), isAutomated(BY_A_PERSON)], [true, false]);
   assert.deepEqual(originView(originRecord(BY_A_PERSON, { id: T, revision: 1 })), { kind: "person", ref: null, externalRef: null, template: { id: T, revision: 1 }, causalDepth: 0 });
 });
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { noResources, type AutonomyStandingView, type ResponsibilityDocument, type ResponsibilityState } from "@orbit-web/contracts";
-import { assertMay, changedParts, covered, isActive, isMaterial, responsibilityStanding, type ResponsibilityAct, type StandingFacts } from "./responsibility.js";
+import { assertMay, changedParts, covered, covers, isActive, isMaterial, responsibilityStanding, type ResponsibilityAct, type StandingFacts } from "./responsibility.js";
 
 const NOW = Date.parse("2027-01-01T02:00:00Z");
 const document = (over: Partial<ResponsibilityDocument> = {}): ResponsibilityDocument => ({
@@ -35,6 +35,15 @@ describe("what a person's yes covers", () => {
     assert.deepEqual(changedParts(d, document()), []);
     assert.equal(isMaterial([]), false);
   });
+});
+
+test("a yes covers exactly what was read, until it ends or its time is over", () => {
+  const yes = { digest: "a", endedAt: null, expiresAt: null };
+  assert.equal(covers(yes, "a", NOW), true);
+  assert.equal(covers(null, "a", NOW), false);
+  assert.equal(covers(yes, "b", NOW), false, "it says something else now");
+  assert.equal(covers({ ...yes, endedAt: new Date(NOW - 1).toISOString() }, "a", NOW), false);
+  assert.deepEqual([NOW + 1, NOW].map((t) => covers({ ...yes, expiresAt: new Date(t).toISOString() }, "a", NOW)), [true, false]);
 });
 
 describe("what may be done to it", () => {

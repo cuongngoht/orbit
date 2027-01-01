@@ -3,9 +3,10 @@
 // Nothing counts beside it, so nothing has to be put right after a crash, a cancel or a change of a limit: what was never
 // begun is not counted, and what has ended is counted as ended.
 import { Inject, Injectable } from "@nestjs/common";
-import { isSettledOccurrence, RESPONSIBILITY_STATES, type AutonomyActivityFilter, type AutonomyOccurrenceState, type AutonomyOccurrenceView, type AutonomyUse, type FailureClass, type ResponsibilityCounts, type WorkDecision, type WorkType } from "@orbit-web/contracts";
+import { isSettledOccurrence, RESPONSIBILITY_STATES, type AutonomyActivityFilter, type AutonomyOccurrenceState, type AutonomyOccurrenceView, type AutonomyUse, type FailureClass, type ResponsibilityCounts, type ResponsibilityView, type WorkDecision, type WorkType } from "@orbit-web/contracts";
 import { Db, type Row } from "../../../infra/db/db.js";
 import { nextCursorOf, type PageQuery } from "../../shared/application/paging.js";
+import { BY_HAND } from "../domain/occurrence.js";
 
 const s = (v: unknown): string => String(v);
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : s(v));
@@ -24,6 +25,12 @@ export interface EmployeeFacts {
   blocked: number;
   // When any of its responsibilities is looked at next.
   nextLookAt: string | null;
+}
+
+// The same of one responsibility, and what came of it last.
+export interface ResponsibilityFacts {
+  use: ResponsibilityView["use"];
+  last: ResponsibilityView["last"];
 }
 
 const nothing = (): EmployeeFacts => ({
@@ -68,6 +75,11 @@ const occurrenceViewOf = (r: Row): AutonomyOccurrenceView => ({
   updatedAt: iso(r.updated_at),
   version: Number(r.version),
 });
+
+const OCCURRENCES = `SELECT o.*, r.name AS responsibility_name, e.name AS employee_name
+         FROM autonomy.occurrences o
+         JOIN autonomy.responsibilities r ON r.account_id = o.account_id AND r.id = o.responsibility_id
+         JOIN workforce.employees e ON e.account_id = o.account_id AND e.id = o.employee_id`;
 
 @Injectable()
 export class AutonomyReader {
@@ -123,14 +135,46 @@ export class AutonomyReader {
     return facts;
   }
 
+  // What each of these responsibilities has going; `dayBegan`: when its employee's own day began.
+  async ofResponsibilities(orbitId: string, of: readonly { id: string; dayBegan: string }[]): Promise<Map<string, ResponsibilityFacts>> {
+    const rows = of.length === 0 ? [] : await this.db.query(
+      `SELECT d.id, n.started, n.today, n.at_work, n.results, l.found_at, l.reason_code, l.reason, l.mission_id
+         FROM unnest($2::uuid[], $3::timestamptz[]) AS d (id, day)
+         CROSS JOIN LATERAL (
+           SELECT count(*) AS started, count(*) FILTER (WHERE o.began_at >= d.day) AS today, count(*) FILTER (WHERE a.state = ANY($4)) AS at_work, count(*) FILTER (WHERE a.state = 'AWAITING_ACCEPTANCE') AS results
+             FROM autonomy.occurrences o LEFT JOIN workforce.assignments a ON a.account_id = $1 AND a.mission_id = o.mission_id AND a.parent_id IS NULL
+            WHERE o.account_id = $1 AND o.responsibility_id = d.id AND o.began_at IS NOT NULL) n
+         LEFT JOIN LATERAL (
+           SELECT o.found_at, o.reason_code, o.reason, o.mission_id FROM autonomy.occurrences o
+            WHERE o.account_id = $1 AND o.responsibility_id = d.id AND o.reason_code IS NOT NULL ORDER BY o.found_at DESC, o.id LIMIT 1) l ON true`,
+      [orbitId, of.map((r) => r.id), of.map((r) => r.dayBegan), AT_WORK],
+    );
+    return new Map(rows.map((r) => [s(r.id), {
+      use: { started: Number(r.started), startedToday: Number(r.today), atWork: Number(r.at_work), resultsWaiting: Number(r.results) },
+      last: r.found_at === null ? null : { at: iso(r.found_at), code: s(r.reason_code), words: s(r.reason), missionId: text(r.mission_id) },
+    }]));
+  }
+
+  // The one a person had it run that is not over yet: it waits for an approval, or is being done (null: there is none).
+  async byHand(orbitId: string, responsibilityId: string): Promise<{ id: string; missionId: string | null } | null> {
+    const r = await this.db.one(
+      `SELECT o.id, o.mission_id FROM autonomy.occurrences o LEFT JOIN workforce.assignments a ON a.account_id = $1 AND a.mission_id = o.mission_id AND a.parent_id IS NULL
+        WHERE o.account_id = $1 AND o.responsibility_id = $2 AND o.what = $3 AND (o.settled_at IS NULL OR a.state = ANY($4)) ORDER BY o.found_at DESC LIMIT 1`,
+      [orbitId, responsibilityId, BY_HAND, AT_WORK],
+    );
+    return r === null ? null : { id: s(r.id), missionId: text(r.mission_id) };
+  }
+
+  async occurrence(orbitId: string, id: string): Promise<AutonomyOccurrenceView | null> {
+    const r = await this.db.one(`${OCCURRENCES} WHERE o.account_id = $1 AND o.id = $2`, [orbitId, id]);
+    return r === null ? null : occurrenceViewOf(r);
+  }
+
   // What was found, newest first, a page at a time: an employee's, a responsibility's, or everybody's.
   async occurrences(orbitId: string, f: { employeeId?: string | null; responsibilityId?: string | null; state?: AutonomyActivityFilter | null }, page: PageQuery): Promise<{ items: AutonomyOccurrenceView[]; nextCursor: string | null }> {
     const open = f.state === "open" || (f.state !== undefined && f.state !== null && !isSettledOccurrence(f.state));
     const rows = await this.db.query(
-      `SELECT o.*, r.name AS responsibility_name, e.name AS employee_name
-         FROM autonomy.occurrences o
-         JOIN autonomy.responsibilities r ON r.account_id = o.account_id AND r.id = o.responsibility_id
-         JOIN workforce.employees e ON e.account_id = o.account_id AND e.id = o.employee_id
+      `${OCCURRENCES}
         WHERE o.account_id = $1 AND ($2::uuid IS NULL OR o.employee_id = $2) AND ($3::uuid IS NULL OR o.responsibility_id = $3)
           AND (NOT $4::boolean OR o.settled_at IS NULL) AND ($5::text IS NULL OR o.state = $5)
           AND ($6::timestamptz IS NULL OR o.found_at < $6 OR (o.found_at = $6 AND o.id > $7))

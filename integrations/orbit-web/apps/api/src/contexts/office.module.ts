@@ -265,12 +265,20 @@ import { PULL_REVIEWS } from "./automation/application/pull-reviews.port.js";
 import { EmployeeAutonomyService } from "./autonomy/application/employee-autonomy.service.js";
 import { EmployeePolicy } from "./autonomy/application/employee-policy.js";
 import { AutonomyEmployment } from "./autonomy/application/employment.consumer.js";
+import { ResponsibilityFitness } from "./autonomy/application/fitness.service.js";
+import { OpenFindings } from "./autonomy/application/open-findings.js";
+import { ResponsibilitiesService } from "./autonomy/application/responsibilities.service.js";
+import { ResponsibilityViews } from "./autonomy/application/responsibility-views.js";
+import { RunOnce } from "./autonomy/application/run-once.service.js";
+import { StartApprovals } from "./autonomy/application/start-approvals.js";
+import { WorkStarts } from "./autonomy/application/work-starts.js";
 import { AutonomyReader } from "./autonomy/infrastructure/autonomy.reader.js";
 import { ClaimsRepository } from "./autonomy/infrastructure/claims.repository.js";
 import { OccurrencesRepository } from "./autonomy/infrastructure/occurrences.repository.js";
 import { AutonomyProfilesRepository } from "./autonomy/infrastructure/profiles.repository.js";
 import { ResponsibilitiesRepository } from "./autonomy/infrastructure/responsibilities.repository.js";
 import { EmployeeAutonomyController } from "./autonomy/presentation/employee-autonomy.controller.js";
+import { EmployeeResponsibilitiesController, ResponsibilitiesController } from "./autonomy/presentation/responsibilities.controller.js";
 import { ReviewStanding } from "./pull-reviews/application/review-standing.js";
 import { ReviewAccess } from "./pull-reviews/application/review-access.js";
 import { ReviewChecks } from "./pull-reviews/application/review-checks.js";
@@ -578,6 +586,13 @@ const PROVIDERS: Provider[] = [
   EmployeePolicy,
   EmployeeAutonomyService,
   AutonomyEmployment,
+  ResponsibilityFitness,
+  ResponsibilityViews,
+  OpenFindings,
+  ResponsibilitiesService,
+  WorkStarts,
+  RunOnce,
+  StartApprovals,
   // objectives (0.8.2, P8): company and department OKRs, key results, periodic/manual evaluations, and governed work proposals.
   ObjectivesRepository,
   ObjectiveEvaluator,
@@ -774,7 +789,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, MicrosoftModule, SourcesModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController, EmployeeAutonomyController],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController, EmployeeAutonomyController, EmployeeResponsibilitiesController, ResponsibilitiesController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],
     };
   }

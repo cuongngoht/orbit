@@ -179,6 +179,24 @@ describe("an employee's autonomy, as the database keeps it", () => {
     await assert.rejects(db.run("DELETE FROM autonomy.authorizations WHERE account_id = $1", [a]), /is never changed or removed/);
   });
 
+  test("a yes to one piece of work stands beside the one in force, is never it, and ends alone", async () => {
+    const a = await account();
+    const r = await responsibility(a, await employee(a));
+    const pieces = [await yes(a, r, { once: true, expiresAt: at(60) }), await yes(a, r, { once: true })];
+    assert.equal(await responsibilities.authorization(a, r.id), null, "nothing begins by itself on one of them");
+    assert.equal((await responsibilities.inForce(a, [r.id])).size, 0);
+    const standing = await yes(a, r);
+    assert.deepEqual([(await responsibilities.authorization(a, r.id))?.id, (await responsibilities.inForce(a, [r.id])).get(r.id)?.once], [standing, false]);
+    assert.deepEqual([(await responsibilities.authorizationOf(a, pieces[0] as string))?.once, (await responsibilities.authorizationOf(a, pieces[0] as string))?.expiresAt], [true, at(60)]);
+    assert.equal(await responsibilities.endOnce(a, standing, AN, "It is done.", at(1)), false, "the one in force ends by what is done to its responsibility");
+    assert.deepEqual([await responsibilities.endOnce(a, pieces[0] as string, AN, "It is done.", at(1)), await responsibilities.endOnce(a, pieces[0] as string, AN, "It is done.", at(2))], [true, false]);
+    assert.equal(await responsibilities.endAuthorization(a, r.id, AN, "It was switched off.", at(3)), true);
+    const all = await responsibilities.authorizations(a, r.id);
+    assert.deepEqual(all.map((x) => [x.id, x.endReason]).sort(), [[pieces[0], "It is done."], [pieces[1], null], [standing, "It was switched off."]].sort());
+    await assert.rejects(db.run("UPDATE autonomy.authorizations SET once = false WHERE account_id = $1", [a]), /never changes: it ends, once/, "one for one piece never becomes one for all");
+    assert.equal(await responsibilities.authorizationOf(await account(), standing), null);
+  });
+
   test("who looks at a responsibility holds it until they are done or do not come back; what they find after that is not theirs to write", async () => {
     const a = await account();
     const david = await employee(a);
@@ -221,6 +239,21 @@ describe("an employee's autonomy, as the database keeps it", () => {
     const other = await responsibility(a, r.employeeId);
     assert.notEqual(await occurrences.found(a, { ...of, responsibilityId: other.id }, finding(1), at(21)), null, "another responsibility looks for itself");
     assert.equal(Number((await db.one("SELECT count(*) AS n FROM autonomy.decisions WHERE account_id = $1", [a]))?.n), 3, "and each was found once");
+  });
+
+  test("what was put aside with an older version of what it was found for is found again by the newer", async () => {
+    const a = await account();
+    const r = await responsibility(a, await employee(a));
+    const of = { responsibilityId: r.id, employeeId: r.employeeId, revision: 1 };
+    const first = await found(a, r, finding(1));
+    await occurrences.step(a, first, "SUPERSEDED", "system", { reason: { code: "changed", words: "It says something else now." } }, at(1));
+    const again = await Promise.all([1, 2, 3].map(() => occurrences.found(a, of, finding(1), at(2))));
+    assert.equal(again.filter((o) => o !== null).length, 1, "once");
+    const second = again.find((o) => o !== null);
+    assert.ok(second !== undefined && second !== null && second.id !== first.id);
+    await occurrences.step(a, second, "CANCELLED", "person", { reason: { code: "retired", words: "Its responsibility was retired." } }, at(3));
+    assert.equal(await occurrences.found(a, of, finding(1), at(4)), null, "what somebody decided is not found again");
+    assert.deepEqual((await occurrences.open(a, r.id)).length, 0);
   });
 
   test("a step is kept with why, or not at all; who read it before it moved is told, and nothing is decided twice", async () => {

@@ -24,6 +24,10 @@ test("every purpose has one class; work asked for again after an earlier attempt
   assert.equal(of("work"), "NEW_WORK");
   assert.equal(of("work", 2), "EXISTING_WORK_CONTINUATION");
   for (const p of RUN_PURPOSES) assert.ok(isSchedulingClass(of(p)));
+  // What an employee began by itself comes after everything anybody gave; under way, or sent back, it is work like any other.
+  const own = (purpose: (typeof RUN_PURPOSES)[number], attemptNo = 1) => schedulingClassOf({ purpose, attemptNo, own: true });
+  assert.equal(own("work"), "BACKGROUND");
+  for (const p of RUN_PURPOSES) assert.equal(own(p, 2), of(p, 2), p);
 });
 
 test("only what is new waits for reviews: nothing under way, nothing a review or an answer unblocks", () => {

@@ -92,6 +92,17 @@ export class AutonomyProfilesRepository {
     }));
   }
 
+  // Who is above an employee now, and at work: the manager of its department, else the CEO (null: nobody is).
+  async above(orbitId: string, e: { id: string; departmentId: string | null }): Promise<{ id: string; name: string } | null> {
+    const r = await this.db.one(
+      `SELECT e.id, e.name FROM workforce.appointments a JOIN workforce.employees e ON e.account_id = a.account_id AND e.id = a.employee_id
+        WHERE a.account_id = $1 AND a.state = 'active' AND a.employee_id <> $2 AND e.employment IN ('probation', 'active') AND (a.role = 'ceo' OR (a.role = 'manager' AND a.department_id = $3))
+        ORDER BY a.role = 'ceo' LIMIT 1`,
+      [orbitId, e.id, e.departmentId],
+    );
+    return r === null ? null : { id: s(r.id), name: s(r.name) };
+  }
+
   // The time zone a profile begins with: the account's own.
   async accountZone(orbitId: string): Promise<string> {
     const zone = (await this.db.one("SELECT timezone FROM app.accounts WHERE id = $1", [orbitId]))?.timezone;
@@ -104,9 +115,9 @@ export class AutonomyProfilesRepository {
     return r === null ? null : profileOf(r);
   }
 
-  // Every profile the company's employees have (nobody else has one: they are off).
-  async all(orbitId: string): Promise<Map<string, AutonomyProfile>> {
-    const rows = await this.db.query(`SELECT ${COLUMNS} FROM autonomy.profiles WHERE account_id = $1`, [orbitId]);
+  // Every profile the company's employees have, or these employees' (nobody else has one: they are off).
+  async all(orbitId: string, ids: readonly string[] | null = null): Promise<Map<string, AutonomyProfile>> {
+    const rows = await this.db.query(`SELECT ${COLUMNS} FROM autonomy.profiles WHERE account_id = $1 AND ($2::uuid[] IS NULL OR employee_id = ANY($2::uuid[]))`, [orbitId, ids]);
     return new Map(rows.map((r) => [s(r.employee_id), profileOf(r)]));
   }
 

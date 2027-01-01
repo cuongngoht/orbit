@@ -113,6 +113,13 @@ export class EventSourceRepository {
     return rows.map((r) => ({ revision: Number(r.revision), settings: settingsOf(r.settings), createdBy: s(r.created_by), createdAt: iso(r.created_at) }));
   }
 
+  // What each of `ids` is, of those that are sources of this account (0.9.1): without counting its events.
+  async named(orbitId: string, ids: readonly string[]): Promise<{ id: string; name: string; kind: EventSourceKind; state: EventSourceState }[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.db.query("SELECT id, name, kind, state FROM automation.event_sources WHERE account_id = $1 AND id = ANY($2::uuid[]) ORDER BY lower(name), id", [orbitId, ids]);
+    return rows.map((r) => ({ id: s(r.id), name: s(r.name), kind: s(r.kind) as EventSourceKind, state: s(r.state) as EventSourceState }));
+  }
+
   // The state of each of `ids` that is a source of this account (a grant and a rule name sources by id).
   async states(orbitId: string, ids: readonly string[]): Promise<Map<string, EventSourceState>> {
     if (ids.length === 0) return new Map();

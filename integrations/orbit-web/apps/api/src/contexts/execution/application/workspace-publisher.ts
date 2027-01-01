@@ -27,7 +27,9 @@
 // when part of the tree may be on it. A desk that is deleted lets every tree kept, claimed or still to publish for it go.
 //
 // THE TREE OF CONFINED WORK (0.9.0) was never made from the desk and never reaches it: accepted, it is let go by Orbit Web
-// itself -- what its owner accepted is the hand-in -- and the employee's next work waits for nothing of it.
+// itself -- what its owner accepted is the hand-in -- and the employee's next work waits for nothing of it. So is the tree
+// of what an employee BEGAN BY ITSELF (0.9.1), a copy of its desk: the work it does by hand may go on meanwhile, so nothing
+// it did by itself is written over that, and it goes whatever else of its employee's is kept or being published.
 import { Inject, Injectable, Optional, type OnModuleInit } from "@nestjs/common";
 import { isWorkforceId, type DeskKeptResult, type IntegrationEvent } from "@orbit-web/contracts";
 import { notDeleting } from "../../../infra/db/company-fence.js";
@@ -64,6 +66,7 @@ const NOT_PROMOTED: Readonly<Record<string, string>> = {
   AssignmentFailed: "the assignment failed: its work was not accepted",
   AssignmentHandedOver: "the assignment was handed over to another employee: this employee's work in it was not accepted",
 };
+const ITS_OWN = "the work was its employee's own, done on a copy of the desk: nothing of it comes back to their copies";
 const reasonOf = (r: PublishResult): string => (r.reason ?? "it was not published").slice(0, 1000);
 const later = (ms: number): string => new Date(Date.now() + ms).toISOString();
 const messageOf = (err: unknown): string => redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 1000);
@@ -294,6 +297,20 @@ export class WorkspacePublisher implements OnModuleInit {
       const s = await this.sandboxOf(orbitId, employeeId);
       if (s === null || s.state === "DELETING" || s.state === "DELETED") return { kind: "done" };
       if (s.state !== "READY" && s.state !== "ARCHIVED") return { kind: "not_ready", why: `its sandbox is ${String(s.state)}` };
+      const letGo = async (a: Row): Promise<Next> => {
+        await this.letGo(systemActor(orbitId, "desk-publisher", deskItem(String(a.id))), employeeId, s, { assignment_id: a.id, mission_id: a.mission_id, refusal: null }, "withdrawn", "kept apart from the desk");
+        return { kind: "apart" };
+      };
+      // What it began by itself, and no attempt of it is ending (one still ending is asked for again once it has).
+      const own = await this.db.one(
+        `SELECT a.id, a.mission_id FROM workforce.assignments a
+          WHERE a.account_id = $1 AND a.employee_id = $2 AND a.state = 'COMPLETED' AND a.apart
+            AND NOT EXISTS (SELECT 1 FROM workforce.desk_publications p WHERE p.account_id = a.account_id AND p.assignment_id = a.id)
+            AND NOT EXISTS (SELECT 1 FROM workforce.runs r WHERE r.account_id = a.account_id AND r.assignment_id = a.id AND r.state IN ('starting', 'running', 'unknown'))
+          ORDER BY a.finished_at, a.id LIMIT 1`,
+        [orbitId, employeeId],
+      );
+      if (own !== null) return letGo(own);
       const claim = (assignmentId: string, missionId: string, version: number): Next => ({ kind: "claim", claim: { orbitId, employeeId, sandboxId: String(s.id), assignmentId, missionId, deskVersion: Number(s.desk_version), claim: version, frozen: s.state === "ARCHIVED" } });
       const held = await this.db.one(
         `SELECT p.assignment_id, p.state, p.version, a.mission_id FROM workforce.desk_publications p
@@ -308,17 +325,14 @@ export class WorkspacePublisher implements OnModuleInit {
                 EXISTS (SELECT 1 FROM workforce.runs r WHERE r.account_id = a.account_id AND r.assignment_id = a.id AND r.state IN ('starting', 'running', 'unknown')) AS ending
            FROM workforce.assignments a
            JOIN workforce.missions m ON m.account_id = a.account_id AND m.id = a.mission_id
-          WHERE a.account_id = $1 AND a.employee_id = $2 AND a.state = 'COMPLETED'
+          WHERE a.account_id = $1 AND a.employee_id = $2 AND a.state = 'COMPLETED' AND NOT a.apart
             AND NOT EXISTS (SELECT 1 FROM workforce.desk_publications p WHERE p.account_id = a.account_id AND p.assignment_id = a.id)
           ORDER BY a.finished_at, a.id LIMIT 1`,
         [orbitId, employeeId],
       );
       if (next === null) return { kind: "done" };
       if (next.ending === true) return { kind: "ending" };
-      if (next.apart === true) {
-        await this.letGo(systemActor(orbitId, "desk-publisher", deskItem(String(next.id))), employeeId, s, { assignment_id: next.id, mission_id: next.mission_id, refusal: null }, "withdrawn", "kept apart from the desk");
-        return { kind: "apart" };
-      }
+      if (next.apart === true) return letGo(next);
       const made = await this.db.one(
         "INSERT INTO workforce.desk_publications (account_id, assignment_id, employee_id, state, desk_version, changed, changed_total, at) VALUES ($1, $2, $3, 'publishing', $4, '[]'::jsonb, 0, $5) RETURNING version",
         [orbitId, String(next.id), employeeId, Number(s.desk_version), new Date().toISOString()],
@@ -446,13 +460,13 @@ export class WorkspacePublisher implements OnModuleInit {
     if (provider === null) return;
     if (e.type === "DeskPublished" && e.payload.state === "kept") return;
     const assignmentId = e.type === "DeskPublished" || e.type === "DeskTreeLetGo" ? String(e.payload.assignmentId ?? "") : e.aggregateId;
-    const a = await this.db.one("SELECT employee_id FROM workforce.assignments WHERE account_id = $1 AND id = $2", [e.accountId, assignmentId]);
+    const a = await this.db.one("SELECT employee_id, apart FROM workforce.assignments WHERE account_id = $1 AND id = $2", [e.accountId, assignmentId]);
     if (a === null) return;
     // Handed over: the workspace that goes is the one its former holder worked in (the new holder starts from its own desk).
     const holder = e.type === "AssignmentHandedOver" ? String(e.payload.fromEmployeeId ?? "") : String(a.employee_id);
     // Whatever of its clones of the employee's managed repositories was not promoted never will be (accepted work was
     // promoted before its tree was published): recorded with why.
-    if (isWorkforceId(holder)) await this.repositories?.notPromoted(e.accountId, holder, assignmentId, NOT_PROMOTED[e.type] ?? "its workspace went before its work was promoted");
+    if (isWorkforceId(holder)) await this.repositories?.notPromoted(e.accountId, holder, assignmentId, NOT_PROMOTED[e.type] ?? (a.apart === true ? ITS_OWN : "its workspace went before its work was promoted"));
     const s = await this.db.one("SELECT id FROM workforce.sandboxes WHERE account_id = $1 AND employee_id = $2", [e.accountId, holder]);
     if (s === null) return;
     const live = await this.db.one("SELECT 1 AS live FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state IN ('starting', 'running', 'unknown') LIMIT 1", [e.accountId, assignmentId]);

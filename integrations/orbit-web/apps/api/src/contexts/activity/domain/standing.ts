@@ -302,6 +302,7 @@ export const GIVEN_UP: Readonly<Record<string, { feature: ActivityFeature | null
   "trigger.evaluate": { feature: "rules", work: "judge_event" },
   "trigger.dispatch": { feature: "rules", work: "start_rule" },
   "factory.approval.withdraw": { feature: "deliveries", work: "withdraw_approval" },
+  "autonomy.approval.withdraw": { feature: null, work: "withdraw_approval" },
   "email.send": { feature: "sending", work: "send_mail" },
   "teams.send": { feature: "sending", work: "send_message" },
   "experience.unpublish": { feature: null, work: "withdraw_experience" },

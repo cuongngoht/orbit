@@ -6338,6 +6338,78 @@ BEGIN
 END $$;
 `;
 
+// WORK AN EMPLOYEE BEGINS BY ITSELF (Orbit Web 0.9.1, ADR 0069): a mission one of its responsibilities began. It is done on
+// a copy of its employee's desk and never comes back to it, so it holds nobody: what waits for its owner keeps its employee
+// from nothing, and what its employee was given by hand keeps it from nothing either.
+//
+// - workforce.assignments.apart: such work, a mission's root. What a manager gives of it to its team is ordinary work of the
+//   team, and a root a person hands over to somebody else is ordinary work from then on.
+// - workforce.missions: a responsibility is where a mission may have come from (`origin_ref`), and the occurrence it was
+//   begun for is unique for it (`external_ref`, missions_external_ref): one occurrence begins one mission. `run_ceiling`:
+//   how long an attempt of it may take at most.
+// - autonomy.authorizations.once: a person's yes to ONE piece of work -- they had a responsibility run once. It stands beside
+//   the one the responsibility looks for work by, and lets it look for nothing.
+// - autonomy.occurrences: what was put aside because what it was looked at by is no more may be found again.
+const SELF_STARTED_WORK = String.raw`
+ALTER TABLE workforce.assignments
+  ADD COLUMN apart boolean NOT NULL DEFAULT false,
+  ADD CONSTRAINT assignment_apart CHECK (NOT apart OR parent_id IS NULL);
+
+ALTER TABLE workforce.missions
+  ADD COLUMN run_ceiling jsonb CONSTRAINT mission_run_ceiling CHECK (run_ceiling IS NULL OR (confined IS NULL AND jsonb_typeof(run_ceiling -> 'timeoutMinutes') = 'number')),
+  DROP CONSTRAINT missions_origin_kind_check,
+  ADD CONSTRAINT missions_origin_kind_check CHECK (origin_kind IN ('person', 'schedule', 'ceo_chat', 'enterprise', 'trigger', 'objective', 'responsibility')),
+  ADD CONSTRAINT mission_of_a_responsibility CHECK (origin_kind IS DISTINCT FROM 'responsibility' OR (origin_ref IS NOT NULL AND external_ref IS NOT NULL));
+
+ALTER TABLE records.documents
+  DROP CONSTRAINT record_origin,
+  ADD CONSTRAINT record_origin CHECK (origin_kind IN ('person', 'schedule', 'ceo_chat', 'enterprise', 'trigger', 'objective', 'responsibility'));
+
+CREATE OR REPLACE FUNCTION workforce.reservation_matches() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  aid uuid;
+  acc uuid;
+  a_state text;
+  a_employee uuid;
+  a_free boolean;
+  r_employee uuid;
+  has_reservation boolean;
+  holds boolean;
+BEGIN
+  IF TG_TABLE_NAME = 'assignments' THEN
+    aid := NEW.id; acc := NEW.account_id;
+  ELSIF TG_OP = 'DELETE' THEN
+    aid := OLD.assignment_id; acc := OLD.account_id;
+  ELSE
+    aid := NEW.assignment_id; acc := NEW.account_id;
+  END IF;
+  SELECT state, employee_id, let_go OR apart INTO a_state, a_employee, a_free FROM workforce.assignments WHERE account_id = acc AND id = aid;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT employee_id INTO r_employee FROM workforce.reservations WHERE account_id = acc AND assignment_id = aid;
+  has_reservation := FOUND;
+  holds := workforce.holds_employee(a_state) AND NOT a_free;
+  IF holds AND (NOT has_reservation OR r_employee <> a_employee) THEN
+    RAISE EXCEPTION 'assignment % is % without the reservation of its employee', aid, a_state USING ERRCODE = 'P0001';
+  END IF;
+  IF NOT holds AND has_reservation THEN
+    RAISE EXCEPTION 'assignment % is % and still holds a reservation', aid, a_state USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER assignment_reservation ON workforce.assignments;
+CREATE CONSTRAINT TRIGGER assignment_reservation AFTER INSERT OR UPDATE OF state, employee_id, let_go, apart ON workforce.assignments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION workforce.reservation_matches();
+
+ALTER TABLE autonomy.authorizations ADD COLUMN once boolean NOT NULL DEFAULT false;
+DROP INDEX autonomy.authorizations_one_in_force;
+CREATE UNIQUE INDEX authorizations_one_in_force ON autonomy.authorizations (account_id, responsibility_id) WHERE ended_at IS NULL AND NOT once;
+
+-- Why a person gave it to somebody else, in their words.
+ALTER TABLE autonomy.responsibility_revisions ADD COLUMN reason text NOT NULL DEFAULT '' CONSTRAINT responsibility_revision_reason CHECK (char_length(reason) <= 300);
+
+ALTER TABLE autonomy.occurrences DROP CONSTRAINT occurrence_once;
+CREATE UNIQUE INDEX occurrence_once ON autonomy.occurrences (account_id, responsibility_id, subject, round) WHERE state <> 'SUPERSEDED';
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -6537,5 +6609,10 @@ ALTER TABLE workforce.assignments
     version: 33,
     name: "employee_autonomy",
     sql: EMPLOYEE_AUTONOMY,
+  },
+  {
+    version: 34,
+    name: "self_started_work",
+    sql: SELF_STARTED_WORK,
   },
 ];

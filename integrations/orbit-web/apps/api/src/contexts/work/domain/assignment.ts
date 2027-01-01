@@ -19,6 +19,10 @@
 // of it is on the desk their next work starts from, so what its owner takes their time to decide holds nobody. Sent back,
 // it is QUEUED again and claimed in its turn.
 //
+// WORK ITS EMPLOYEE BEGAN BY ITSELF (0.9.1, a mission a responsibility of theirs began) is `apart` from the start: done on a
+// copy of their desk that never comes back to it, so it never holds them, and the work they are given by hand never waits
+// for it. It is claimed as it comes, and lets go when it hands in. An employee still runs one attempt at a time (admission).
+//
 // Every transition says its precondition and raises its event; a command that does not fit the state is refused with
 // `invalid_transition` and changes nothing. The fence moves at every claim and every new attempt: a worker's result
 // carries the fence it was given, and a result under an older fence is refused (handled where results are accepted).
@@ -86,6 +90,8 @@ export interface AssignmentData {
   recoveredFrom: AssignmentState | null;
   // It handed in, and its employee goes on with other work while it waits for its owner.
   letGo: boolean;
+  // Its employee began it by itself: a mission's root that never holds them (its parts are ordinary work).
+  apart: boolean;
   target: AssignmentTargetData | null;
   pinned: Pinned | null;
   priority: number;
@@ -126,8 +132,8 @@ export class Assignment extends AccountOwned {
   }
 
   // A new assignment, waiting in the employee's queue. It is claimed at once by the caller when a slot is free.
-  static queued(o: Omit<AssignmentData, "state" | "reason" | "waitingOn" | "handoffRevision" | "reworkCount" | "planCount" | "questionCount" | "pausedFrom" | "pausedReason" | "pausedWaitingOn" | "blockedFrom" | "recoveredFrom" | "letGo" | "target" | "pinned" | "fence" | "claimedAt" | "finishedAt" | "updatedAt" | "version"> & { target?: AssignmentTargetData | null }): Assignment {
-    const a = new Assignment({ ...o, target: o.target ?? null, state: "QUEUED", reason: null, waitingOn: null, handoffRevision: 0, reworkCount: 0, planCount: 0, questionCount: 0, pausedFrom: null, pausedReason: null, pausedWaitingOn: null, blockedFrom: null, recoveredFrom: null, letGo: false, pinned: null, fence: 0, claimedAt: null, finishedAt: null, updatedAt: o.createdAt, version: 0 });
+  static queued(o: Omit<AssignmentData, "state" | "reason" | "waitingOn" | "handoffRevision" | "reworkCount" | "planCount" | "questionCount" | "pausedFrom" | "pausedReason" | "pausedWaitingOn" | "blockedFrom" | "recoveredFrom" | "letGo" | "apart" | "target" | "pinned" | "fence" | "claimedAt" | "finishedAt" | "updatedAt" | "version"> & { target?: AssignmentTargetData | null; apart?: boolean }): Assignment {
+    const a = new Assignment({ ...o, target: o.target ?? null, apart: o.apart ?? false, state: "QUEUED", reason: null, waitingOn: null, handoffRevision: 0, reworkCount: 0, planCount: 0, questionCount: 0, pausedFrom: null, pausedReason: null, pausedWaitingOn: null, blockedFrom: null, recoveredFrom: null, letGo: false, pinned: null, fence: 0, claimedAt: null, finishedAt: null, updatedAt: o.createdAt, version: 0 });
     a.raise("AssignmentQueued", { employeeId: o.employeeId, priority: o.priority });
     return a;
   }
@@ -144,8 +150,14 @@ export class Assignment extends AccountOwned {
     return this.d.state;
   }
 
-  get holding(): boolean {
+  // Its employee has it now: claimed, and not handed in by work that lets go of them.
+  get claimed(): boolean {
     return isHolding(this.d.state) && !this.d.letGo;
+  }
+
+  // ... and it holds them (the reservation): they take no other work until it is over.
+  get holding(): boolean {
+    return this.claimed && !this.d.apart;
   }
 
   // Whether the attempt under `fence` may still act: it is the current attempt and the assignment is in a state that runs
@@ -182,7 +194,7 @@ export class Assignment extends AccountOwned {
 
   // A new attempt (after a revision, an answer, a resume, a retry): the fence moves, so an older run's result is refused.
   nextAttempt(at: string): number {
-    if (!this.holding || this.d.state === "CANCELLING") transition(this.d.state, "start another attempt");
+    if (!this.claimed || this.d.state === "CANCELLING") transition(this.d.state, "start another attempt");
     this.d = { ...this.d, fence: this.d.fence + 1, updatedAt: at };
     return this.d.fence;
   }
@@ -193,9 +205,10 @@ export class Assignment extends AccountOwned {
     if (this.d.state !== "RUNNING" && this.d.state !== "ASSIGNED" && this.d.state !== "REVIEWING") transition(this.d.state, "receive a handoff");
     if (fence !== this.d.fence) throw conflictWith("stale_fence", "This handoff comes from an attempt that was replaced; it is kept as history and not reviewed.");
     if (revision !== this.d.handoffRevision + 1) throw conflictWith("handoff_revision", `Expected handoff revision ${this.d.handoffRevision + 1}.`);
+    const held = this.holding;
     this.d = { ...this.d, state: "AWAITING_ACCEPTANCE", letGo: letsGo, handoffRevision: revision, reason: null, waitingOn: "owner_review", updatedAt: at };
     this.raise("HandoffSubmitted", { revision, digest });
-    if (letsGo) this.raise("ReservationReleased", { employeeId: this.d.employeeId, outcome: "handed_in" });
+    if (letsGo && held) this.raise("ReservationReleased", { employeeId: this.d.employeeId, outcome: "handed_in" });
   }
 
   // AWAITING_ACCEPTANCE → ASSIGNED: the reviewer asked for changes. The employee keeps the assignment; a new attempt runs.
@@ -353,15 +366,16 @@ export class Assignment extends AccountOwned {
   // A HANDOVER: a person moves this open work to another employee -- never a side effect of a replaced appointment --
   // only before or between attempts (QUEUED, ASSIGNED, BLOCKED, PAUSED, WAITING_FOR_SUBORDINATES), with a new fence so a
   // result of the old holder's attempt is refused. Work held is re-pinned to the new holder's profile; queued work is
-  // pinned when it is claimed. Returns the employee who held it.
+  // pinned when it is claimed. What its former holder had begun by itself is not theirs to go on with by themselves: it is
+  // work a person gave them, and holds them like any other. Returns the employee who held it.
   handOver(to: { employeeId: string; pinned: Pinned | null }, at: string): string {
     if (!["QUEUED", "ASSIGNED", "BLOCKED", "PAUSED", "WAITING_FOR_SUBORDINATES"].includes(this.d.state)) transition(this.d.state, "be handed over");
     if (to.employeeId === this.d.employeeId) throw conflictWith("same_holder", "That employee holds this work already.");
     const from = this.d.employeeId;
-    const pinned = this.holding ? to.pinned : null;
-    this.d = { ...this.d, employeeId: to.employeeId, pinned, fence: this.holding ? this.d.fence + 1 : this.d.fence, updatedAt: at };
+    const [claimed, held] = [this.claimed, this.holding];
+    this.d = { ...this.d, employeeId: to.employeeId, pinned: claimed ? to.pinned : null, apart: false, fence: claimed ? this.d.fence + 1 : this.d.fence, updatedAt: at };
     this.raise("AssignmentHandedOver", { fromEmployeeId: from, employeeId: to.employeeId, fence: this.d.fence });
-    if (this.holding) this.raise("ReservationReleased", { employeeId: from, outcome: "handed_over" });
+    if (held) this.raise("ReservationReleased", { employeeId: from, outcome: "handed_over" });
     return from;
   }
 

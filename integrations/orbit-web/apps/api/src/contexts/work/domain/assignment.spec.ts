@@ -113,6 +113,53 @@ test("work kept apart lets go of its employee when it hands in: what its owner d
   assert.throws(() => back.handoffSubmitted(2, "d2", 1, AT), refusedWith("stale_fence"));
 });
 
+test("what its employee began by itself is theirs without holding them: claimed, revised, paused and cancelled like any work, and letting go of nobody", () => {
+  const own = (): Assignment => Assignment.queued({ ...fresh().data, apart: true });
+  const claimed = (): Assignment => {
+    const a = own();
+    a.claim(pinned, AT);
+    a.pullEvents();
+    return a;
+  };
+  const a = claimed();
+  assert.deepEqual([a.state, a.claimed, a.holding, a.data.fence], ["ASSIGNED", true, false, 1]);
+  a.runStarted(1, AT);
+  // An attempt that came to nothing is followed by another, as of any work.
+  a.recovering("worker gone", AT);
+  assert.deepEqual([a.recovered(AT), a.state], [2, "ASSIGNED"]);
+  a.runStarted(2, AT);
+  a.pullEvents();
+  a.handoffSubmitted(1, "d1", 2, AT, true);
+  assert.deepEqual([a.state, a.claimed, a.holding], ["AWAITING_ACCEPTANCE", false, false]);
+  assert.deepEqual(a.pullEvents().map((e) => e.type), ["HandoffSubmitted"], "nobody was held, so nobody is let go");
+  assert.equal(a.requestRevision("Say which test", "owner", AT), null);
+  assert.deepEqual([a.state, a.data.apart], ["QUEUED", true]);
+  a.claim(pinned, AT);
+  a.runStarted(3, AT);
+  a.handoffSubmitted(2, "d2", 3, AT, true);
+  a.pullEvents();
+  a.accept(2, "owner", AT);
+  assert.deepEqual(a.pullEvents().map((e) => e.type), ["AssignmentAccepted"]);
+  const stopped = claimed();
+  stopped.runStarted(1, AT);
+  stopped.pause("They are away", AT);
+  assert.deepEqual([stopped.state, stopped.claimed, stopped.holding], ["PAUSED", true, false]);
+  stopped.pullEvents();
+  stopped.cancel(false, "not needed", AT);
+  assert.deepEqual(stopped.pullEvents().map((e) => e.type), ["AssignmentCancelled"]);
+});
+
+test("a person who hands over what somebody began by themselves gives it to the next one: it is ordinary work from then on, and holds them", () => {
+  const a = Assignment.queued({ ...fresh().data, apart: true });
+  a.claim(pinned, AT);
+  a.runStarted(1, AT);
+  a.block("It cannot reach the repository", "owner", AT);
+  a.pullEvents();
+  assert.equal(a.handOver({ employeeId: "e2", pinned }, AT), "e1");
+  assert.deepEqual([a.data.employeeId, a.data.apart, a.holding, a.data.fence], ["e2", false, true, 2]);
+  assert.deepEqual(a.pullEvents().map((e) => e.type), ["AssignmentHandedOver"], "its former holder was not held");
+});
+
 test("cancelling a running assignment waits for its run to stop; a queued one ends at once", () => {
   const running = fresh();
   running.claim(pinned, AT);

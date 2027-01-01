@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { AuthorityFacts } from "./authority.js";
-import { confinedRules, handInRefusal, roleFrom, roleOf, rulesOf, toolRefusal } from "./roles.js";
+import { confinedRules, handInRefusal, ownRules, roleFrom, roleOf, rulesOf, toolRefusal } from "./roles.js";
 
 describe("roles in the AI workforce: the CEO plans, managers run their departments", () => {
   test("the role comes from the appointment in force and the department's working members, never a title", () => {
@@ -65,6 +65,14 @@ describe("roles in the AI workforce: the CEO plans, managers run their departmen
       for (const name of ["propose_policy", "experience_validate"]) assert.match(toolRefusal(held, name, false) ?? "", /leaves nothing behind/, `${role}: ${name}`);
       for (const name of ["read_file", "write_file", "delegate", "review_unit", "submit_handoff", "shell", "ask_question"]) assert.equal(toolRefusal(held, name, false), toolRefusal(own, name, false), `${role}: ${name}`);
       assert.deepEqual([held.delegatesFirst, held.escalates], [own.delegatesFirst, own.escalates]);
+    }
+  });
+
+  test("what somebody began by itself is theirs to do: no lead is made to give it away first, and its role keeps from it what it always does", () => {
+    for (const role of ["ceo", "manager_with_team", "manager_alone", "employee"] as const) {
+      const [given, own] = [rulesOf(role, true), ownRules(rulesOf(role, true))];
+      assert.equal(handInRefusal(own, 0), null, role);
+      assert.deepEqual([own.denied, own.connectorsDenied, own.escalates], [given.denied, given.connectorsDenied, given.escalates], role);
     }
   });
 });

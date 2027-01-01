@@ -64,6 +64,10 @@ export function confinedRules(r: RoleRules): RoleRules {
   return { ...r, denied: [...r.denied, { name: "propose_policy", why }, { name: "experience_validate", why }], connectorsDenied: r.connectorsDenied ?? CONFINED };
 }
 
+// WHAT AN EMPLOYEE BEGAN BY ITSELF (0.9.1) is its own to do: a manager's report of its team's week is not the team's to write.
+// Nobody is made to give it away first; whatever else its role withholds stays withheld.
+export const ownRules = (r: RoleRules): RoleRules => ({ ...r, delegatesFirst: null });
+
 // `isRoot`: the work was given to it by a person (it has no lead in this mission).
 export function rulesOf(role: WorkRole, isRoot: boolean): RoleRules {
   if (role === "ceo")

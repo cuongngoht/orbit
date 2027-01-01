@@ -112,8 +112,8 @@ export function roomFor(plane: Amounts, a: Pick<AccountLimits, "cpuMillis" | "me
 
 // What an attempt may have at most: its employee's own resources, and never more than its work allows (null: it says
 // nothing of it).
-export const within = (p: ResourceProfile, c: RunCeiling | null): ResourceProfile =>
-  c === null ? p : { ...p, cpuMillis: Math.min(p.cpuMillis, c.cpuMillis), memoryMiB: Math.min(p.memoryMiB, c.memoryMiB), timeoutMinutes: Math.min(p.timeoutMinutes, c.timeoutMinutes) };
+export const within = (p: ResourceProfile, c: Partial<RunCeiling> | null): ResourceProfile =>
+  c === null ? p : { ...p, cpuMillis: Math.min(p.cpuMillis, c.cpuMillis ?? p.cpuMillis), memoryMiB: Math.min(p.memoryMiB, c.memoryMiB ?? p.memoryMiB), timeoutMinutes: Math.min(p.timeoutMinutes, c.timeoutMinutes ?? p.timeoutMinutes) };
 
 // A profile Orbit chose, fitted to a room: its CPU and memory lowered to it, never raised, never below the least an
 // employee may ask; its storage, processes and time as they were. What still cannot start is refused, not fitted further.

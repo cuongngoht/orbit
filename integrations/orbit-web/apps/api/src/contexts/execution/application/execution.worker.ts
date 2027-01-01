@@ -428,9 +428,10 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     }
 
     // The workspace, then both planes (written down at once: a crash after this point is recovered by its dispatch key).
-    // The desk first holds everything the employee had accepted (its next work starts from that, toolbox included).
+    // The desk first holds everything the employee had accepted (its next work starts from that, toolbox included). What an
+    // employee began by itself works on a copy of the desk as it stands: what is still to reach it holds that up by nothing.
     try {
-      await this.desk.publishPending(run.orbitId, run.employeeId);
+      if (!ctx.own) await this.desk.publishPending(run.orbitId, run.employeeId);
     } catch (err) {
       return this.unstarted(run, actor, prep.plan, { state: "failed", detail: `The employee's desk could not be brought up to date with its accepted work: ${this.messageOf(err)}`, stoppedFor: null });
     }
@@ -438,7 +439,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     // The mission's repositories: each its employee's own managed copy -- synced on the assignment's first attempt, then
     // pinned -- mounted read-only as the attempt starts and cloned into its work tree before it does (never a copy of the
     // whole repositories area, never writable).
-    const at: AttemptAt = { orbitId: run.orbitId, employeeId: run.employeeId, sandboxId: ids.sandboxId, assignmentId: run.assignmentId, runId: run.id };
+    const at: AttemptAt = { orbitId: run.orbitId, employeeId: run.employeeId, sandboxId: ids.sandboxId, assignmentId: run.assignmentId, runId: run.id, own: ctx.own };
     const repositories = await this.repositoryInputs(at, ctx.repositories, ctx.team.connectorsDenied);
     // What it may read (ADR 0061 §9): staged from its grant alone, written down with why each, recorded -- before it starts.
     // A repository is a row of the manifest the access watch holds the attempt to; its bytes are the mount, never /input.
@@ -510,7 +511,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
 
     // The CLI, in the model plane.
     const p = ctx.employee.profile;
-    const systemPrompt = systemPromptOf({ name: ctx.employee.name, title: p.title, duties: p.duties, instructions: p.instructions, handoffStandard: p.handoffStandard, reportingRule: p.reportingRule, shell: attestation.shell, shellReason: attestation.shell ? null : attestation.detail, network: NETWORK_TEXT(prep.network), cites: ctx.sources.length > 0, experience: this.experience !== null && ctx.confined === null, confined: ctx.confined !== null });
+    const systemPrompt = systemPromptOf({ name: ctx.employee.name, title: p.title, duties: p.duties, instructions: p.instructions, handoffStandard: p.handoffStandard, reportingRule: p.reportingRule, shell: attestation.shell, shellReason: attestation.shell ? null : attestation.detail, network: NETWORK_TEXT(prep.network), cites: ctx.sources.length > 0, experience: this.experience !== null && ctx.confined === null, confined: ctx.confined !== null, own: ctx.own });
     const rt = EMPLOYEE_RUNTIMES[resolved.profile.runtime];
     const modelFile = resolved.modelFile === null ? null : posix.join(handle.modelPlaneCwd, CODEX_MODEL_FILE);
     if (modelFile !== null && resolved.modelFile !== null) {
@@ -536,7 +537,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const args = rt.args({ model: resolved.profile.model, effort: resolved.profile.effort, webSearch: resolved.profile.webSearch, bridge, systemPrompt, sessionId, modelFile, contained: handle.provider === "container" });
     const env = rt.env(this.modelPlaneBase(handle), home, apiKey);
     const promptUnits = this.withStagedNames(run.orbitId, ctx.team.units, staged);
-    const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: told, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason } }), resolved.profile.webSearch, profile.timeoutMinutes));
+    const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: told, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason, own: ctx.own } }), resolved.profile.webSearch, profile.timeoutMinutes));
     if (room !== null) await this.roomAfter(handle, run, room.id);
     if (ctx.confined === null) await this.notesAfter(handle, run);
     await this.settle(entry, run, actor, prep.plan, watched, { ...this.endOf(entry, watched, profile), reviewedUnits: shownUnits });

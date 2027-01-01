@@ -7,11 +7,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import type { ApprovalView, EventSourceWithSecret, FactoryReadinessView, TodaySyncRunView } from "@orbit-web/contracts";
+import { DEFAULT_PRESETS, type ApprovalView, type EmployeeDetail, type EventSourceWithSecret, type FactoryReadinessView, type ResponsibilityView, type TodaySyncRunView } from "@orbit-web/contracts";
 import { EventDispatcher } from "../../src/contexts/shared/infrastructure/consumers.js";
 import { JobQueue } from "../../src/contexts/shared/infrastructure/jobs.js";
+import { document } from "../../src/testing/autonomy-rows.js";
 import { FactoryOffice, OnGitHub } from "../../src/testing/factory-office.js";
-import type { Browser, Reply } from "../../src/testing/harness.js";
+import { eventually, type Browser, type Reply } from "../../src/testing/harness.js";
 import { routesOf, type Route } from "../../src/testing/routes.js";
 import { codeOf, ifMatch, ok } from "../../src/testing/today-kit.js";
 
@@ -89,6 +90,11 @@ describe("every route a signed-in person reaches", () => {
       ...{ capabilityKey: "ann.reader", version: "1.0.0", kind: "adapter", transport: "postgres-wire", semanticContract: "orbit.state.read", scope: "company", sourceManifest: {} },
       commandSchemas: [{ name: "ann_read", version: "1.0.0", description: "Reads", operation: "bounded_read", semanticContract: "orbit.state.read" }],
     });
+    // (Of somebody who may look after something: the Factory's engineer may not.)
+    const { profile } = ok<EmployeeDetail>(await ann.get(`/api/employees/${ok<FactoryReadinessView>(await ann.get("/api/factory/readiness")).employeeId}`));
+    const lan = ok<EmployeeDetail>(await ann.send("POST", "/api/employees", { name: "Lan", profile, resources: DEFAULT_PRESETS[0]?.profile, skipProbation: true, skipReason: "a test employee" }), 201).id;
+    await eventually(async () => ok<EmployeeDetail>(await ann.get(`/api/employees/${lan}`)), (e) => e.sandbox.state === "READY");
+    things.set("/api/responsibilities", ok<ResponsibilityView>(await ann.send("POST", `/api/employees/${lan}/responsibilities`, { document: document(), template: null }, { "idempotency-key": randomUUID() }), 201).id);
     const factory = ok<FactoryReadinessView>(await ann.get("/api/factory/readiness"));
     const order = await office.order(fae.orderId);
     const [effect] = await office.proposals(fae.orderId);

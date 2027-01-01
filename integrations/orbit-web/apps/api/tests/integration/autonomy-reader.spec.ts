@@ -3,6 +3,8 @@
 // made it, and what another account or a person began is nobody's here.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
+import type { AssignmentState } from "@orbit-web/contracts";
+import type { Found } from "../../src/contexts/autonomy/domain/occurrence.js";
 import { dayBegan } from "../../src/contexts/autonomy/domain/working-time.js";
 import { pageOf } from "../../src/contexts/shared/application/paging.js";
 import { AutonomyReader, type EmployeeFacts } from "../../src/contexts/autonomy/infrastructure/autonomy.reader.js";
@@ -110,6 +112,46 @@ describe("an employee's own work, counted", () => {
     assert.deepEqual([f.occurrencesWaiting, f.blocked, f.approvalsWaiting, f.nextLookAt], [3, 1, 0, at(10)]);
     assert.deepEqual([f.responsibilities.enabled, f.responsibilities.paused], [1, 1]);
     assert.equal((await reader.of(b, [{ id: david, dayBegan: of(HANOI, 0) }], NOW)).get(david)?.occurrencesWaiting, 0, "another account asks about nobody");
+  });
+
+  test("each responsibility for itself: what it began ever, today, what of it goes on and waits, and what it last came to", async () => {
+    const a = await account();
+    const [b, david] = [await account(), await employee(a)];
+    const [r, quiet] = [await responsibility(a, david), await responsibility(a, david)];
+    const grant = await yes(a, r);
+    const states: [number, number, AssignmentState][] = [[1, -2_000, "COMPLETED"], [2, -30, "RUNNING"], [3, -20, "AWAITING_ACCEPTANCE"], [4, -10, "CANCELLED"]];
+    for (const [n, minutes, state] of states) {
+      const m = await mission(a);
+      await assignment(a, m, david, state, { apart: true });
+      await began(a, r, grant, finding(n), minutes, m);
+    }
+    await found(a, r, finding(5), -1);
+    const all = await reader.ofResponsibilities(a, [r, quiet].map(({ id }) => ({ id, dayBegan: of(HANOI, 0) })));
+    assert.deepEqual(all.get(r.id)?.use, { started: 4, startedToday: 3, atWork: 1, resultsWaiting: 1 });
+    assert.deepEqual([all.get(r.id)?.last?.at, all.get(r.id)?.last?.code], [at(-10), "started"], "what was only found has come to nothing yet");
+    assert.deepEqual(all.get(quiet.id), { use: { started: 0, startedToday: 0, atWork: 0, resultsWaiting: 0 }, last: null });
+    assert.deepEqual((await reader.ofResponsibilities(b, [{ id: r.id, dayBegan: of(HANOI, 0) }])).get(r.id)?.use.started, 0);
+    assert.equal((await reader.ofResponsibilities(a, [])).size, 0);
+  });
+
+  test("a run a person asked for is under way until it is done, and what it found by itself is none of theirs", async () => {
+    const a = await account();
+    const david = await employee(a);
+    const r = await responsibility(a, david);
+    const grant = await yes(a, r, { once: true });
+    const byHand = (n: number): Found => finding(n, { subject: `run:${n}`, what: "manual", source: "person", workType: null });
+    await found(a, r, finding(1));
+    assert.equal(await reader.byHand(a, r.id), null);
+    const m = await mission(a);
+    const work = await assignment(a, m, david, "RUNNING", { apart: true });
+    const o = await began(a, r, grant, byHand(2), -5, m);
+    assert.deepEqual(await reader.byHand(a, r.id), { id: o.id, missionId: m });
+    await rows.db.query("UPDATE workforce.assignments SET state = 'AWAITING_ACCEPTANCE' WHERE id = $1", [work]);
+    assert.equal(await reader.byHand(a, r.id), null, "what waits for its owner holds nobody up");
+    const waits = await found(a, r, byHand(3));
+    assert.deepEqual(await reader.byHand(a, r.id), { id: waits.id, missionId: null });
+    assert.equal(await reader.byHand(await account(), r.id), null);
+    assert.deepEqual([(await reader.occurrence(a, o.id))?.missionId, await reader.occurrence(await account(), o.id)], [m, null]);
   });
 
   test("what was found, newest first, a page at a time, each once -- narrowed to a state, to what is open, to one of them", async () => {

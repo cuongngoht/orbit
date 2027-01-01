@@ -30,6 +30,23 @@ test("work about something nobody here has approved is told what it has: no desk
   assert.match(held, /submit_handoff/, "it hands in as any work does");
 });
 
+test("work it began by itself is told as what it is: on a copy of its desk, nothing of it kept there, and a lead need not give it away first", () => {
+  const of = (own: boolean): string => systemPromptOf({ name: "Mai", title: "Lead", duties: "Code.", instructions: "", handoffStandard: "", reportingRule: "", shell: true, shellReason: null, network: "nothing", experience: false, own });
+  assert.match(of(true), /a responsibility you hold found it/);
+  assert.match(of(true), /nothing you write there or in \/work comes back to your desk/);
+  assert.doesNotMatch(of(true), /kept on your desk when your work is accepted/);
+  assert.doesNotMatch(of(false), /responsibility you hold/);
+  const team = (role: "ceo" | "manager_with_team" | "employee", own: boolean): string =>
+    promptOf({ goal: "Report the week", deliverables: [], criteria: [], revisions: [], answers: [], inputs: [], team: { role, canDelegate: true, scope: { employees: [], departments: [] }, units: [], questions: [], lead: null, planCount: 0, room: null, own } });
+  for (const role of ["ceo", "manager_with_team"] as const) {
+    assert.match(team(role, false), /A hand-in before you gave the work .* is not taken/);
+    assert.doesNotMatch(team(role, true), /is not taken/);
+    assert.match(team(role, true), /Do this yourself/);
+  }
+  assert.match(team("employee", true), /ask_question asks the owner of this office/);
+  assert.doesNotMatch(team("manager_with_team", true), /ask_question/, "a manager decides alone, whoever began the work");
+});
+
 test("its environment points the CLI at the connection's own home; an API key only for an API-key connection", () => {
   const sub = employeeEnv({ HOME: "/run" }, "/connection", null);
   assert.equal(sub.CLAUDE_CONFIG_DIR, "/connection/claude");

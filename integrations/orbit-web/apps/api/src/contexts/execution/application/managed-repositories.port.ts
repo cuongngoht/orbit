@@ -41,6 +41,8 @@ export interface AttemptAt {
   sandboxId: string;
   assignmentId: string;
   runId: string;
+  // Its employee began the work by itself (0.9.1): nothing of it comes into their copies.
+  own: boolean;
 }
 
 export interface PreparedRepositories {

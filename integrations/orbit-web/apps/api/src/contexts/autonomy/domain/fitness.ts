@@ -1,0 +1,253 @@
+// WHETHER A RESPONSIBILITY COULD DO WHAT IT SAYS, AS THINGS ARE NOW (pure): everything its document rests on, held to what
+// is there and to what its employee holds. One reading says it three times over -- what it uses and how that is, what stops
+// it from being switched on, and what a person should know before they do -- so what a page shows as missing is exactly what
+// refuses the switch.
+//
+//   A PROBLEM   it could not do what it says: something it names is gone, or not its employee's to use; a time it waits for
+//               never comes; it has ended already. Nobody switches it on before a person settles that, and nothing is
+//               settled by leaving out of a document what does not fit.
+//   A WARNING   it could, with something less or later than it says: its employee is off, a source is paused, an action is
+//               denied by the policy, or beyond its employee's mode.
+import {
+  ACCESS_CONNECTOR_LABELS, heardFrom, isOutsideAction, MAX_MISSION_REPOSITORIES, modeReaches, STANDING_FROM,
+  type AutonomyMode, type AutonomySettings, type DependencyKind, type EventSourceKind, type EventSourceState, type FindingOrigin, type NoAutonomyReason, type OrbitReach, type RepositorySource, type ResponsibilityAction,
+  type ResponsibilityDependency, type ResponsibilityDocument, type ResponsibilityProblem, type ResponsibilityResources, type TimeRule,
+} from "@orbit-web/contracts";
+import type { Effect } from "@orbit-web/governance-core";
+import { nextDues } from "./times.js";
+
+export interface Held {
+  id: string;
+  name: string;
+  reads: boolean;
+  writes: boolean;
+}
+export interface HeldRepository extends Held {
+  source: RepositorySource;
+}
+export interface Watched {
+  id: string;
+  name: string;
+  kind: EventSourceKind;
+  state: EventSourceState;
+  // Why its employee may not read what it hears of (a clause; null: they may).
+  unread: string | null;
+}
+
+// What is there, for one document of one employee.
+export interface Surroundings {
+  employee: { id: string; name: string; role: "ceo" | "manager" | null };
+  // Who is told where a document says its manager (null: nobody is above it, or nobody is there now).
+  above: { id: string; name: string } | null;
+  // Whether it may begin work by itself now, and how it is set to -- or would be: nobody set it up yet.
+  on: boolean;
+  settings: AutonomySettings;
+  // Everything of each kind the company has, as this employee holds it.
+  held: { repositories: HeldRepository[]; mcpServers: Held[]; databases: Held[]; mailboxes: Held[]; teamsAccounts: Held[] };
+  sources: Watched[];
+  // The employee its document names to check its results (null: there is no such employee).
+  reviewer: { id: string; name: string; cannot: NoAutonomyReason | null; works: boolean } | null;
+  policy: { begins: Effect; actions: ReadonlyMap<ResponsibilityAction, Effect> };
+  // How many pieces of work it has begun, ever.
+  started: number;
+  now: number;
+}
+
+export interface Fitness {
+  uses: ResponsibilityDependency[];
+  problems: ResponsibilityProblem[];
+  warnings: ResponsibilityProblem[];
+  // When it would look next, the first few times.
+  next: string[];
+}
+
+// What stops a piece of its work from being done, whatever it watches and whenever it looks: all that matters to one a person
+// has run now.
+export const isOfWork = (p: ResponsibilityProblem): boolean => !p.at.startsWith("trigger") && !p.at.startsWith("sources");
+
+interface Wrong {
+  state: "missing" | "wanting";
+  code: string;
+  words: string;
+}
+const missing = (code: string, words: string): Wrong => ({ state: "missing", code, words });
+const wanting = (code: string, words: string): Wrong => ({ state: "wanting", code, words });
+
+const NEXT = 5;
+const WORST = { ready: 0, wanting: 1, missing: 2 } as const;
+
+class Findings implements Fitness {
+  readonly uses: ResponsibilityDependency[] = [];
+  readonly problems: ResponsibilityProblem[] = [];
+  readonly warnings: ResponsibilityProblem[] = [];
+  next: string[] = [];
+
+  says(at: string, w: Wrong): void {
+    const to = w.state === "missing" ? this.problems : this.warnings;
+    if (!to.some((p) => p.at === at && p.code === w.code && p.words === w.words)) to.push({ at, code: w.code, words: w.words });
+  }
+
+  // One thing it rests on, as it is. (Named twice, in two parts of the document: the worse of the two is how it is.)
+  rests(kind: DependencyKind, id: string | null, name: string, at: string, wrong: Wrong | null, well: string): void {
+    const now: ResponsibilityDependency = { kind, id, name, state: wrong?.state ?? "ready", words: wrong?.words ?? well };
+    const i = this.uses.findIndex((u) => u.kind === kind && u.id === id);
+    if (i < 0) this.uses.push(now);
+    else if (WORST[now.state] > WORST[(this.uses[i] as ResponsibilityDependency).state]) this.uses[i] = now;
+    if (wrong !== null) this.says(at, wrong);
+  }
+}
+
+// ---- who does it ---------------------------------------------------------------------------------------------------
+
+const MODE_WORDS: Record<AutonomyMode, string> = { observe: "Observe", recommend: "Recommend", internal: "Internal work", governed_external: "Governed external work" };
+
+function whose(d: ResponsibilityDocument, s: Surroundings, f: Findings): void {
+  const { name } = s.employee;
+  const { mode, limits } = s.settings;
+  const off = s.on ? null : wanting("employee_off", `${name}'s autonomy is not on: nothing comes of this until it is, unless you have it run once.`);
+  f.rests("employee", s.employee.id, name, "employee", off, `${name} works by itself: ${MODE_WORDS[mode]}.`);
+  if (s.on && mode === "observe") f.says("employee", wanting("only_observes", `${name} only writes down what it finds and begins nothing: its mode is ${MODE_WORDS.observe}.`));
+  if (s.on && d.limits.startsPerDay > limits.dailyRuns) f.says("limits.startsPerDay", wanting("above_its_employees", `${name} begins at most ${limits.dailyRuns} pieces of work a day, all its responsibilities together.`));
+  if (d.escalation.to !== "manager") return;
+  const nobody = s.above === null ? wanting("nobody_above", `Nobody is above ${name} now: you are told at once of what it cannot settle by itself.`) : null;
+  f.rests("manager", s.above?.id ?? null, s.above?.name ?? "Its manager", "escalation.to", nobody, "Told first of what it cannot settle by itself.");
+}
+
+// ---- what it watches -----------------------------------------------------------------------------------------------
+
+const ORIGINS: Record<EventSourceKind, FindingOrigin | null> = { github: "github", azure_devops: "azure_devops", generic_webhook: "generic_webhook", email: "email", microsoft_teams: "microsoft_teams", internal: null };
+const PROVIDER: Partial<Record<EventSourceKind, RepositorySource>> = { github: "github", azure_devops: "azure" };
+const REACH_WORDS: Record<OrbitReach, string> = { own: "its own work", team: "the work of whoever it manages", department: "its department's work", company: "the whole company's work" };
+const reaches = (role: Surroundings["employee"]["role"], reach: OrbitReach): boolean => reach === "own" || (reach === "company" ? role === "ceo" : reach === "department" ? role === "manager" : role !== null);
+
+// One of the company's repositories it names, as its employee holds it (`of`: a source that only knows one provider's).
+function repository(id: string, at: string, s: Surroundings, f: Findings, of: RepositorySource | null = null): void {
+  const r = s.held.repositories.find((x) => x.id === id);
+  if (r === undefined) return f.rests("repository", id, "A repository that is gone", at, missing("repository_gone", "A repository it names is not one of the company's any more: name another, or take it out."), "");
+  const wrong = !r.reads
+    ? missing("repository_not_readable", `${s.employee.name} may not read ${r.name}: change that in its access, or take it out.`)
+    : of !== null && r.source !== of ? missing("repository_elsewhere", `${r.name} is on ${ACCESS_CONNECTOR_LABELS[r.source]}: this source hears nothing of it.`) : null;
+  f.rests("repository", id, r.name, at, wrong, r.writes ? "It may read it and write to it." : "It may read it.");
+}
+
+function watches(d: ResponsibilityDocument, s: Surroundings, f: Findings): void {
+  const heard = new Set<FindingOrigin>();
+  d.sources.forEach((x, i) => {
+    const at = `sources[${i}]`;
+    if (x.kind === "orbit") {
+      heard.add("orbit");
+      const wrong = reaches(s.employee.role, x.reach) ? null : missing("reach_too_wide", `${s.employee.name} does not lead that far: it can watch its own work${s.employee.role === null ? "" : s.employee.role === "ceo" ? ", and the whole company's" : ", and its department's"}.`);
+      return f.rests("orbit", null, "Orbit Web", at, wrong, `It watches ${REACH_WORDS[x.reach]}.`);
+    }
+    for (const id of x.repositories) repository(id, `${at}.repositories`, s, f, x.kind === "today" ? null : (PROVIDER[s.sources.find((w) => w.id === x.sourceId)?.kind ?? "internal"] ?? null));
+    if (x.kind === "today") {
+      heard.add("today");
+      return f.rests("today", null, "Your Orbit Today", at, s.settings.readsToday ? null : missing("today_not_read", `${s.employee.name} may not read your Orbit Today: its autonomy's settings let it, and they do not now.`), "It watches what of it is in these repositories.");
+    }
+    const w = s.sources.find((y) => y.id === x.sourceId);
+    if (w === undefined || w.state === "retired") return f.rests("event_source", x.sourceId, w?.name ?? "A source that is gone", at, missing("source_gone", `${w === undefined ? "An event source it watches" : w.name} is not there any more: name another, or take it out.`), "");
+    const origin = ORIGINS[w.kind];
+    if (origin !== null) heard.add(origin);
+    f.rests("event_source", w.id, w.name, at, sourceWrong(w, x.repositories.length > 0), "It hears what comes in there.");
+  });
+  const deaf = d.trigger.kind === "event" ? d.trigger.events.filter((e) => !heardFrom(e).some((o) => heard.has(o))) : [];
+  for (const e of deaf) f.says("trigger.events", missing("never_heard", `None of its sources can tell ${e}.`));
+  if (d.trigger.kind === "condition" && !STANDING_FROM[d.trigger.condition.kind].some((o) => heard.has(o))) f.says("trigger.condition", missing("never_heard", `None of its sources can tell ${d.trigger.condition.kind}.`));
+}
+
+function sourceWrong(w: Watched, named: boolean): Wrong | null {
+  if (w.kind === "internal") return missing("source_is_orbits", `${w.name} hears what happens in Orbit Web: a responsibility watches that by itself, as the source Orbit Web.`);
+  if (PROVIDER[w.kind] !== undefined && !named) return missing("no_repository_named", `Name the repositories it watches in ${w.name}.`);
+  if (w.unread !== null) return missing("source_not_readable", `It may not watch ${w.name}: ${w.unread}.`);
+  return w.state === "paused" ? wanting("source_paused", `${w.name} is paused: nothing comes of it until it is resumed.`) : null;
+}
+
+// ---- what its work may use and do ----------------------------------------------------------------------------------
+
+type Kind = Exclude<keyof ResponsibilityResources, "recipients" | "repositories">;
+const RESOURCES: Record<Kind, { kind: DependencyKind; one: string; verb: string; from: readonly ResponsibilityAction[] }> = {
+  mcpServers: { kind: "mcp_server", one: "An MCP server", verb: "use", from: ["tool.connector"] },
+  databases: { kind: "database", one: "A database", verb: "read", from: [] },
+  mailboxes: { kind: "mailbox", one: "A mailbox", verb: "read", from: ["email.read", "email.send"] },
+  teamsAccounts: { kind: "teams_account", one: "A Teams account", verb: "read", from: ["teams.read", "teams.send"] },
+};
+
+function resources(d: ResponsibilityDocument, s: Surroundings, f: Findings): void {
+  const { name } = s.employee;
+  for (const id of d.resources.repositories) repository(id, "resources.repositories", s, f);
+  for (const k of Object.keys(RESOURCES) as Kind[]) {
+    const { kind, one, verb, from } = RESOURCES[k];
+    for (const id of d.resources[k]) {
+      const h = s.held[k].find((x) => x.id === id);
+      const gone = missing(`${kind}_gone`, `${one} it names is not there any more: name another, or take it out.`);
+      const wrong = h === undefined ? gone : h.reads ? null : missing(`${kind}_not_held`, `${name} may not ${verb} ${h.name}: change that in its access, or take it out.`);
+      f.rests(kind, id, h?.name ?? `${one} that is gone`, `resources.${k}`, wrong, h?.writes === true ? "It may read it and write to it." : `It may ${verb} it.`);
+    }
+    if (d.resources[k].length > 0 && from.length > 0 && !from.some((a) => d.actions.includes(a))) f.says(`resources.${k}`, wanting("named_and_not_used", `None of its actions uses the ${k === "mcpServers" ? "MCP servers" : k === "mailboxes" ? "mailboxes" : "Teams accounts"} it names.`));
+  }
+  const brought = d.actions.includes("repository.read") ? d.resources.repositories.length : 0;
+  if ((d.trigger.kind === "time" || d.trigger.kind === "manual") && brought > MAX_MISSION_REPOSITORIES) f.says("resources.repositories", missing("too_many_repositories", `One piece of work brings at most ${MAX_MISSION_REPOSITORIES} repositories along: name fewer, or make several responsibilities of it.`));
+}
+
+// Whether something it names is its employee's to write to.
+const WRITES_TO: Partial<Record<ResponsibilityAction, { at: keyof ResponsibilityResources; held: keyof Surroundings["held"]; words: string }>> = {
+  "connector.write": { at: "repositories", held: "repositories", words: "None of the repositories it names is its employee's to write to." },
+  "email.send": { at: "mailboxes", held: "mailboxes", words: "None of the mailboxes it names is its employee's to send from." },
+  "teams.send": { at: "teamsAccounts", held: "teamsAccounts", words: "In none of the Teams accounts it names may its employee write." },
+};
+
+function actions(d: ResponsibilityDocument, s: Surroundings, f: Findings): void {
+  const begins = s.policy.begins === "deny"
+    ? missing("policy_denies_start", "The account's policy lets no work of its employee begin by itself (autonomy.execute).")
+    : s.policy.actions.get("workspace.execute") === "deny" ? missing("policy_denies_work", "The account's policy lets its employee do no work at all (workspace.execute).") : null;
+  f.rests("policy", null, "The account's policy", "actions", begins, s.policy.begins === "require_approval" ? "Every start of it waits for your approval: the policy asks for one." : "It lets it begin work by itself.");
+  if (!d.actions.includes("workspace.execute")) f.says("actions", missing("no_workspace", "It works in its employee's own sandbox, whatever it does: it needs workspace.execute."));
+  for (const a of d.actions) {
+    if (a !== "workspace.execute" && s.policy.actions.get(a) === "deny") f.says("actions", wanting("policy_denies_action", `The account's policy does not let its work do this: ${a}.`));
+    if (isOutsideAction(a) && s.on && !modeReaches(s.settings.mode, a)) f.says("actions", wanting("beyond_its_mode", `${s.employee.name}'s mode is ${MODE_WORDS[s.settings.mode]}: it does not reach ${a}.`));
+    const to = WRITES_TO[a];
+    if (to !== undefined && !s.held[to.held].some((h) => h.writes && d.resources[to.at].includes(h.id))) f.says(`resources.${to.at}`, missing("nothing_to_write_to", to.words));
+    if (a === "work.delegate" && s.employee.role === null) f.says("actions", missing("leads_nobody", `${s.employee.name} leads nobody: it has nobody to give parts of its work to.`));
+    if (a === "tool.connector" && d.resources.repositories.length + d.resources.mcpServers.length === 0) f.says("actions", wanting("nothing_to_call", "It names no repository and no MCP server: there is nothing for it to ask."));
+  }
+}
+
+const CANNOT_REVIEW: Record<NoAutonomyReason, string> = { assistant: "is a temporary assistant", factory: "works for the Software Factory", left: "no longer works here" };
+
+function checkedBy(d: ResponsibilityDocument, s: Surroundings, f: Findings): void {
+  const id = d.verification.reviewerId;
+  if (d.verification.by !== "employee" || id === null) return;
+  const r = s.reviewer;
+  const wrong = id === s.employee.id
+    ? missing("reviews_itself", "Nobody checks their own work: name somebody else.")
+    : r === null ? missing("reviewer_gone", "Who was to check its results is not there any more: name somebody else.")
+      : r.cannot !== null ? missing("reviewer_cannot", `${r.name} ${CANNOT_REVIEW[r.cannot]}, and checks nobody's work: name somebody else.`)
+        : r.works ? null : wanting("reviewer_away", `${r.name} does not work now: what it is to check waits.`);
+  f.rests("reviewer", id, id === s.employee.id ? s.employee.name : (r?.name ?? "Somebody who is gone"), "verification.reviewerId", wrong, "Checks its results before you see them.");
+}
+
+// ---- when ----------------------------------------------------------------------------------------------------------
+
+const earliest = (...of: (string | null)[]): number => Math.min(...of.map((x) => (x === null ? Number.POSITIVE_INFINITY : Date.parse(x))));
+
+function when(d: ResponsibilityDocument, s: Surroundings, f: Findings): void {
+  const ended = (d.expiry.at !== null && Date.parse(d.expiry.at) <= s.now) || (d.expiry.afterStarts !== null && s.started >= d.expiry.afterStarts);
+  if (ended) f.says("expiry", missing("already_ended", "It has ended by what it says itself: set a later end, or none."));
+  if (ended || d.trigger.kind === "event" || d.trigger.kind === "manual") return;
+  const rule: TimeRule = d.trigger.kind === "time" ? d.trigger.rule : { kind: "every", minutes: d.trigger.everyMinutes };
+  const from = Math.max(s.now, s.settings.effectiveFrom === null ? 0 : Date.parse(s.settings.effectiveFrom));
+  const until = earliest(d.expiry.at, s.settings.expiresAt);
+  f.next = nextDues(rule, d.trigger.kind === "time" ? d.trigger.timezone : null, s.settings, from, NEXT).filter((t) => t.at < until).map((t) => new Date(t.at).toISOString());
+  if (f.next.length === 0) f.says("trigger.rule", missing("never_comes", "Its time never comes: not in its employee's working hours, or not before one of them ends."));
+}
+
+export function fitnessOf(d: ResponsibilityDocument, s: Surroundings): Fitness {
+  const f = new Findings();
+  whose(d, s, f);
+  watches(d, s, f);
+  resources(d, s, f);
+  actions(d, s, f);
+  checkedBy(d, s, f);
+  when(d, s, f);
+  return { uses: f.uses, problems: f.problems, warnings: f.warnings, next: f.next };
+}

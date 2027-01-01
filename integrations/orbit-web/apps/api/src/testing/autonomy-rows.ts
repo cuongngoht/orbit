@@ -74,16 +74,17 @@ export class AutonomyRows {
     return id;
   };
 
-  // Work of a mission: its root, or a part of one. (`letGo`: whoever handed it in is free for other work.)
-  readonly assignment = async (orbitId: string, missionId: string, employeeId: string, state: AssignmentState, o: { parentId?: string; letGo?: boolean } = {}): Promise<string> => {
+  // Work of a mission: its root, or a part of one. (`letGo`: whoever handed it in is free for other work; `apart`: it holds
+  // nobody from the start.)
+  readonly assignment = async (orbitId: string, missionId: string, employeeId: string, state: AssignmentState, o: { parentId?: string; letGo?: boolean; apart?: boolean } = {}): Promise<string> => {
     const id = randomUUID();
-    const [parent, letGo] = [o.parentId ?? null, o.letGo ?? false];
+    const [parent, letGo, apart] = [o.parentId ?? null, o.letGo ?? false, o.apart ?? false];
     await this.db.tx(async () => {
       await this.db.query(
-        "INSERT INTO workforce.assignments (id, account_id, mission_id, parent_id, unit_key, employee_id, state, let_go, brief, eligible_at, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '{}', $9, 'owner:x', $9, $9)",
-        [id, orbitId, missionId, parent, parent === null ? null : id, employeeId, state, letGo, NOW],
+        "INSERT INTO workforce.assignments (id, account_id, mission_id, parent_id, unit_key, employee_id, state, let_go, apart, brief, eligible_at, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '{}', $10, 'owner:x', $10, $10)",
+        [id, orbitId, missionId, parent, parent === null ? null : id, employeeId, state, letGo, apart, NOW],
       );
-      if (isHolding(state) && !letGo) await this.db.query("INSERT INTO workforce.reservations (account_id, employee_id, assignment_id, reserved_at) VALUES ($1, $2, $3, $4)", [orbitId, employeeId, id, NOW]);
+      if (isHolding(state) && !letGo && !apart) await this.db.query("INSERT INTO workforce.reservations (account_id, employee_id, assignment_id, reserved_at) VALUES ($1, $2, $3, $4)", [orbitId, employeeId, id, NOW]);
     });
     return id;
   };
@@ -104,9 +105,9 @@ export class AutonomyRows {
   };
 
   // Somebody's yes to it as it is now. Returns which yes that is.
-  readonly yes = async (orbitId: string, r: Responsibility, over: { expiresAt?: string | null; id?: string } = {}): Promise<string> => {
+  readonly yes = async (orbitId: string, r: Responsibility, over: { expiresAt?: string | null; id?: string; once?: boolean } = {}): Promise<string> => {
     const id = over.id ?? randomUUID();
-    await this.responsibilities.authorize(orbitId, { id, responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision, digest: r.digest, actions: r.document.actions, scope: { sources: r.document.sources, resources: r.document.resources, limits: r.document.limits }, grantedBy: AN, grantedAt: NOW, expiresAt: over.expiresAt ?? null });
+    await this.responsibilities.authorize(orbitId, { id, once: over.once ?? false, responsibilityId: r.id, employeeId: r.employeeId, revision: r.revision, digest: r.digest, actions: r.document.actions, scope: { sources: r.document.sources, resources: r.document.resources, limits: r.document.limits }, grantedBy: AN, grantedAt: NOW, expiresAt: over.expiresAt ?? null });
     return id;
   };
 

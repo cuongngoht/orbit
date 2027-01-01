@@ -76,14 +76,32 @@ export class OccurrencesRepository {
     return r === null ? null : occurrenceOf(r);
   }
 
+  // What one responsibility made of one round of one subject (what was put aside is no answer to that any more).
+  async ofSubject(orbitId: string, responsibilityId: string, subject: string, round: string): Promise<Occurrence | null> {
+    const r = await this.db.one("SELECT * FROM autonomy.occurrences WHERE account_id = $1 AND responsibility_id = $2 AND subject = $3 AND round = $4 AND state <> 'SUPERSEDED'", [orbitId, responsibilityId, subject, round]);
+    return r === null ? null : occurrenceOf(r);
+  }
+
+  // What waits for an approval, by the approval (null: nothing does any more).
+  async ofApproval(orbitId: string, approvalId: string, hold = false): Promise<Occurrence | null> {
+    const r = await this.db.one(`SELECT * FROM autonomy.occurrences WHERE account_id = $1 AND approval_id = $2 AND state = 'WAITING_APPROVAL'${hold ? " FOR UPDATE" : ""}`, [orbitId, approvalId]);
+    return r === null ? null : occurrenceOf(r);
+  }
+
+  // Everything of a responsibility that is not settled, held to the end of the transaction: whoever changes what it was
+  // found by says what becomes of it.
+  async open(orbitId: string, responsibilityId: string): Promise<Occurrence[]> {
+    return (await this.db.query("SELECT * FROM autonomy.occurrences WHERE account_id = $1 AND responsibility_id = $2 AND settled_at IS NULL ORDER BY found_at, id FOR UPDATE", [orbitId, responsibilityId])).map(occurrenceOf);
+  }
+
   // Something found. Null: it was found before -- this round of this subject, by this responsibility -- and nothing is
-  // changed, however it is found again.
+  // changed, however it is found again. (What was put aside because what it was looked at by changed is found anew.)
   async found(orbitId: string, of: { responsibilityId: string; employeeId: string; revision: number }, f: Found, at: string, note: StepNote = BY_ITSELF): Promise<Occurrence | null> {
     return this.db.tx(async () => {
       const r = await this.db.one(
         `INSERT INTO autonomy.occurrences (id, account_id, responsibility_id, employee_id, revision, subject, round, what, work_type, title, url, facts, source, entry, correlation_id, causal_depth, state, due_at, found_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'DISCOVERED', $17, $17, $17)
-         ON CONFLICT ON CONSTRAINT occurrence_once DO NOTHING RETURNING *`,
+         ON CONFLICT (account_id, responsibility_id, subject, round) WHERE state <> 'SUPERSEDED' DO NOTHING RETURNING *`,
         [randomUUID(), orbitId, of.responsibilityId, of.employeeId, of.revision, f.subject, f.round, f.what, f.workType, f.title, f.url, jsonParam(f.facts), f.source, f.entry, f.correlationId, f.causalDepth, at],
       );
       if (r === null) return null;

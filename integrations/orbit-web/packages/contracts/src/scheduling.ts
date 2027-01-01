@@ -10,8 +10,8 @@
 //   EXISTING_WORK_CONTINUATION  work already under way: resumed, retried, handed over, an answer in CEO Chat
 //   NEW_WORK                    the first attempt of work given (by a person, a schedule, the Enterprise API, an
 //                               automation, email, an objective, a lead's plan)
-//   BACKGROUND                  what runs by itself and nobody waits for: the CEO's plan of the owner's day (0.9.0).
-//                               Always last
+//   BACKGROUND                  what runs by itself and nobody waits for: the CEO's plan of the owner's day (0.9.0), and the
+//                               first attempt of what an employee begins by itself (0.9.1). Always last
 //
 // Admission orders an account's waiting runs by class first, so a review never queues behind new work whatever path
 // that work came by; and holds back, for every review that can start, the capacity it needs (domain/admission.ts).
@@ -28,8 +28,9 @@ export const isSchedulingClass = (v: unknown): v is SchedulingClass => typeof v 
 export const schedulingRank = (c: SchedulingClass): number => SCHEDULING_CLASSES.indexOf(c);
 
 // The class of a run of this purpose. `attemptNo`: which attempt of its assignment it is (1: the first) -- work asked for
-// again after an earlier attempt (handed over, say) continues existing work.
-export function schedulingClassOf(o: { purpose: RunPurpose; attemptNo: number }): SchedulingClass {
+// again after an earlier attempt (handed over, say) continues existing work. `own`: its employee began the work by itself --
+// what anybody gives them goes before it.
+export function schedulingClassOf(o: { purpose: RunPurpose; attemptNo: number; own?: boolean }): SchedulingClass {
   const byPurpose: Record<RunPurpose, SchedulingClass> = {
     recovery: "SECURITY_RECOVERY",
     review: "REVIEW",
@@ -39,7 +40,7 @@ export function schedulingClassOf(o: { purpose: RunPurpose; attemptNo: number })
     integration: "FINALIZATION_PUBLICATION",
     resume: "EXISTING_WORK_CONTINUATION",
     retry: "EXISTING_WORK_CONTINUATION",
-    work: o.attemptNo > 1 ? "EXISTING_WORK_CONTINUATION" : "NEW_WORK",
+    work: o.attemptNo > 1 ? "EXISTING_WORK_CONTINUATION" : o.own === true ? "BACKGROUND" : "NEW_WORK",
   };
   return byPurpose[o.purpose];
 }

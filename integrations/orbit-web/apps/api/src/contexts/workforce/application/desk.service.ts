@@ -228,7 +228,7 @@ export class DeskService implements OnModuleInit {
               EXISTS (SELECT 1 FROM workforce.reservations WHERE account_id = $1 AND employee_id = $2) AS holds,
               EXISTS (SELECT 1 FROM workforce.runs WHERE account_id = $1 AND employee_id = $2 AND state IN ('starting', 'running', 'unknown')) AS running,
               EXISTS (SELECT 1 FROM workforce.desk_publications WHERE account_id = $1 AND employee_id = $2 AND state = 'publishing')
-                OR EXISTS (SELECT 1 FROM workforce.assignments a WHERE a.account_id = $1 AND a.employee_id = $2 AND a.state = 'COMPLETED'
+                OR EXISTS (SELECT 1 FROM workforce.assignments a WHERE a.account_id = $1 AND a.employee_id = $2 AND a.state = 'COMPLETED' AND NOT a.apart
                         AND NOT EXISTS (SELECT 1 FROM workforce.desk_publications p WHERE p.account_id = a.account_id AND p.assignment_id = a.id)) AS unpublished`,
       [orbitId, employeeId],
     );

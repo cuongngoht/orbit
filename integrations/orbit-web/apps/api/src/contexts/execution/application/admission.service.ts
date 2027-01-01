@@ -337,7 +337,7 @@ export class AdmissionService {
   // Of the accounts whose chains the pass holds only.
   private async pending(accounts: readonly string[]): Promise<PendingRow[]> {
     const rows = await this.db.query(
-      `SELECT r.*, e.resource_revision AS current_resources, er.profile AS resource_profile, a.mission_id, m.confined->'run' AS run_ceiling, b.busy, d.desk,
+      `SELECT r.*, e.resource_revision AS current_resources, er.profile AS resource_profile, a.mission_id, COALESCE(m.confined->'run', m.run_ceiling) AS run_ceiling, b.busy, d.desk,
               fp.resource_strategy AS factory_strategy,
               fo.work_order_cpu_ceiling_millis, fo.work_order_memory_ceiling_mib,
               EXISTS (SELECT 1 FROM workforce.storage_usage su WHERE su.account_id = r.account_id AND su.category = 'scratch' AND su.owner_ref = r.assignment_id::text) AS scratch_committed,
@@ -357,14 +357,15 @@ export class AdmissionService {
                OR EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = r.account_id AND o.assignment_id = r.assignment_id AND o.id <> r.id AND o.state IN ('starting', 'running', 'unknown'))) AS busy) b
        -- Its employee's accepted work reached the desk (0.8.2): none is kept for the owner, none is being published (a
        -- claim the desk has not answered), and its latest accepted assignment has a publication (publications follow the
-       -- order work was accepted in). Only where a provider publishes.
+       -- order work was accepted in). Only where a provider publishes. (0.9.1) What an employee began by itself works on a
+       -- copy of the desk as it stands and gives it nothing back: it waits for no publication, and none waits for it.
        CROSS JOIN LATERAL (SELECT CASE
-               WHEN NOT $1::boolean THEN NULL
+               WHEN NOT $1::boolean OR a.apart THEN NULL
                WHEN EXISTS (SELECT 1 FROM workforce.desk_publications k WHERE k.account_id = r.account_id AND k.employee_id = r.employee_id AND k.state = 'kept') THEN 'kept'
                WHEN EXISTS (SELECT 1 FROM workforce.desk_publications k WHERE k.account_id = r.account_id AND k.employee_id = r.employee_id AND k.state = 'publishing') THEN 'publishing'
                WHEN (SELECT NOT EXISTS (SELECT 1 FROM workforce.desk_publications p WHERE p.account_id = l.account_id AND p.assignment_id = l.id)
                      FROM workforce.assignments l
-                     WHERE l.account_id = r.account_id AND l.employee_id = r.employee_id AND l.state = 'COMPLETED' AND l.id <> r.assignment_id
+                     WHERE l.account_id = r.account_id AND l.employee_id = r.employee_id AND l.state = 'COMPLETED' AND NOT l.apart AND l.id <> r.assignment_id
                      ORDER BY l.finished_at DESC, l.id DESC LIMIT 1) THEN 'publishing'
              END AS desk) d
        WHERE r.state IN ('requested', 'waiting_for_resources', 'unschedulable') AND r.account_id = ANY($3::uuid[])
@@ -374,7 +375,7 @@ export class AdmissionService {
       [this.provider !== null, [...SCHEDULING_CLASSES], accounts],
     );
     return rows.map((r) => {
-      const profile = within(r.resource_profile as ResourceProfile, r.run_ceiling as RunCeiling | null);
+      const profile = within(r.resource_profile as ResourceProfile, r.run_ceiling as Partial<RunCeiling> | null);
       return {
         run: r,
         profile,
@@ -403,7 +404,7 @@ export class AdmissionService {
   // whose desk waits for a person.
   private async reviewHolds(): Promise<ReviewHold[]> {
     const rows = await this.db.query(
-      `SELECT l.account_id, l.id AS lead_id, e.name, er.profile, m.confined->'run' AS run_ceiling, pr.id AS run_id, pr.scheduling_class,
+      `SELECT l.account_id, l.id AS lead_id, e.name, er.profile, COALESCE(m.confined->'run', m.run_ceiling) AS run_ceiling, pr.id AS run_id, pr.scheduling_class,
               COALESCE(pr.requested->>'runtime', l.pinned->'execution'->>'runtime', 'claude') AS runtime,
               EXISTS (SELECT 1 FROM workforce.storage_usage su WHERE su.account_id = l.account_id AND su.category = 'scratch' AND su.owner_ref = l.id::text) AS scratch_committed
        FROM workforce.assignments l
@@ -420,12 +421,12 @@ export class AdmissionService {
                   ELSE pr.id IS NOT NULL AND pr.state <> 'unschedulable' AND pr.stop_requested IS NULL AND pr.scheduling_class = ANY($2::text[]) END
          AND NOT EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = l.account_id AND (o.employee_id = l.employee_id OR o.assignment_id = l.id) AND o.state IN ('starting', 'running', 'unknown'))
          AND NOT EXISTS (SELECT 1 FROM workforce.conversation_runs c WHERE c.account_id = l.account_id AND c.employee_id = l.employee_id AND c.state IN ('starting', 'running'))
-         AND NOT ($1::boolean AND EXISTS (SELECT 1 FROM workforce.desk_publications k WHERE k.account_id = l.account_id AND k.employee_id = l.employee_id AND k.state = 'kept'))
+         AND (l.apart OR NOT ($1::boolean AND EXISTS (SELECT 1 FROM workforce.desk_publications k WHERE k.account_id = l.account_id AND k.employee_id = l.employee_id AND k.state = 'kept')))
        ORDER BY l.account_id, l.id LIMIT 500`,
       [this.provider !== null, [...REVIEW_CLASSES]],
     );
     return rows.map((r) => {
-      const profile = within(r.profile as ResourceProfile, r.run_ceiling as RunCeiling | null);
+      const profile = within(r.profile as ResourceProfile, r.run_ceiling as Partial<RunCeiling> | null);
       const mp = this.resources.modelPlane(String(r.runtime));
       return {
         orbitId: String(r.account_id),

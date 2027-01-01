@@ -18,7 +18,11 @@ export type MissionOrigin =
   | { kind: "trigger"; ruleId: string; executionId: string; eventId: string; grantId: string; causalDepth: number }
   // (0.8.2) An objective's accepted work proposal: the objective (origin_ref) and the proposal (external_ref, unique
   // for that objective so one proposal never makes two missions).
-  | { kind: "objective"; objectiveId: string; proposalId: string };
+  | { kind: "objective"; objectiveId: string; proposalId: string }
+  // (0.9.1) What an employee looks after: the responsibility (origin_ref), and what it found (external_ref, unique for that
+  // responsibility: what was found once begins one mission), and how many automated steps led to that. Whether it began by
+  // itself or a person had it run once, the work is its employee's own: done apart from what they were given.
+  | { kind: "responsibility"; responsibilityId: string; occurrenceId: string; causalDepth: number };
 
 export const BY_A_PERSON: MissionOrigin = { kind: "person" };
 
@@ -27,9 +31,9 @@ export const BY_A_PERSON: MissionOrigin = { kind: "person" };
 export const originFits = (o: MissionOrigin, principalKind: string): boolean => o.kind !== "person" || principalKind === "owner";
 
 // Work nobody gave in person, nor by a standing instruction of the owner's (a schedule), nor in the owner's CEO
-// conversation: an external system's or an automation's. Such work waits for no person -- so none of it goes to an
-// employee a security incident holds for a person's review.
-export const AUTOMATED_ORIGIN_KINDS: readonly MissionOriginKind[] = ["enterprise", "trigger"];
+// conversation: an external system's or an automation's, or what an employee began by itself. Such work waits for no person
+// -- so none of it goes to an employee a security incident holds for a person's review.
+export const AUTOMATED_ORIGIN_KINDS: readonly MissionOriginKind[] = ["enterprise", "trigger", "responsibility"];
 export const isAutomated = (o: MissionOrigin): boolean => AUTOMATED_ORIGIN_KINDS.includes(o.kind);
 
 // The template revision a mission was made from.
@@ -59,6 +63,7 @@ export function originRecord(o: MissionOrigin, template: TemplatePin | null = nu
   if (o.kind === "enterprise") return { ...none, kind: "enterprise", ref: o.serviceAccountId, externalRef: o.externalRef };
   if (o.kind === "trigger") return { ...none, kind: "trigger", ref: o.ruleId, externalRef: o.eventId, causalDepth: o.causalDepth };
   if (o.kind === "objective") return { ...none, kind: "objective", ref: o.objectiveId, externalRef: o.proposalId };
+  if (o.kind === "responsibility") return { ...none, kind: "responsibility", ref: o.responsibilityId, externalRef: o.occurrenceId, causalDepth: o.causalDepth };
   return { ...none, kind: "person", ref: null };
 }
 

@@ -47,6 +47,7 @@ const missionOf = (r: Row): Mission =>
     origin: missionOriginOf(r),
     delegation: (r.delegation as MissionData["delegation"] | undefined) ?? null,
     confined: (r.confined as MissionData["confined"] | undefined) ?? null,
+    runCeiling: (r.run_ceiling as MissionData["runCeiling"] | undefined) ?? null,
     createdAt: str(r.created_at),
     updatedAt: str(r.updated_at),
     version: Number(r.version),
@@ -74,6 +75,7 @@ export const assignmentDataOf = (r: Row): AssignmentData => ({
   blockedFrom: (strOrNull(r.blocked_from) as AssignmentState | null) ?? null,
   recoveredFrom: (strOrNull(r.recovered_from) as AssignmentState | null) ?? null,
   letGo: r.let_go === true,
+  apart: r.apart === true,
   target:
     r.target_kind === null || r.target_kind === undefined
       ? null
@@ -105,9 +107,9 @@ export class MissionRepository {
     const o = d.origin;
     await this.db.query(
       `INSERT INTO workforce.missions (id, account_id, title, goal, state, created_by, acceptance_mode, acceptance_criteria, deliverables, research_workspace_id, source_revision_ids, deadline, priority, plan_revision, schedule_id, occurrence_id,
-                                       origin_kind, origin_ref, external_ref, template_id, template_revision, causal_depth, delegation, confined, created_at, updated_at, version)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25, $25, 1)`,
-      [d.id, d.orbitId, d.title, d.goal, d.state, d.createdBy, d.acceptanceMode, jsonParam(d.acceptanceCriteria), jsonParam(d.deliverables), d.researchWorkspaceId, jsonParam(d.sourceRevisionIds), d.deadline, d.priority, d.planRevision, o.scheduleId, o.occurrenceId, o.kind, o.ref, o.externalRef, o.template?.id ?? null, o.template?.revision ?? null, o.causalDepth, d.delegation === null ? null : jsonParam(d.delegation), d.confined === null ? null : jsonParam(d.confined), d.createdAt],
+                                       origin_kind, origin_ref, external_ref, template_id, template_revision, causal_depth, delegation, confined, created_at, updated_at, version, run_ceiling)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25, $25, 1, $26::jsonb)`,
+      [d.id, d.orbitId, d.title, d.goal, d.state, d.createdBy, d.acceptanceMode, jsonParam(d.acceptanceCriteria), jsonParam(d.deliverables), d.researchWorkspaceId, jsonParam(d.sourceRevisionIds), d.deadline, d.priority, d.planRevision, o.scheduleId, o.occurrenceId, o.kind, o.ref, o.externalRef, o.template?.id ?? null, o.template?.revision ?? null, o.causalDepth, d.delegation === null ? null : jsonParam(d.delegation), d.confined === null ? null : jsonParam(d.confined), d.createdAt, d.runCeiling === null ? null : jsonParam(d.runCeiling)],
     );
   }
 
@@ -128,6 +130,11 @@ export class AssignmentRepository {
     return row === null ? null : Assignment.restore(assignmentDataOf(row));
   }
 
+  // What an employee has now, oldest first: the assignment that holds them, and what they began by themselves.
+  async claimedBy(orbitId: string, employeeId: string): Promise<string[]> {
+    return (await this.db.query("SELECT id FROM workforce.assignments WHERE account_id = $1 AND employee_id = $2 AND workforce.holds_employee(state) AND NOT let_go ORDER BY created_at, id", [orbitId, employeeId])).map((r) => str(r.id));
+  }
+
   // The assignment an employee holds now (its reservation), if any.
   async heldBy(orbitId: string, employeeId: string): Promise<Assignment | null> {
     const row = await this.db.one("SELECT a.* FROM workforce.reservations r JOIN workforce.assignments a ON a.account_id = r.account_id AND a.id = r.assignment_id WHERE r.account_id = $1 AND r.employee_id = $2", [orbitId, employeeId]);
@@ -135,15 +142,16 @@ export class AssignmentRepository {
   }
 
   // The next queued assignment of an employee: priority aged by waiting (so a low priority never waits forever), then
-  // the time it became eligible, then its id. Locked, skipping rows another claim holds. `passOver`: the mission origins
-  // whose work is not taken now (automated work while its employee is held for a security review).
-  async nextQueued(orbitId: string, employeeId: string, agingMinutes: number, passOver: readonly string[] = []): Promise<Assignment | null> {
+  // the time it became eligible, then its id. Locked, skipping rows another claim holds. `apart`: of the work they began by
+  // themselves, or of the rest. `passOver`: the mission origins whose work is not taken now (automated work while its
+  // employee is held for a security review).
+  async nextQueued(orbitId: string, employeeId: string, apart: boolean, agingMinutes: number, passOver: readonly string[] = []): Promise<Assignment | null> {
     const row = await this.db.one(
-      `SELECT a.* FROM workforce.assignments a WHERE a.account_id = $1 AND a.employee_id = $2 AND a.state = 'QUEUED' AND a.eligible_at <= now()
+      `SELECT a.* FROM workforce.assignments a WHERE a.account_id = $1 AND a.employee_id = $2 AND a.apart = $5 AND a.state = 'QUEUED' AND a.eligible_at <= now()
          AND NOT EXISTS (SELECT 1 FROM workforce.missions m WHERE m.account_id = a.account_id AND m.id = a.mission_id AND m.origin_kind = ANY($4::text[]))
        ORDER BY a.priority + floor(extract(epoch FROM (now() - a.eligible_at)) / ($3 * 60.0)) DESC, a.eligible_at, a.id
        LIMIT 1 FOR UPDATE SKIP LOCKED`,
-      [orbitId, employeeId, Math.max(1, agingMinutes), [...passOver]],
+      [orbitId, employeeId, Math.max(1, agingMinutes), [...passOver], apart],
     );
     return row === null ? null : Assignment.restore(assignmentDataOf(row));
   }
@@ -168,9 +176,9 @@ export class AssignmentRepository {
     const d = a.data;
     await this.db.query(
       `INSERT INTO workforce.assignments (id, account_id, mission_id, parent_id, unit_key, employee_id, state, reason, waiting_on, brief, execution, handoff_revision, rework_count, pinned, priority, eligible_at, deadline, fence, claimed_at, finished_at, created_by, created_at, updated_at, version,
-         target_kind, target_department_id, target_appointment_id, target_appointment_revision)
-       VALUES ($1, $2, $3, $4, $5, $6, 'QUEUED', NULL, NULL, $7::jsonb, $8::jsonb, 0, 0, NULL, $9, $10, $11, 0, NULL, NULL, $12, $13, $13, 1, $14, $15, $16, $17)`,
-      [d.id, d.orbitId, d.missionId, d.parentId, d.unitKey, d.employeeId, jsonParam(d.brief), d.execution === null ? null : jsonParam(d.execution), d.priority, d.eligibleAt, d.deadline, d.createdBy, d.createdAt, d.target?.kind ?? null, d.target?.departmentId ?? null, d.target?.appointmentId ?? null, d.target?.appointmentRevision ?? null],
+         target_kind, target_department_id, target_appointment_id, target_appointment_revision, apart)
+       VALUES ($1, $2, $3, $4, $5, $6, 'QUEUED', NULL, NULL, $7::jsonb, $8::jsonb, 0, 0, NULL, $9, $10, $11, 0, NULL, NULL, $12, $13, $13, 1, $14, $15, $16, $17, $18)`,
+      [d.id, d.orbitId, d.missionId, d.parentId, d.unitKey, d.employeeId, jsonParam(d.brief), d.execution === null ? null : jsonParam(d.execution), d.priority, d.eligibleAt, d.deadline, d.createdBy, d.createdAt, d.target?.kind ?? null, d.target?.departmentId ?? null, d.target?.appointmentId ?? null, d.target?.appointmentRevision ?? null, d.apart],
     );
   }
 
@@ -194,14 +202,14 @@ export class AssignmentRepository {
     return Number(row.version);
   }
 
-  // A handover written: the holder moves with its reservation (the old one's released, the new one's taken -- a busy
-  // new holder refuses it with employee_busy), against the version read; the database holds the rest at commit.
+  // A handover written: the holder moves with its reservation (the old one's released, if it had one; the new one's taken
+  // -- a busy new holder refuses it with employee_busy), against the version read; the database holds the rest at commit.
   async handOver(a: Assignment, fromEmployeeId: string): Promise<number> {
     const d = a.data;
-    if (a.holding) await this.db.query("DELETE FROM workforce.reservations WHERE account_id = $1 AND assignment_id = $2 AND employee_id = $3", [d.orbitId, d.id, fromEmployeeId]);
+    if (a.loadedHolding) await this.db.query("DELETE FROM workforce.reservations WHERE account_id = $1 AND assignment_id = $2 AND employee_id = $3", [d.orbitId, d.id, fromEmployeeId]);
     const row = await this.db.one(
-      "UPDATE workforce.assignments SET employee_id = $3, pinned = $4::jsonb, fence = $5, updated_at = $6, version = version + 1 WHERE account_id = $1 AND id = $2 AND version = $7 RETURNING version",
-      [d.orbitId, d.id, d.employeeId, d.pinned === null ? null : jsonParam(d.pinned), d.fence, d.updatedAt, d.version],
+      "UPDATE workforce.assignments SET employee_id = $3, pinned = $4::jsonb, fence = $5, updated_at = $6, apart = $8, version = version + 1 WHERE account_id = $1 AND id = $2 AND version = $7 RETURNING version",
+      [d.orbitId, d.id, d.employeeId, d.pinned === null ? null : jsonParam(d.pinned), d.fence, d.updatedAt, d.version, d.apart],
     );
     if (row === null) throw stale("This assignment changed since it was read: read it again.", { assignmentId: d.id });
     if (a.holding) await this.reserve(d.orbitId, d.employeeId, d.id, d.updatedAt);

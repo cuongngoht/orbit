@@ -191,11 +191,14 @@ export function leafOf(name: string, used: Set<string>): string {
   return leaf;
 }
 
-// What the employee is told once about every repository it was handed.
-function rulesOf(): string[] {
+// What the employee is told once about every repository it was handed. `own`: it began the work by itself, so none of it
+// comes into its copies.
+function rulesOf(own: boolean): string[] {
   return [
     "- How to work in them: each is your OWN managed copy, kept across your missions (the upstream's real history, a bounded depth of it, and your accepted work on top). /work/repos/<name> is a clone of it at its local branch, with the upstream as `upstream/<branch>`; /repos/<name>.git is the copy itself, read-only.",
-    "- Only COMMITTED work in /work/repos is kept, and only once your work is accepted: it is then promoted into your copy for your later work. Uncommitted changes, and work that is not accepted, are not kept. /work/repos is never published to your desk.",
+    own
+      ? "- Nothing you do in /work/repos is kept once this work ends, committed or not: you began it yourself, beside the work you are given, and none of it comes into your copies. What matters goes into your hand-in (a change worth making, as a patch in /output)."
+      : "- Only COMMITTED work in /work/repos is kept, and only once your work is accepted: it is then promoted into your copy for your later work. Uncommitted changes, and work that is not accepted, are not kept. /work/repos is never published to your desk.",
     "- Nothing is ever pushed. To propose a change to a repository's source (if you may write to it), commit it, then open a pull request with your connector's tool (github_create_pull_request or azure_devops_create_pull_request), naming the clone's folder as `repositoryLeaf`: Orbit Web reads the change from there, and pushes it with its own sign-in once the account's policy or its owner lets it.",
     "- `git fetch managed` brings in what your copy holds now; accepted work kept aside (below, if any) is fetched by its ref.",
   ];
@@ -276,7 +279,7 @@ export class ManagedRepositoriesService implements ManagedRepositories, OnModule
       if (why !== null) told.push(`- ${r.fullName}${r.branch === null ? "" : ` (${r.branch})`}: not brought in -- ${why}. Read it through your connector tools instead.`);
     }
     if (repositories.length > limit) told.push(`- ${repositories.length - limit} more repositories were not brought in: one attempt holds at most ${limit}.`);
-    out.lines = out.mounts.length > 0 ? [...told, ...rulesOf()] : told;
+    out.lines = out.mounts.length > 0 ? [...told, ...rulesOf(at.own)] : told;
     return out;
   }
 

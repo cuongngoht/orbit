@@ -45,6 +45,10 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 export const changedParts = (a: ResponsibilityDocument, b: ResponsibilityDocument): (keyof ResponsibilityDocument)[] => (Object.keys(b) as (keyof ResponsibilityDocument)[]).filter((k) => !same(a[k], b[k]));
 export const isMaterial = (parts: readonly (keyof ResponsibilityDocument)[]): boolean => parts.some((p) => !(NOT_COVERED as readonly string[]).includes(p));
 
+// Whether a person's yes is to exactly this, and holds at a moment.
+export const covers = (yes: { digest: string; expiresAt: string | null; endedAt: string | null } | null, digest: string, now: number): boolean =>
+  yes !== null && yes.endedAt === null && yes.digest === digest && (yes.expiresAt === null || Date.parse(yes.expiresAt) > now);
+
 // ---- what may be done to it ----------------------------------------------------------------------------------------
 
 export type ResponsibilityAct = "change" | "enable" | "disable" | "pause" | "resume" | "retire" | "hand over" | "run once";

@@ -32,6 +32,7 @@
   "origin.enterprise": "Enterprise API",
   "origin.trigger": "Automation",
   "origin.objective": "Objective",
+  "origin.responsibility": "An employee's responsibility",
   "filter.publication": "Publication",
   "filter.allPublication": "Any publication state",
   "publication.pending": "Publishing",

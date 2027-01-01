@@ -13,7 +13,7 @@
 // every file it names was read back and verified against its hash (`publication.publishedAt`). A publication that cannot
 // end is retried, then said in Needs me; the accepted hand-in is never touched by it.
 import type { Checked } from "./validate.js";
-import { isWorkforceId, type MissionOriginKind } from "./workforce.js";
+import { isWorkforceId, MISSION_ORIGIN_KINDS, type MissionOriginKind } from "./workforce.js";
 
 export const RECORD_SCOPES = ["company", "department"] as const;
 export type RecordScope = (typeof RECORD_SCOPES)[number];
@@ -161,7 +161,7 @@ const instant = (v: unknown): string | null => {
   const t = Date.parse(v);
   return Number.isNaN(t) ? null : new Date(t).toISOString();
 };
-const ORIGINS: readonly string[] = ["person", "schedule", "ceo_chat", "enterprise", "trigger", "objective"];
+const ORIGINS: readonly string[] = MISSION_ORIGIN_KINDS;
 
 // A list's filters, as the query string says them. A filter in no shape it takes is refused; an empty one is absent.
 export function checkRecordQuery(q: Record<string, unknown>): Checked<RecordQuery> {

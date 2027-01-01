@@ -11,7 +11,10 @@
 //
 // (0.9.0) One about something nobody here has approved is `confined`: what its work may have is less, for every employee who
 // has part in it, whatever their own standing gives them. That is fixed when it is made, too.
-import type { AcceptanceMode, Confinement, Deliverable, MissionDelegation, MissionState } from "@orbit-web/contracts";
+//
+// (0.9.1) One an employee began by itself keeps how long an attempt of it may take (`runCeiling`), as its responsibility said
+// when it began.
+import type { AcceptanceMode, Confinement, Deliverable, MissionDelegation, MissionState, RunCeiling } from "@orbit-web/contracts";
 import { AccountOwned, conflictWith, type OrbitId, type RaisedEvent } from "../../shared/domain.js";
 import type { OriginRecord } from "./origin.js";
 
@@ -42,6 +45,7 @@ export interface MissionData {
   origin: OriginRecord;
   delegation: MissionDelegation | null;
   confined: Confinement | null;
+  runCeiling: Pick<RunCeiling, "timeoutMinutes"> | null;
   createdAt: string;
   updatedAt: string;
   version: number;
@@ -58,8 +62,8 @@ export class Mission extends AccountOwned {
     return new Mission({ ...d });
   }
 
-  static create(o: Omit<MissionData, "state" | "planRevision" | "updatedAt" | "version" | "delegation" | "confined"> & { delegation?: MissionDelegation | null; confined?: Confinement | null }): Mission {
-    const m = new Mission({ ...o, delegation: o.delegation ?? null, confined: o.confined ?? null, state: "open", planRevision: 1, updatedAt: o.createdAt, version: 0 });
+  static create(o: Omit<MissionData, "state" | "planRevision" | "updatedAt" | "version" | "delegation" | "confined" | "runCeiling"> & { delegation?: MissionDelegation | null; confined?: Confinement | null; runCeiling?: MissionData["runCeiling"] }): Mission {
+    const m = new Mission({ ...o, delegation: o.delegation ?? null, confined: o.confined ?? null, runCeiling: o.runCeiling ?? null, state: "open", planRevision: 1, updatedAt: o.createdAt, version: 0 });
     m.raise("MissionCreated", { title: o.title, deadline: o.deadline, scheduleId: o.origin.scheduleId, occurrenceId: o.origin.occurrenceId, originKind: o.origin.kind, templateId: o.origin.template?.id ?? null, templateRevision: o.origin.template?.revision ?? null });
     return m;
   }

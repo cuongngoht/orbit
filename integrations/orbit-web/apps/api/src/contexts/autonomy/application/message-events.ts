@@ -40,7 +40,7 @@ export class MessageEvents implements EventReader {
   }
   async gathered(w: Watch, source: SourceNamed, _s: OfAutomation, b: Between): Promise<Read<ToDo>> {
     const read = await this.taken(w, source, b, SINCE_THE_LAST, ["nothing", "not_all"]);
-    return "failing" in read ? read : { ...read.to, found: read.found.map(({ found: { entry: _e, correlationId: _c, ...item }, at }) => ({ item, newsAt: at })), missing: read.missing };
+    return "failing" in read ? read : { ...read.to, found: read.found.map(({ found: { correlationId: _c, ...item }, at }) => ({ item, newsAt: at })), missing: read.missing };
   }
   async now(w: Watch, source: SourceNamed): Promise<Now> {
     const unread = await this.rights.unread(w.orbitId, source, w.e);

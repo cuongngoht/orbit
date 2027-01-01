@@ -5,7 +5,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import {
   AUTONOMY_ACTIVITY_FILTERS, checkPreviewResponsibility, isWorkforceId,
   type AccessResourceKind, type AutonomyOccurrencePage, type ResponsibilityAccess, type ResponsibilityDependencies, type ResponsibilityDocument, type ResponsibilityGrantView, type ResponsibilityHistory, type ResponsibilityList,
-  type ResponsibilityPreview, type ResponsibilityResources, type ResponsibilityView,
+  type ResponsibilityPreview, type ResponsibilityProblem, type ResponsibilityResources, type ResponsibilityView,
 } from "@orbit-web/contracts";
 import { accepted } from "../../../common/errors.js";
 import { CLOCK, type Clock } from "../../../core/clock.js";
@@ -13,13 +13,14 @@ import { EffectiveAccessService, viewsOf, type AccessMap } from "../../../module
 import { pageOf, stateFilter } from "../../shared/application/paging.js";
 import { invalid, missing } from "../../shared/domain.js";
 import { standingOf } from "../domain/profile.js";
+import { shareTheirWork } from "../domain/purpose.js";
 import { changedParts, covers, responsibilityStanding, type Responsibility } from "../domain/responsibility.js";
 import { dayBegan } from "../domain/working-time.js";
 import { AutonomyReader, type ResponsibilityFacts } from "../infrastructure/autonomy.reader.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
 import { ResponsibilitiesRepository, type Authorization } from "../infrastructure/responsibilities.repository.js";
 import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
-import { digestOf } from "./digest.js";
+import { digestOf, purposeNameOf } from "./digest.js";
 import { EmployeePolicy, NOTHING_HELD } from "./employee-policy.js";
 import { ResponsibilityFitness } from "./fitness.service.js";
 
@@ -37,6 +38,8 @@ const named = (m: AccessMap, r: ResponsibilityResources): AccessMap => ({
 });
 const KINDS: Record<Exclude<keyof ResponsibilityResources, "recipients">, AccessResourceKind> = { repositories: "repository", mcpServers: "mcp_server", databases: "database", mailboxes: "mailbox", teamsAccounts: "teams_account" };
 
+// How many others that do the same are named.
+const NAMED = 3;
 const NOTHING_YET: ResponsibilityFacts = { use: { startedToday: 0, atWork: 0, resultsWaiting: 0, started: 0 }, last: null };
 
 @Injectable()
@@ -157,7 +160,7 @@ export class ResponsibilityViews {
     const r = await this.known(orbitId, id);
     const document = asked.document ?? r.document;
     const fields = changedParts(r.document, document);
-    const shown = await this.previewOf(orbitId, await this.employee(orbitId, r.employeeId), document, await this.started(orbitId, r.id));
+    const shown = await this.previewOf(orbitId, await this.employee(orbitId, r.employeeId), document, r.id);
     return { ...shown, change: fields.length === 0 ? null : { material: shown.digest !== r.digest, fields } };
   }
 
@@ -165,12 +168,25 @@ export class ResponsibilityViews {
   async previewNew(orbitId: string, employeeId: string, body: unknown): Promise<ResponsibilityPreview> {
     const { document } = accepted(checkPreviewResponsibility(body));
     if (document === null) throw invalid("document_required", "Send the document to preview: there is none kept yet.");
-    return { ...(await this.previewOf(orbitId, await this.employee(orbitId, employeeId), document, 0)), change: null };
+    return { ...(await this.previewOf(orbitId, await this.employee(orbitId, employeeId), document, null)), change: null };
   }
 
-  private async previewOf(orbitId: string, e: EmployeeOfProfile, d: ResponsibilityDocument, started: number): Promise<Omit<ResponsibilityPreview, "change">> {
-    const { next, problems, warnings } = await this.fitness.of(orbitId, e, d, started);
-    return { digest: digestOf(e.id, d), grant: { actions: d.actions, resources: d.resources, expiresAt: d.expiry.at }, next, problems, warnings };
+  // (`id`: which it is; null: none yet.)
+  private async previewOf(orbitId: string, e: EmployeeOfProfile, d: ResponsibilityDocument, id: string | null): Promise<Omit<ResponsibilityPreview, "change">> {
+    const [{ next, problems, warnings }, shared] = await Promise.all([this.fitness.of(orbitId, e, d, id === null ? 0 : await this.started(orbitId, id)), this.sharedWith(orbitId, e, d, id)]);
+    return { digest: digestOf(e.id, d), grant: { actions: d.actions, resources: d.resources, expiresAt: d.expiry.at }, next, problems, warnings: [...warnings, ...shared] };
+  }
+
+  // Who else looks for the same work in the same place: nobody does it twice, and a person should know that before.
+  private async sharedWith(orbitId: string, e: EmployeeOfProfile, d: ResponsibilityDocument, id: string | null): Promise<ResponsibilityProblem[]> {
+    if (d.independent) return [];
+    const purpose = purposeNameOf({ id: id ?? "", document: d });
+    const others = (await this.responsibilities.ofKind(orbitId, d.kind)).filter((r) => r.id !== id && r.problems.length === 0 && purposeNameOf(r) === purpose && shareTheirWork({ employeeId: e.id, document: d }, r));
+    if (others.length === 0) return [];
+    const names = new Map((await this.profiles.employees(orbitId, [...new Set(others.map((r) => r.employeeId))])).map((x) => [x.id, x.name]));
+    const who = others.slice(0, NAMED).map((r) => `"${r.document.name}" of ${names.get(r.employeeId) ?? "somebody else"}`).join(", ");
+    const more = others.length > NAMED ? ` and ${others.length - NAMED} more` : "";
+    return [{ at: "independent", code: "shared_purpose", words: `${who}${more} would do the same with the same things: what one of them has begun, the others leave to it. Make it independent where you want both.` }];
   }
 
   // How many pieces of work it has begun, ever.

@@ -6,12 +6,17 @@
 // What may begin is one thing in every detail -- what is to be done, what it is called, what goes along with it -- and an
 // approval of it is bound to all of that (`fingerprint`): a word that changed since is a thing nobody approved.
 //
+// Its mission and its claim to what it is about are made together (claims.repository.ts): where somebody has that already,
+// for the same purpose, neither is.
+//
 // Whoever calls holds the account's audit chain, the employee's profile and the responsibility: what was looked at is what
 // the work begins on.
 import { HttpStatus, Inject, Injectable } from "@nestjs/common";
 import { MAX_MISSION_REPOSITORIES, type FailureClass, type MissionRepositoryRequest, type ResponsibilityDocument } from "@orbit-web/contracts";
 import { canonicalJson, fingerprintOf } from "@orbit-web/governance-core";
 import { ApiError } from "../../../common/errors.js";
+import { CLOCK, type Clock } from "../../../core/clock.js";
+import { Db } from "../../../infra/db/db.js";
 import { ApprovalStore, sha256, type ApprovalRecord } from "../../../infra/governance/stores.js";
 import { AccessStore } from "../../../modules/employee-access/access.store.js";
 import { ApprovalService } from "../../../modules/governance/approvals.service.js";
@@ -21,15 +26,17 @@ import { conflictWith, DomainError, unprocessable } from "../../shared/domain.js
 import type { IdempotencyScope } from "../../shared/infrastructure/idempotency.js";
 import type { ConnectorRefusals } from "../../work/application/mission-repositories.port.js";
 import { MissionsService } from "../../work/application/missions.service.js";
-import { failureOf } from "../domain/evaluation.js";
+import { failureOf, TAKEN } from "../domain/evaluation.js";
 import { isOfWork } from "../domain/fitness.js";
 import type { Occurrence } from "../domain/occurrence.js";
 import { cannotHave, CANNOT_WORDS } from "../domain/profile.js";
 import type { Responsibility } from "../domain/responsibility.js";
-import { depthOf, inputOf, titleOf, workedOn, workOf } from "../domain/work.js";
+import { depthOf, inputOf, isOneThing, titleOf, workedOn, worksOn, workOf } from "../domain/work.js";
+import { ClaimsRepository } from "../infrastructure/claims.repository.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
 import { ReadingsRepository, type Reading } from "../infrastructure/readings.repository.js";
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
+import { purposeNameOf } from "./digest.js";
 import { ResponsibilityFitness } from "./fitness.service.js";
 
 export const BEGIN = "autonomy.execute";
@@ -53,15 +60,18 @@ export interface Start {
 @Injectable()
 export class WorkStarts {
   constructor(
+    @Inject(Db) private readonly db: Db,
     @Inject(AutonomyProfilesRepository) private readonly profiles: AutonomyProfilesRepository,
     @Inject(ResponsibilitiesRepository) private readonly responsibilities: ResponsibilitiesRepository,
     @Inject(ReadingsRepository) private readonly readings: ReadingsRepository,
+    @Inject(ClaimsRepository) private readonly claims: ClaimsRepository,
     @Inject(ResponsibilityFitness) private readonly fitness: ResponsibilityFitness,
     @Inject(AccessStore) private readonly catalog: AccessStore,
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(ApprovalService) private readonly approvals: ApprovalService,
     @Inject(ApprovalStore) private readonly asked: ApprovalStore,
     @Inject(MissionsService) private readonly missions: MissionsService,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   // Something found, as its work would begin: by what its responsibility said when it was last looked at (null: there is no
@@ -121,18 +131,32 @@ export class WorkStarts {
     return fingerprintOf(BEGIN, ENVIRONMENT, this.paramsOf(s), sha256);
   }
 
-  // Its mission, made and its employee at it. What the office refuses is thrown as the office says it, and nothing of it
-  // is kept. (A try has a key of its own: what one was refused is no answer to the next.)
-  async make(s: Start, against: ConnectorRefusals): Promise<string> {
+  // Its mission, made and its employee at it, and what it is about claimed for it. What the office refuses is thrown as the
+  // office says it, and nothing of it is kept. (A try has a key of its own: what one was refused is no answer to the next.)
+  make(s: Start, against: ConnectorRefusals): Promise<string> {
     const { o, document, reading } = s;
-    const answer = await this.missions.create(
-      this.actorOf(s), workOf(s.e.id, document, s.repositories), this.keyOf(s),
-      { kind: "responsibility", responsibilityId: o.responsibilityId, occurrenceId: o.id, causalDepth: depthOf(o) },
-      { template: null, title: titleOf(document, o), input: inputOf(document, o, reading?.said ?? null), runCeiling: { timeoutMinutes: document.limits.minutesPerAttempt } }, null, against,
-    );
-    const { missionId } = answer.body as { missionId?: unknown };
-    if (typeof missionId !== "string") throw conflictWith("not_made", "The office did not make its mission.");
-    return missionId;
+    return this.db.tx(async () => {
+      const answer = await this.missions.create(
+        this.actorOf(s), workOf(s.e.id, document, s.repositories), this.keyOf(s),
+        { kind: "responsibility", responsibilityId: o.responsibilityId, occurrenceId: o.id, causalDepth: depthOf(o) },
+        { template: null, title: titleOf(document, o), input: inputOf(document, o, reading?.said ?? null), runCeiling: { timeoutMinutes: document.limits.minutesPerAttempt } }, null, against,
+      );
+      const { missionId } = answer.body as { missionId?: unknown };
+      if (typeof missionId !== "string") throw conflictWith("not_made", "The office did not make its mission.");
+      await this.claimed(s, missionId);
+      return missionId;
+    });
+  }
+
+  // (Of several things it was given to do about, those somebody has meanwhile stay theirs: its owner said yes to all of them.)
+  private async claimed({ orbitId, o, document }: Start, missionId: string): Promise<void> {
+    const things = worksOn(document, o);
+    if (things.length === 0) return;
+    const at = this.clock.now().toISOString();
+    const purpose = purposeNameOf({ id: o.responsibilityId, document });
+    await this.claims.settle(orbitId, things.map((t) => t.subject), purpose, at);
+    const its = await this.claims.claim(orbitId, { purpose, occurrenceId: o.id, responsibilityId: o.responsibilityId, employeeId: o.employeeId, missionId }, things, things.length > 1, at);
+    if (its === 0 && isOneThing(o)) throw conflictWith(TAKEN, "Somebody began on the same meanwhile.");
   }
 
   // The same, where what the office or a connector has against it is an answer: why, and what kind of failure that is.

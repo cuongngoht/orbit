@@ -92,6 +92,7 @@ const occurrenceViewOf = (r: Row): AutonomyOccurrenceView => ({
   approvalId: text(r.approval_id),
   missionId: text(r.mission_id),
   began: r.began_at !== null,
+  outdated: r.outdated === true,
   reading: readingViewOf(r),
   foundAt: iso(r.found_at),
   settledAt: maybeIso(r.settled_at),
@@ -100,7 +101,9 @@ const occurrenceViewOf = (r: Row): AutonomyOccurrenceView => ({
 });
 
 const named = (table: string, name: string, ids: string): string => `(SELECT jsonb_agg(jsonb_build_object('id', n.id, '${name}', n.${name}) ORDER BY n.${name}, n.id) FROM ${table} n WHERE n.account_id = o.account_id AND x.answer IS NOT NULL AND n.id::text IN (SELECT jsonb_array_elements_text(x.answer -> '${ids}')))`;
-const OCCURRENCES = `SELECT o.*, r.name AS responsibility_name, e.name AS employee_name,
+// (What was found in one round of a thing says nothing of the next: another commit, or the same issue opened again.)
+const OUTDATED = "EXISTS (SELECT 1 FROM autonomy.occurrences n WHERE n.account_id = o.account_id AND n.responsibility_id = o.responsibility_id AND n.subject = o.subject AND n.round <> o.round AND n.found_at > o.found_at AND n.state <> 'SUPERSEDED')";
+const OCCURRENCES = `SELECT o.*, r.name AS responsibility_name, e.name AS employee_name, ${OUTDATED} AS outdated,
               x.state AS reading_state, x.answer, x.notes, x.with_text, x.model, x.asked_at, x.ended_at, x.words,
               ${named("autonomy.occurrences", "title", "dependsOn")} AS depends_on, ${named("autonomy.occurrences", "title", "restsOn")} AS rests_on, ${named("workforce.employees", "name", "involves")} AS involves
          FROM autonomy.occurrences o

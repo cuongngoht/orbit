@@ -12,14 +12,17 @@ import { Db } from "../../../infra/db/db.js";
 import type { DomainError } from "../../shared/domain.js";
 import { entered } from "../../shared/infrastructure/company-gate.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
-import { anythingToDo, firstLook, isItsBusiness, mayBegin, stillSo, triedAgainAt, type Fresh, type Gathered, type Permission, type Verdict } from "../domain/evaluation.js";
+import { alreadyOf, leftOutOf } from "../domain/already.js";
+import { anythingToDo, firstLook, isItsBusiness, lastDay, mayBegin, stillSo, tooOften, triedAgainAt, type Fresh, type Gathered, type Permission, type Verdict } from "../domain/evaluation.js";
 import type { Gathering, Occurrence, Shows } from "../domain/occurrence.js";
+import { doesEach } from "../domain/purpose.js";
 import { reasonOf } from "../domain/reasons.js";
 import { covers, type Responsibility } from "../domain/responsibility.js";
 import { TIME } from "../domain/time-findings.js";
 import { OccurrencesRepository, type StepNote } from "../infrastructure/occurrences.repository.js";
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
 import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
+import { ExistingWork } from "./existing-work.js";
 import { ResponsibilityViews } from "./responsibility-views.js";
 import { Standings, type Stand } from "./standings.js";
 import { Watching } from "./watching.js";
@@ -56,6 +59,7 @@ export class Judging {
     @Inject(ResponsibilityViews) private readonly views: ResponsibilityViews,
     @Inject(Standings) private readonly standings: Standings,
     @Inject(Watching) private readonly watching: Watching,
+    @Inject(ExistingWork) private readonly existing: ExistingWork,
     @Inject(WorkStarts) private readonly starts: WorkStarts,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -68,7 +72,7 @@ export class Judging {
         const held = await this.held(orbitId, id, now);
         if (held === null) return;
         const { c, verdict, gathered } = await this.asked(held.c);
-        await this.say(c, held.before, verdict, { gathered });
+        await this.say(c, held.before, verdict, gathered);
       });
     } catch (err) {
       await this.wentWrong(orbitId, id, null, now);
@@ -77,10 +81,10 @@ export class Judging {
   }
 
   // Whether it may begin, asked again of one that was ready, and how it stands now: everything but what there is to do,
-  // which was answered when it became so.
+  // which was answered when it became so -- and holds, unless somebody began on part of it meanwhile.
   async still(was: Case): Promise<{ c: Case; verdict: Verdict }> {
     const { c, nothing } = await this.nothing(was);
-    return { c, verdict: nothing ?? (await this.permitted(c)) };
+    return { c, verdict: nothing ?? (await this.taken(c)) ?? (await this.permitted(c)) };
   }
 
   // One that is ready, as it stands now, where it may still begin (null: not any more). It is in nobody's hand for that, and
@@ -103,16 +107,17 @@ export class Judging {
   async gather(c: Pick<Case, "orbitId" | "r" | "s" | "now">): Promise<Exclude<Gathered, null>> {
     const { orbitId, r, now } = c;
     const kept = (await this.reads.of(orbitId, [r.id])).get(r.id) ?? [];
-    const { gathered, sources } = await this.watching.gather(this.watch(c), kept, await this.occurrences.gatherings(orbitId, r.id, BEFORE));
+    const { gathered, sources } = await this.watching.gather(this.watch(c), kept, await this.occurrences.gatherings(orbitId, r.id, BEFORE), (things) => this.existing.about(orbitId, r, things));
     await this.watching.keep(orbitId, r.id, sources, iso(now));
     return gathered;
   }
 
   // What was said of it, written down. `before`: where it was -- the same again is no news, and nobody is told.
-  async say(c: Case, before: Occurrence, v: Verdict, with_: { gathered?: Gathering | null; evidence?: StepNote["evidence"] } = {}): Promise<Occurrence> {
-    const again = v.to !== "READY" && before.state === v.to && before.reason?.code === v.reason.code && before.reason.words === v.reason.words;
-    const shows: Shows = { ...shown(v), ...(with_.gathered ? { gathered: with_.gathered } : {}) };
-    const note: StepNote = { by: { kind: "system", id: null }, again, ...(with_.evidence === undefined ? {} : { evidence: with_.evidence }) };
+  async say(c: Case, before: Occurrence, v: Verdict, gathered: Gathering | null = null): Promise<Occurrence> {
+    const mission = "missionId" in v ? (v.missionId ?? null) : null;
+    const again = v.to !== "READY" && before.state === v.to && before.reason?.code === v.reason.code && before.reason.words === v.reason.words && before.missionId === mission;
+    const shows: Shows = { ...shown(v), ...(mission === null ? {} : { missionId: mission }), ...(gathered === null ? {} : { gathered }) };
+    const note: StepNote = { by: { kind: "system", id: null }, again, ...(mission === null ? {} : { evidence: { mission } }) };
     const after = await this.occurrences.step(c.orbitId, c.o, v.to, "sweep", shows, iso(c.now), note);
     if (!again) await this.outbox.touched(c.orbitId, ["autonomy"]);
     return after;
@@ -151,7 +156,7 @@ export class Judging {
     return { c, verdict: anythingToDo(g) ?? (await this.permitted(c)), gathered: g === null || "failing" in g ? null : g };
   }
 
-  // Questions 1 to 5. What is asked after them is asked of it as it stands now (and whether it is the responsibility's
+  // Questions 1 to 7. What is asked from the sixth on is asked of it as it stands now (and whether it is the responsibility's
   // business is asked of that once more).
   private async nothing(c: Case): Promise<{ c: Case; nothing: Verdict | null }> {
     const { o, r, s, started, now } = c;
@@ -162,7 +167,25 @@ export class Judging {
     const over = stillSo(said, now);
     if (over !== null) return { c, nothing: over };
     const is = "is" in said && said.is !== undefined ? await this.asItIs(c, said.is) : c;
-    return { c: is, nothing: isItsBusiness(r.document, is.o) ? null : { to: "NO_ACTION", reason: reasonOf("not_matching"), decision: "NO_ACTION" } };
+    return { c: is, nothing: isItsBusiness(r.document, is.o) ? await this.again(is) : { to: "NO_ACTION", reason: reasonOf("not_matching"), decision: "NO_ACTION" } };
+  }
+
+  // Questions 6 and 7. (What its owner said yes to waits for nobody else's yes.)
+  private async again(c: Case): Promise<Verdict | null> {
+    const { orbitId, o, r, now } = c;
+    const works = (await this.existing.about(orbitId, r, [o], o.id)).get(o.subject) ?? [];
+    const begun = works.filter((w) => w.stands !== "about_to");
+    const which = begun.length < works.length && (await this.approved(c)) ? begun : works;
+    return alreadyOf(o, which, now) ?? tooOften(o, await this.occurrences.lately(orbitId, o, lastDay(now)), now);
+  }
+
+  // Whether somebody began on part of what it was given to do since that was read: then it is read again, at once. (What its
+  // owner said yes to is what they said yes to.)
+  private async taken(c: Case): Promise<Verdict | null> {
+    const { orbitId, o, r, now } = c;
+    if (o.what !== TIME || o.gathered === null || !doesEach(r.document.kind) || (await this.approved(c))) return null;
+    const at = await this.existing.about(orbitId, r, o.gathered.items, o.id);
+    return o.gathered.items.some((i) => leftOutOf(i.round, at.get(i.subject) ?? []) !== null) ? { to: "DEFERRED", reason: reasonOf("taken"), until: now } : null;
   }
 
   // (What its owner said yes to is what it was then, whatever is written there since -- but for another commit: that is
@@ -175,7 +198,7 @@ export class Judging {
     return s !== null && this.starts.approved(s);
   }
 
-  // Question 6: what there is to do about, where its time came and there is somewhere to look.
+  // Question 8: what there is to do about, where its time came and there is somewhere to look.
   private async toDo(c: Case): Promise<Gathered> {
     const { o, r } = c;
     if (o.what !== TIME || r.document.sources.length === 0) return null;
@@ -183,7 +206,7 @@ export class Judging {
     return o.gathered !== null && (await this.approved(c)) ? o.gathered : this.gather(c);
   }
 
-  // Question 7.
+  // Question 9.
   private async permitted({ orbitId, o, r, s, started, now }: Case): Promise<Verdict> {
     const kept = await this.responsibilities.authorization(orbitId, r.id);
     const yes = kept !== null && covers(kept, r.digest, now) ? { id: kept.id } : null;
@@ -197,9 +220,9 @@ export class Judging {
   }
 }
 
-// What a verdict brings with it.
+// What a verdict brings with it, beside the mission it is by.
 function shown(v: Verdict): Shows {
-  if (v.to === "NO_ACTION") return { decision: v.decision, reason: v.reason };
+  if (v.to === "NO_ACTION" || v.to === "LINKED") return { decision: v.decision, reason: v.reason };
   if (v.to === "READY") return { decision: "CREATE_NEW_WORK", authorizationId: v.authorizationId };
   if (v.to === "DEFERRED") return { decision: "DEFER", reason: v.reason, dueAt: iso(v.until) };
   if (v.to === "BLOCKED") return { reason: v.reason, failure: v.failure, dueAt: v.until === null ? null : iso(v.until) };

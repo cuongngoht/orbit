@@ -5,7 +5,7 @@
 //
 // What is found is what is so, never what was: a result that was accepted before anybody looked is no result that waits.
 import type { IntegrationEventType, StandingCondition, WorkType } from "@orbit-web/contracts";
-import { isOwnWork } from "./evaluation.js";
+import { isOwnWork, type Origin, type Whose } from "./evaluation.js";
 import type { ToDo } from "./gathering.js";
 import type { Found, Item, OccurrenceFacts } from "./occurrence.js";
 import { workingDaysLater, type WorkingTime } from "./working-time.js";
@@ -27,8 +27,10 @@ export interface WorkFact {
   deadline: string | null;
   employee: string;
   department: string | null;
-  origin: { kind: string | null; ref: string | null };
+  origin: Origin;
   causalDepth: number;
+  // What everything that came of the same thing goes by, where its mission was begun by itself (null: it was not).
+  correlationId: string | null;
   handedIn: { revision: number; at: string } | null;
   // When anything of its mission last moved.
   movedAt: string;
@@ -42,8 +44,9 @@ export interface QuestionFact {
   mission: string;
   employee: string;
   department: string | null;
-  origin: WorkFact["origin"];
+  origin: Origin;
   causalDepth: number;
+  correlationId: string | null;
 }
 export interface ObjectiveFact {
   id: string;
@@ -80,9 +83,8 @@ export interface Happening {
   at: string;
 }
 
-// For whom: the responsibility (its own work is told apart) and the moment.
-export interface For {
-  id: string;
+// For whom: the responsibility and its employee (their own work is told apart), and the moment.
+export interface For extends Whose {
   now: number;
 }
 
@@ -128,6 +130,8 @@ export const isBlocked = (w: WorkFact): boolean => w.state === "BLOCKED" && w.wa
 // ---- what happened --------------------------------------------------------------------------------------------------
 
 // What the journal's line says, as it is now (null: it is not so any more, or nobody here may know of it).
+// (`chain`: what it goes by, where its work began by itself.)
+type Told = { item: Item; chain: string | null } | null;
 export interface Known {
   work: ReadonlyMap<string, WorkFact>;
   missions: ReadonlyMap<string, WorkFact>;
@@ -137,40 +141,41 @@ export interface Known {
   approvals: ReadonlyMap<string, ApprovalFact>;
 }
 
-const SAID: Record<string, (h: Happening, k: Known, f: For) => Item | null> = {
+const of = (item: Item, { correlationId: chain }: { correlationId: string | null } = { correlationId: null }): Told => ({ item, chain });
+const SAID: Record<string, (h: Happening, k: Known, f: For) => Told> = {
   MissionCompleted: (h, k, f) => {
     const w = k.missions.get(h.aggregateId);
-    return w === undefined ? null : ofWork(w, f, { what: "orbit.mission_completed", workType: "mission", subject: ofMission(w), round: "completed", since: w.movedAt });
+    return w === undefined ? null : of(ofWork(w, f, { what: "orbit.mission_completed", workType: "mission", subject: ofMission(w), round: "completed", since: w.movedAt }), w);
   },
   HandoffSubmitted: (h, k, f) => {
     const w = k.work.get(h.aggregateId);
-    return w === undefined || !waitsForAcceptance(w) || w.handedIn?.revision !== h.payload.revision ? null : ofWork(w, f, { what: "orbit.result_submitted", workType: "result", subject: ofAssignment(w), round: `hand-in-${w.handedIn.revision}`, since: w.handedIn.at });
+    return w === undefined || !waitsForAcceptance(w) || w.handedIn?.revision !== h.payload.revision ? null : of(ofWork(w, f, { what: "orbit.result_submitted", workType: "result", subject: ofAssignment(w), round: `hand-in-${w.handedIn.revision}`, since: w.handedIn.at }), w);
   },
   ClarificationRequested: (h, k, f) => {
     const q = k.questions.get(h.aggregateId);
-    return q === undefined || !q.open ? null : ofQuestion(q, f, "orbit.question_asked");
+    return q === undefined || !q.open ? null : of(ofQuestion(q, f, "orbit.question_asked"), q);
   },
   AssignmentBlocked: (h, k, f) => {
     const w = k.work.get(h.aggregateId);
-    return w === undefined || !isBlocked(w) ? null : ofWork(w, f, { what: "orbit.work_blocked", workType: "problem", subject: ofAssignment(w), round: `blocked-${h.aggregateVersion}`, since: w.movedAt });
+    return w === undefined || !isBlocked(w) ? null : of(ofWork(w, f, { what: "orbit.work_blocked", workType: "problem", subject: ofAssignment(w), round: `blocked-${h.aggregateVersion}`, since: w.movedAt }), w);
   },
   FactoryVerificationSettled: (h, k, f) => {
     const w = h.missionId === null ? undefined : k.missions.get(h.missionId);
     const { orderId, candidateTree, verdict } = h.payload;
     if (w === undefined || typeof orderId !== "string" || String(verdict).toLowerCase().startsWith("pass")) return null;
-    return ofWork(w, f, { what: "orbit.verification_failed", workType: "check", subject: `orbit:order:${orderId}`, round: cut(String(candidateTree ?? h.seq), 120), since: w.movedAt });
+    return of(ofWork(w, f, { what: "orbit.verification_failed", workType: "check", subject: `orbit:order:${orderId}`, round: cut(String(candidateTree ?? h.seq), 120), since: w.movedAt }), w);
   },
   ApprovalGranted: (h, k, f) => {
     const a = k.approvals.get(String(h.payload.approvalId));
-    return a === undefined ? null : ofApproval(a, f, "orbit.approval_granted");
+    return a === undefined ? null : of(ofApproval(a, f, "orbit.approval_granted"));
   },
   FactoryRequirementAccepted: (h, k, f) => {
     const r = k.requirements.get(h.aggregateId);
-    return r === undefined ? null : ofRequirement(r, f, "orbit.requirement_accepted");
+    return r === undefined ? null : of(ofRequirement(r, f, "orbit.requirement_accepted"));
   },
   ObjectiveChanged: (h, k, f) => {
     const o = k.objectives.get(h.aggregateId);
-    return o === undefined ? null : ofObjective(o, f, "orbit.objective_changed", h.seq);
+    return o === undefined ? null : of(ofObjective(o, f, "orbit.objective_changed", h.seq));
   },
 };
 // A question that moved up to somebody else is asked anew, of them.
@@ -195,10 +200,10 @@ export const heardAs = (type: IntegrationEventType): string[] => Object.entries(
 export function happened(lines: readonly Happening[], k: Known, f: For): Found[] {
   const newest = new Map<string, Found>();
   for (const h of lines) {
-    const item = SAID[h.type]?.(h, k, f) ?? null;
-    if (item === null) continue;
-    newest.delete(item.subject);
-    newest.set(item.subject, { ...item, entry: h.seq, correlationId: h.correlationId });
+    const told = SAID[h.type]?.(h, k, f) ?? null;
+    if (told === null) continue;
+    newest.delete(told.item.subject);
+    newest.set(told.item.subject, { ...told.item, entry: h.seq, correlationId: told.chain ?? h.correlationId });
   }
   return [...newest.values()];
 }
@@ -240,7 +245,7 @@ export function standingWork(c: OfWork, rows: readonly WorkFact[], works: Workin
     const so = standsSo(c, w, works, f.now);
     if (so === null) return [];
     const waits = c.kind === "review_waiting";
-    return [{ ...ofWork(w, f, { what: "condition", workType: waits ? "result" : "mission", subject: waits ? ofAssignment(w) : ofMission(w), round: so.round, since: so.since }), entry: null, correlationId: `mission:${w.missionId}` }];
+    return [{ ...ofWork(w, f, { what: "condition", workType: waits ? "result" : "mission", subject: waits ? ofAssignment(w) : ofMission(w), round: so.round, since: so.since }), entry: null, correlationId: w.correlationId ?? `mission:${w.missionId}` }];
   });
 }
 

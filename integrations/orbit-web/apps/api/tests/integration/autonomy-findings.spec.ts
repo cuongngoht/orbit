@@ -170,8 +170,8 @@ describe("what employees find, and when they begin", () => {
     ]);
 
     // The same, for a report about everything there is: each once, as the first of the kinds it is, and what ended meanwhile.
-    const all = await office.looksAfter("Mai", ofOrbit(timed({ kind: "every", minutes: 30 }), "team", { name: "The team" }));
-    const chi = await office.looksAfter("Chi", ofOrbit(timed({ kind: "every", minutes: 30 }), "company", { name: "The company" }));
+    const all = await office.looksAfter("Mai", ofOrbit(timed({ kind: "every", minutes: 30 }), "team", { name: "The team", kind: "report" }));
+    const chi = await office.looksAfter("Chi", ofOrbit(timed({ kind: "every", minutes: 30 }), "company", { name: "The company", kind: "report" }));
     office.does.set("Ask it.", async (t) => void (await t.call("ask_question", { question: "Which floor?" })));
     await office.rootWhen(await office.gives("Binh", "Floors", "Ask it."), "QUEUED");
     const waits = await office.gives("Tam", "Waits for you", "Count the locks.");
@@ -231,7 +231,8 @@ describe("what employees find, and when they begin", () => {
     // (The result of its own work is found as well: it is its department's.)
     assert.deepEqual((await office.stands(reads.id)).sort(), ["LINKED started", "NO_ACTION own_work"]);
     await office.accepts(mine);
-    const answers = await office.looksAfter("Lan", ofOrbit({ kind: "event", events: ["orbit.result_submitted"] }, "department", { name: "Answer results" }));
+    // (Of another kind than the first: what is done twice for the same is the same work, and not begun again at all.)
+    const answers = await office.looksAfter("Lan", ofOrbit({ kind: "event", events: ["orbit.result_submitted"] }, "department", { name: "Answer results", kind: "review" }));
     await office.sweep();
     const second = await office.gives("Binh", "Twice round", "Count the boxes.");
     await office.rootWhen(second, "AWAITING_ACCEPTANCE");

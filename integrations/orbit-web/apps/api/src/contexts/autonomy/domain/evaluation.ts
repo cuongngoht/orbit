@@ -7,9 +7,11 @@
 //   3  is it what the responsibility is for: its kinds of work, its conditions
 //   4  is it not the time: a pause, its employee's hours
 //   5  is it still so: it is closed since, or somebody else's, or its employee may not know of it any more
-//   6  is there anything to do: what its sources say there is, where it is about several things
-//   7  may it begin: its employee only observes, nobody said yes, something it needs is not there
-import { AUTOMATION_LIMITS, type AutonomyStandingView, type FailureClass, type ResponsibilityDocument, type WorkDecision, type WorkType } from "@orbit-web/contracts";
+//   6  is somebody at it already, for the same purpose (already.ts)
+//   7  was it at this again and again today, or is it one more of a great many things that came of one
+//   8  is there anything to do: what its sources say there is, where it is about several things
+//   9  may it begin: its employee only observes, nobody said yes, something it needs is not there
+import { AUTOMATION_LIMITS, type AutonomyStandingView, type FailureClass, type ResponsibilityDocument, type ResponsibilityKind, type WorkDecision, type WorkType } from "@orbit-web/contracts";
 import { evaluateConditions } from "../../automation/domain/conditions.js";
 import { backoff } from "./looks.js";
 import type { Gathering, Occurrence, OccurrenceFacts } from "./occurrence.js";
@@ -18,11 +20,15 @@ import { hasEnded, type Responsibility } from "./responsibility.js";
 import { missedOf, TIME } from "./time-findings.js";
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 
+// (`missionId`: the work it was decided by, or waits for.)
 export type Verdict =
-  | { to: "NO_ACTION"; reason: Reason; decision: WorkDecision }
+  | { to: "NO_ACTION"; reason: Reason; decision: WorkDecision; missionId?: string }
   | { to: "SUPERSEDED"; reason: Reason }
-  | { to: "DEFERRED"; reason: Reason; until: number }
+  | { to: "DEFERRED"; reason: Reason; until: number; missionId?: string }
+  // That work stands for it: nothing is begun.
+  | { to: "LINKED"; reason: Reason; decision: WorkDecision; missionId: string }
   // `until`: when it is tried again by itself (null: not before something changes).
   | { to: "BLOCKED"; reason: Reason; failure: FailureClass; until: number | null }
   | { to: "READY"; authorizationId: string };
@@ -47,14 +53,31 @@ export function isItsBusiness(d: Pick<ResponsibilityDocument, "workTypes" | "con
   if (d.workTypes.length > 0 && !d.workTypes.includes(f.workType as WorkType)) return false;
   return evaluateConditions(d.conditions, fieldsOf(f)).holds;
 }
-// What it came of, and how far that is from anything a person did.
-export const isOwnWork = (r: Pick<Responsibility, "id">, origin: { kind: string | null; ref: string | null }): boolean => origin.kind === "responsibility" && origin.ref === r.id;
+// What a piece of work came of: who made it is its `kind` and `ref`; of what an employee began by itself, whose that is and
+// what it is for.
+export interface Origin {
+  kind: string | null;
+  ref: string | null;
+  employeeId: string | null;
+  work: string | null;
+}
+export interface Whose {
+  id: string;
+  employeeId: string;
+  kind: ResponsibilityKind;
+}
+// Whether something came of a responsibility's own work -- or of its employee's other work of the same kind: nobody reports on
+// their own report, nor looks into what they looked into.
+export const isOwnWork = (r: Whose, origin: Origin): boolean => origin.kind === "responsibility" && (origin.ref === r.id || (origin.employeeId === r.employeeId && origin.work === r.kind));
+// How far it is from anything a person did.
 export const isTooDeep = (f: { causalDepth: number }): boolean => f.causalDepth > AUTOMATION_LIMITS.maxCausalDepth;
 
 function missed({ o }: Seen): Verdict | null {
   const times = missedOf(o);
   return times === null ? null : nothing(reasonOf("missed", times === 1 ? "Its time passed while nobody was there for it." : `${times} of its times passed while nobody was there for them.`));
 }
+// (What nobody can read says nothing of what it is for: a person saves it again.)
+const unreadable = ({ r }: Seen): Verdict | null => (r.problems.length === 0 ? null : { to: "BLOCKED", reason: reasonOf("not_ready", "What its responsibility says cannot be read: it has to be saved again."), failure: "PERMANENT", until: null });
 function isOff({ r, employee, started, now }: Seen): Verdict | null {
   if (r.state === "retired") return over(reasonOf("retired"));
   if (r.state !== "enabled" && r.state !== "paused") return over(reasonOf("switched_off"));
@@ -72,7 +95,7 @@ function notNow({ r, employee, now }: Seen): Verdict | null {
 }
 
 // Questions 1 to 4.
-const FIRST = [missed, isOff, circles, matches, notNow];
+const FIRST = [missed, unreadable, isOff, circles, matches, notNow];
 export function firstLook(s: Seen): Verdict | null {
   for (const ask of FIRST) {
     const said = ask(s);
@@ -96,14 +119,37 @@ export function stillSo(n: Now, now: number): Verdict | null {
   return n.so ? null : nothing(reasonOf("no_longer_so", n.why));
 }
 
+// How often one responsibility is at work on one and the same thing in a day, whatever becomes of that thing meanwhile; and
+// how much is begun in a day of all that came of one thing, once some of it began by itself. So whatever goes round in a
+// circle all the same -- through a provider, through several employees -- goes round slowly, and a person sees it.
+export const AGAIN_A_DAY = 5;
+export const OF_ONE_A_DAY = 20;
+// When, since a day ago, each piece of its work on this very thing was begun, and each that came of the same as this did,
+// earliest first.
+export interface Lately {
+  onIt: readonly string[];
+  ofTheSame: readonly string[];
+}
+export const lastDay = (now: number): string => new Date(now - DAY).toISOString();
+
+// Question 7.
+export function tooOften(o: Pick<Occurrence, "causalDepth">, { onIt, ofTheSame }: Lately, now: number): Verdict | null {
+  const room = (began: readonly string[], most: number): number | null => (began.length < most ? null : Math.max(now, Date.parse(began[began.length - most] as string) + DAY));
+  const often = room(onIt, AGAIN_A_DAY);
+  if (often !== null) return { to: "DEFERRED", reason: reasonOf("often"), until: often };
+  const many = o.causalDepth === 0 ? null : room(ofTheSame, OF_ONE_A_DAY);
+  return many === null ? null : { to: "DEFERRED", reason: reasonOf("too_many"), until: many };
+}
+
 // What its sources say there is to do (null: it is about what was found, and nothing else), or that one of them cannot say.
 export type Gathered = Gathering | { failing: string; retryAt: number } | null;
 
-// Question 6.
+// Question 8.
 export function anythingToDo(g: Gathered): Verdict | null {
   if (g === null) return null;
   if ("failing" in g) return { to: "DEFERRED", reason: reasonOf("source_unavailable", g.failing), until: g.retryAt };
-  return g.items.length === 0 ? nothing(reasonOf("nothing_found")) : null;
+  if (g.items.length > 0) return null;
+  return g.taken.length > 0 ? nothing(reasonOf("all_at_work"), "IGNORE_DUPLICATE") : nothing(reasonOf("nothing_found"));
 }
 
 export interface Permission {
@@ -123,7 +169,7 @@ const PERMANENT = ["autonomy_not_possible", "responsibility_unreadable", "too_ma
 const PASSES = ["autonomy_stopped", "employee_away"];
 export const isOnlyNotNow = (barred: { code: string }): boolean => PASSES.includes(barred.code);
 
-// Question 7.
+// Question 9.
 export function mayBegin(p: Permission, now: number): Verdict {
   if (p.mode === "observe" || p.mode === null) return nothing(reasonOf("observed"));
   if (p.yes === null) return { to: "BLOCKED", reason: reasonOf("no_grant"), failure: "AUTHORIZATION", until: null };
@@ -144,8 +190,9 @@ export function asksFirst(d: Pick<ResponsibilityDocument, "askBeforeStart">, set
 // is allowed not by itself any more.
 export const triedAgainAt = (failures: number, tries: number, seed: string, now: number): number | null => (failures >= tries ? null : now + backoff(failures + 1, seed));
 
-// Who is not free for it now, or whose desk or connection is not ready: that passes.
-const WAITED_FOR = ["employee_busy", "employee_ineligible"];
+// Who is not free for it now, whose desk or connection is not ready, or what somebody else has begun: that passes.
+export const TAKEN = "taken";
+const WAITED_FOR = ["employee_busy", "employee_ineligible", TAKEN];
 // What kind of failure it is that the office did not make its mission, by what it refused it with.
 export function failureOf(kind: string, code: string): FailureClass {
   if (code === "security_review_required") return "HUMAN_DECISION";

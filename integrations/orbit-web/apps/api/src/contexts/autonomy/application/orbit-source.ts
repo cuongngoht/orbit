@@ -12,7 +12,7 @@ import {
   type For, type Happening, type Known, type WorkFact,
 } from "../domain/orbit-findings.js";
 import { OrbitFactsReader, within, type Within } from "../infrastructure/orbit-facts.reader.js";
-import { readTo, type Between, type Read, type Watch, type WorkSource } from "./work-sources.js";
+import { readTo, whoseOf, type Between, type Read, type Watch, type WorkSource } from "./work-sources.js";
 
 type Orbit = Extract<ResponsibilitySource, { kind: "orbit" }>;
 
@@ -35,6 +35,8 @@ const TOO_FAR = "What it watches is not its employee's to know any more.";
 @Injectable()
 export class OrbitSource implements WorkSource<Orbit> {
   readonly kind = "orbit";
+  // (What was accepted or completed since the last time is told once.)
+  readonly stays = false;
 
   constructor(@Inject(OrbitFactsReader) private readonly facts: OrbitFactsReader) {}
 
@@ -98,7 +100,7 @@ export class OrbitSource implements WorkSource<Orbit> {
   }
 
   private for(w: Watch): For {
-    return { id: w.r.id, now: w.now };
+    return { ...whoseOf(w), now: w.now };
   }
 
   // What the journal's lines are about, as it is now.

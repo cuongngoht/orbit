@@ -420,7 +420,7 @@ describe("what employees find at GitHub, at Azure DevOps and on Orbit Today", ()
     });
 
     test("late, or failing: what is about everything there waits until it is known, and nothing is found in the meantime", async () => {
-      const r = await office.looksAfter("Tam", looks([from("today", "storefront")], { name: "What is An's", trigger: timed({ kind: "every", minutes: 60 }) }));
+      const r = await office.looksAfter("Tam", looks([from("today", "storefront")], { name: "What is An's", kind: "report", trigger: timed({ kind: "every", minutes: 60 }) }));
       await office.sweep();
       // Nobody read it for hours.
       office.later(185);
@@ -473,8 +473,8 @@ describe("what employees find at GitHub, at Azure DevOps and on Orbit Today", ()
     test("its owner takes the connection away: that is said, nothing begins, and what Today knew is forgotten here too", async () => {
       await office.sets("Binh", { readsToday: true });
       const r = await office.looksAfter("Binh", waits(["github.issue_assigned"], [from("today", "storefront")], { askBeforeStart: true }));
-      // And one whose AI is asked what it is: what that says of it is its owner's too.
-      const asks = await office.looksAfter("Binh", waits(["github.issue_assigned"], [from("today", "storefront")], { name: "Say what it is", askBeforeStart: true, triage: { ai: true, question: "" } }));
+      // And one whose AI is asked what it is, whatever the other makes of it: what that says of it is its owner's too.
+      const asks = await office.looksAfter("Binh", waits(["github.issue_assigned"], [from("today", "storefront")], { name: "Say what it is", independent: true, askBeforeStart: true, triage: { ai: true, question: "" } }));
       office.says = () => aReading({ summary: "An osprey sits on the crane." });
       await office.sweep();
       github.work.issue(storefront, "The osprey on the crane", { by: cara, assignees: [an.gh] });

@@ -24,7 +24,7 @@ export class WebhookEvents implements EventReader {
   }
   async gathered(w: Watch, source: SourceNamed, _s: OfAutomation, b: Between): Promise<Read<ToDo>> {
     const { found, to } = await this.taken(w, source, b, SINCE_THE_LAST);
-    return { ...to, found: found.map(({ found: { entry: _e, correlationId: _c, ...item }, at }) => ({ item, newsAt: at })) };
+    return { ...to, found: found.map(({ found: { correlationId: _c, ...item }, at }) => ({ item, newsAt: at })) };
   }
   now(): Promise<Now> {
     return Promise.resolve({ so: true });

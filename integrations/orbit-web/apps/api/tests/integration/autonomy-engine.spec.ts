@@ -5,7 +5,7 @@
 // January 2038, in Ho Chi Minh City.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, describe, test } from "node:test";
+import { after, afterEach, before, describe, test } from "node:test";
 import type { AutonomyOccurrenceView, EventSourceWithSecret, ResponsibilityDocument, ResponsibilityView } from "@orbit-web/contracts";
 import { OccurrencesRepository } from "../../src/contexts/autonomy/infrastructure/occurrences.repository.js";
 import { AutonomyOffice, report, timed } from "../../src/testing/autonomy-office.js";
@@ -29,16 +29,6 @@ describe("what employees look after, by the clock", () => {
       await office.acts(id, "retire");
     }
   };
-  // An employee's work stays at it until `go`.
-  const heldBack = (words: string): (() => void) => {
-    let go = (): void => undefined;
-    const held = new Promise<void>((resolve) => (go = resolve));
-    office.does.set(words, async (t) => {
-      await held;
-      await office.handsIn(t);
-    });
-    return () => go();
-  };
   const watching = (source: EventSourceWithSecret, more: Partial<ResponsibilityDocument> = {}): ResponsibilityDocument =>
     document({ name: "Look into late orders", objective: "No order is late for long.", trigger: { kind: "event", events: ["webhook.received"] }, sources: [{ kind: "event_source", sourceId: source.source.id, repositories: [] }], workTypes: ["webhook"], work: { instructions: "Find out why it is late.", deliverables: [{ name: "summary.md", required: true }], acceptanceCriteria: ["Somebody can tell"] }, ...more });
 
@@ -48,6 +38,8 @@ describe("what employees look after, by the clock", () => {
     await office.appointed("Chi");
     for (const name of ["Tam", "Vy", "Binh"]) await office.autonomous(name);
   });
+  // (Each retires what it began; where one fails half-way, what it left is not the next one's.)
+  afterEach(() => office.clears());
   after(() => office.shut());
 
   test("every working day at nine: one piece of work each day, at its time and not before, and none at the weekend", async () => {
@@ -86,7 +78,7 @@ describe("what employees look after, by the clock", () => {
 
   test("every half hour: within its hours, and never one on top of the other", async () => {
     office.goTo(at(12, "09:45"));
-    const go = heldBack("Count what is open.");
+    const go = office.heldBack("Count what is open.");
     const r = await office.looksAfter("Binh", report({ name: "Count", trigger: timed({ kind: "every", minutes: 30 }), work: { instructions: "Count what is open.", deliverables: [{ name: "summary.md", required: true }], acceptanceCriteria: ["Somebody can tell"] }, limits: { startsPerDay: 50, minutesPerAttempt: 30, openResults: 3 } }));
     await office.sweptAt(at(12, "10:00"));
     assert.deepEqual(await office.stands(r.id), ["LINKED started"]);
@@ -125,6 +117,7 @@ describe("what employees look after, by the clock", () => {
 
   test("its hours, its weekends and its quiet hours are its own: what comes then waits, and is not lost", async () => {
     await office.sets("Vy", { quietHours: { from: "12:00", until: "13:00" } });
+    const go = office.heldBack("Find out why it is late.");
     const shop = await office.hook("Shop");
     const noon = await office.looksAfter("Vy", report({ name: "At noon", trigger: timed({ kind: "daily", at: "12:15" }) }));
     const late = await office.looksAfter("Vy", watching(shop));
@@ -139,6 +132,7 @@ describe("what employees look after, by the clock", () => {
     await office.sweptAt(at(18, "08:00"));
     await office.sweep();
     assert.deepEqual((await office.stands(late.id)).sort(), ["LINKED started", "READY busy"], "both are found on Monday, and one begins");
+    go();
     await office.accepts((await office.begun(late.id))[0] as string);
     await office.sweptAt(at(18, "12:20"));
     assert.deepEqual([await office.stands(noon.id), (await office.view(noon.id)).nextLookAt], [[], utc(18, "06:00")], "after its quiet hour");
@@ -226,14 +220,19 @@ describe("what employees look after, by the clock", () => {
     office.goTo(at(1, "09:30", "02"));
     const r = await office.looksAfter("Tam", report({ name: "Nobody looks", trigger: timed({ kind: "daily", at: "10:00" }) }));
     ok(await office.b.send("POST", "/api/auth/logout"));
-    assert.equal((await office.b.get(`/api/responsibilities/${r.id}`)).status, 401);
-    await office.sweptAt(at(1, "10:00", "02"));
-    const [row] = await eventually(
-      () => sql("SELECT a.state, o.mission_id FROM autonomy.occurrences o JOIN workforce.assignments a ON a.mission_id = o.mission_id WHERE o.responsibility_id = $1", [r.id]),
-      (rows) => rows[0]?.state === "AWAITING_ACCEPTANCE", 30_000,
-    );
-    await office.signsIn(office.an);
-    assert.equal((await last(r.id)).missionId, row?.mission_id);
+    let missionId: unknown;
+    try {
+      assert.equal((await office.b.get(`/api/responsibilities/${r.id}`)).status, 401);
+      await office.sweptAt(at(1, "10:00", "02"));
+      const [row] = await eventually(
+        () => sql("SELECT a.state, o.mission_id FROM autonomy.occurrences o JOIN workforce.assignments a ON a.mission_id = o.mission_id WHERE o.responsibility_id = $1", [r.id]),
+        (rows) => rows[0]?.state === "AWAITING_ACCEPTANCE", 30_000,
+      );
+      missionId = row?.mission_id;
+    } finally {
+      await office.signsIn(office.an);
+    }
+    assert.equal((await last(r.id)).missionId, missionId);
     await over(r.id);
   });
 

@@ -5,7 +5,7 @@
 // WHEN IT IS NEXT LOOKED AT is a time on the row, and who is looking is a lease on it: whoever comes after `look_until`
 // takes over from whoever did not come back. What a look found is written only by whoever still holds it.
 import { Inject, Injectable } from "@nestjs/common";
-import { checkResponsibilityDocument, RESPONSIBILITY_STATES, type ResponsibilityAction, type ResponsibilityCounts, type ResponsibilityDocument, type ResponsibilityResources, type ResponsibilitySource, type ResponsibilityState } from "@orbit-web/contracts";
+import { checkResponsibilityDocument, RESPONSIBILITY_STATES, type ResponsibilityAction, type ResponsibilityCounts, type ResponsibilityDocument, type ResponsibilityKind, type ResponsibilityResources, type ResponsibilitySource, type ResponsibilityState } from "@orbit-web/contracts";
 import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { stale } from "../../shared/domain.js";
@@ -140,6 +140,11 @@ export class ResponsibilitiesRepository {
   // What an employee looks after -- or what of it is over. (Several are held in one order, whoever holds them.)
   async ofEmployee(orbitId: string, employeeId: string, o: { hold?: boolean; retired?: boolean } = {}): Promise<Responsibility[]> {
     return (await this.db.query(`${SELECT} WHERE r.account_id = $1 AND r.employee_id = $2 AND (r.state = 'retired') = $3 ORDER BY ${o.hold === true ? "r.id FOR UPDATE OF r" : "r.created_at, r.id"}`, [orbitId, employeeId, o.retired === true])).map(responsibilityOf);
+  }
+
+  // Everybody's of one kind that is switched on.
+  async ofKind(orbitId: string, kind: ResponsibilityKind): Promise<Responsibility[]> {
+    return (await this.db.query(`${SELECT} WHERE r.account_id = $1 AND r.kind = $2 AND r.state IN ('enabled', 'paused') ORDER BY r.created_at, r.id`, [orbitId, kind])).map(responsibilityOf);
   }
 
   async counts(orbitId: string, employeeId: string): Promise<ResponsibilityCounts> {

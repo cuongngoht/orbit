@@ -76,6 +76,16 @@ export function subjectOf(i: Pick<OnToday, "provider" | "kind" | "objectKey" | "
   return i.provider === "azure_devops" ? azurePull(i.objectKey.split(":")[3] as string, objectNumberOf(i.objectKey)) : i.objectKey;
 }
 
+// What a thing that is called so here is called there. (`organizations`: those at Azure DevOps that Today reads, by id and name.)
+export function namesOnToday(subject: string, organizations: readonly { id: string; name: string }[]): string[] {
+  const [provider, kind, where, number] = subject.split(":");
+  if (where === undefined || number === undefined) return [];
+  if (provider === "github") return kind === "issue" || kind === "pull" ? [subject] : [];
+  if (provider !== "azure") return [];
+  if (kind === "pull") return organizations.map((o) => `azure:pull:${o.id}:${where}:${number}`);
+  return kind === "work_item" ? organizations.filter((o) => o.name.toLowerCase() === where).map((o) => `azure:work_item:${o.id}:${number}`) : [];
+}
+
 // It, in the words of an event: how it stands now, but for what one event of it says it was then.
 function newsOf(i: OnToday, over: Partial<ProviderNews>): ProviderNews {
   const names = i.assignee === null ? [i.owner] : i.provider === "github" ? i.assignee.split(", ") : [i.assignee];

@@ -23,7 +23,7 @@ const refusedBy = (constraint: string) => (err: unknown): boolean => (err as { c
 
 describe("an employee's autonomy, as the database keeps it", () => {
   const rows = new AutonomyRows();
-  const { account, employee, mission, responsibility, yes, found } = rows;
+  const { account, employee, mission, assignment, responsibility, yes, found, began } = rows;
   let db: Db;
   let profiles: AutonomyProfilesRepository;
   let responsibilities: ResponsibilitiesRepository;
@@ -131,7 +131,7 @@ describe("an employee's autonomy, as the database keeps it", () => {
     const o = await found(a, r, finding(1));
     assert.equal(await occurrences.get(b, o.id), null);
     const theirMission = await mission(b);
-    await assert.rejects(claims.claim(a, { subject: "s", purpose: "p", round: "1", occurrenceId: o.id, responsibilityId: r.id, employeeId: mine, missionId: theirMission }, NOW), refusedBy("claims_account_id_mission_id_fkey"));
+    await assert.rejects(claims.claim(a, { purpose: "p", occurrenceId: o.id, responsibilityId: r.id, employeeId: mine, missionId: theirMission }, [{ subject: "s", round: "1" }], false, NOW), refusedBy("claims_account_id_mission_id_fkey"));
   });
 
   // ---- responsibilities --------------------------------------------------------------------------------------------
@@ -330,26 +330,118 @@ describe("an employee's autonomy, as the database keeps it", () => {
     const a = await account();
     const [david, linh] = [await employee(a), await employee(a, "Linh")];
     const [r1, r2] = [await responsibility(a, david), await responsibility(a, linh)];
-    const claim = async (r: Responsibility, purpose: string, round: string) => {
+    const THING = "github:issue:7:1";
+    // One who would begin, with a mission of its own, and how that goes on.
+    const begins = async (r: Responsibility, round: string): Promise<{ r: Responsibility; round: string; occurrenceId: string; missionId: string; stands: (mission: string, root: string) => Promise<unknown> }> => {
       const o = await found(a, r, finding(1, { round: `${round}-${randomUUID()}` }));
-      return { subject: "github:issue:7:1", purpose, round, occurrenceId: o.id, responsibilityId: r.id, employeeId: r.employeeId, missionId: await mission(a) };
+      const missionId = await mission(a);
+      const root = await assignment(a, missionId, r.employeeId, "RUNNING", { apart: true });
+      const stands = async (m: string, x: string): Promise<void> => {
+        await db.query("UPDATE workforce.assignments SET state = $3, let_go = $4 WHERE account_id = $1 AND id = $2", [a, root, x, x !== "RUNNING"]);
+        await db.query("UPDATE workforce.missions SET state = $3 WHERE account_id = $1 AND id = $2", [a, missionId, m]);
+      };
+      return { r, round, occurrenceId: o.id, missionId, stands };
     };
-    const both = [await claim(r1, "investigate", "1"), await claim(r2, "investigate", "1")];
-    const won = await Promise.all(both.map((c) => claims.claim(a, c, NOW)));
+    type Begins = Awaited<ReturnType<typeof begins>>;
+    const claimed = async (b: Begins, purpose = "investigate", over: { among?: boolean; subject?: string } = {}): Promise<boolean> => {
+      const subject = over.subject ?? THING;
+      await claims.settle(a, [subject], purpose, NOW);
+      return (await claims.claim(a, { purpose, occurrenceId: b.occurrenceId, responsibilityId: b.r.id, employeeId: b.r.employeeId, missionId: b.missionId }, [{ subject, round: b.round }], over.among ?? false, NOW)) === 1;
+    };
+    const works = async (purpose = "investigate"): Promise<[string, string, string][]> => (await claims.works(a, [THING], purpose)).map((w) => [w.missionId, w.mission, w.root]);
+
+    const both = [await begins(r1, "1"), await begins(r2, "1")];
+    const won = await Promise.all(both.map((b) => claimed(b)));
     assert.deepEqual([...won].sort(), [false, true]);
-    const winner = both[won.indexOf(true)];
-    assert.ok(winner !== undefined);
-    assert.equal((await claims.standing(a, "github:issue:7:1", "investigate", "1"))?.missionId, winner.missionId);
-    assert.equal(await claims.claim(a, await claim(r2, "review", "1"), NOW), true, "another purpose is another piece of work");
-    assert.equal(await claims.claim(a, await claim(r2, "investigate", "2"), NOW), false, "a new round waits for the one at work");
-    assert.equal(await claims.end(a, winner.missionId, "done", at(1)), 1);
-    assert.equal(await claims.end(a, winner.missionId, "let_go", at(2)), 0, "over is over");
-    assert.equal(await claims.claim(a, await claim(r2, "investigate", "1"), at(3)), false, "what was done in this round is not done again");
-    const next = await claim(r2, "investigate", "2");
-    assert.equal(await claims.claim(a, next, at(3)), true);
-    assert.equal(await claims.end(a, next.missionId, "let_go", at(4)), 1);
-    assert.equal(await claims.standing(a, "github:issue:7:1", "investigate", "2"), null);
-    assert.equal(await claims.claim(a, await claim(r1, "investigate", "2"), at(5)), true, "and what was let go of may be begun again");
+    const winner = both[won.indexOf(true)] as Begins;
+    assert.deepEqual(await works(), [[winner.missionId, "open", "RUNNING"]]);
+    assert.equal(await claimed(await begins(r2, "1"), "review"), true, "another purpose is another piece of work");
+    assert.equal(await claimed(await begins(r2, "2")), false, "a new round waits for the one at work");
+
+    await winner.stands("open", "AWAITING_ACCEPTANCE");
+    assert.deepEqual(await works(), [[winner.missionId, "open", "AWAITING_ACCEPTANCE"]], "how it stands is asked of the mission");
+    assert.equal(await claimed(await begins(r2, "1")), false, "what was handed in for this round is not begun again");
+    const next = await begins(r2, "2");
+    assert.equal(await claimed(next), true, "but another round is");
+    await winner.stands("open", "RUNNING");
+    assert.deepEqual((await works()).map(([id, , root]) => [id, root]).sort(), [[winner.missionId, "RUNNING"], [next.missionId, "RUNNING"]].sort(), "and one that was sent back is at work again");
+
+    await next.stands("cancelled", "CANCELLED");
+    await winner.stands("completed", "COMPLETED");
+    assert.deepEqual(await works(), [[winner.missionId, "completed", "COMPLETED"]], "what was let go of stands for nothing");
+    assert.equal(await claimed(await begins(r1, "2")), true, "and may be begun again");
+    assert.equal(await claimed(await begins(r1, "1")), false, "what was done is not");
+    assert.deepEqual(await claims.works(await account(), [THING], "investigate"), [], "and another company knows nothing of it");
+  });
+
+  test("what was one of several things its work was given may be done about again, and is nobody else's meanwhile", async () => {
+    const a = await account();
+    const r = await responsibility(a, await employee(a));
+    const things = [1, 2, 3].map((n) => ({ subject: `github:issue:7:${n}`, round: "1" }));
+    const begins = async () => {
+      const o = await found(a, r, finding(1, { round: randomUUID() }));
+      const missionId = await mission(a);
+      return { root: await assignment(a, missionId, r.employeeId, "RUNNING", { apart: true }), its: { purpose: "investigate", occurrenceId: o.id, responsibilityId: r.id, employeeId: r.employeeId, missionId } };
+    };
+    const [one, many, again] = [await begins(), await begins(), await begins()];
+    assert.equal(await claims.claim(a, one.its, things.slice(0, 1), false, NOW), 1);
+    assert.equal(await claims.claim(a, many.its, [...things, things[1] as (typeof things)[number]], true, NOW), 2, "what somebody is at stays theirs, and nothing is claimed twice");
+    assert.deepEqual((await claims.works(a, things.map((t) => t.subject), "investigate")).map((w) => [w.subject, w.among]).sort(), [["github:issue:7:1", false], ["github:issue:7:2", true], ["github:issue:7:3", true]]);
+    await db.query("UPDATE workforce.assignments SET state = 'COMPLETED', let_go = true WHERE account_id = $1 AND id = $2", [a, many.root]);
+    await db.query("UPDATE workforce.missions SET state = 'completed' WHERE account_id = $1 AND id = $2", [a, many.its.missionId]);
+    assert.equal(await claims.settle(a, things.map((t) => t.subject), "investigate", at(1)), 2);
+    assert.equal(await claims.settle(a, things.map((t) => t.subject), "investigate", at(1)), 0, "once");
+    assert.equal(await claims.claim(a, again.its, things, true, at(2)), 2, "the same round of each, given once more");
+    assert.equal(await claims.claim(a, again.its, [], true, at(2)), 0);
+  });
+
+  test("how often work was begun on one thing lately, and on everything that came of the same: whoever's it is, and no older than asked", async () => {
+    const a = await account();
+    const [r, other] = [await responsibility(a, await employee(a)), await responsibility(a, await employee(a, "Linh"))];
+    const [own, theirs] = [await yes(a, r), await yes(a, other)];
+    const [issue, chain] = ["github:issue:7:1", `chain-${randomUUID()}`];
+    // (Each of its own round; `of`: what it came of.)
+    const begins = async (whose: Responsibility, by: string, minutes: number, subject: string, of: string) => began(a, whose, by, finding(1, { subject, round: `m-${minutes}`, correlationId: of }), minutes, await mission(a));
+    await begins(r, own, 10, issue, "its own");
+    await begins(r, own, 30, issue, chain);
+    await begins(r, own, 40, "github:issue:7:2", chain);
+    await begins(other, theirs, 50, issue, chain);
+    await found(a, r, finding(1, { subject: issue, round: "only found", correlationId: chain }), 60);
+    const now = { responsibilityId: r.id, subject: issue, correlationId: chain };
+    assert.deepEqual(await occurrences.lately(a, now, at(0)), { onIt: [at(10), at(30)], ofTheSame: [at(30), at(40), at(50)] });
+    assert.deepEqual(await occurrences.lately(a, now, at(30)), { onIt: [], ofTheSame: [at(40), at(50)] }, "since then, and not at that moment");
+    assert.deepEqual(await occurrences.lately(await account(), now, at(0)), { onIt: [], ofTheSame: [] }, "another company's is not counted");
+  });
+
+  test("what waits for a person's yes is known to whoever would do the same with the same thing -- until it is begun, or over", async () => {
+    const a = await account();
+    const r = await responsibility(a, await employee(a));
+    const yesOf = await yes(a, r);
+    const [one, two] = ["github:issue:7:1", "github:issue:7:2"];
+    const asks = async (subject: string, minutes: number) => {
+      const o = await occurrences.take(a, (await found(a, r, finding(1, { subject }), minutes)).id, "EVALUATING", randomUUID(), at(minutes), at(minutes + 1));
+      const approvalId = `apr-${randomUUID()}`;
+      await db.query(
+        "INSERT INTO governance.approvals (id, account_id, action, environment, fingerprint, params, summary, state, requested_at, requested_by, requested_by_type, expires_at) VALUES ($1, $2, 'autonomy.execute', 'office', $1, '{}', 'May it begin?', 'pending', $3, 'system:x', 'system', '2999-01-01T00:00:00Z')",
+        [approvalId, a, NOW],
+      );
+      assert.ok(o !== null);
+      return occurrences.step(a, o, "WAITING_APPROVAL", "sweep", { decision: "CREATE_NEW_WORK", reason: { code: "asks_first", words: "Its owner is asked first." }, authorizationId: yesOf, approvalId, dueAt: at(1440) }, at(minutes));
+    };
+    const [first, second] = [await asks(one, 1), await asks(two, 2)];
+    const about = async (beside: string | null, ...subjects: string[]): Promise<string[][]> => (await occurrences.askedAbout(a, subjects, beside)).map((x) => [x.subject, x.round, x.responsibilityId, x.employeeId, x.foundAt, x.document.kind]).sort();
+    const as = (subject: string, minutes: number): string[] => [subject, "1", r.id, r.employeeId, at(minutes), "investigate"];
+    assert.deepEqual(await about(null, one, two, "github:issue:7:3"), [as(one, 1), as(two, 2)]);
+    assert.deepEqual(await about(first.id, one, two), [as(two, 2)], "nobody waits for themselves");
+    assert.deepEqual([await about(null), await occurrences.askedAbout(await account(), [one], null)], [[], []]);
+    // A yes alone is no work yet; begun it is known as that, and what was declined is nobody's any more.
+    const ready = await occurrences.step(a, first, "READY", "system", { decision: "CREATE_NEW_WORK", authorizationId: yesOf, approvalId: String(first.approvalId) }, at(3));
+    assert.deepEqual(await about(null, one), [as(one, 1)]);
+    const dispatching = await occurrences.take(a, ready.id, "DISPATCHING", randomUUID(), at(4), at(5));
+    assert.ok(dispatching !== null);
+    await occurrences.step(a, dispatching, "LINKED", "sweep", { decision: "CREATE_NEW_WORK", reason: { code: "started", words: "Work was begun." }, missionId: await mission(a), began: true }, at(4));
+    await occurrences.step(a, second, "NO_ACTION", "system", { reason: { code: "declined", words: "Its owner said no." } }, at(4));
+    assert.deepEqual(await about(null, one, two), []);
   });
 
   test("what is due goes in turn: nobody waits behind everything of another company, or of a busier colleague", async () => {
@@ -374,7 +466,7 @@ describe("an employee's autonomy, as the database keeps it", () => {
     await responsibility(a, david, { copiedFrom: r.id });
     await yes(a, r);
     const o = await found(a, r, finding(1));
-    await claims.claim(a, { subject: "s", purpose: "p", round: "1", occurrenceId: o.id, responsibilityId: r.id, employeeId: david, missionId: await mission(a) }, NOW);
+    await claims.claim(a, { purpose: "p", occurrenceId: o.id, responsibilityId: r.id, employeeId: david, missionId: await mission(a) }, [{ subject: "s", round: "1" }], false, NOW);
     await db.query("INSERT INTO autonomy.stops (account_id, stopped_at, stopped_by, updated_at) VALUES ($1, $2, $3, $2)", [a, NOW, AN]);
     assert.equal((await profiles.stop(a)).since, NOW);
     assert.ok((await responsibilities.due(at(1), 50)).some((d) => d.orbitId === a));
@@ -385,7 +477,7 @@ describe("an employee's autonomy, as the database keeps it", () => {
     for (const step of COMPANY_TABLES) while ((await deletion.removeSome(a, [], step)) > 0);
     assert.deepEqual(await deletion.left(a, []), []);
     const tables = (await db.query("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'autonomy' ORDER BY 1")).map((x) => String(x.t));
-    assert.deepEqual(tables, ["authorizations", "claims", "decisions", "moments", "occurrences", "profile_revisions", "profiles", "readings", "responsibilities", "responsibility_revisions", "source_reads", "stops"]);
+    assert.deepEqual(tables, ["authorizations", "claims", "decisions", "moments", "occurrences", "outside_writes", "profile_revisions", "profiles", "readings", "responsibilities", "responsibility_revisions", "source_reads", "stops"]);
     for (const x of tables) assert.equal(Number((await db.one(`SELECT count(*) AS n FROM autonomy.${x} WHERE account_id = $1`, [a]))?.n), 0, x);
   });
 });

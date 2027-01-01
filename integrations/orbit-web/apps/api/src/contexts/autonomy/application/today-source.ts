@@ -37,6 +37,7 @@ interface There extends Reading {
 @Injectable()
 export class TodaySource implements WorkSource<OfToday> {
   readonly kind = "today";
+  readonly stays = true;
 
   constructor(
     @Inject(TodayBoardService) private readonly board: TodayBoardService,

@@ -33,15 +33,19 @@ export interface Found {
   repositories: string[];
 }
 
-// One thing a piece of work is about, where it is about several.
-export type Item = Omit<Found, "entry" | "correlationId">;
+// One thing a piece of work is about, where it is about several. (`entry`: the event it is, of what is one and nothing else.
+// `before`: how often its employee was given it among others already, just as it is.)
+export type Item = Omit<Found, "entry" | "correlationId"> & { entry?: string | null; before?: number };
 // What was there when its time came (`until`): those things, how many more there were than one piece of work is given, and from
-// where each of its sources is read on the next time.
+// where each of its sources is read on the next time. Of what somebody else is at: what that is (`taken`), and the news among
+// it that their work began before, which waits for the next time (`waits`, each with when it was written down).
 export interface Gathering {
   items: Item[];
   leftOut: number;
   until: string;
   next: Record<string, string>;
+  taken: string[];
+  waits: { item: Item; newsAt: string }[];
 }
 
 export interface Occurrence extends Found {
@@ -64,6 +68,7 @@ export interface Occurrence extends Found {
   failures: number;
   authorizationId: string | null;
   approvalId: string | null;
+  // The mission it was begun as (`beganAt`), or else the one it stands by: somebody is at it there, or was, or may be.
   missionId: string | null;
   beganAt: string | null;
   foundAt: string;
@@ -115,8 +120,8 @@ export interface Shows {
   hand?: string;
   authorizationId?: string;
   approvalId?: string;
+  // The mission it is settled by, or waits for -- and whether that was made for it.
   missionId?: string;
-  // Whether that mission was made for it.
   began?: boolean;
   gathered?: Gathering;
   readingId?: string;
@@ -157,7 +162,7 @@ export function moved(o: Occurrence, to: AutonomyOccurrenceState, by: Mover, s: 
     failures: to === "BLOCKED" ? o.failures + 1 : o.failures,
     authorizationId: s.authorizationId ?? o.authorizationId,
     approvalId: s.approvalId ?? o.approvalId,
-    missionId: s.missionId ?? o.missionId,
+    missionId: s.missionId ?? (inHand ? o.missionId : null),
     beganAt: s.missionId !== undefined && s.began === true ? at : o.beganAt,
     settledAt: settled ? at : null,
     updatedAt: at,

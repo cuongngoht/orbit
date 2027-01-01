@@ -271,6 +271,7 @@ import { EmployeeAutonomyService } from "./autonomy/application/employee-autonom
 import { EmployeePolicy } from "./autonomy/application/employee-policy.js";
 import { AutonomyEmployment } from "./autonomy/application/employment.consumer.js";
 import { EVENT_READERS, EventSourceSource, type EventReader } from "./autonomy/application/event-sources.js";
+import { ExistingWork } from "./autonomy/application/existing-work.js";
 import { FindingText } from "./autonomy/application/finding-text.js";
 import { ResponsibilityFitness } from "./autonomy/application/fitness.service.js";
 import { Judging } from "./autonomy/application/judging.js";
@@ -278,6 +279,7 @@ import { Looking } from "./autonomy/application/looking.js";
 import { MessageEvents } from "./autonomy/application/message-events.js";
 import { OpenFindings } from "./autonomy/application/open-findings.js";
 import { OrbitSource } from "./autonomy/application/orbit-source.js";
+import { OwnDoing } from "./autonomy/application/own-doing.js";
 import { OwnWork } from "./autonomy/application/own-work.js";
 import { Places } from "./autonomy/application/places.js";
 import { ProviderEvents } from "./autonomy/application/provider-events.js";
@@ -296,9 +298,11 @@ import { WORK_SOURCES, type WorkSource } from "./autonomy/application/work-sourc
 import { WorkStarts } from "./autonomy/application/work-starts.js";
 import { AutonomyReader } from "./autonomy/infrastructure/autonomy.reader.js";
 import { ClaimsRepository } from "./autonomy/infrastructure/claims.repository.js";
+import { ExistingWorkReader } from "./autonomy/infrastructure/existing-work.reader.js";
 import { MomentsRepository } from "./autonomy/infrastructure/moments.repository.js";
 import { OccurrencesRepository } from "./autonomy/infrastructure/occurrences.repository.js";
 import { OrbitFactsReader } from "./autonomy/infrastructure/orbit-facts.reader.js";
+import { OutsideWritesRepository } from "./autonomy/infrastructure/outside-writes.repository.js";
 import { AutonomyProfilesRepository } from "./autonomy/infrastructure/profiles.repository.js";
 import { ReadingsRepository } from "./autonomy/infrastructure/readings.repository.js";
 import { ResponsibilitiesRepository } from "./autonomy/infrastructure/responsibilities.repository.js";
@@ -618,6 +622,8 @@ const PROVIDERS: Provider[] = [
   OccurrencesRepository,
   SourceReadsRepository,
   ClaimsRepository,
+  ExistingWorkReader,
+  OutsideWritesRepository,
   AutonomyReader,
   OrbitFactsReader,
   MomentsRepository,
@@ -644,10 +650,12 @@ const PROVIDERS: Provider[] = [
   OrbitSource,
   EventSourceSource,
   TodaySource,
+  OwnDoing,
   { provide: WORK_SOURCES, useFactory: (...sources: WorkSource[]) => sources, inject: [OrbitSource, EventSourceSource, TodaySource] },
   Watching,
   Standings,
   Looking,
+  ExistingWork,
   Judging,
   FindingText,
   Asking,

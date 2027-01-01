@@ -10,7 +10,8 @@
 // write runs only while the employee that proposed it may still make it: an archived or suspended employee, a write
 // right taken away, a repository no longer granted, or a policy that now denies it leaves the approval unspent
 // (ACTION_NOT_CURRENT). (0.9.0) A Software Factory work order's pull request is not written here at all: the Factory
-// proposes, opens and reads back its own (contexts/factory/application/pull-request-worker.ts).
+// proposes, opens and reads back its own (contexts/factory/application/pull-request-worker.ts). (0.9.1) What comes back from
+// the provider as an event is told before it is written (outside-writes.port.ts).
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,6 +33,7 @@ import { AZURE_DEVOPS_RESOURCE } from "../sources/azure-parse.js";
 import { SourcesService } from "../sources/sources.module.js";
 import { writeRefusal } from "./connector-access.js";
 import { EffectiveAccessService } from "./effective-access.service.js";
+import { OutsideWritesSlot, type OutsideWriting } from "./outside-writes.port.js";
 import { asked } from "./provider-asks.js";
 import { validatePatchFidelity } from "../../contexts/factory/domain/git-ci.js";
 
@@ -160,6 +162,12 @@ const writeOf = (p: ApprovalRecord["params"]): ConnectorWrite => {
   return { connector, operation: p.operation === "state" ? "state" : "comment", owner: String(p.owner), container: String(p.container), item: Number(p.item), value: String(p.value) };
 };
 
+// What of a write its provider tells of again, as an event somebody may watch (null: a comment is none).
+function writingOf(w: ConnectorWrite, repoId: string): OutsideWriting | null {
+  if (w.operation === "pull_request") return { what: "pull_request", connector: w.connector, repository: repoId, branch: w.headBranch };
+  return w.operation === "state" && w.connector === "azure" ? { what: "state", connector: "azure", organization: w.owner, item: w.item, state: w.value } : null;
+}
+
 const excerpt = (text: string, n = 240): string => (text.length > n ? `${text.slice(0, n)}…` : text);
 
 function summaryOf(w: ConnectorWrite): string {
@@ -171,12 +179,24 @@ function summaryOf(w: ConnectorWrite): string {
   return w.operation === "state" ? `Set the state of ${where} to "${w.value}"` : `Comment on ${where}: "${excerpt(w.value)}"`;
 }
 
+// In whose work something is written (null: in nobody's).
+interface For {
+  orbitId: string;
+  missionId: string;
+}
+type Numbered = (number: number) => Promise<void>;
+const untold: Numbered = () => Promise.resolve();
+
 interface PreparedPr {
   repoId: string;
   baseBranch: string;
   baseCommit: string | null;
   candidateTree: string | null;
   change: { files: number; insertions: number; deletions: number; commits: number; diffstat: string };
+}
+
+function forOf({ principal }: GovernanceContext): For | null {
+  return principal.kind === "agent" && principal.binding.missionId ? { orbitId: principal.binding.accountId, missionId: principal.binding.missionId } : null;
 }
 
 @Injectable()
@@ -190,6 +210,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     @Optional() @Inject(GitGateway) private readonly git: GitGateway | null = null,
     @Optional() @Inject(RunBindingStore) private readonly bindings: RunBindingStore | null = null,
     @Optional() @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService | null = null,
+    @Optional() @Inject(OutsideWritesSlot) private readonly whom: OutsideWritesSlot | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -206,7 +227,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     const decision = await this.policy.decide(ctx, { action: "connector.write", resource: resourceOf(w), environment: ENVIRONMENT, scope: "ACCOUNT_EMPLOYEE", params: { connector: params.connector, target: params.target, operation: params.operation, digest: params.digest } });
     if (decision.verdict === "deny") return { text: `The account's policy in effect does not let you write to ${resourceOf(w)} (${decision.reasonCodes.join(", ") || "deny"}; decision ${decision.decisionId}).`, isError: true };
     if (decision.verdict === "allow") {
-      const done = await this.writeItem(w);
+      const done = await this.writeItem(w, forOf(ctx));
       return { text: done.ok ? `Done: ${summaryOf(w)}.` : `It was not written: ${done.outcome}`, isError: !done.ok };
     }
     const binding = ctx.principal.kind === "agent" ? ctx.principal.binding : null;
@@ -246,11 +267,19 @@ export class ConnectorWrites implements Executor, OnModuleInit {
 
   async run(_ctx: GovernanceContext, approval: ApprovalRecord): Promise<ExecutionResult> {
     const w = writeOf(approval.params);
+    const binding = approval.runId === null || this.bindings === null ? null : await this.bindings.get(approval.accountId, approval.runId);
+    const of = binding === null || !binding.missionId ? null : { orbitId: approval.accountId, missionId: binding.missionId };
     if (w.operation === "pull_request") {
       const repoId = typeof approval.params.repoId === "string" && approval.params.repoId !== "" ? approval.params.repoId : `${w.owner}/${w.container}`;
-      return this.executePullRequest(w, repoId);
+      return this.executePullRequest(w, repoId, of);
     }
-    return this.writeItem(w);
+    return this.writeItem(w, of);
+  }
+
+  // Told before it is written: where that cannot be kept, this fails, and nothing is written.
+  private async told(w: ConnectorWrite, repoId: string, of: For | null): Promise<Numbered> {
+    const writing = writingOf(w, repoId);
+    return writing === null || of === null || this.whom === null ? untold : this.whom.before(of.orbitId, of.missionId, writing);
   }
 
   // ---- pull request proposal & execution (control plane only) -------------------------------------------------------
@@ -278,7 +307,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     });
     if (decision.verdict === "deny") return { text: `The account's policy in effect does not let you open a pull request on ${resourceOf(resolved)} (${decision.reasonCodes.join(", ") || "deny"}; decision ${decision.decisionId}).`, isError: true };
     if (decision.verdict === "allow") {
-      const done = await this.executePullRequest(resolved, prepared.repoId);
+      const done = await this.executePullRequest(resolved, prepared.repoId, forOf(ctx));
       return { text: done.ok ? `Done: ${done.outcome}` : `The pull request was not created: ${done.outcome}`, isError: !done.ok };
     }
     const binding = ctx.principal.kind === "agent" ? ctx.principal.binding : null;
@@ -365,7 +394,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     }
   }
 
-  private async executePullRequest(w: ConnectorPullRequestWrite, repoId: string): Promise<ExecutionResult> {
+  private async executePullRequest(w: ConnectorPullRequestWrite, repoId: string, of: For | null): Promise<ExecutionResult> {
     if (this.sources === null || this.git === null) return { ok: false, outcome: "Pull request creation is not available on this installation." };
     const baseBranch = w.baseBranch ?? "";
     if (baseBranch === "") return { ok: false, outcome: "Base branch is missing." };
@@ -406,8 +435,9 @@ export class ConnectorWrites implements Executor, OnModuleInit {
       }
       await runGit(["-c", "user.name=Orbit Web", "-c", "user.email=orbit-web@localhost", "-c", "commit.gpgsign=false", "commit", "--no-verify", "-m", w.commitMessage]);
       const remote = await this.sources.pushRemote(w.connector, repo.id);
+      const numbered = await this.told(w, repo.id, of);
       await runGit([...remote.helper, "push", "--no-verify", "--", remote.url, `HEAD:refs/heads/${w.headBranch}`], remote.env);
-      return w.connector === "github" ? await this.createGitHubPr(w, baseBranch) : await this.createAzurePr(w, baseBranch);
+      return w.connector === "github" ? await this.createGitHubPr(w, baseBranch, numbered) : await this.createAzurePr(w, baseBranch, numbered);
     } catch (err) {
       const raw = redactSecrets(err instanceof Error ? err.message : String(err));
       if (/without ['"`]?workflow['"`]? scope/i.test(raw)) {
@@ -422,7 +452,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     }
   }
 
-  private async createGitHubPr(w: ConnectorPullRequestWrite, baseBranch: string): Promise<ExecutionResult> {
+  private async createGitHubPr(w: ConnectorPullRequestWrite, baseBranch: string, numbered: Numbered): Promise<ExecutionResult> {
     const path = `repos/${encodeURIComponent(w.owner)}/${encodeURIComponent(w.container)}/pulls`;
     const r = await this.process.run(
       this.config.binaries.gh,
@@ -432,13 +462,14 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     if (!succeeded(r)) return { ok: false, outcome: `GitHub pushed ${w.headBranch} but refused PR creation: ${redactSecrets((r.stderr || r.stdout).trim()).slice(0, 300)}` };
     try {
       const parsed = JSON.parse(r.stdout) as { number?: number; html_url?: string };
+      await this.has(numbered, parsed.number);
       return { ok: true, outcome: `Opened pull request #${parsed.number ?? "?"} (${w.headBranch} → ${baseBranch}): ${parsed.html_url ?? `${w.owner}/${w.container}`}` };
     } catch {
       return { ok: true, outcome: `Opened pull request on ${w.owner}/${w.container} (${w.headBranch} → ${baseBranch}).` };
     }
   }
 
-  private async createAzurePr(w: ConnectorPullRequestWrite, baseBranch: string): Promise<ExecutionResult> {
+  private async createAzurePr(w: ConnectorPullRequestWrite, baseBranch: string, numbered: Numbered): Promise<ExecutionResult> {
     const url = `https://dev.azure.com/${encodeURIComponent(w.owner)}/${encodeURIComponent(w.container)}/_apis/git/repositories/${encodeURIComponent(w.repository)}/pullrequests?api-version=7.1`;
     const payload = JSON.stringify({ sourceRefName: `refs/heads/${w.headBranch}`, targetRefName: `refs/heads/${baseBranch}`, title: w.title, description: w.body, isDraft: w.draft });
     const r = await this.process.run(this.config.binaries.az, ["rest", "--method", "post", "--url", url, "--resource", AZURE_DEVOPS_RESOURCE, "--headers", "Content-Type=application/json", "--body", payload, "--output", "json"], {
@@ -450,6 +481,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     if (!succeeded(r)) return { ok: false, outcome: `Azure DevOps pushed ${w.headBranch} but refused PR creation: ${redactSecrets((r.stderr || r.stdout).trim()).slice(0, 300)}` };
     try {
       const parsed = JSON.parse(r.stdout) as { pullRequestId?: number };
+      await this.has(numbered, parsed.pullRequestId);
       const webUrl = `https://dev.azure.com/${encodeURIComponent(w.owner)}/${encodeURIComponent(w.container)}/_git/${encodeURIComponent(w.repository)}/pullrequest/${parsed.pullRequestId ?? ""}`;
       return { ok: true, outcome: `Opened pull request #${parsed.pullRequestId ?? "?"} (${w.headBranch} → ${baseBranch}): ${webUrl}` };
     } catch {
@@ -457,10 +489,16 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     }
   }
 
+  // (It is open whatever becomes of its number here: it is known by its branch as well.)
+  private async has(numbered: Numbered, n: unknown): Promise<void> {
+    if (Number.isSafeInteger(n) && (n as number) > 0) await numbered(n as number).catch(() => undefined);
+  }
+
   // ---- item comment & state writes ----------------------------------------------------------------------------------
 
-  private async writeItem(w: ConnectorItemWrite): Promise<ExecutionResult> {
+  private async writeItem(w: ConnectorItemWrite, of: For | null): Promise<ExecutionResult> {
     const label = ACCESS_CONNECTOR_LABELS[w.connector];
+    await this.told(w, "", of);
     asked();
     const r = w.connector === "github" ? await this.gh(w) : await this.az(w);
     if (!succeeded(r)) return { ok: false, outcome: `${label} refused it: ${redactSecrets((r.stderr || r.stdout).trim().split("\n").slice(-2).join(" ")).slice(0, 300)}` };

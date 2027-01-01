@@ -122,6 +122,9 @@ export interface AutonomyOccurrenceView {
   missionId: string | null;
   // Whether that mission was begun for it (false: it was there).
   began: boolean;
+  // Whether something newer about the same thing was found since, by the same responsibility -- another commit, another life
+  // of an issue: what was made of this is still to be read, and says nothing of that.
+  outdated: boolean;
   // What its employee's AI said it is (null: nobody asked it).
   reading: AutonomyReadingView | null;
   foundAt: string;

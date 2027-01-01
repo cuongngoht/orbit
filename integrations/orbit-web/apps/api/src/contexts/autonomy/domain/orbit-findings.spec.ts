@@ -10,14 +10,16 @@ const NOW = Date.parse("2027-01-04T02:00:00Z");
 const HOUR = 3_600_000;
 const at = (hours: number): string => new Date(NOW + hours * HOUR).toISOString();
 const WORKS = usualAutonomySettings("Asia/Ho_Chi_Minh");
-const FOR = { id: "me", now: NOW };
+const FOR = { id: "me", employeeId: "tam", kind: "investigate" as const, now: NOW };
+const NOBODY: WorkFact["origin"] = { kind: null, ref: null, employeeId: null, work: null };
+const of = (ref: string, employeeId = "mai", work = "investigate"): WorkFact["origin"] => ({ kind: "responsibility", ref, employeeId, work });
 
 const work = (over: Partial<WorkFact> = {}): WorkFact => ({
   assignmentId: "a1", root: true, state: "RUNNING", waitingOn: null, reason: null, missionId: "m1", title: "Compare two suppliers", missionState: "open", priority: 5, deadline: null, employee: "Tam", department: "Engineering",
-  origin: { kind: null, ref: null }, causalDepth: 0, handedIn: null, movedAt: at(-1), ...over,
+  origin: NOBODY, causalDepth: 0, correlationId: null, handedIn: null, movedAt: at(-1), ...over,
 });
 const waiting = (over: Partial<WorkFact> = {}): WorkFact => work({ state: "AWAITING_ACCEPTANCE", handedIn: { revision: 2, at: at(-5) }, ...over });
-const question: QuestionFact = { id: "q1", question: "Which\n  of the two?", askedAt: at(-3), open: true, missionId: "m1", mission: "Compare two suppliers", employee: "Tam", department: null, origin: { kind: null, ref: null }, causalDepth: 1 };
+const question: QuestionFact = { id: "q1", question: "Which\n  of the two?", askedAt: at(-3), open: true, missionId: "m1", mission: "Compare two suppliers", employee: "Tam", department: null, origin: NOBODY, causalDepth: 1, correlationId: null };
 const objective: ObjectiveFact = { id: "o1", title: "Ship on time", state: "active", status: "at_risk", targetAt: at(72), employee: "Mai", department: "Engineering" };
 const requirement: RequirementFact = { id: "11111111-0000-4000-8000-000000000000", revision: 3, objective: "Refunds round up", acceptedAt: at(-2) };
 const approval: ApprovalFact = { id: "apr-abcdefghij", action: "email.send", summary: "Send a mail", state: "granted", requestedAt: at(-1), employee: null };
@@ -57,12 +59,21 @@ describe("what happened in the office, as something found", () => {
   });
 
   test("its own work says so, and what its work is called is the mission's name and no more", () => {
-    const [own] = happened([line("MissionCompleted", "m1")], known({ missions: [work({ missionState: "completed", origin: { kind: "responsibility", ref: "me" } })] }), FOR);
+    const [own] = happened([line("MissionCompleted", "m1")], known({ missions: [work({ missionState: "completed", origin: of("me") })] }), FOR);
     assert.deepEqual([own?.facts.ownWork, own?.facts.state, own?.reference], [true, "completed", "Compare two suppliers"]);
-    const [others] = happened([line("MissionCompleted", "m1")], known({ missions: [work({ missionState: "completed", origin: { kind: "responsibility", ref: "another" } })] }), FOR);
+    const [others] = happened([line("MissionCompleted", "m1")], known({ missions: [work({ missionState: "completed", origin: of("another") })] }), FOR);
     assert.equal(others?.facts.ownWork, undefined);
+    const [samekind] = happened([line("MissionCompleted", "m1")], known({ missions: [work({ missionState: "completed", origin: of("another", "tam") })] }), FOR);
+    assert.equal(samekind?.facts.ownWork, true, "what its employee's other responsibility of the same kind did is its own as well");
     const [asked] = happened([line("ClarificationRequested", "q1")], known(), FOR);
     assert.deepEqual([asked?.title, asked?.reference, asked?.facts], ["Which of the two?", "Compare two suppliers", { state: "open", employee: "Tam", hours: 3, mission: "m1" }]);
+  });
+
+  test("what came of work that began by itself goes by what that came of", () => {
+    const [chained] = happened([line("MissionCompleted", "m1")], known({ missions: [work({ missionState: "completed", origin: of("another"), causalDepth: 1, correlationId: "the-issue" })] }), FOR);
+    assert.deepEqual([chained?.correlationId, chained?.causalDepth], ["the-issue", 2]);
+    const waits: StandingCondition = { kind: "review_waiting", hours: 5 };
+    assert.deepEqual([waiting({ correlationId: "the-issue" }), waiting()].map((w) => standingWork(waits as never, [w], WORKS, FOR)[0]?.correlationId), ["the-issue", "mission:m1"]);
   });
 
   test("whoever listens to one of them is named by what is written down", () => {

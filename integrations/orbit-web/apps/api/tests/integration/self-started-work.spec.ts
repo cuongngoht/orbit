@@ -151,6 +151,8 @@ describe("work an employee begins by itself", () => {
     ok(await act(office.root(await office.mission(own)), "pause", { reason: "Somebody else should" }));
     stopped.open();
     const paused = await office.rootWhen(own, "PAUSED");
+    // (Nobody takes it over while its attempt is still stopping.)
+    await eventually(() => runsOf(own), (runs) => runs.every((r) => r.ended_at !== null), 30_000);
     ok(await act(office.root(paused), "hand-over", { employeeId: office.who.Vy, reason: "Vy knows it" }));
     assert.deepEqual([(await rootOf(own)).apart, await holds("Vy"), await holds("Tam")], [false, [own], []]);
     ok(await act(office.root(await office.mission(own)), "resume", {}));

@@ -274,11 +274,14 @@ describe("what an employee's AI says that something found is", () => {
   // ---- when nobody asks it ------------------------------------------------------------------------------------------------------------
 
   test("one is asked about at a time of each employee; another's, and what needs no AI, goes on meanwhile", async () => {
-    const [r, plain, vys] = [await office.looksAfter("Tam", looks()), await office.looksAfter("Tam", looks({ name: "Count issues", triage: { ai: false, question: "" }, work: work("Count them.") })), await office.looksAfter("Vy", looks())];
+    // (Three that are not for the same: Tam's count is a report, and Vy is to look independently of Tam.)
+    const counts = looks({ name: "Count issues", kind: "report", triage: { ai: false, question: "" }, work: work("Count them.") });
+    const [r, plain, vys] = [await office.looksAfter("Tam", looks({ priority: 6 })), await office.looksAfter("Tam", counts), await office.looksAfter("Vy", looks({ independent: true }))];
     await office.sweep();
     const go = office.readsSlowly();
     for (const title of ["One", "Two", "Three"]) await opens(title);
-    // (A turn of its own for each of Tam's six: whichever of the two responsibilities was looked at first.)
+    // (A turn of its own for each of Tam's six. What is asked about comes first: what needs no AI goes past it. While Tam is
+    // asked nothing of it can be done, and three at once is all they may begin.)
     for (let i = 0; i < 6; i += 1) await office.sweep();
     await eventually(() => Promise.resolve(office.questions.length), (n) => n === 2, 20_000);
     assert.deepEqual([(await office.stands(r.id)).sort(), (await office.stands(vys.id)).sort()], [Array.from({ length: 3 }, () => "READY being_read"), Array.from({ length: 3 }, () => "READY being_read")]);
@@ -334,7 +337,7 @@ describe("what an employee's AI says that something found is", () => {
   });
 
   test("its AI fails: what waits for it says so, nothing else is asked until it is tried again, and what needs none goes on (A126)", async () => {
-    const [r, plain] = [await office.looksAfter("Tam", looks()), await office.looksAfter("Tam", looks({ name: "Count issues", triage: { ai: false, question: "" }, work: work("Count them.") }))];
+    const [r, plain] = [await office.looksAfter("Tam", looks()), await office.looksAfter("Tam", looks({ name: "Count issues", kind: "report", triage: { ai: false, question: "" }, work: work("Count them.") }))];
     await office.sweep();
     office.says = () => null;
     for (const title of ["One", "Two"]) await opens(title);

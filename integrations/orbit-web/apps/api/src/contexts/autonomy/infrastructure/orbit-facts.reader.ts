@@ -5,6 +5,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { OrbitReach, ThresholdMeasure } from "@orbit-web/contracts";
 import { Db, type Row } from "../../../infra/db/db.js";
 import { HEARD_TYPES, type ApprovalFact, type Happening, type ObjectiveFact, type Only, type QuestionFact, type RequirementFact, type WorkFact } from "../domain/orbit-findings.js";
+import { ORIGIN, originOf } from "./origins.js";
 import type { EmployeeOfProfile } from "./profiles.repository.js";
 
 const s = (v: unknown): string => String(v);
@@ -29,10 +30,11 @@ const WHO = `CASE $2::text WHEN 'own' THEN e.id = $3::uuid WHEN 'team' THEN e.de
     ELSE true END`;
 const who = (w: Within): [string, string, string | null] => [w.kind, w.self, w.departmentId];
 
-const WORK = `SELECT a.id, a.parent_id, a.state, a.waiting_on, a.reason, m.id AS mission_id, m.title, m.state AS mission_state, m.priority, m.deadline, m.origin_kind, m.origin_ref, m.causal_depth,
+const WORK = `SELECT a.id, a.parent_id, a.state, a.waiting_on, a.reason, m.id AS mission_id, m.title, m.state AS mission_state, m.priority, m.deadline, ${ORIGIN.of},
          e.name AS employee, d.name AS department, h.revision, h.submitted_at, p.at AS moved_at
     FROM workforce.assignments a
     JOIN workforce.missions m ON m.account_id = a.account_id AND m.id = a.mission_id
+    ${ORIGIN.from}
     JOIN workforce.employees e ON e.account_id = a.account_id AND e.id = a.employee_id
     LEFT JOIN workforce.departments d ON d.account_id = e.account_id AND d.id = e.department_id
     LEFT JOIN LATERAL (SELECT x.revision, x.submitted_at FROM workforce.handoffs x WHERE x.account_id = a.account_id AND x.assignment_id = a.id ORDER BY x.revision DESC LIMIT 1) h ON true
@@ -40,19 +42,20 @@ const WORK = `SELECT a.id, a.parent_id, a.state, a.waiting_on, a.reason, m.id AS
    WHERE a.account_id = $1 AND ${WHO}`;
 const workOf = (r: Row): WorkFact => ({
   assignmentId: s(r.id), root: r.parent_id === null, state: s(r.state), waitingOn: text(r.waiting_on), reason: text(r.reason), missionId: s(r.mission_id), title: s(r.title), missionState: s(r.mission_state), priority: Number(r.priority),
-  deadline: maybeIso(r.deadline), employee: s(r.employee), department: text(r.department), origin: { kind: text(r.origin_kind), ref: text(r.origin_ref) }, causalDepth: Number(r.causal_depth ?? 0),
+  deadline: maybeIso(r.deadline), employee: s(r.employee), department: text(r.department), ...originOf(r),
   handedIn: r.revision === null ? null : { revision: Number(r.revision), at: iso(r.submitted_at) }, movedAt: iso(r.moved_at),
 });
 
-const QUESTIONS = `SELECT c.id, c.question, c.asked_at, c.state, m.id AS mission_id, m.title, m.origin_kind, m.origin_ref, m.causal_depth, e.name AS employee, d.name AS department
+const QUESTIONS = `SELECT c.id, c.question, c.asked_at, c.state, m.id AS mission_id, m.title, ${ORIGIN.of}, e.name AS employee, d.name AS department
     FROM workforce.clarifications c
     JOIN workforce.assignments a ON a.account_id = c.account_id AND a.id = c.asker_assignment_id
     JOIN workforce.missions m ON m.account_id = c.account_id AND m.id = c.mission_id
+    ${ORIGIN.from}
     JOIN workforce.employees e ON e.account_id = a.account_id AND e.id = a.employee_id
     LEFT JOIN workforce.departments d ON d.account_id = e.account_id AND d.id = e.department_id
    WHERE c.account_id = $1 AND ${WHO}`;
 const questionOf = (r: Row): QuestionFact => ({
-  id: s(r.id), question: s(r.question), askedAt: iso(r.asked_at), open: r.state === "open", missionId: s(r.mission_id), mission: s(r.title), employee: s(r.employee), department: text(r.department), origin: { kind: text(r.origin_kind), ref: text(r.origin_ref) }, causalDepth: Number(r.causal_depth ?? 0),
+  id: s(r.id), question: s(r.question), askedAt: iso(r.asked_at), open: r.state === "open", missionId: s(r.mission_id), mission: s(r.title), employee: s(r.employee), department: text(r.department), ...originOf(r),
 });
 
 // An objective is its owner's, and its department's; the company's own are the whole company's.

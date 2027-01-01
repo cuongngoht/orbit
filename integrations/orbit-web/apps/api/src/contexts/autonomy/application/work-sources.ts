@@ -4,7 +4,7 @@
 // time. A source that cannot answer says so; it never answers with nothing instead, and one that can only in part says what
 // is missing.
 import type { ResponsibilitySource } from "@orbit-web/contracts";
-import type { Now } from "../domain/evaluation.js";
+import type { Now, Whose } from "../domain/evaluation.js";
 import type { ToDo } from "../domain/gathering.js";
 import type { Found, Occurrence } from "../domain/occurrence.js";
 import type { Responsibility } from "../domain/responsibility.js";
@@ -24,6 +24,8 @@ export interface Watch {
   // What the clock says: how old a thing is goes by it.
   now: number;
 }
+// Whose work it would be: their own doing is told apart.
+export const whoseOf = ({ r, e }: Pick<Watch, "r" | "e">): Whose => ({ id: r.id, employeeId: e.id, kind: r.document.kind });
 // From one moment to another, as things are written down -- and since when they are anything to it: what came before that
 // did, before it was watched.
 export interface Between {
@@ -53,6 +55,8 @@ export function readTo(at: readonly string[], page: number, b: Between): Pick<An
 
 export interface WorkSource<S extends ResponsibilitySource = ResponsibilitySource> {
   readonly kind: S["kind"];
+  // Whether what there is now is there the next time as well, news or not, for as long as it is so.
+  readonly stays: boolean;
   happened(w: Watch, s: S, b: Between): Promise<Read<Found>>;
   standing(w: Watch, s: S, b: Between, trueSince: string | null): Promise<Read<Found>>;
   // (`cut`: there was more than one look takes, and nobody can say how much.)

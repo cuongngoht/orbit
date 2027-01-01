@@ -2,13 +2,15 @@
 // own place, and one that cannot be read keeping nobody from the others.
 import { Inject, Injectable } from "@nestjs/common";
 import type { ResponsibilityDocument, ResponsibilitySource } from "@orbit-web/contracts";
-import type { Gathered, Now } from "../domain/evaluation.js";
-import { gatheringOf, type Said } from "../domain/gathering.js";
+import { isItsBusiness, type Gathered, type Now } from "../domain/evaluation.js";
+import { gatheringOf, type AtIt, type Said } from "../domain/gathering.js";
 import { nameOf, writtenAt, type WrittenAt } from "../domain/listens.js";
 import { backoff } from "../domain/looks.js";
-import type { Found, Gathering, Occurrence } from "../domain/occurrence.js";
+import type { Found, Gathering, Item, Occurrence } from "../domain/occurrence.js";
+import { doesEach } from "../domain/purpose.js";
 import { SourceReadsRepository, type SourceRead } from "../infrastructure/source-reads.repository.js";
-import { WORK_SOURCES, type Answer, type Between, type Read, type Watch, type WorkSource } from "./work-sources.js";
+import { OwnDoing } from "./own-doing.js";
+import { whoseOf, WORK_SOURCES, type Answer, type Between, type Read, type Watch, type WorkSource } from "./work-sources.js";
 
 // Something may be written down a moment after something later was: what is read again is found once all the same.
 const AGAIN_MS = 5 * 60_000;
@@ -35,6 +37,7 @@ export class Watching {
   constructor(
     @Inject(WORK_SOURCES) private readonly sources: readonly WorkSource[],
     @Inject(SourceReadsRepository) private readonly reads: SourceReadsRepository,
+    @Inject(OwnDoing) private readonly own: OwnDoing,
   ) {}
 
   // What there is to find: what happened since the last look, or what has become so. Nothing is written.
@@ -50,19 +53,20 @@ export class Watching {
       const b: Between = { from: place.cut ? place.readUntil : iso(Math.max(Date.parse(place.readFrom), Date.parse(place.readUntil) - AGAIN_MS)), until: writtenAt(name, now), since: place.readFrom };
       const read = await this.ask(s, (source) => (trigger.kind === "event" ? source.happened(w, s, b) : source.standing(w, s, b, place.trueSince)));
       out.sources.push({ source: name, said: this.said(w, name, place, read) });
-      if (!("failing" in read)) out.found.push(...read.found);
+      if (!("failing" in read)) out.found.push(...(await this.known(w, s, read.found)));
     }
     return out;
   }
 
   // What there is to do about, for a piece of work that is about whatever there is: everything since the last of them
-  // (`before`, the newest first), or since it is watched. One source that cannot be read, and there is no answer: what is missing would look
-  // like nothing to do.
-  async gather(w: Watch, kept: readonly SourceRead[], before: readonly Gathering[]): Promise<{ gathered: Exclude<Gathered, null>; sources: SourceSaid[] }> {
+  // (`before`, the newest first), or since it is watched, but for what somebody is at already (`atIt` says who). One source
+  // that cannot be read, and there is no answer: what is missing would look like nothing to do.
+  async gather(w: Watch, kept: readonly SourceRead[], before: readonly Gathering[], atIt: (things: readonly Item[]) => Promise<AtIt>): Promise<{ gathered: Exclude<Gathered, null>; sources: SourceSaid[] }> {
+    const d = w.r.document;
     const now = nowOf(w);
     const read: Said[] = [];
     const sources: SourceSaid[] = [];
-    for (const s of w.r.document.sources) {
+    for (const s of d.sources) {
       const name = nameOf(s);
       const until = writtenAt(name, now);
       const place = kept.find((k) => k.source === name) ?? { ...UNWATCHED, source: name, readFrom: iso(Date.parse(until) - A_DAY_MS), readUntil: until };
@@ -70,12 +74,17 @@ export class Watching {
       const from = last === undefined ? place.readFrom : iso(Math.min(Date.parse(until), Math.max(Date.parse(place.readFrom), Date.parse(last) - AGAIN_MS)));
       const answer = await this.ask(s, (source) => source.gathered(w, s, { from, until, since: place.readFrom }));
       sources.push({ source: name, said: this.said(w, name, place, answer) });
-      if (!("failing" in answer)) read.push({ source: name, found: answer.found, until: answer.until });
+      if ("failing" in answer) continue;
+      const items = await this.known(w, s, answer.found.map((f) => f.item));
+      read.push({ source: name, found: answer.found.map((f, i) => ({ item: items[i] as Item, newsAt: f.newsAt })), until: answer.until, stays: this.of(s)?.stays === true });
     }
     const failing = sources.flatMap(({ said }) => ("failing" in said ? [said] : []));
     const [first] = failing;
     if (first !== undefined) return { gathered: { failing: first.failing, retryAt: Math.min(...failing.map((f) => Date.parse(f.retryAt))) }, sources };
-    return { gathered: gatheringOf(w.r.document, read, before.flatMap((g) => g.items), now.clock), sources };
+    // (What waited for somebody else is asked about again where it is still its responsibility's to do.)
+    const waited = (before[0]?.waits ?? []).filter((t) => this.watches(d, t.item));
+    const things = doesEach(d.kind) ? [...read.flatMap((s) => s.found), ...waited].map((t) => t.item).filter((i) => isItsBusiness(d, i)) : [];
+    return { gathered: gatheringOf(d, read, { had: before.flatMap((g) => g.items), waited }, await atIt(things), now.clock), sources };
   }
 
   // Whether what was found was found somewhere it still watches: in a source of it, and in one of the repositories it names.
@@ -97,6 +106,11 @@ export class Watching {
       if ("failing" in said) await this.reads.failed(orbitId, responsibilityId, source, said.failing, said.retryAt, at);
       else await this.reads.read(orbitId, responsibilityId, source, said, at);
     }
+  }
+
+  // What was found at a provider, each as what it came of makes it. (Of its own work Orbit Web knows that by itself.)
+  private async known<T extends Item>(w: Watch, s: ResponsibilitySource, found: readonly T[]): Promise<readonly T[]> {
+    return s.kind === "orbit" ? found : this.own.marked(w.orbitId, whoseOf(w), found, w.now);
   }
 
   private of(s: ResponsibilitySource): WorkSource | undefined {

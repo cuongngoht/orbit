@@ -46,6 +46,8 @@ export function deaf(source: SourceNamed | undefined): string | null {
 @Injectable()
 export class EventSourceSource implements WorkSource<OfAutomation> {
   readonly kind = "event_source";
+  // (An event is news once. What is still open is told of again when something is said of it.)
+  readonly stays = false;
 
   constructor(
     @Inject(EventSourceRepository) private readonly sources: EventSourceRepository,

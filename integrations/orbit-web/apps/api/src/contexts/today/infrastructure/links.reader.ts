@@ -145,4 +145,4 @@ export class TodayLinkReader {
 }
 
 // These names as a whole, wherever in a text they stand: #12 is no part of #123, nor app#1 of my-app#1.
-const wordIn = (names: readonly string[]): string => `(?<![A-Za-z0-9_-])(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|")})(?![0-9])`;
+export const wordIn = (names: readonly string[]): string => `(?<![A-Za-z0-9_-])(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|")})(?![0-9])`;

@@ -1,60 +1,96 @@
 // WHO HAS THE WORK ABOUT SOMETHING (0.9.1, ADR 0069). A claim is made in the transaction that makes the work, and the
 // database keeps one: one piece of work at a time about one subject for one purpose, in the whole company, and one for
 // each round of it. So two who begin the same at once make one, whatever each of them read before.
+//
+// HOW THAT WORK STANDS is never read from here: it is asked of its mission, every time. What a claim says of itself is only
+// what the database counts by, and is brought up to that (`settle`) by whoever is about to make the next one.
 import { Inject, Injectable } from "@nestjs/common";
+import type { AssignmentState, MissionState } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { Db, type Row } from "../../../infra/db/db.js";
 
 const s = (v: unknown): string => String(v);
+const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : s(v));
 
-export interface Claim {
+// One thing, in one round of it.
+export interface ThingInRound {
   subject: string;
-  purpose: string;
   round: string;
+}
+// Whose work it is, and what for.
+export interface Claimant {
+  purpose: string;
   occurrenceId: string;
   responsibilityId: string;
   employeeId: string;
   missionId: string;
 }
-export interface ClaimRow extends Claim {
-  id: string;
-  state: "held" | "done" | "let_go";
+// Work about one thing, by its mission.
+export interface ClaimedWork extends ThingInRound {
+  employeeId: string;
+  missionId: string;
+  mission: MissionState;
+  root: AssignmentState;
+  // Whether it was one of several things that work was given.
+  among: boolean;
   claimedAt: string;
 }
-const claimOf = (r: Row): ClaimRow => ({
-  id: s(r.id),
+const workOf = (r: Row): ClaimedWork => ({
   subject: s(r.subject),
-  purpose: s(r.purpose),
   round: s(r.round),
-  occurrenceId: s(r.occurrence_id),
-  responsibilityId: s(r.responsibility_id),
   employeeId: s(r.employee_id),
   missionId: s(r.mission_id),
-  state: s(r.state) as ClaimRow["state"],
-  claimedAt: r.claimed_at instanceof Date ? r.claimed_at.toISOString() : s(r.claimed_at),
+  mission: s(r.mission_state) as MissionState,
+  root: s(r.root_state) as AssignmentState,
+  among: r.among === true,
+  claimedAt: iso(r.claimed_at),
 });
+
+// How much work about one thing is looked through, the last begun first.
+const OF_ONE = 20;
 
 @Injectable()
 export class ClaimsRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
 
-  // Whether it is this one's now (false: somebody has it, or had it in this round -- `standing` says who).
-  async claim(orbitId: string, c: Claim, at: string): Promise<boolean> {
-    return (await this.db.run(
-      `INSERT INTO autonomy.claims (id, account_id, subject, purpose, round, occurrence_id, responsibility_id, employee_id, mission_id, state, claimed_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'held', $10) ON CONFLICT DO NOTHING`,
-      [randomUUID(), orbitId, c.subject, c.purpose, c.round, c.occurrenceId, c.responsibilityId, c.employeeId, c.missionId, at],
-    )) > 0;
+  // What of these is this one's now: all of it that nobody is at, and nobody did in this round. (`among`: they are several
+  // things its work was given.)
+  async claim(orbitId: string, c: Claimant, things: readonly ThingInRound[], among: boolean, at: string): Promise<number> {
+    if (things.length === 0) return 0;
+    return this.db.run(
+      `INSERT INTO autonomy.claims (id, account_id, subject, purpose, round, occurrence_id, responsibility_id, employee_id, mission_id, state, claimed_at, among)
+       SELECT t.id, $1, t.subject, $5, t.round, $6, $7, $8, $9, 'held', $10, $11 FROM unnest($2::uuid[], $3::text[], $4::text[]) AS t (id, subject, round) ON CONFLICT DO NOTHING`,
+      [orbitId, things.map(() => randomUUID()), things.map((t) => t.subject), things.map((t) => t.round), c.purpose, c.occurrenceId, c.responsibilityId, c.employeeId, c.missionId, at, among],
+    );
   }
 
-  // What stands in the way of claiming it: the work going on about it, whatever its round; or what was done in this one.
-  async standing(orbitId: string, subject: string, purpose: string, round: string): Promise<ClaimRow | null> {
-    const r = await this.db.one("SELECT * FROM autonomy.claims WHERE account_id = $1 AND subject = $2 AND purpose = $3 AND (state = 'held' OR (state = 'done' AND round = $4)) ORDER BY state = 'held' DESC LIMIT 1", [orbitId, subject, purpose, round]);
-    return r === null ? null : claimOf(r);
+  // The work about each of these for one purpose, whoever began it by themselves, that goes on or came to its end.
+  async works(orbitId: string, subjects: readonly string[], purpose: string): Promise<ClaimedWork[]> {
+    if (subjects.length === 0) return [];
+    const rows = await this.db.query(
+      `SELECT c.*, m.state AS mission_state, a.state AS root_state FROM unnest($2::text[]) AS t (subject)
+         CROSS JOIN LATERAL (SELECT * FROM autonomy.claims x WHERE x.account_id = $1 AND x.subject = t.subject AND x.purpose = $3 AND x.state <> 'let_go' ORDER BY x.claimed_at DESC, x.id LIMIT ${OF_ONE}) c
+         JOIN workforce.missions m ON m.account_id = $1 AND m.id = c.mission_id AND m.state IN ('open', 'completed')
+         JOIN workforce.assignments a ON a.account_id = $1 AND a.mission_id = m.id AND a.parent_id IS NULL`,
+      [orbitId, subjects, purpose],
+    );
+    return rows.map(workOf);
   }
 
-  // The work is over: done, or let go of (and the same round may be begun again). Said again, nothing changes.
-  async end(orbitId: string, missionId: string, as: "done" | "let_go", at: string): Promise<number> {
-    return this.db.run("UPDATE autonomy.claims SET state = $3, ended_at = $4 WHERE account_id = $1 AND mission_id = $2 AND state = 'held'", [orbitId, missionId, as, at]);
+  // The claims on these brought up to how their work stands: what was handed in or done is at work no more, and what was let
+  // go of stands for nothing -- its round may be begun again. (What was handed in and sent back is at work again, and its claim
+  // still says it is over: whoever asks its mission is told so.)
+  async settle(orbitId: string, subjects: readonly string[], purpose: string, at: string): Promise<number> {
+    if (subjects.length === 0) return 0;
+    return this.db.run(
+      `UPDATE autonomy.claims c SET state = n.state, ended_at = coalesce(c.ended_at, $4)
+         FROM (SELECT x.id, CASE WHEN m.state IN ('cancelled', 'failed') THEN 'let_go' WHEN m.state = 'completed' OR a.state = 'AWAITING_ACCEPTANCE' THEN 'done' ELSE 'held' END AS state
+                 FROM autonomy.claims x
+                 JOIN workforce.missions m ON m.account_id = x.account_id AND m.id = x.mission_id
+                 JOIN workforce.assignments a ON a.account_id = m.account_id AND a.mission_id = m.id AND a.parent_id IS NULL
+                WHERE x.account_id = $1 AND x.subject = ANY($2) AND x.purpose = $3 AND x.state <> 'let_go') n
+        WHERE c.account_id = $1 AND c.id = n.id AND n.state <> 'held' AND n.state <> c.state`,
+      [orbitId, subjects, purpose, at],
+    );
   }
 }

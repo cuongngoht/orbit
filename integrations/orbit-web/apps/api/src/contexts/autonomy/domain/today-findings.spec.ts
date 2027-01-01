@@ -6,7 +6,7 @@ import { usualAutonomySettings, type ConditionGroup, type ResponsibilityEvent, t
 import { REOPENED, type Moment } from "./moments.js";
 import type { Found } from "./occurrence.js";
 import type { Repository } from "./places.js";
-import { asOnToday, happenedOnToday, momentsOnToday, onToday, standsOnToday, subjectOf, thereOnToday, type OnToday, type TodayTold } from "./today-findings.js";
+import { asOnToday, happenedOnToday, momentsOnToday, namesOnToday, onToday, standsOnToday, subjectOf, thereOnToday, type OnToday, type TodayTold } from "./today-findings.js";
 
 const TOOLS: Repository = { id: "r-tools", source: "github", externalId: "acme/tools", fullName: "acme/tools", owner: "acme", project: null, name: "tools" };
 const LOGISTICS: Repository = { id: "r-logistics", source: "azure", externalId: "fabrikam/guid-9", fullName: "fabrikam/fiber/logistics", owner: "fabrikam", project: "fiber", name: "logistics" };
@@ -59,6 +59,19 @@ describe("what became its owner's", () => {
     assert.deepEqual([subjectOf(ITEM), subjectOf(AZURE_PULL), subjectOf(PULL)], ["azure:work_item:fabrikam:1234", "azure:pull:guid-9:31", "github:pull:1:7"]);
     const f = found(ITEM, [theirs(5, "observed")], ["azure.work_item_assigned"], [], [LOGISTICS, BILLING]);
     assert.deepEqual([f?.reference, f?.workType, f?.facts.repository, f?.facts.project, f?.repositories], ["fabrikam/fiber #1234", "bug", undefined, "fiber", ["r-logistics", "r-billing"]], "a work item is about all of its project's");
+  });
+});
+
+describe("what a thing that is called so here is called on Today", () => {
+  const READ = [{ id: "org-id", name: "Fabrikam" }, { id: "other-id", name: "contoso" }];
+  it("is what Today keeps it by, for everything that is there", () => {
+    for (const i of [ISSUE, PULL, ITEM, AZURE_PULL]) assert.ok(namesOnToday(subjectOf(i), READ).includes(i.objectKey), `${subjectOf(i)}: ${namesOnToday(subjectOf(i), READ)}`);
+    assert.deepEqual(namesOnToday(subjectOf(ITEM), READ), ["azure:work_item:org-id:1234"], "by its organization's name, however that is written");
+    assert.deepEqual(namesOnToday(subjectOf(AZURE_PULL), READ), ["azure:pull:org-id:guid-9:31", "azure:pull:other-id:guid-9:31"], "which organization a repository is in its own id does not say");
+  });
+  it("is nothing where Today knows no such thing, or reads nothing there", () => {
+    for (const subject of ["github:check:1:main:unit", "github:workflow:1:main:7", "azure:build:fabrikam:main:3", "teams:message:a:b", "mail:<x@example.com>", "orbit:mission:m-1", "event:e-1", "time"]) assert.deepEqual(namesOnToday(subject, READ), [], subject);
+    assert.deepEqual([namesOnToday("azure:work_item:fabrikam:1234", []), namesOnToday("azure:work_item:northwind:1234", READ), namesOnToday("azure:pull:guid-9:31", [])], [[], [], []]);
   });
 });
 

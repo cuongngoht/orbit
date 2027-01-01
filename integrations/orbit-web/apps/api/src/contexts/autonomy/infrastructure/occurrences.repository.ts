@@ -2,11 +2,12 @@
 // a row for every step it took with why -- written with the step, and never changed afterwards. A step is saved against
 // the version it was read at; while somebody has one in hand, nobody else moves it on, until that runs out.
 import { Inject, Injectable } from "@nestjs/common";
-import type { AutonomyOccurrenceState, FailureClass, WorkDecision } from "@orbit-web/contracts";
+import { checkResponsibilityDocument, type AutonomyOccurrenceState, type FailureClass, type ResponsibilityDocument, type WorkDecision } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Param, type Row } from "../../../infra/db/db.js";
 import { stale } from "../../shared/domain.js";
+import type { Lately } from "../domain/evaluation.js";
 import { moved, STEPS, type Found, type Gathering, type Mover, type Occurrence, type OccurrenceFacts, type Shows } from "../domain/occurrence.js";
 import { reasonOf, type Reason, type ReasonCode } from "../domain/reasons.js";
 
@@ -61,6 +62,17 @@ export interface StepNote {
   again?: boolean;
 }
 const BY_ITSELF: StepNote = { by: { kind: "system", id: null } };
+
+// Something found that waits for its owner's approval, or has it and waits for its turn: whose it is, and what its
+// responsibility said then.
+export interface AskedFor {
+  subject: string;
+  round: string;
+  responsibilityId: string;
+  employeeId: string;
+  document: ResponsibilityDocument;
+  foundAt: string;
+}
 
 export interface DecisionRow {
   seq: number;
@@ -130,11 +142,11 @@ export class OccurrencesRepository {
   }
 
   // What the last of its times were given to do, the newest first: of those work was begun for, and of those that were over
-  // without any (there was nothing, its employee only observes, its owner said no).
+  // without any (there was nothing, somebody was at all of it, its employee only observes, its owner said no).
   async gatherings(orbitId: string, responsibilityId: string, limit: number): Promise<Gathering[]> {
     const rows = await this.db.query(
       `SELECT gathered FROM autonomy.occurrences
-        WHERE account_id = $1 AND responsibility_id = $2 AND what IN ('time', 'manual') AND gathered IS NOT NULL AND (state = 'LINKED' OR (state = 'NO_ACTION' AND reason_code IN ('nothing_found', 'observed', 'declined')))
+        WHERE account_id = $1 AND responsibility_id = $2 AND what IN ('time', 'manual') AND gathered IS NOT NULL AND (state = 'LINKED' OR (state = 'NO_ACTION' AND reason_code IN ('nothing_found', 'all_at_work', 'observed', 'declined')))
         ORDER BY found_at DESC, settled_at DESC, id LIMIT $3`,
       [orbitId, responsibilityId, limit],
     );
@@ -144,6 +156,30 @@ export class OccurrencesRepository {
   // How many of a responsibility's wait for the owner's approval.
   async asked(orbitId: string, responsibilityId: string): Promise<number> {
     return Number((await this.db.one("SELECT count(*) AS n FROM autonomy.occurrences WHERE account_id = $1 AND responsibility_id = $2 AND settled_at IS NULL AND state = 'WAITING_APPROVAL'", [orbitId, responsibilityId]))?.n ?? 0);
+  }
+
+  // What of everybody's, beside this one, was asked for about these things and has not begun yet. (What a responsibility that
+  // nobody can read asked for never begins.)
+  async askedAbout(orbitId: string, subjects: readonly string[], beside: string | null): Promise<AskedFor[]> {
+    if (subjects.length === 0) return [];
+    const rows = await this.db.query(
+      `SELECT o.subject, o.round, o.responsibility_id, o.employee_id, o.found_at, v.document FROM autonomy.occurrences o
+         JOIN autonomy.responsibility_revisions v ON v.account_id = o.account_id AND v.responsibility_id = o.responsibility_id AND v.revision = o.revision
+        WHERE o.account_id = $1 AND o.subject = ANY($2) AND o.approval_id IS NOT NULL AND o.settled_at IS NULL AND o.state IN ('WAITING_APPROVAL', 'READY', 'DISPATCHING') AND o.id IS DISTINCT FROM $3`,
+      [orbitId, subjects, beside],
+    );
+    return rows.flatMap((r) => {
+      const read = checkResponsibilityDocument(r.document);
+      return read.ok ? [{ subject: s(r.subject), round: s(r.round), responsibilityId: s(r.responsibility_id), employeeId: s(r.employee_id), document: read.value, foundAt: iso(r.found_at) }] : [];
+    });
+  }
+
+  // When since then work was begun on this very thing for this responsibility, and when for anything that came of the same as
+  // this did.
+  async lately(orbitId: string, o: Pick<Occurrence, "responsibilityId" | "subject" | "correlationId">, since: string): Promise<Lately> {
+    const began = async (sql: string, ...of: string[]): Promise<string[]> =>
+      (await this.db.query(`SELECT began_at FROM autonomy.occurrences WHERE account_id = $1 AND began_at > $2 AND ${sql} ORDER BY began_at`, [orbitId, since, ...of])).map((r) => iso(r.began_at));
+    return { onIt: await began("responsibility_id = $3 AND subject = $4", o.responsibilityId, o.subject), ofTheSame: await began("correlation_id = $3", o.correlationId) };
   }
 
   // Something found. Null: it was found before -- this round of this subject, by this responsibility -- and nothing is
@@ -272,13 +308,14 @@ export class OccurrencesRepository {
   }
 
   // Something changed that what waits may have waited for: it is looked at again now. `of`: whose -- an employee's, a
-  // department's, a responsibility's, or the whole account's -- and, of what could not go on, for a failure of which kind, or for which
-  // reason; `afresh`: what failed before is no reason to wait longer. (Rows are held in one order, whoever wakes what.)
+  // department's, a responsibility's, or the whole account's -- and, of that, what could not go on for a failure of which kind or
+  // for which reason, or waits for which mission; `afresh`: what failed before is no reason to wait longer. (Rows are held in
+  // one order, whoever wakes what.)
   //
   // Whoever decides that something of an employee waits holds its profile from before it asks until that is written, and
   // whoever wakes it holds the same: so what changed is either seen by who decides, or finds it waiting. It is never
   // missed between the two.
-  async wake(orbitId: string, of: { employeeId?: string; departmentId?: string; responsibilityId?: string; failures?: readonly FailureClass[]; reason?: ReasonCode }, states: readonly AutonomyOccurrenceState[], at: string, afresh = false): Promise<number> {
+  async wake(orbitId: string, of: { employeeId?: string; departmentId?: string; responsibilityId?: string; failures?: readonly FailureClass[]; reason?: ReasonCode; missionId?: string }, states: readonly AutonomyOccurrenceState[], at: string, afresh = false): Promise<number> {
     return this.db.tx(async () => {
       const held = await this.db.query(
         `SELECT employee_id FROM autonomy.profiles
@@ -292,17 +329,26 @@ export class OccurrencesRepository {
           WHERE account_id = $1 AND id IN (
             SELECT id FROM autonomy.occurrences
              WHERE account_id = $1 AND settled_at IS NULL AND state = ANY($3) AND (due_at IS NULL OR due_at > $5)
-               AND employee_id = ANY($2::uuid[]) AND ($4::uuid IS NULL OR responsibility_id = $4) AND ($7::text[] IS NULL OR failure = ANY($7)) AND ($8::text IS NULL OR reason_code = $8) ORDER BY id FOR NO KEY UPDATE)`,
-        [orbitId, held.map((r) => s(r.employee_id)), states, of.responsibilityId ?? null, at, afresh, of.failures ?? null, of.reason ?? null],
+               AND employee_id = ANY($2::uuid[]) AND ($4::uuid IS NULL OR responsibility_id = $4) AND ($7::text[] IS NULL OR failure = ANY($7)) AND ($8::text IS NULL OR reason_code = $8)
+               AND ($9::uuid IS NULL OR mission_id = $9) ORDER BY id FOR NO KEY UPDATE)`,
+        [orbitId, held.map((r) => s(r.employee_id)), states, of.responsibilityId ?? null, at, afresh, of.failures ?? null, of.reason ?? null, of.missionId ?? null],
       );
     });
   }
 
   // Something happened in the office (an event of its journal): where it is about work an employee began by itself, what it
-  // has ready may have room now.
+  // has ready may have room now; and what waited until anybody's work on it was over may be looked at.
   async wakeAfter(orbitId: string, eventId: string, at: string): Promise<void> {
-    const r = await this.db.one("SELECT o.employee_id FROM workforce.events e JOIN autonomy.occurrences o ON o.account_id = e.account_id AND o.mission_id = e.mission_id WHERE e.account_id = $1 AND e.id = $2 LIMIT 1", [orbitId, eventId]);
-    if (r !== null) await this.wake(orbitId, { employeeId: s(r.employee_id) }, ["READY"], at);
+    const rows = await this.db.query(
+      `SELECT DISTINCT o.employee_id, o.began_at IS NOT NULL AS own, e.mission_id FROM workforce.events e
+         JOIN autonomy.occurrences o ON o.account_id = e.account_id AND o.mission_id = e.mission_id AND (o.began_at IS NOT NULL OR o.state = 'DEFERRED')
+        WHERE e.account_id = $1 AND e.id = $2 ORDER BY o.employee_id`,
+      [orbitId, eventId],
+    );
+    for (const r of rows) {
+      const employeeId = s(r.employee_id);
+      await (r.own === true ? this.wake(orbitId, { employeeId }, ["READY"], at) : this.wake(orbitId, { employeeId, missionId: s(r.mission_id) }, ["DEFERRED"], at));
+    }
   }
 
   // What an employee only observed of what may still be so: it may begin work from now on, so that is found again (what

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { AutonomyStandingView } from "@orbit-web/contracts";
 import { document, finding } from "../../../testing/autonomy-rows.js";
-import { anythingToDo, asksFirst, failureOf, firstLook, isItsBusiness, isOnlyNotNow, mayBegin, stillSo, triedAgainAt, type Permission, type Seen, type Verdict } from "./evaluation.js";
+import { AGAIN_A_DAY, anythingToDo, asksFirst, failureOf, firstLook, isItsBusiness, isOnlyNotNow, isOwnWork, lastDay, mayBegin, OF_ONE_A_DAY, stillSo, TAKEN, tooOften, triedAgainAt, type Origin, type Permission, type Seen, type Verdict } from "./evaluation.js";
 import type { Found, Occurrence } from "./occurrence.js";
 import type { Responsibility } from "./responsibility.js";
 
@@ -26,6 +26,11 @@ describe("the questions asked first, in their order", () => {
     const v = firstLook(seen({ what: "time", facts: { missed: 3 } }, { state: "disabled" }));
     assert.equal(code(v), "NO_ACTION missed");
     assert.match(v?.to === "NO_ACTION" ? v.reason.words : "", /^3 of its times/);
+  });
+
+  test("what nobody can read begins nothing, and says so, until a person saves it again", () => {
+    const v = firstLook(seen({}, { problems: ["kind must be one of monitor"], document: {} as Responsibility["document"] }));
+    assert.deepEqual([code(v), v?.to === "BLOCKED" ? [v.failure, v.until] : null], ["BLOCKED not_ready", ["PERMANENT", null]]);
   });
 
   test("what is off or has ended looks after nothing any more", () => {
@@ -74,12 +79,42 @@ test("whether it is still so: what is over ends it, what its employee may not kn
   assert.deepEqual(stillSo({ failing: "It is paused." }, NOW), { to: "DEFERRED", reason: { code: "source_unavailable", words: "It is paused." }, until: NOW + HOUR / 6 });
 });
 
+test("what came of a responsibility's own work is not its business, nor what came of its employee's other work of the same kind", () => {
+  const david = { id: "r1", employeeId: "david", kind: "report" as const };
+  const of = (over: Partial<Origin>): boolean => isOwnWork(david, { kind: "responsibility", ref: "r2", employeeId: "linh", work: "report", ...over });
+  assert.deepEqual([of({ ref: "r1" }), of({ employeeId: "david" })], [true, true], "its own, and another report of David's");
+  assert.deepEqual([of({}), of({ employeeId: "david", work: "investigate" })], [false, false], "a colleague's report, and something else David looks after");
+  assert.equal(of({ kind: "trigger", ref: "r1", employeeId: null, work: null }), false, "a rule of the same id is none");
+  assert.equal(of({ kind: null, ref: null, employeeId: null, work: null }), false, "what a person gave is nobody's own");
+});
+
+describe("whether it was at this again and again", () => {
+  const began = (...hours: number[]): string[] => hours.map((h) => at(h));
+  const many = (n: number, from = -20): string[] => Array.from({ length: n }, (_, i) => at(from + i / 100));
+  test("one thing is worked on so often a day by one responsibility, whatever becomes of it meanwhile", () => {
+    assert.equal(tooOften({ causalDepth: 0 }, { onIt: many(AGAIN_A_DAY - 1), ofTheSame: [] }, NOW), null);
+    const v = tooOften({ causalDepth: 0 }, { onIt: began(-20, -10, -5, -2, -1), ofTheSame: [] }, NOW);
+    assert.deepEqual([code(v), (v as { until: number }).until], ["DEFERRED often", NOW + 4 * HOUR], "until the first of them is a day ago");
+    assert.deepEqual((tooOften({ causalDepth: 0 }, { onIt: began(-23, -20, -10, -5, -2, -1), ofTheSame: [] }, NOW) as { until: number }).until, NOW + 4 * HOUR, "with one more, the one that makes room");
+  });
+
+  test("and so much comes of one thing in a day, of all that began by itself: what a person's own thing leads to is not counted", () => {
+    const all = many(OF_ONE_A_DAY);
+    assert.equal(tooOften({ causalDepth: 0 }, { onIt: [], ofTheSame: all }, NOW), null, "nothing began by itself before it");
+    assert.equal(code(tooOften({ causalDepth: 1 }, { onIt: [], ofTheSame: all }, NOW)), "DEFERRED too_many");
+    assert.equal(tooOften({ causalDepth: 1 }, { onIt: [], ofTheSame: all.slice(1) }, NOW), null);
+    assert.equal(Date.parse(lastDay(NOW)), NOW - 24 * HOUR);
+  });
+});
+
 describe("whether there is anything to do", () => {
-  const g = (n: number) => ({ items: Array.from({ length: n }, (_, i) => finding(i)), leftOut: 0, until: at(0), next: {} });
+  const g = (n: number, taken: string[] = []) => ({ items: Array.from({ length: n }, (_, i) => finding(i)), leftOut: 0, until: at(0), next: {}, taken, waits: [] });
   test("nothing there ends it; a source that cannot be read is not the same as nothing", () => {
     assert.equal(anythingToDo(null), null);
     assert.equal(anythingToDo(g(1)), null);
     assert.equal(code(anythingToDo(g(0))), "NO_ACTION nothing_found");
+    assert.equal(anythingToDo(g(1, ["acme/tools#7"])), null, "what nobody is at is left");
+    assert.deepEqual([code(anythingToDo(g(0, ["acme/tools#7"]))), (anythingToDo(g(0, ["acme/tools#7"])) as { decision: string }).decision], ["NO_ACTION all_at_work", "IGNORE_DUPLICATE"]);
     const v = anythingToDo({ failing: "GitHub does not answer.", retryAt: NOW + 7 });
     assert.deepEqual(v, { to: "DEFERRED", reason: { code: "source_unavailable", words: "GitHub does not answer." }, until: NOW + 7 });
   });
@@ -128,7 +163,7 @@ test("what failed is tried again later each time, and not for ever", () => {
 test("what the office refuses is told apart by what would help", () => {
   const of: [string, string, string][] = [
     ["conflict", "security_review_required", "HUMAN_DECISION"], ["unavailable", "azure_unreachable", "TRANSIENT"], ["limited", "rate_limited", "TRANSIENT"], ["forbidden", "policy_denied", "AUTHORIZATION"],
-    ["conflict", "employee_busy", "RESOURCE"], ["conflict", "employee_ineligible", "RESOURCE"], ["invalid", "title_too_long", "PERMANENT"],
+    ["conflict", "employee_busy", "RESOURCE"], ["conflict", "employee_ineligible", "RESOURCE"], ["conflict", TAKEN, "RESOURCE"], ["invalid", "title_too_long", "PERMANENT"],
   ];
   for (const [kind, is, failure] of of) assert.equal(failureOf(kind, is), failure, is);
 });

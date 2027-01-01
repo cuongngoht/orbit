@@ -6575,6 +6575,49 @@ ALTER TABLE autonomy.occurrences
 CREATE INDEX occurrences_by_reading ON autonomy.occurrences (account_id, reading_id) WHERE reading_id IS NOT NULL;
 `;
 
+// THE SAME WORK ONCE, AND NO CIRCLES (Orbit Web 0.9.1, ADR 0069).
+//
+// - A claim is on the one thing its work is about, or on one of several things it was given (`among`). Those are at work for
+//   as long as that work is; when it is over nobody can say of each of them what was done with it, so one of several bars no
+//   later work on it in the same round.
+// - autonomy.outside_writes: what an employee's work set out to write outside that comes back as an event: a pull request
+//   from a branch, a state of a work item. It is kept before it is written, so what a provider says of it is known by then.
+//   By it an employee's own doing is told from what others did: it starts nothing of its own again, and what it starts of
+//   somebody else's is one step further from anything a person did.
+// - What was begun is found by what it came of, and what a person is asked about one thing by that thing.
+const AUTONOMY_DUPLICATES = String.raw`
+ALTER TABLE autonomy.claims ADD COLUMN among boolean NOT NULL DEFAULT false;
+DROP INDEX autonomy.claims_once_a_round;
+CREATE UNIQUE INDEX claims_once_a_round ON autonomy.claims (account_id, subject, purpose, round) WHERE state IN ('held', 'done') AND NOT among;
+CREATE INDEX claims_of_a_thing ON autonomy.claims (account_id, subject, purpose, claimed_at DESC);
+
+CREATE INDEX occurrences_came_of ON autonomy.occurrences (account_id, correlation_id, began_at) WHERE began_at IS NOT NULL;
+CREATE INDEX occurrences_asked_about ON autonomy.occurrences (account_id, subject) WHERE approval_id IS NOT NULL AND settled_at IS NULL;
+
+CREATE TABLE autonomy.outside_writes (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  mission_id uuid NOT NULL,
+  what text NOT NULL CHECK (what IN ('pull_request', 'state')),
+  -- Of a pull request: the company's repository, the branch it is made from, and its number once it has one.
+  repository_id uuid,
+  branch text CHECK (length(branch) BETWEEN 1 AND 255),
+  number bigint CHECK (number >= 1),
+  -- Of a state: the thing, as its events call it, and the state's name.
+  thing text CHECK (length(thing) BETWEEN 1 AND 300),
+  state text CHECK (length(state) BETWEEN 1 AND 200),
+  at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, repository_id) REFERENCES workforce.repository_catalog (account_id, id),
+  CONSTRAINT outside_write_of CHECK (CASE what WHEN 'pull_request' THEN repository_id IS NOT NULL AND branch IS NOT NULL AND thing IS NULL AND state IS NULL ELSE thing IS NOT NULL AND state IS NOT NULL AND repository_id IS NULL AND branch IS NULL AND number IS NULL END)
+);
+CREATE INDEX outside_writes_pulls ON autonomy.outside_writes (account_id, repository_id, at DESC) WHERE what = 'pull_request';
+CREATE INDEX outside_writes_states ON autonomy.outside_writes (account_id, thing, at DESC) WHERE what = 'state';
+CREATE INDEX outside_writes_by_mission ON autonomy.outside_writes (account_id, mission_id);
+CREATE TRIGGER outside_writes_account_fixed BEFORE UPDATE ON autonomy.outside_writes FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -6794,5 +6837,10 @@ ALTER TABLE workforce.assignments
     version: 37,
     name: "autonomy_readings",
     sql: AUTONOMY_READINGS,
+  },
+  {
+    version: 38,
+    name: "autonomy_duplicates",
+    sql: AUTONOMY_DUPLICATES,
   },
 ];

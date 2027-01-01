@@ -1,5 +1,6 @@
 // GOVERNED PR PROPOSALS THROUGH ConnectorWrites: dry-run patch validation against a real local git repository,
-// protected/default/existing branch refusals, approval creation with diffstat + fingerprint, and post-approval push + PR creation.
+// protected/default/existing branch refusals, approval creation with diffstat + fingerprint, and post-approval push + PR creation
+// -- and who is told of a write before it is made, because its provider tells of it again (outside-writes.port.ts).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -8,14 +9,15 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { BranchList, Repository } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
-import type { ApprovalRecord } from "../../infra/governance/stores.js";
+import type { ApprovalRecord, RunBindingStore } from "../../infra/governance/stores.js";
 import type { ProcessPort, RunResult } from "../../infra/process/process.port.js";
 import type { GovernanceContext } from "../auth/principal.js";
 import type { ApprovalAsk, ApprovalService } from "../governance/approvals.service.js";
 import type { PolicyService } from "../governance/policy.service.js";
 import type { GitGateway } from "../changes/git.gateway.js";
 import type { SourcesService } from "../sources/sources.module.js";
-import { ConnectorWrites, type ConnectorPullRequestWrite } from "./connector-writes.js";
+import { ConnectorWrites, type ConnectorPullRequestWrite, type ConnectorWrite } from "./connector-writes.js";
+import { OutsideWritesSlot, type OutsideWriting } from "./outside-writes.port.js";
 
 function runRealGit(cwd: string, args: string[]): RunResult {
   try {
@@ -27,7 +29,8 @@ function runRealGit(cwd: string, args: string[]): RunResult {
   }
 }
 
-function setupFixture() {
+// (`verdict`: what the policy says of every write; `whom`: who is told before one is made; `missionId`: whose it is.)
+function setupFixture(o: { verdict?: "allow" | "require_approval"; whom?: OutsideWritesSlot; missionId?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), "orbit-pr-test-"));
   const originBare = join(root, "origin.git");
   const seed = join(root, "seed");
@@ -74,7 +77,7 @@ function setupFixture() {
   } as unknown as SourcesService;
 
   const policy = {
-    decide: async () => ({ verdict: "require_approval", reasonCodes: ["REQUIRE_APPROVAL"], decisionId: "dec-1", fingerprint: "fp-pr-1" }),
+    decide: async () => ({ verdict: o.verdict ?? "require_approval", reasonCodes: ["REQUIRE_APPROVAL"], decisionId: "dec-1", fingerprint: "fp-pr-1" }),
   } as unknown as PolicyService;
 
   const approvals = {
@@ -85,8 +88,10 @@ function setupFixture() {
     },
   } as unknown as ApprovalService;
 
-  const writes = new ConnectorWrites(config, processPort, policy, approvals, sources, git);
-  const ctx = { principal: { kind: "agent", binding: { agentId: "emp-1", runId: "run-1" } } } as unknown as GovernanceContext;
+  const binding = { accountId: "acct-1", agentId: "emp-1", runId: "run-1", missionId: o.missionId ?? null };
+  const bindings = { get: async (accountId: string, runId: string) => (accountId === binding.accountId && runId === binding.runId ? binding : null) } as unknown as RunBindingStore;
+  const writes = new ConnectorWrites(config, processPort, policy, approvals, sources, git, bindings, null, o.whom ?? null);
+  const ctx = { principal: { kind: "agent", binding } } as unknown as GovernanceContext;
 
   return {
     writes,
@@ -94,6 +99,7 @@ function setupFixture() {
     asked,
     ghCalls,
     originBare,
+    branches: () => execFileSync("git", ["--git-dir", originBare, "branch", "--list", "--format=%(refname:short)"], { encoding: "utf8" }).split("\n").filter(Boolean),
     setBranches: (b: BranchList["branches"]) => {
       remoteBranches = b;
     },
@@ -175,6 +181,61 @@ test("proposePullRequest validates patch, captures diffstat on approval, and pus
     assert.match(refs, /orbit\/add-status/);
     assert.equal(f.ghCalls.length, 1);
     assert.ok(f.ghCalls[0]!.includes("repos/octo/toolkit/pulls"));
+  } finally {
+    f.cleanup();
+  }
+});
+
+// A state of a work item, and words on one and on an issue.
+const STATE: ConnectorWrite = { connector: "azure", operation: "state", owner: "fabrikam", container: "fiber", item: 42, value: "Resolved" };
+const WORDS: ConnectorWrite[] = [{ ...STATE, operation: "comment", value: "It is done." }, { connector: "github", operation: "comment", owner: "octo", container: "toolkit", item: 7, value: "It is done." }];
+
+test("what its provider tells of again is told before it is written, and its number after: for the mission it is written in, by its run or once it was approved", async () => {
+  const told: unknown[] = [];
+  const whom = new OutsideWritesSlot();
+  const f = setupFixture({ verdict: "allow", whom, missionId: "m-1" });
+  const asking = setupFixture({ whom, missionId: "m-2" });
+  whom.fill({
+    before: async (orbitId, missionId, w: OutsideWriting) => {
+      const of = missionId === "m-1" ? f : asking;
+      told.push([orbitId, missionId, w, { there: of.branches(), asked: of.ghCalls.length }]);
+      return async (number) => void told.push(number);
+    },
+  });
+  try {
+    const PULL = { what: "pull_request", connector: "github", repository: "octo/toolkit", branch: "orbit/add-status" };
+    const opened = await f.writes.propose(f.ctx, PR_BASE);
+    assert.equal(opened.isError, false, opened.text);
+    assert.deepEqual([told.splice(0), f.branches()], [[["acct-1", "m-1", PULL, { there: ["main"], asked: 0 }], 7], ["main", "orbit/add-status"]]);
+    const resolved = await f.writes.propose(f.ctx, STATE);
+    assert.equal(resolved.isError, false, resolved.text);
+    assert.deepEqual(told.splice(0), [["acct-1", "m-1", { what: "state", connector: "azure", organization: "fabrikam", item: 42, state: "Resolved" }, { there: ["main", "orbit/add-status"], asked: 1 }]]);
+    // Nobody watches what somebody says under a thing.
+    for (const words of WORDS) assert.equal((await f.writes.propose(f.ctx, words)).isError, false);
+    assert.deepEqual([told, f.ghCalls.length], [[], 4]);
+    // What waits for an approval is not written, and nobody is told before it is.
+    await asking.writes.propose(asking.ctx, PR_BASE);
+    assert.deepEqual([asking.asked.length, told], [1, []]);
+    const [ask] = asking.asked;
+    const done = await asking.writes.run(asking.ctx, { id: "apr-pr-1", accountId: "acct-1", runId: ask?.runId, params: ask?.params, environment: ask?.environment } as ApprovalRecord);
+    assert.equal(done.ok, true, done.outcome);
+    assert.deepEqual(told.splice(0), [["acct-1", "m-2", PULL, { there: ["main"], asked: 0 }], 7]);
+  } finally {
+    f.cleanup();
+    asking.cleanup();
+  }
+});
+
+test("where it cannot be kept that something is about to be written, nothing is", async () => {
+  const whom = new OutsideWritesSlot();
+  whom.fill({ before: () => Promise.reject(new Error("the database is away")) });
+  const f = setupFixture({ verdict: "allow", whom, missionId: "m-1" });
+  try {
+    const refused = await f.writes.propose(f.ctx, PR_BASE);
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /was not created: .*the database is away/);
+    await assert.rejects(f.writes.propose(f.ctx, STATE), /the database is away/);
+    assert.deepEqual([f.branches(), f.ghCalls], [["main"], []], "nothing was pushed, and nobody was asked to write anything");
   } finally {
     f.cleanup();
   }

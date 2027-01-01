@@ -91,6 +91,26 @@ person already gave away counts as being done.
 The occurrence, its claim and its mission are made in one transaction. A server that stops in the middle leaves none of
 the three, or all.
 
+**What makes two pieces of work one** has three parts: the thing, its round, and the purpose. Without the round, what was done
+once would never be done again, though the issue was reopened or the code is another. Without the purpose, whoever checks a
+correction would be told that somebody is at the bug already. The purpose is the *kind* of a responsibility, not its words: two
+owners' texts for "look into the bugs" are never alike. Where an owner wants two opinions, they say so (`independent`).
+
+How that work stands is asked of its mission each time, so there is nothing that could say "somebody is at it" when nobody is.
+And a match is only a reason not to begin: it gives nobody a part in the other's work, and not a look at it.
+
+**Where nobody can know, a person is asked.** A mission somebody gave by hand may name the issue in its text, because it is about
+it or in passing. To begin beside it would be a duplicate; to leave it would be silence about something nobody does. So its owner
+is asked, with both in front of them.
+
+### What it does comes back to it, and is known
+
+An employee that writes outside is heard of again through the same webhook as everybody else. GitHub says who opened a pull
+request, and that is the company's own sign-in, for every employee alike. So Orbit Web writes down what it is about to write, and
+where that cannot be written down nothing is written outside. What is heard of it afterwards is one step further from the person
+or the event it all began with. An employee does not take up what came of their own work, and nothing goes further than three
+steps. That ends every circle, also one of several employees that no one of them could see.
+
 ### Nothing is counted that can be read
 
 A day's starts, the results that wait and the minutes used are read from the occurrences and the runs, while the
@@ -182,6 +202,8 @@ decides, and never their decision.
 | Ask an AI about everything that is found, when it is found | It is paid for what rules say no to, for what may not begin today, and again for each look. An employee who watches a busy repository would think all day. |
 | A small model of Orbit Web's own to sort things | Another service, another bill and another place where a company's issues are read. The employee has an AI. |
 | Let a sure answer begin what an unsure one would ask about | How sure a model says it is, is a number it wrote. A rule of the policy, a mode and a grant say what may begin. |
+| Ask an AI whether two things are the same | It would be right most of the time. What it got wrong would be two people on one bug, or nobody, with no rule to look at. Names, rounds and purposes are compared; what they cannot settle is a person's. |
+| Recognize its own pull requests by a word in their text, or by who opened them | Anybody can write that word, and the account that opened it is one for everybody. What was written is known here, before it was. |
 | Keep the text of a message with what was found | It would be in the database, in the mission and in every list of both, for whoever may see those. Its employee can read it where it is. |
 | Let self-started work go through the one lane, and let the employee go when it hands in (as reviews do) | It blocks what its owner gives while it works, and a revision waits in the queue. Kept as the way back if the lane of its own had not held. |
 | Let an employee take results in, when verification passes | The word "accepted" would then mean something else for half of the work. |

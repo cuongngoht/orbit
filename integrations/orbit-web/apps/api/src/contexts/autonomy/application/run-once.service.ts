@@ -22,6 +22,7 @@ import { conflictWith, invalid, missing, refused } from "../../shared/domain.js"
 import { Idempotency, type IdempotencyScope, type StoredAnswer } from "../../shared/infrastructure/idempotency.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import type { ConnectorRefusals } from "../../work/application/mission-repositories.port.js";
+import { anythingToDo } from "../domain/evaluation.js";
 import { BY_HAND, type Gathering, type Occurrence } from "../domain/occurrence.js";
 import { reasonOf } from "../domain/reasons.js";
 import { assertMay, covers, type Responsibility } from "../domain/responsibility.js";
@@ -42,9 +43,10 @@ const IN_HAND_MS = 60_000;
 // (A person says what they want done by the responsibility itself: nothing was found anywhere.)
 const NOWHERE = { repositories: [] };
 
-function saidOf({ state, missionId }: Occurrence, name: string): string {
+function saidOf({ state, missionId, gathered }: Occurrence, name: string): string {
   if (state === "LINKED") return `mission ${missionId} begun for ${name}`;
-  return state === "NO_ACTION" ? `there was nothing for ${name} to do` : `${name} waits for an approval to begin`;
+  if (state !== "NO_ACTION") return `${name} waits for an approval to begin`;
+  return gathered !== null && gathered.taken.length > 0 ? `somebody is at everything there was for ${name} to do` : `there was nothing for ${name} to do`;
 }
 
 @Injectable()
@@ -86,9 +88,10 @@ export class RunOnce {
       const by: StepNote["by"] = { kind: "person", id: who };
       const gathered = await this.toDo(orbitId, r, Date.parse(at));
       const o = await this.asked(actor, r, gathered, at, by);
+      const nothing = anythingToDo(gathered);
       const after =
-        gathered?.items.length === 0
-          ? await this.occurrences.step(orbitId, o, "NO_ACTION", "sweep", { decision: "NO_ACTION", reason: reasonOf("nothing_found") }, at, { by })
+        nothing?.to === "NO_ACTION"
+          ? await this.occurrences.step(orbitId, o, "NO_ACTION", "sweep", { decision: nothing.decision, reason: nothing.reason }, at, { by })
           : await this.begin({ orbitId, o, e, document: r.document, digest: r.digest, repositories, reading: null }, await this.yes(orbitId, r, who, at), against, at, by);
       await this.outbox.touched(orbitId, ["autonomy"]);
       await this.governance.recorded(actor, COMMAND, "responsibility", r.id, r.version, saidOf(after, e.name));

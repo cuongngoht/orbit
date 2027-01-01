@@ -23,6 +23,7 @@ import { KnowledgeBroker } from "./knowledge-broker.js";
 import { FACTORY_PR_GATE, FactoryPrGateSlot } from "./factory-pr-gate.port.js";
 import { CONVERSATION_ACCESS, ConversationAccessSlot, MAILBOX_ACCESS, MailboxAccessSlot } from "./granted-access.js";
 import { MissionRepositoryGrants } from "./mission-repositories.js";
+import { OutsideWritesSlot } from "./outside-writes.port.js";
 import { RepositoryMirror } from "./repository-mirror.js";
 
 @Module({
@@ -45,8 +46,9 @@ import { RepositoryMirror } from "./repository-mirror.js";
     { provide: CONVERSATION_ACCESS, useExisting: ConversationAccessSlot },
     FactoryPrGateSlot,
     { provide: FACTORY_PR_GATE, useExisting: FactoryPrGateSlot },
+    OutsideWritesSlot,
   ],
   controllers: [EmployeeAccessController, AccessSettingsController],
-  exports: [AccessStore, EffectiveAccessService, EmployeeTools, MissionRepositoryGrants, RepositoryMirror, MailboxAccessSlot, ConversationAccessSlot, FactoryPrGateSlot],
+  exports: [AccessStore, EffectiveAccessService, EmployeeTools, MissionRepositoryGrants, RepositoryMirror, MailboxAccessSlot, ConversationAccessSlot, FactoryPrGateSlot, OutsideWritesSlot],
 })
 export class EmployeeAccessModule {}

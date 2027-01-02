@@ -6690,6 +6690,57 @@ ALTER TABLE factory.check_runs ADD COLUMN failure jsonb CHECK (failure IS NULL O
 CREATE INDEX requirement_revisions_by_source ON factory.requirement_revisions USING GIN (source_mission_ids);
 `;
 
+// WHAT SOMEBODY SAID AN EMPLOYEE IS TO LOOK AFTER (Orbit Web 0.9.1, ADR 0069):
+// - autonomy.drafts: what a person said, in order, about one responsibility -- a new one, or one that is there -- and what its
+//   employee's AI last made of it, in the shape it was asked for. What of that is taken is worked out whenever it is read, so
+//   nothing here is a responsibility, and nothing here may do anything. One of an employee's is read at a time.
+// - workforce.conversation_runs.purpose: reading what a person wrote is no work of the employee's whose AI reads it. It is not
+//   the one thing they are at, so it stands beside that.
+const AUTONOMY_DRAFTS = String.raw`
+ALTER TABLE workforce.conversation_runs
+  DROP CONSTRAINT conversation_runs_purpose_check,
+  ADD CONSTRAINT conversation_runs_purpose_check CHECK (purpose IN ('answer', 'day_plan', 'triage', 'draft'));
+DROP INDEX workforce.one_live_conversation_run;
+CREATE UNIQUE INDEX one_live_conversation_run ON workforce.conversation_runs (account_id, employee_id) WHERE state IN ('starting', 'running') AND purpose <> 'draft';
+
+CREATE TABLE autonomy.drafts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  -- What it is to change (null: it is a new one).
+  responsibility_id uuid,
+  state text NOT NULL CHECK (state IN ('asked', 'ready', 'failed', 'stopped')),
+  -- The run it is read in, or was last.
+  run_id uuid NOT NULL,
+  -- [{words, repositories, at}], the first first.
+  said jsonb NOT NULL CHECK (jsonb_typeof(said) = 'array' AND jsonb_array_length(said) BETWEEN 1 AND 10 AND octet_length(said::text) <= 262144),
+  -- What its AI made of it the last time it could, and which model that was: what was said since may have come to nothing.
+  answer jsonb CHECK (jsonb_typeof(answer) = 'object' AND octet_length(answer::text) <= 131072),
+  model text CHECK (length(model) BETWEEN 1 AND 200),
+  -- {the key of a question: what is meant, or null where it is left out}.
+  settled jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(settled) = 'object' AND octet_length(settled::text) <= 65536),
+  failure text CHECK (length(failure) BETWEEN 1 AND 40),
+  words text CHECK (length(words) BETWEEN 1 AND 500),
+  asked_at timestamptz NOT NULL,
+  ended_at timestamptz,
+  created_by text NOT NULL CHECK (length(created_by) BETWEEN 1 AND 200),
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  CONSTRAINT draft_of_a_run UNIQUE (account_id, run_id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, responsibility_id) REFERENCES autonomy.responsibilities (account_id, id),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.conversation_runs (account_id, id),
+  CONSTRAINT draft_ended CHECK ((state = 'asked') = (ended_at IS NULL)),
+  CONSTRAINT draft_read CHECK ((answer IS NULL) = (model IS NULL) AND (state <> 'ready' OR answer IS NOT NULL)),
+  CONSTRAINT draft_failed CHECK ((state = 'failed') = (failure IS NOT NULL) AND (failure IS NULL) = (words IS NULL))
+);
+CREATE UNIQUE INDEX drafts_one_at_a_time ON autonomy.drafts (account_id, employee_id) WHERE state = 'asked';
+CREATE INDEX drafts_by_employee ON autonomy.drafts (account_id, employee_id, updated_at DESC);
+CREATE INDEX drafts_by_responsibility ON autonomy.drafts (account_id, responsibility_id) WHERE responsibility_id IS NOT NULL;
+CREATE TRIGGER drafts_account_fixed BEFORE UPDATE ON autonomy.drafts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -6934,5 +6985,10 @@ ALTER TABLE workforce.assignments
     version: 42,
     name: "technical_work",
     sql: TECHNICAL_WORK,
+  },
+  {
+    version: 43,
+    name: "autonomy_drafts",
+    sql: AUTONOMY_DRAFTS,
   },
 ];

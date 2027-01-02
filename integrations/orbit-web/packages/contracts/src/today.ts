@@ -191,6 +191,21 @@ const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2
 
 export const isLocalTime = (v: unknown): v is string => typeof v === "string" && LOCAL_TIME.test(v);
 
+// Between two local times of a day, "HH:MM". `until` before `from` is the next morning (22:00 until 06:00).
+export interface LocalHours {
+  from: string;
+  until: string;
+}
+
+export function checkLocalHours(v: unknown, at: string): Checked<LocalHours | null> {
+  if (v === null || v === undefined) return { ok: true, value: null };
+  if (!isRecord(v)) return { ok: false, errors: [`${at} must be { from: "HH:MM", until: "HH:MM" } or null`] };
+  const errors = Object.keys(v).filter((k) => k !== "from" && k !== "until").map((k) => `${k} is not a field of ${at}`);
+  if (!isLocalTime(v.from) || !isLocalTime(v.until)) errors.push(`${at} must be { from: "HH:MM", until: "HH:MM" } or null`);
+  else if (v.from === v.until) errors.push(`${at} begins and ends at the same time: use null for the whole day`);
+  return checked(errors, () => ({ from: v.from as string, until: v.until as string }));
+}
+
 // A day that exists (2026-02-30 does not).
 export function isLocalDay(v: unknown): v is string {
   const m = typeof v === "string" ? DAY.exec(v) : null;

@@ -36,7 +36,7 @@ describe("an issue", () => {
     const f = found(thing([told(1, ["opened", "assigned", "labelled"], { assignees: ["binh-bot"], labels: ["bug"] }, { correlationId: "corr" })]), ["github.issue_assigned"]);
     assert.deepEqual(f, {
       subject: "github:issue:1:12", round: "opened", what: "github.issue_assigned", workType: "issue", title: "Parcels go missing", url: "https://github.com/acme/tools/issues/12", source: SOURCE, entry: "e1", correlationId: "corr", causalDepth: 0,
-      facts: { state: "open", labels: ["bug"], assignees: ["binh-bot"], author: "minh", repository: "acme/tools", number: 12 }, reference: "acme/tools#12", repositories: ["r-tools"],
+      facts: { state: "open", open: true, labels: ["bug"], assignees: ["binh-bot"], author: "minh", repository: "acme/tools", number: 12 }, reference: "acme/tools#12", repositories: ["r-tools"],
     });
   });
   it("is found by what happened since it is watched, and by nothing its source did not take", () => {
@@ -119,7 +119,7 @@ describe("a work item", () => {
   it("is a bug, a task or a story, about every repository of its project that is watched", () => {
     const f = found(t(told(1, ["opened", "assigned"], { ...ITEM, assignees: ["Bình Trần", "binh@fabrikam.com"], priority: 1, severity: "2 - High", labels: ["parcels"] })), ["azure.work_item_assigned"]);
     assert.deepEqual([f?.workType, f?.reference, f?.repositories], ["bug", "fabrikam/fiber #1234", ["r-logistics", "r-billing"]]);
-    assert.deepEqual(f?.facts, { state: "New", labels: ["parcels"], assignees: ["Bình Trần", "binh@fabrikam.com"], author: "minh", project: "fiber", priority: 1, severity: "2 - High", itemType: "Bug", number: 1234 });
+    assert.deepEqual(f?.facts, { state: "New", open: true, labels: ["parcels"], assignees: ["Bình Trần", "binh@fabrikam.com"], author: "minh", project: "fiber", priority: 1, severity: "2 - High", itemType: "Bug", number: 1234 });
     const types = ["Task", "User Story", "Product Backlog Item", "Issue", "Epic"].map((type) => found(t(told(1, ["opened"], { ...ITEM, type })), ["azure.work_item_created"])?.workType);
     assert.deepEqual(types, ["task", "user_story", "user_story", "issue", null]);
   });
@@ -129,7 +129,7 @@ describe("a work item", () => {
     assert.deepEqual(moments.map((m) => m.what), ["state:Active", "state:Closed"]);
     assert.equal(happenedTo({ ...t(...history.slice(0, 1)), moments }, SOURCE, waitsFor(["azure.work_item_changed"]), at(0))?.round, `Active-${at(1)}`);
     const f = happenedTo({ ...t(...history), moments }, SOURCE, waitsFor(["azure.work_item_changed"]), at(0));
-    assert.deepEqual([f?.round, f?.facts.state], [`Closed-${at(5)}`, "Closed"]);
+    assert.deepEqual([f?.round, f?.facts.state, f?.facts.open], [`Closed-${at(5)}`, "Closed", false], "over, whatever its project calls that");
     const gone = told(9, ["closed"], { ...ITEM, state: "deleted", open: false });
     assert.equal(found(t(...history, gone), ["azure.work_item_changed"]), null);
   });

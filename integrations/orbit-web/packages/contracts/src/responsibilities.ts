@@ -14,7 +14,7 @@
 import type { AccessResourceKind, EffectiveAccessView } from "./access.js";
 import { checkConditions, type ConditionGroup } from "./automation.js";
 import type { AutonomyActionView, AutonomyMode } from "./autonomy.js";
-import { isLocalDay, isLocalTime, todayInstant } from "./today.js";
+import { checkLocalHours, isLocalDay, isLocalTime, todayInstant, type LocalHours } from "./today.js";
 import type { Checked } from "./validate.js";
 import { isDeliverableName, isTimeZone, isWorkforceId, WORKFORCE_LIMITS, type Deliverable } from "./workforce.js";
 
@@ -83,8 +83,8 @@ export type ResponsibilityCounts = Record<ResponsibilityState, number>;
 // the employee's: its working days, its days off and its hours.
 export type TimeRule =
   | { kind: "once"; on: string; at: string }
-  | { kind: "every"; minutes: number }
-  | { kind: "hourly"; minute: number }
+  | ({ kind: "every"; minutes: number } & TimeWindow)
+  | ({ kind: "hourly"; minute: number } & TimeWindow)
   | { kind: "daily"; at: string }
   | { kind: "working_days"; at: string }
   | { kind: "weekdays"; days: number[]; at: string }
@@ -92,6 +92,12 @@ export type TimeRule =
   | { kind: "quarterly"; day: number; at: string }
   | { kind: "day_begins"; after: number }
   | { kind: "day_ends"; before: number };
+// What comes again and again through a day can be kept to some of it: to these days of the week (1 Monday .. 7 Sunday), and to
+// these hours of each, counted from their beginning. Nothing named: whenever its employee works. It only ever narrows that.
+export interface TimeWindow {
+  days?: number[];
+  hours?: LocalHours;
+}
 export type TimeKind = TimeRule["kind"];
 export const TIME_KINDS = ["once", "every", "hourly", "daily", "working_days", "weekdays", "monthly", "quarterly", "day_begins", "day_ends"] as const satisfies readonly TimeKind[];
 
@@ -110,40 +116,42 @@ export type WorkType = (typeof WORK_TYPES)[number];
 // (`orbit`).
 export type FindingOrigin = "github" | "azure_devops" | "generic_webhook" | "email" | "microsoft_teams" | "today" | "orbit";
 export const RESPONSIBILITY_EVENTS = {
-  "github.issue_opened": { from: ["github"] },
-  "github.issue_assigned": { from: ["github", "today"] },
-  "github.issue_reopened": { from: ["github"] },
-  "github.issue_labelled": { from: ["github"] },
-  "github.pull_request_opened": { from: ["github"] },
-  "github.pull_request_updated": { from: ["github", "today"] },
-  "github.review_requested": { from: ["github", "today"] },
-  "github.changes_requested": { from: ["github"] },
-  "github.check_failed": { from: ["github"] },
-  "github.workflow_failed": { from: ["github"] },
-  "azure.work_item_created": { from: ["azure_devops"] },
-  "azure.work_item_assigned": { from: ["azure_devops", "today"] },
-  "azure.work_item_changed": { from: ["azure_devops", "today"] },
-  "azure.work_item_reopened": { from: ["azure_devops"] },
-  "azure.pull_request_opened": { from: ["azure_devops"] },
-  "azure.pull_request_updated": { from: ["azure_devops", "today"] },
-  "azure.review_requested": { from: ["azure_devops", "today"] },
-  "azure.build_failed": { from: ["azure_devops"] },
-  "teams.message_received": { from: ["microsoft_teams"] },
-  "email.mail_received": { from: ["email"] },
-  "webhook.received": { from: ["generic_webhook"] },
-  "orbit.mission_completed": { from: ["orbit"] },
-  "orbit.result_submitted": { from: ["orbit"] },
-  "orbit.question_asked": { from: ["orbit"] },
-  "orbit.work_blocked": { from: ["orbit"] },
-  "orbit.verification_failed": { from: ["orbit"] },
-  "orbit.approval_granted": { from: ["orbit"] },
-  "orbit.requirement_accepted": { from: ["orbit"] },
-  "orbit.objective_changed": { from: ["orbit"] },
-  "orbit.problem_raised": { from: ["orbit"] },
-} as const satisfies Record<string, { from: readonly FindingOrigin[] }>;
+  "github.issue_opened": { from: ["github"], about: ["issue"] },
+  "github.issue_assigned": { from: ["github", "today"], about: ["issue"] },
+  "github.issue_reopened": { from: ["github"], about: ["issue"] },
+  "github.issue_labelled": { from: ["github"], about: ["issue"] },
+  "github.pull_request_opened": { from: ["github"], about: ["pull_request"] },
+  "github.pull_request_updated": { from: ["github", "today"], about: ["pull_request"] },
+  "github.review_requested": { from: ["github", "today"], about: ["pull_request"] },
+  "github.changes_requested": { from: ["github"], about: ["pull_request"] },
+  "github.check_failed": { from: ["github"], about: ["check"] },
+  "github.workflow_failed": { from: ["github"], about: ["check"] },
+  "azure.work_item_created": { from: ["azure_devops"], about: ["bug", "issue", "task", "user_story"] },
+  "azure.work_item_assigned": { from: ["azure_devops", "today"], about: ["bug", "issue", "task", "user_story"] },
+  "azure.work_item_changed": { from: ["azure_devops", "today"], about: ["bug", "issue", "task", "user_story"] },
+  "azure.work_item_reopened": { from: ["azure_devops"], about: ["bug", "issue", "task", "user_story"] },
+  "azure.pull_request_opened": { from: ["azure_devops"], about: ["pull_request"] },
+  "azure.pull_request_updated": { from: ["azure_devops", "today"], about: ["pull_request"] },
+  "azure.review_requested": { from: ["azure_devops", "today"], about: ["pull_request"] },
+  "azure.build_failed": { from: ["azure_devops"], about: ["check"] },
+  "teams.message_received": { from: ["microsoft_teams"], about: ["message"] },
+  "email.mail_received": { from: ["email"], about: ["mail"] },
+  "webhook.received": { from: ["generic_webhook"], about: ["webhook"] },
+  "orbit.mission_completed": { from: ["orbit"], about: ["mission"] },
+  "orbit.result_submitted": { from: ["orbit"], about: ["result"] },
+  "orbit.question_asked": { from: ["orbit"], about: ["question"] },
+  "orbit.work_blocked": { from: ["orbit"], about: ["problem"] },
+  "orbit.verification_failed": { from: ["orbit"], about: ["check"] },
+  "orbit.approval_granted": { from: ["orbit"], about: ["approval"] },
+  "orbit.requirement_accepted": { from: ["orbit"], about: ["requirement"] },
+  "orbit.objective_changed": { from: ["orbit"], about: ["objective"] },
+  "orbit.problem_raised": { from: ["orbit"], about: ["problem"] },
+} as const satisfies Record<string, { from: readonly FindingOrigin[]; about: readonly WorkType[] }>;
 export type ResponsibilityEvent = keyof typeof RESPONSIBILITY_EVENTS;
 export const RESPONSIBILITY_EVENT_NAMES = Object.keys(RESPONSIBILITY_EVENTS) as ResponsibilityEvent[];
 export const heardFrom = (e: ResponsibilityEvent): readonly FindingOrigin[] => RESPONSIBILITY_EVENTS[e].from;
+// Which kinds of things it is about. (A work item of a kind Orbit Web has no name for is of none.)
+export const aboutWhat = (e: ResponsibilityEvent): readonly WorkType[] => RESPONSIBILITY_EVENTS[e].about;
 
 // WHAT CAN BECOME TRUE of something its sources know, looked at again and again. It is found when it becomes true, and not
 // again while it stays so.
@@ -175,6 +183,17 @@ export const STANDING_FROM: Record<StandingKind, readonly FindingOrigin[]> = {
   due_soon: ["today", "orbit"],
   deliverable_missing: ["orbit"],
   threshold: ["orbit"],
+};
+// ... and of which kinds of things (none: a number is no thing of any kind).
+const WORK_ITEMS = ["bug", "issue", "task", "user_story"] as const;
+export const STANDING_ABOUT: Record<StandingKind, readonly WorkType[]> = {
+  unresolved: WORK_ITEMS,
+  review_waiting: ["pull_request", "result"],
+  no_progress: ["mission"],
+  failing_repeatedly: ["check"],
+  due_soon: [...WORK_ITEMS, "pull_request", "mission"],
+  deliverable_missing: ["mission"],
+  threshold: [],
 };
 
 export type ResponsibilityTrigger =
@@ -218,7 +237,7 @@ export interface ResponsibilityResources {
   // The departments parts of its work may go to, of those its employee gives work to anyway: to whoever manages one, or is in
   // it. One made later is not among them, and the Software Factory never is: that takes an accepted requirement.
   departments: string[];
-  // Who it may write to, where it may write at all: mail addresses, and Teams conversations by their keys.
+  // Who it may write to, where it may write at all: mail addresses, and Teams chats by their keys.
   recipients: string[];
 }
 
@@ -300,11 +319,25 @@ export interface ResponsibilityDocument {
   expiry: { at: string | null; afterStarts: number | null };
 }
 
-// THE FIELDS A FINDING HAS, by the names its conditions use -- where a source says them.
+// One nobody has said anything about yet: it looks only when a person has it run, does its work in its own sandbox and nowhere
+// else, and what it hands in is looked at before a person is asked to. What it is for and what it does is still to be said.
+export const usualResponsibility = (): ResponsibilityDocument => ({
+  name: "", description: "", objective: "", kind: "custom",
+  trigger: { kind: "manual" }, sources: [], workTypes: [], conditions: { all: [] }, triage: { ai: false, question: "" },
+  work: { instructions: "", deliverables: [{ name: "summary.md", required: true }], acceptanceCriteria: [] },
+  actions: ["workspace.execute"], resources: noResources(),
+  verification: { by: "evidence", reviewerId: null, evidence: ["deliverables", "criteria"] },
+  limits: { startsPerDay: RESPONSIBILITY_LIMITS.startsPerDay.usual, minutesPerAttempt: RESPONSIBILITY_LIMITS.minutesPerAttempt.usual, openResults: RESPONSIBILITY_LIMITS.openResults.usual },
+  askBeforeStart: false, escalation: { to: "owner", afterHours: 24 }, notify: { findings: true, problems: true }, priority: 5, critical: false, independent: false, expiry: { at: null, afterStarts: null },
+});
+
+// THE FIELDS A FINDING HAS, by the names its conditions use -- where a source says them. (`state` is the provider's own word for
+// it; `open`, whether that is one of those that are not over: an issue, a work item or a pull request.)
 export const FINDING_FIELDS = {
   title: "text",
   type: "text",
   state: "text",
+  open: "yes_no",
   labels: "list",
   priority: "number",
   severity: "text",
@@ -435,13 +468,14 @@ export interface ResponsibilityProblem {
 }
 
 // WHAT SWITCHING IT ON WOULD DO, before anybody does: what the yes would cover, when it would look first, what is in the
-// way. Nothing is written.
+// way, and what waits for somebody's approval each time all the same. Nothing is written.
 export interface ResponsibilityPreview {
   digest: string;
   grant: { actions: ResponsibilityAction[]; resources: ResponsibilityResources; expiresAt: string | null };
   next: string[];
   problems: ResponsibilityProblem[];
   warnings: ResponsibilityProblem[];
+  approvals: ResponsibilityProblem[];
   // What a change would do to a yes it has now (null: it has none, or nothing would change).
   change: { material: boolean; fields: string[] } | null;
 }
@@ -561,7 +595,7 @@ const TIME_FIELDS: Record<TimeKind, Record<string, (v: unknown) => string | null
   hourly: { minute: (v) => (intIn(v, 0, 59) ? null : "must be a minute of the hour, 0 to 59") },
   daily: { at: localTime },
   working_days: { at: localTime },
-  weekdays: { days: (v) => (Array.isArray(v) && v.length > 0 && v.every((d) => intIn(d, 1, 7)) && new Set(v).size === v.length ? null : "must be days of the week, each once: 1 (Monday) to 7"), at: localTime },
+  weekdays: { days: daysOfWeek, at: localTime },
   monthly: { day: dayOfMonth, at: localTime },
   quarterly: { day: dayOfMonth, at: localTime },
   day_begins: { after: (v) => (intIn(v, 0, L.dayEdgeMinutesMax) ? null : `must be 0 to ${L.dayEdgeMinutesMax} minutes`) },
@@ -570,9 +604,20 @@ const TIME_FIELDS: Record<TimeKind, Record<string, (v: unknown) => string | null
 function localTime(v: unknown): string | null {
   return isLocalTime(v) ? null : "must be a time of day, as HH:MM";
 }
+function daysOfWeek(v: unknown): string | null {
+  return Array.isArray(v) && v.length > 0 && v.every((d) => intIn(d, 1, 7)) && new Set(v).size === v.length ? null : "must be days of the week, each once: 1 (Monday) to 7";
+}
 function dayOfMonth(v: unknown): string | null {
   return intIn(v, 1, 28) ? null : "must be a day of the month, 1 to 28";
 }
+
+// ... and those it may name as well. One that names nothing is as if it were not there.
+const isNothing = (v: unknown): boolean => v === undefined || v === null || (Array.isArray(v) && v.length === 0);
+const WINDOW: Record<string, (v: unknown) => string | null> = {
+  days: (v) => (isNothing(v) ? null : daysOfWeek(v)),
+  hours: (v) => (checkLocalHours(v, "hours").ok ? null : 'must be { from: "HH:MM", until: "HH:MM" }, two different times'),
+};
+const TIME_ALSO: Partial<Record<TimeKind, typeof WINDOW>> = { every: WINDOW, hourly: WINDOW };
 
 const CONDITION_FIELDS: Record<StandingKind, Record<string, (v: unknown) => string | null>> = {
   unresolved: { hours },
@@ -590,25 +635,31 @@ function workingDays(v: unknown): string | null {
   return intIn(v, 1, L.workingDaysMax) ? null : `must be 1 to ${L.workingDaysMax} working days`;
 }
 
-// One of several shapes told apart by `kind`: exactly the fields of its kind, each as it should be.
-function shaped<K extends string>(v: unknown, at: string, shapes: Record<K, Record<string, (x: unknown) => string | null>>, errors: string[]): Record<string, unknown> | null {
+// One of several shapes told apart by `kind`: exactly the fields of its kind, each as it should be (`also`: and those it may
+// leave out).
+type Shapes = Record<string, (x: unknown) => string | null>;
+// (What says the same is written the same.)
+const inOneForm = (v: unknown): unknown => (Array.isArray(v) ? [...(v as number[])].sort((a, b) => a - b) : isRecord(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
+function shaped<K extends string>(v: unknown, at: string, shapes: Record<K, Shapes>, errors: string[], also: Partial<Record<K, Shapes>> = {}): Record<string, unknown> | null {
   if (!isRecord(v) || !Object.hasOwn(shapes, String(v.kind))) {
     errors.push(`${at}.kind must be one of ${Object.keys(shapes).join(", ")}`);
     return null;
   }
-  const fields = shapes[v.kind as K];
+  const own = shapes[v.kind as K];
+  const fields = { ...own, ...also[v.kind as K] };
   const before = errors.length;
   errors.push(...unknownFields(v, ["kind", ...Object.keys(fields)], at));
   for (const [f, problem] of Object.entries(fields)) {
     const said = problem(v[f]);
     if (said !== null) errors.push(`${at}.${f} ${said}`);
   }
-  return errors.length > before ? null : { kind: v.kind, ...Object.fromEntries(Object.keys(fields).map((f) => [f, Array.isArray(v[f]) ? [...(v[f] as number[])].sort((a, b) => a - b) : v[f]])) };
+  const named = Object.keys(fields).filter((f) => Object.hasOwn(own, f) || !isNothing(v[f]));
+  return errors.length > before ? null : { kind: v.kind, ...Object.fromEntries(named.map((f) => [f, inOneForm(v[f])])) };
 }
 
 export function checkTimeRule(v: unknown, at = "trigger.rule"): Checked<TimeRule> {
   const errors: string[] = [];
-  const rule = shaped(v, at, TIME_FIELDS, errors);
+  const rule = shaped(v, at, TIME_FIELDS, errors, TIME_ALSO);
   return checked(errors, () => rule as TimeRule);
 }
 
@@ -671,11 +722,11 @@ function sourcesOf(v: unknown, errors: string[]): ResponsibilitySource[] {
   return out;
 }
 
-// A mail address, or a Teams conversation's key as Orbit Web names it.
+// A mail address, or the key of a Teams chat as Orbit Web names it (TeamsConversation.key). A channel is read, and never written to.
 const ADDRESS = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
-const CONVERSATION = /^(?:chat|channel):[\x21-\x7e]{1,300}$/;
+const CHAT = /^teams:chat:[\x21-\x7e]{1,229}$/;
 export const isMailRecipient = (v: string): boolean => ADDRESS.test(v);
-export const isTeamsRecipient = (v: string): boolean => CONVERSATION.test(v);
+export const isTeamsRecipient = (v: string): boolean => CHAT.test(v);
 
 export const noResources = (): ResponsibilityResources => ({ repositories: [], mcpServers: [], databases: [], mailboxes: [], teamsAccounts: [], departments: [], recipients: [] });
 
@@ -688,7 +739,7 @@ function resourcesOf(v: unknown, errors: string[]): ResponsibilityResources {
   const of = (k: Exclude<keyof ResponsibilityResources, "recipients">): string[] => ids(v[k] ?? [], `resources.${k}`, L.resourcesOfAKind, errors);
   const to = v.recipients ?? [];
   const recipients = Array.isArray(to) ? to.map((r) => (typeof r === "string" ? (r.includes("@") && !r.includes(":") ? r.trim().toLowerCase() : r.trim()) : "")) : [];
-  if (!Array.isArray(to) || to.length > L.recipients || !recipients.every((r) => isMailRecipient(r) || isTeamsRecipient(r))) errors.push(`resources.recipients must be at most ${L.recipients} mail addresses or Teams conversations`);
+  if (!Array.isArray(to) || to.length > L.recipients || !recipients.every((r) => isMailRecipient(r) || isTeamsRecipient(r))) errors.push(`resources.recipients must be at most ${L.recipients} mail addresses or Teams chats`);
   return { repositories: of("repositories"), mcpServers: of("mcpServers"), databases: of("databases"), mailboxes: of("mailboxes"), teamsAccounts: of("teamsAccounts"), departments: of("departments"), recipients: [...new Set(recipients)] };
 }
 
@@ -753,7 +804,7 @@ function agreement(d: ResponsibilityDocument, errors: string[]): void {
     ["email.send", r.mailboxes.length > 0 && r.recipients.some(isMailRecipient), "email.send needs a mailbox in resources.mailboxes and a mail address in resources.recipients"],
     ["teams.read", r.teamsAccounts.length > 0, "resources.teamsAccounts must name a Teams account for teams.read"],
     ["work.delegate", r.departments.length > 0, "resources.departments must name a department for work.delegate"],
-    ["teams.send", r.teamsAccounts.length > 0 && r.recipients.some(isTeamsRecipient), "teams.send needs an account in resources.teamsAccounts and a conversation in resources.recipients"],
+    ["teams.send", r.teamsAccounts.length > 0 && r.recipients.some(isTeamsRecipient), "teams.send needs an account in resources.teamsAccounts and a chat in resources.recipients"],
   ];
   for (const [action, there, said] of needs) if (actions.includes(action) && !there) errors.push(said);
 }

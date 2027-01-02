@@ -1,6 +1,6 @@
 // CONVERSATION RUNS (Execution, ADR 0062): one bounded inference of an employee with no tool -- the CEO answering in CEO
 // Chat, or (0.9.0, ADR 0067) preparing the plan of its owner's day; or (0.9.1, ADR 0069) any employee, asked what something
-// is that one of its responsibilities found. Requested by the context it is for, admitted by the same pass as the attempts
+// is that one of its responsibilities found, or what its owner's words say it is to look after. Requested by the context it is for, admitted by the same pass as the attempts
 // (admission.service.ts), driven by the process its lease names, and released once its process is gone. Every write is held
 // to the state it moves from, so two processes never both drive one.
 import { Inject, Injectable } from "@nestjs/common";
@@ -9,6 +9,11 @@ import { randomUUID } from "node:crypto";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 
 export type ConversationRunState = "requested" | "waiting" | "starting" | "running" | "succeeded" | "failed" | "interrupted" | "cancelled";
+
+// (0.9.1) An employee is at one thing at a time, and a run without tools is one -- but for one in which its AI reads what its
+// owner wrote it is to look after: that is no work of its own, so it waits for none and nothing waits for it. (`c`: the table,
+// as a query calls it.)
+export const keepsBusy = (c: string): string => `${c}.purpose <> 'draft'`;
 
 export const LIVE_CONVERSATION_STATES: readonly ConversationRunState[] = ["starting", "running"];
 export const PENDING_CONVERSATION_STATES: readonly ConversationRunState[] = ["requested", "waiting"];
@@ -115,9 +120,9 @@ export class ConversationRunRepository {
     return (await this.db.query("SELECT * FROM workforce.conversation_runs WHERE state IN ('requested', 'waiting') AND stop_requested IS NOT NULL ORDER BY waiting_since, id LIMIT 100")).map(conversationRunOf);
   }
 
-  // The live one of an employee (starting or running), if any.
+  // The live one an employee is at (starting or running), if any.
   async liveOfEmployee(orbitId: string, employeeId: string): Promise<ConversationRunRecord | null> {
-    const row = await this.db.one("SELECT * FROM workforce.conversation_runs WHERE account_id = $1 AND employee_id = $2 AND state IN ('starting', 'running') LIMIT 1", [orbitId, employeeId]);
+    const row = await this.db.one(`SELECT * FROM workforce.conversation_runs c WHERE c.account_id = $1 AND c.employee_id = $2 AND c.state IN ('starting', 'running') AND ${keepsBusy("c")} LIMIT 1`, [orbitId, employeeId]);
     return row === null ? null : conversationRunOf(row);
   }
 

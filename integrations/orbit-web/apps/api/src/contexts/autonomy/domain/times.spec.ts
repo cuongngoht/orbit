@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { TimeRule } from "@orbit-web/contracts";
-import { nextDues } from "./times.js";
+import { asksBeyond, nextDues } from "./times.js";
 import type { WorkingTime } from "./working-time.js";
 
 const HANOI: WorkingTime = { timezone: "Asia/Ho_Chi_Minh", workingDays: [1, 2, 3, 4, 5], workingHours: { from: "08:00", until: "18:00" }, quietHours: null, daysOff: [] };
@@ -46,6 +46,33 @@ describe("when a time comes", () => {
     assert.deepEqual(comes({ kind: "hourly", minute: 45 }, HANOI, { after: "2027-01-01T09:46:00Z" }), ["2027-01-01T10:45Z", "2027-01-04T01:45Z", "2027-01-04T02:45Z"]);
     assert.deepEqual(comes({ kind: "every", minutes: 1440 }), [], "only at midnight, which is not in its hours");
     assert.equal(comes({ kind: "every", minutes: 5 }, PARIS, { count: 288 }).at(-1), "2027-01-02T02:00Z");
+  });
+
+  test("within days and hours of its own as well, counted from where they begin", () => {
+    const day = { from: "08:00", until: "17:00" };
+    // Friday 16:20 in Hanoi, and then Monday.
+    assert.deepEqual(comes({ kind: "every", minutes: 30, hours: day }, HANOI, { after: "2027-01-01T09:20:00Z" }), ["2027-01-01T09:30Z", "2027-01-04T01:00Z", "2027-01-04T01:30Z"]);
+    assert.deepEqual(comes({ kind: "every", minutes: 45, hours: { from: "10:00", until: "12:00" } }, HANOI, { count: 4 }), ["2027-01-01T03:00Z", "2027-01-01T03:45Z", "2027-01-01T04:30Z", "2027-01-04T03:00Z"]);
+    assert.deepEqual(comes({ kind: "every", minutes: 60, hours: { from: "06:30", until: "20:00" } }, HANOI, { after: "2027-01-03T00:00:00Z", count: 2 }), ["2027-01-04T01:30Z", "2027-01-04T02:30Z"], "never outside its employee's");
+    assert.deepEqual(comes({ kind: "hourly", minute: 15, hours: { from: "08:00", until: "10:00" }, days: [2] }), ["2027-01-05T01:15Z", "2027-01-05T02:15Z", "2027-01-12T01:15Z"]);
+    assert.deepEqual(comes({ kind: "every", minutes: 240, days: [3] }, HANOI), ["2027-01-06T01:00Z", "2027-01-06T05:00Z", "2027-01-06T09:00Z"]);
+    assert.deepEqual(comes({ kind: "every", minutes: 30, days: [6, 7] }), [], "on days it never works");
+    // 09:00 in Paris is 15:00 in Hanoi.
+    assert.deepEqual(comes({ kind: "every", minutes: 60, hours: { from: "09:00", until: "11:00" } }, HANOI, { zone: "Europe/Paris" }), ["2027-01-01T08:00Z", "2027-01-01T09:00Z", "2027-01-04T08:00Z"]);
+    // A window over midnight is of the day it begins on.
+    assert.deepEqual(comes({ kind: "every", minutes: 240, hours: { from: "23:00", until: "05:00" }, days: [1] }, NIGHT), ["2027-01-04T16:00Z", "2027-01-04T20:00Z", "2027-01-11T16:00Z"]);
+  });
+
+  test("whether it asks for times its employee does not work at", () => {
+    const beyond = (rule: TimeRule, t = HANOI, zone: string | null = null): boolean => asksBeyond(rule, zone, t, NOW);
+    const hours = { from: "08:00", until: "17:00" };
+    assert.deepEqual([{ kind: "every", minutes: 30 }, { kind: "every", minutes: 30, hours }, { kind: "every", minutes: 30, hours, days: [1, 5] }, { kind: "hourly", minute: 5, days: [2] }, { kind: "daily", at: "09:00" }, { kind: "weekdays", days: [1, 2], at: "17:59" }, { kind: "working_days", at: "08:00" }].filter((r) => beyond(r as TimeRule)), []);
+    assert.deepEqual([{ kind: "once", on: "2027-01-02", at: "06:00" }, { kind: "monthly", day: 2, at: "06:00" }, { kind: "day_begins", after: 700 }].filter((r) => beyond(r as TimeRule)), [], "a day that is kept even so, and its employee's own day");
+    assert.deepEqual([{ kind: "every", minutes: 30, days: [5, 6] }, { kind: "every", minutes: 30, hours: { from: "07:00", until: "17:00" } }, { kind: "hourly", minute: 5, hours: { from: "17:00", until: "19:00" } }, { kind: "daily", at: "07:00" }, { kind: "daily", at: "18:00" }, { kind: "weekdays", days: [5, 6], at: "09:00" }].filter((r) => !beyond(r as TimeRule)), []);
+    assert.equal(beyond({ kind: "every", minutes: 30, hours }, { ...HANOI, quietHours: { from: "12:00", until: "13:00" } }), true, "its quiet hour is in between");
+    assert.equal(beyond({ kind: "every", minutes: 30, hours }, { ...HANOI, daysOff: ["2027-01-04"] }), false, "a day off is no plan of anybody's");
+    assert.equal(beyond({ kind: "every", minutes: 30, hours }, HANOI, "America/New_York"), true, "those hours are its night");
+    assert.equal(beyond({ kind: "every", minutes: 30, hours: { from: "23:00", until: "05:00" } }, NIGHT), false);
   });
 
   test("its employee's own day: when it begins and when it ends", () => {

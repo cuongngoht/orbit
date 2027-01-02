@@ -50,7 +50,7 @@ import { systemActor } from "../../shared/application/commands.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { classNow, decideAdmissions, resolveMaxAuthorized, WAITED_LONG_HOURS, within, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "../domain/admission.js";
 import { keptFrom, leastMinutes, lessKept, together, type ConnectionLoad, type OwnRun, type OwnTerms } from "../domain/own-work.js";
-import { ConversationRunRepository, conversationRunOf, type ConversationRunRecord } from "../infrastructure/conversation-runs.repository.js";
+import { ConversationRunRepository, conversationRunOf, keepsBusy, type ConversationRunRecord } from "../infrastructure/conversation-runs.repository.js";
 import { isApart, isOwnWork, OwnWorkReader, type ConnectionUseNow } from "../infrastructure/own-work.reader.js";
 import { OWN_WORK_ROOM, type OwnWorkRoom, type OwnWorkWaiting } from "./own-work-room.port.js";
 import { ResourcesService, SYSTEM_ACCOUNT } from "./resources.service.js";
@@ -287,14 +287,15 @@ export class AdmissionService {
   }
 
   // A conversation run needs its runtime's model plane alone: it has no tool plane and no scratch. Its class is what it is for:
-  // a person who waits in CEO Chat is never held for reviews, and a plan of the day is.
+  // a person who waits in CEO Chat is never held for reviews, and a plan of the day is. One that keeps nobody busy is no
+  // reason for anything else of its employee's to wait.
   private answerOf(run: ConversationRunRecord, own: OwnWorkNow): Candidate {
     const { runtime, connectionId } = run.requested;
     const mp = this.resources.modelPlane(runtime);
     const minutes = this.room?.questionMinutes ?? 0;
     const asOwn: OwnRun | null = run.purpose === "triage" && own.terms.has(run.orbitId) ? { minutes, least: minutes, critical: run.critical, from: own.from.get(run.id) ?? [] } : null;
     return {
-      runId: run.id, orbitId: run.orbitId, priority: run.priority, waitingSince: run.waitingSince, demand: { cpuMillis: mp.cpuMillis, memoryMiB: mp.memoryMiB, scratchMiB: 0 }, employeeId: run.employeeId,
+      runId: run.id, orbitId: run.orbitId, priority: run.priority, waitingSince: run.waitingSince, demand: { cpuMillis: mp.cpuMillis, memoryMiB: mp.memoryMiB, scratchMiB: 0 }, ...(run.purpose === "draft" ? {} : { employeeId: run.employeeId }),
       schedulingClass: conversationClassOf(run.purpose, run.critical), connectionId: own.connectionOf(run.orbitId, runtime, connectionId), own: asOwn,
     };
   }
@@ -338,13 +339,13 @@ export class AdmissionService {
   }
 
   // The conversation runs waiting to start (one asked to stop is its caller's to end, not a candidate), each said busy
-  // when a run of its employee is live now -- for an answer to a person, one that somebody gave it. Of the accounts whose chains
-  // the pass holds only.
+  // when a run of its employee is live now -- for an answer to a person, one that somebody gave it. (What keeps nobody busy
+  // waits for nobody: keepsBusy.) Of the accounts whose chains the pass holds only.
   private async pendingConversations(accounts: readonly string[]): Promise<PendingConversation[]> {
     const rows = await this.db.query(
       `SELECT c.*,
-              (EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = c.account_id AND o.employee_id = c.employee_id AND o.state IN ('starting', 'running', 'unknown') AND NOT (c.purpose = 'answer' AND ${isApart("o")}))
-               OR EXISTS (SELECT 1 FROM workforce.conversation_runs o WHERE o.account_id = c.account_id AND o.employee_id = c.employee_id AND o.id <> c.id AND o.state IN ('starting', 'running'))) AS busy
+              ${keepsBusy("c")} AND (EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = c.account_id AND o.employee_id = c.employee_id AND o.state IN ('starting', 'running', 'unknown') AND NOT (c.purpose = 'answer' AND ${isApart("o")}))
+               OR EXISTS (SELECT 1 FROM workforce.conversation_runs o WHERE o.account_id = c.account_id AND o.employee_id = c.employee_id AND o.id <> c.id AND o.state IN ('starting', 'running') AND ${keepsBusy("o")})) AS busy
        FROM workforce.conversation_runs c
        WHERE c.state IN ('requested', 'waiting') AND c.stop_requested IS NULL AND c.account_id = ANY($1::uuid[])
        ORDER BY c.waiting_since, c.id LIMIT 500 FOR UPDATE OF c SKIP LOCKED`,
@@ -411,7 +412,7 @@ export class AdmissionService {
        -- CEO Chat -- has ended; and one started attempt per assignment (one_started_run): a new attempt waits until its
        -- own previous one, still stopping, has ended.
        CROSS JOIN LATERAL (SELECT (EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = r.account_id AND o.employee_id = r.employee_id AND o.id <> r.id AND o.state IN ('starting', 'running', 'unknown'))
-               OR EXISTS (SELECT 1 FROM workforce.conversation_runs c WHERE c.account_id = r.account_id AND c.employee_id = r.employee_id AND c.state IN ('starting', 'running'))
+               OR EXISTS (SELECT 1 FROM workforce.conversation_runs c WHERE c.account_id = r.account_id AND c.employee_id = r.employee_id AND c.state IN ('starting', 'running') AND ${keepsBusy("c")})
                OR EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = r.account_id AND o.assignment_id = r.assignment_id AND o.id <> r.id AND o.state IN ('starting', 'running', 'unknown'))) AS busy) b
        -- Its employee's accepted work reached the desk (0.8.2): none is kept for the owner, none is being published (a
        -- claim the desk has not answered), and its latest accepted assignment has a publication (publications follow the
@@ -483,7 +484,7 @@ export class AdmissionService {
          AND CASE WHEN l.state = 'WAITING_FOR_SUBORDINATES' THEN pr.id IS NULL
                   ELSE pr.id IS NOT NULL AND pr.state <> 'unschedulable' AND pr.stop_requested IS NULL AND pr.scheduling_class = ANY($2::text[]) END
          AND NOT EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = l.account_id AND (o.employee_id = l.employee_id OR o.assignment_id = l.id) AND o.state IN ('starting', 'running', 'unknown'))
-         AND NOT EXISTS (SELECT 1 FROM workforce.conversation_runs c WHERE c.account_id = l.account_id AND c.employee_id = l.employee_id AND c.state IN ('starting', 'running'))
+         AND NOT EXISTS (SELECT 1 FROM workforce.conversation_runs c WHERE c.account_id = l.account_id AND c.employee_id = l.employee_id AND c.state IN ('starting', 'running') AND ${keepsBusy("c")})
          AND (l.apart OR NOT ($1::boolean AND EXISTS (SELECT 1 FROM workforce.desk_publications k WHERE k.account_id = l.account_id AND k.employee_id = l.employee_id AND k.state = 'kept')))
        ORDER BY l.account_id, l.id LIMIT 500`,
       [this.provider !== null, [...REVIEW_CLASSES]],

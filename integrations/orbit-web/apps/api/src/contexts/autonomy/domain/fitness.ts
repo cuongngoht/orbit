@@ -9,12 +9,15 @@
 //   A WARNING   it could, with something less or later than it says: its employee is off, a source is paused, an action is
 //               denied by the policy, or beyond its employee's mode.
 import {
-  ACCESS_CONNECTOR_LABELS, heardFrom, isOutsideAction, MAX_MISSION_REPOSITORIES, modeReaches, STANDING_FROM,
+  ACCESS_CONNECTOR_LABELS, heardFrom, isOutsideAction, MAX_MISSION_REPOSITORIES, modeReaches, ORBIT_REACH_TEXT, RESPONSIBILITY_ACTION_TEXT, STANDING_FROM, WORK_TYPE_TEXT,
   type AutonomyMode, type AutonomySettings, type DependencyKind, type EventSourceKind, type EventSourceState, type FindingOrigin, type NoAutonomyReason, type OrbitReach, type RepositorySource, type ResponsibilityAction,
-  type ResponsibilityDependency, type ResponsibilityDocument, type ResponsibilityProblem, type ResponsibilityResources, type TimeRule,
+  type ResponsibilityDependency, type ResponsibilityDocument, type ResponsibilityProblem, type ResponsibilityResources, type TimeRule, type WorkType,
 } from "@orbit-web/contracts";
 import type { Effect } from "@orbit-web/governance-core";
-import { nextDues } from "./times.js";
+import { asksFirst } from "./evaluation.js";
+import { neverFinds } from "./finds.js";
+import { asksBeyond, nextDues } from "./times.js";
+import { inWords } from "./working-time.js";
 
 export interface Held {
   id: string;
@@ -76,6 +79,8 @@ export interface Fitness {
   uses: ResponsibilityDependency[];
   problems: ResponsibilityProblem[];
   warnings: ResponsibilityProblem[];
+  // What is in nobody's way, and waits for somebody's approval each time.
+  approvals: ResponsibilityProblem[];
   // When it would look next, the first few times.
   next: string[];
 }
@@ -83,7 +88,8 @@ export interface Fitness {
 const NEVER_STARTS = "never_starts";
 // What stops a piece of its work from being done, whatever it watches and whenever it looks: all that matters to one a person
 // has run now. (That has the room what they give has.)
-export const isOfWork = (p: ResponsibilityProblem): boolean => !p.at.startsWith("trigger") && !p.at.startsWith("sources") && p.code !== NEVER_STARTS;
+const OF_LOOKING = ["trigger", "sources", "workTypes", "conditions"];
+export const isOfWork = (p: ResponsibilityProblem): boolean => !OF_LOOKING.some((at) => p.at.startsWith(at)) && p.code !== NEVER_STARTS;
 
 interface Wrong {
   state: "missing" | "wanting";
@@ -100,6 +106,7 @@ class Findings implements Fitness {
   readonly uses: ResponsibilityDependency[] = [];
   readonly problems: ResponsibilityProblem[] = [];
   readonly warnings: ResponsibilityProblem[] = [];
+  readonly approvals: ResponsibilityProblem[] = [];
   next: string[] = [];
 
   says(at: string, w: Wrong): void {
@@ -138,7 +145,6 @@ function whose(d: ResponsibilityDocument, s: Surroundings, f: Findings): void {
 
 const ORIGINS: Record<EventSourceKind, FindingOrigin | null> = { github: "github", azure_devops: "azure_devops", generic_webhook: "generic_webhook", email: "email", microsoft_teams: "microsoft_teams", internal: null };
 const PROVIDER: Partial<Record<EventSourceKind, RepositorySource>> = { github: "github", azure_devops: "azure" };
-const REACH_WORDS: Record<OrbitReach, string> = { own: "its own work", team: "the work of whoever it manages", department: "its department's work", company: "the whole company's work" };
 const reaches = (role: Surroundings["employee"]["role"], reach: OrbitReach): boolean => reach === "own" || (reach === "company" ? role === "ceo" : reach === "department" ? role === "manager" : role !== null);
 
 // One of the company's repositories it names, as its employee holds it (`of`: a source that only knows one provider's).
@@ -158,7 +164,7 @@ function watches(d: ResponsibilityDocument, s: Surroundings, f: Findings): void 
     if (x.kind === "orbit") {
       heard.add("orbit");
       const wrong = reaches(s.employee.role, x.reach) ? null : missing("reach_too_wide", `${s.employee.name} does not lead that far: it can watch its own work${s.employee.role === null ? "" : s.employee.role === "ceo" ? ", and the whole company's" : ", and its department's"}.`);
-      return f.rests("orbit", null, "Orbit Web", at, wrong, `It watches ${REACH_WORDS[x.reach]}.`);
+      return f.rests("orbit", null, "Orbit Web", at, wrong, `It watches ${ORBIT_REACH_TEXT[x.reach]}.`);
     }
     for (const id of x.repositories) repository(id, `${at}.repositories`, s, f, x.kind === "today" ? null : (PROVIDER[s.sources.find((w) => w.id === x.sourceId)?.kind ?? "internal"] ?? null));
     if (x.kind === "today") {
@@ -171,9 +177,25 @@ function watches(d: ResponsibilityDocument, s: Surroundings, f: Findings): void 
     if (origin !== null) heard.add(origin);
     f.rests("event_source", w.id, w.name, at, sourceWrong(w, x.repositories.length > 0), "It hears what comes in there.");
   });
+  finds(d, s, f, heard);
   const deaf = d.trigger.kind === "event" ? d.trigger.events.filter((e) => !heardFrom(e).some((o) => heard.has(o))) : [];
   for (const e of deaf) f.says("trigger.events", missing("never_heard", `None of its sources can tell ${e}.`));
   if (d.trigger.kind === "condition" && !STANDING_FROM[d.trigger.condition.kind].some((o) => heard.has(o))) f.says("trigger.condition", missing("never_heard", `None of its sources can tell ${d.trigger.condition.kind}.`));
+}
+
+const CALLED: Record<FindingOrigin, string> = { github: "GitHub", azure_devops: "Azure DevOps", generic_webhook: "that system", email: "a mailbox", microsoft_teams: "Teams", today: "your Orbit Today", orbit: "Orbit Web" };
+const AN_ISSUE: readonly WorkType[] = ["bug", "task", "user_story"];
+
+// Whether it could ever find anything, by what its sources tell of at all.
+function finds(d: ResponsibilityDocument, s: Surroundings, f: Findings, heard: ReadonlySet<FindingOrigin>): void {
+  const today = d.sources.flatMap((x) => (x.kind === "today" ? x.repositories : [])).flatMap((id) => s.held.repositories.find((r) => r.id === id)?.source ?? []);
+  const never = neverFinds(d, [...heard].map((origin) => ({ origin, at: [...new Set(today)] })));
+  if (never === null) return;
+  const where = [...heard].map((o) => CALLED[o]).join(" and ");
+  if (never.of === "field") return f.says("conditions", missing("never_said", `Of what it looks for, nothing there says "${never.field}" (${where}): that condition never holds, and it would find nothing. Take it out, or have it watch something that says it.`));
+  const github = (heard.has("github") || today.includes("github")) && never.types.some((t) => AN_ISSUE.includes(t));
+  const types = never.types.map((t) => WORK_TYPE_TEXT[t]).join(", ");
+  f.says("workTypes", missing("never_of_type", `It is about ${types}, and what it waits for is never one of those (${where}): it would find nothing.${github ? " On GitHub everything is an issue: name issues, and tell them apart by a label." : ""}`));
 }
 
 function sourceWrong(w: Watched, named: boolean): Wrong | null {
@@ -254,6 +276,14 @@ function actions(d: ResponsibilityDocument, s: Surroundings, f: Findings): void 
   }
 }
 
+// Who is asked before its work begins, and before which of its acts. (What its mode does not reach is not asked about.)
+function asked(d: ResponsibilityDocument, s: Surroundings, f: Findings): void {
+  const { mode } = s.settings;
+  const first = s.policy.begins === "require_approval" ? { code: "policy_asks", words: "Each piece of its work waits for your approval before it begins: the account's policy asks for one." } : mode === "observe" ? null : asksFirst(d, s.settings);
+  if (first !== null) f.approvals.push({ at: "askBeforeStart", ...first });
+  for (const a of d.actions) if (s.policy.actions.get(a) === "require_approval" && (!isOutsideAction(a) || modeReaches(mode, a))) f.approvals.push({ at: "actions", code: "action_asks", words: `Each time it is to ${RESPONSIBILITY_ACTION_TEXT[a]}, that waits for your approval.` });
+}
+
 const CANNOT_REVIEW: Record<NoAutonomyReason, string> = { assistant: "is a temporary assistant", factory: "works for the Software Factory", left: "no longer works here" };
 
 function checkedBy(d: ResponsibilityDocument, s: Surroundings, f: Findings): void {
@@ -280,7 +310,10 @@ function when(d: ResponsibilityDocument, s: Surroundings, f: Findings): void {
   const from = Math.max(s.now, s.settings.effectiveFrom === null ? 0 : Date.parse(s.settings.effectiveFrom));
   const until = earliest(d.expiry.at, s.settings.expiresAt);
   f.next = nextDues(rule, d.trigger.kind === "time" ? d.trigger.timezone : null, s.settings, from, NEXT).filter((t) => t.at < until).map((t) => new Date(t.at).toISOString());
-  if (f.next.length === 0) f.says("trigger.rule", missing("never_comes", "Its time never comes: not in its employee's working hours, or not before one of them ends."));
+  if (f.next.length === 0) return f.says("trigger.rule", missing("never_comes", "Its time never comes: not in its employee's working hours, or not before one of them ends."));
+  if (d.trigger.kind !== "time" || !asksBeyond(rule, d.trigger.timezone, s.settings, s.now)) return;
+  const then = rule.kind === "every" || rule.kind === "hourly" ? "nothing is looked at then" : "what comes before those hours comes when they begin, and what comes after them does not come";
+  f.says("trigger.rule", wanting("outside_its_hours", `It asks for times when ${s.employee.name} does not work: ${then}. ${s.employee.name} works ${inWords(s.settings)}.`));
 }
 
 export function fitnessOf(d: ResponsibilityDocument, s: Surroundings): Fitness {
@@ -290,7 +323,8 @@ export function fitnessOf(d: ResponsibilityDocument, s: Surroundings): Fitness {
   resources(d, s, f);
   gives(d, s, f);
   actions(d, s, f);
+  asked(d, s, f);
   checkedBy(d, s, f);
   when(d, s, f);
-  return { uses: f.uses, problems: f.problems, warnings: f.warnings, next: f.next };
+  return { uses: f.uses, problems: f.problems, warnings: f.warnings, approvals: f.approvals, next: f.next };
 }

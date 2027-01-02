@@ -286,8 +286,9 @@ back, in the order admission says it (`execution/domain/admission.ts`):
   Compute & storage, raises it; the owner can lower the budget there, and the operator can set it
   (`governance.js budget set`), never above the host.
 - **One run of an employee at a time** (and a lead holds itself while its team works), and the dependencies a lead
-  declares. One exception since 0.9.1: an answer in CEO Chat does not wait for an attempt at work the CEO began by
-  themselves.
+  declares. Two exceptions since 0.9.1: an answer in CEO Chat does not wait for an attempt at work the CEO began by
+  themselves; and an employee's AI that reads what somebody wrote they are to look after
+  ([in somebody's own words](0.9.1-architecture.md#in-somebodys-own-words)) waits for none of their work, and holds none up.
 - **Work an employee began by itself (0.9.1)** has all of this to fit into, and then its own: a share of the budget and of
   the server that all such work has together, room beside it for an answer to a person, its minutes of a day, and its AI
   connection (`own_share`, `own_last_room`, `own_storage`, `own_minutes`, `connection_busy`, `connection_limited`;

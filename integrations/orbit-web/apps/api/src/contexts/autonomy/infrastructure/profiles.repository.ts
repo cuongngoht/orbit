@@ -104,8 +104,9 @@ export class AutonomyProfilesRepository {
   }
 
   // Every department of this company that has employees or may have them again, by name.
-  async departments(orbitId: string): Promise<{ id: string; name: string }[]> {
-    return (await this.db.query("SELECT id, name FROM workforce.departments WHERE account_id = $1 AND archived_at IS NULL ORDER BY position, name, id", [orbitId])).map((r) => ({ id: s(r.id), name: s(r.name) }));
+  async departments(orbitId: string): Promise<{ id: string; name: string; factory: boolean }[]> {
+    const rows = await this.db.query("SELECT id, name, system_kind IS NOT NULL AS factory FROM workforce.departments WHERE account_id = $1 AND archived_at IS NULL ORDER BY position, name, id", [orbitId]);
+    return rows.map((r) => ({ id: s(r.id), name: s(r.name), factory: r.factory === true }));
   }
 
   // Of these, the departments that are there, whichever they are.

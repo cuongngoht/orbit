@@ -14,6 +14,7 @@
 //   decisions      the newest open owner decision on each held assignment (notices are never one)
 import { NOTICE_KINDS, type AssignmentState, type RunState } from "@orbit-web/contracts";
 import type { Db, Row } from "../../../infra/db/db.js";
+import { keepsBusy } from "../../execution/infrastructure/conversation-runs.repository.js";
 import type { AttemptFacts, ConversationFacts, HeldFacts } from "../domain/operational-status.js";
 
 const sn = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
@@ -80,13 +81,13 @@ export function attemptOf(r: Row): AttemptFacts | null {
   };
 }
 
-// Each employee's run without tools not ended yet: a live one first, else the oldest answer waiting.
+// Each employee's run without tools not ended yet, of those they are at: a live one first, else the oldest answer waiting.
 export async function conversations(db: Db, orbitId: string, only: string | null): Promise<Map<string, ConversationFacts>> {
   const rows = await db.query(
     `SELECT DISTINCT ON (employee_id) employee_id, id, state, waiting_reason, purpose = 'triage' AS reading,
             CASE WHEN state IN ('starting', 'running') THEN COALESCE(started_at, reserved_at, waiting_since) ELSE waiting_since END AS since
-     FROM workforce.conversation_runs
-     WHERE account_id = $1 AND state IN ('requested', 'waiting', 'starting', 'running') AND ($2::uuid IS NULL OR employee_id = $2::uuid)
+     FROM workforce.conversation_runs c
+     WHERE account_id = $1 AND state IN ('requested', 'waiting', 'starting', 'running') AND ($2::uuid IS NULL OR employee_id = $2::uuid) AND ${keepsBusy("c")}
        AND (purpose <> 'triage' OR state IN ('starting', 'running'))
      ORDER BY employee_id, (state IN ('starting', 'running')) DESC, waiting_since, id`,
     [orbitId, only],

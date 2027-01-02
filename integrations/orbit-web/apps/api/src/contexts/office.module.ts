@@ -281,6 +281,7 @@ import { CompanyAutonomyService } from "./autonomy/application/company-autonomy.
 import { CompanyUse } from "./autonomy/application/company-use.js";
 import { EmployeeAutonomyService } from "./autonomy/application/employee-autonomy.service.js";
 import { EmployeePolicy } from "./autonomy/application/employee-policy.js";
+import { DraftRunner } from "./autonomy/application/draft-runner.js";
 import { Duties } from "./autonomy/application/duties.js";
 import { Failures } from "./autonomy/application/failures.js";
 import { FoundResults } from "./autonomy/application/found-results.js";
@@ -305,6 +306,7 @@ import { Chains } from "./autonomy/application/chains.js";
 import { AutonomyQueues } from "./autonomy/application/queue.js";
 import { ReadingRunner } from "./autonomy/application/reading-runner.js";
 import { ResponsibilitiesService } from "./autonomy/application/responsibilities.service.js";
+import { ResponsibilityDrafts } from "./autonomy/application/responsibility-drafts.service.js";
 import { ResponsibilityViews } from "./autonomy/application/responsibility-views.js";
 import { Room } from "./autonomy/application/room.js";
 import { RunOnce } from "./autonomy/application/run-once.service.js";
@@ -315,6 +317,7 @@ import { Turns } from "./autonomy/application/turns.js";
 import { AutonomyWakes } from "./autonomy/application/wakes.consumer.js";
 import { Watching } from "./autonomy/application/watching.js";
 import { WebhookEvents } from "./autonomy/application/webhook-events.js";
+import { WhatIsHere } from "./autonomy/application/what-is-here.js";
 import { WORK_SOURCES, type WorkSource } from "./autonomy/application/work-sources.js";
 import { WorkStarts } from "./autonomy/application/work-starts.js";
 import { AutonomyReader } from "./autonomy/infrastructure/autonomy.reader.js";
@@ -322,6 +325,7 @@ import { InHandReader } from "./autonomy/infrastructure/in-hand.reader.js";
 import { ChainReader } from "./autonomy/infrastructure/chain.reader.js";
 import { ClaimsRepository } from "./autonomy/infrastructure/claims.repository.js";
 import { CompanySettingsRepository } from "./autonomy/infrastructure/company-settings.repository.js";
+import { DraftsRepository } from "./autonomy/infrastructure/drafts.repository.js";
 import { ExistingWorkReader } from "./autonomy/infrastructure/existing-work.reader.js";
 import { MomentsRepository } from "./autonomy/infrastructure/moments.repository.js";
 import { OccurrencesRepository } from "./autonomy/infrastructure/occurrences.repository.js";
@@ -339,6 +343,7 @@ import { CompanyAutonomyController } from "./autonomy/presentation/company-auton
 import { EmployeeAutonomyController } from "./autonomy/presentation/employee-autonomy.controller.js";
 import { OccurrencesController } from "./autonomy/presentation/occurrences.controller.js";
 import { EmployeeResponsibilitiesController, ResponsibilitiesController } from "./autonomy/presentation/responsibilities.controller.js";
+import { EmployeeDraftsController, ResponsibilityDraftsController } from "./autonomy/presentation/responsibility-drafts.controller.js";
 import { ReviewStanding } from "./pull-reviews/application/review-standing.js";
 import { ReviewAccess } from "./pull-reviews/application/review-access.js";
 import { ReviewChecks } from "./pull-reviews/application/review-checks.js";
@@ -630,7 +635,7 @@ const PROVIDERS: Provider[] = [
   { provide: DATABASES_GIVEN, useExisting: OwnWork },
   { provide: TODAY_WRITINGS, useFactory: (...all: TodayWritings[]) => everyWriting(all), inject: [DayKeepings, ReviewRepository, TodayFindings] },
   // Whose a run without tools is, by what it is for.
-  { provide: CONVERSATION_DISPATCH, useFactory: (runs: ConversationRunRepository, answer: TurnRunner, day_plan: DayPlanRunner, triage: ReadingRunner) => new ConversationRouter(runs, { answer, day_plan, triage }), inject: [ConversationRunRepository, TurnRunner, DayPlanRunner, ReadingRunner] },
+  { provide: CONVERSATION_DISPATCH, useFactory: (runs: ConversationRunRepository, answer: TurnRunner, day_plan: DayPlanRunner, triage: ReadingRunner, draft: DraftRunner) => new ConversationRouter(runs, { answer, day_plan, triage, draft }), inject: [ConversationRunRepository, TurnRunner, DayPlanRunner, ReadingRunner, DraftRunner] },
   // employee intelligence (0.8.2): the notes a hand-in takes, what its mission's end makes of them, the grants an
   // attempt used, the notes a person accepted kept in their employee's desk, what an employee recalls of them, their
   // lifecycle sweep, and what the owner inspects and moderates.
@@ -697,6 +702,11 @@ const PROVIDERS: Provider[] = [
   FindingText,
   Asking,
   ReadingRunner,
+  // (what a person says in their own words that an employee is to look after)
+  DraftsRepository,
+  WhatIsHere,
+  DraftRunner,
+  ResponsibilityDrafts,
   CompanyUse,
   OwnRoom,
   CompanyAutonomyService,
@@ -906,7 +916,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, McpServersModule, MicrosoftModule, ProvidersModule, SourcesModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController, CompanyAutonomyController, EmployeeAutonomyController, OccurrencesController, EmployeeResponsibilitiesController, ResponsibilitiesController],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController, CompanyAutonomyController, EmployeeAutonomyController, OccurrencesController, EmployeeDraftsController, ResponsibilityDraftsController, EmployeeResponsibilitiesController, ResponsibilitiesController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],
     };
   }

@@ -37,6 +37,7 @@ import { ResponsibilitiesRepository, scopeOf, type Revised } from "../infrastruc
 import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
 import { digestOf } from "./digest.js";
 import { ResponsibilityFitness } from "./fitness.service.js";
+import { withoutSecrets } from "./no-secrets.js";
 import { OpenFindings, type Since } from "./open-findings.js";
 import { ResponsibilityViews } from "./responsibility-views.js";
 
@@ -88,14 +89,14 @@ export class ResponsibilitiesService {
   // ---- new ones ------------------------------------------------------------------------------------------------------
 
   create(actor: Actor, employeeId: string, body: unknown, key: unknown): Promise<StoredAnswer> {
-    const { document, template } = accepted(checkCreateResponsibility(body));
+    const { document, template } = withoutSecrets(accepted(checkCreateResponsibility(body)));
     return this.make(actor, "create", employeeId, key, { employeeId, document, template }, async (e) => ({ e, document, template, state: "draft", copiedFrom: null }));
   }
 
   // For the same employee, or another one: what it says, as it says it. What whoever gets it cannot reach is in the way of
   // switching it on, and nothing is left out of it for that.
   async duplicate(actor: Actor, id: string, body: unknown, key: unknown): Promise<StoredAnswer> {
-    const asked = accepted(checkDuplicateResponsibility(body));
+    const asked = withoutSecrets(accepted(checkDuplicateResponsibility(body)));
     const from = await this.views.known(actor.command.orbitId, id);
     const to = asked.employeeId ?? from.employeeId;
     return this.make(actor, "duplicate", to, key, { id: from.id, ...asked }, async (e) => {
@@ -141,7 +142,7 @@ export class ResponsibilitiesService {
   // ---- one that is there ---------------------------------------------------------------------------------------------
 
   change(actor: Actor, id: string, body: unknown, expected: number): Promise<ResponsibilityView> {
-    const { document, authorize } = accepted(checkChangeResponsibility(body));
+    const { document, authorize } = withoutSecrets(accepted(checkChangeResponsibility(body)));
     return this.on(actor, "change", id, expected, async (h) => {
       const fields = changedParts(h.r.document, document);
       if (fields.length === 0 && h.r.problems.length === 0) return null;
@@ -208,7 +209,7 @@ export class ResponsibilitiesService {
 
   // What a yes covers stays: a pause is no end of it.
   pause(actor: Actor, id: string, body: unknown, expected: number): Promise<ResponsibilityView> {
-    const asked = accepted(checkPauseAutonomy(body, this.clock.now().getTime()));
+    const asked = withoutSecrets(accepted(checkPauseAutonomy(body, this.clock.now().getTime())));
     return this.on(actor, "pause", id, expected, async (h) => ({ r: await this.keep(h, { ...h.r, state: "paused", pause: { since: h.at, ...asked } }), detail: asked.until === null ? "until somebody resumes it" : `until ${asked.until}` }));
   }
 
@@ -230,7 +231,7 @@ export class ResponsibilitiesService {
   }
 
   handOver(actor: Actor, id: string, body: unknown, expected: number): Promise<ResponsibilityView> {
-    const { employeeId, reason } = accepted(checkHandOverResponsibility(body));
+    const { employeeId, reason } = withoutSecrets(accepted(checkHandOverResponsibility(body)));
     return this.on(actor, "hand over", id, expected, async (h) => {
       const to = await this.views.employee(h.orbitId, employeeId);
       if (to.id === h.e.id) throw conflictWith("same_employee", `${to.name} looks after it already.`);

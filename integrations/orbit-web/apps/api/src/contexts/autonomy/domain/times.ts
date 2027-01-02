@@ -4,14 +4,15 @@
 //   a time of day                       comes at that time on a day its employee works; before its hours, when they begin;
 //                                       after them, not that day
 //   one day, of a month, of a quarter   comes even so: when its employee works next
-//   every few minutes, every hour       within its employee's hours only
+//   every few minutes, every hour       within its employee's hours only -- and, where the rule names days or hours of its own,
+//                                       within those as well, counted from their beginning
 //   the edges of a working day          are its employee's, in its employee's time zone, whatever zone the rule names
 //
 // A time has a NAME (`key`) that says which time it is and not when it was worked out, so what is begun for it is begun
 // once, whoever asks. A local time that the change of the clocks skips comes right after the gap; one it repeats, once.
-import type { TimeRule } from "@orbit-web/contracts";
+import type { TimeRule, TimeWindow } from "@orbit-web/contracts";
 import { addDays, dateIn, instantOf, iso, wallAt, weekday, type Day } from "../../work/domain/schedule.js";
-import { AHEAD_DAYS, spansOn, worksFrom, worksOn, type Span, type WorkingTime } from "./working-time.js";
+import { AHEAD_DAYS, spanOf, spansOn, worksAllOf, worksFrom, worksOn, type Span, type WorkingTime } from "./working-time.js";
 
 export interface Due {
   at: number;
@@ -61,27 +62,35 @@ function ofDay(rule: TimeRule, zone: string, t: WorkingTime, d: Day): Due | null
   return null;
 }
 
-// Every few minutes, counted from each local midnight.
-function everyFrom(zone: string, minutes: number): (from: number) => number {
-  let [begins, ends] = [0, 0];
+type Often = Extract<TimeRule, { kind: "every" | "hourly" }>;
+
+// What a rule that comes again and again keeps to by itself, over a span of time: each of its days, or the hours it names of
+// them, whole.
+function windowsIn({ days, hours }: TimeWindow, zone: string, [from, until]: Span): Span[] {
+  const out: Span[] = [];
+  for (let d = next(dateIn(zone, from), -1); at(zone, d, "00:00") < until; d = next(d)) {
+    if (days === undefined || days.includes(weekday(d.y, d.m, d.d))) out.push(spanOf(zone, d, hours ?? null));
+  }
+  return out.filter(([begins, ends]) => begins < until && ends > from);
+}
+
+// The first of its times at or after a moment: every few minutes from where its window begins, or at one minute of every hour.
+function stepOf(rule: Often, zone: string, [begins]: Span): (from: number) => number {
+  if (rule.kind === "every") return (from) => begins + Math.ceil((from - begins) / (rule.minutes * MINUTE)) * rule.minutes * MINUTE;
   return (from) => {
-    if (from < begins || from >= ends) {
-      const d = dateIn(zone, from);
-      [begins, ends] = [at(zone, d, "00:00"), at(zone, next(d), "00:00")];
-    }
-    return Math.min(begins + Math.ceil((from - begins) / (minutes * MINUTE)) * minutes * MINUTE, ends);
+    const up = Math.ceil(from / MINUTE) * MINUTE;
+    return up + ((rule.minute - new Date(wallAt(zone, up)).getUTCMinutes() + 60) % 60) * MINUTE;
   };
 }
-// At one minute of every hour.
-const hourlyFrom = (zone: string, minute: number) => (from: number): number => {
-  const up = Math.ceil(from / MINUTE) * MINUTE;
-  return up + ((minute - new Date(wallAt(zone, up)).getUTCMinutes() + 60) % 60) * MINUTE;
-};
-function* inHours(t: WorkingTime, after: number, step: (from: number) => number): Generator<Due> {
+
+function* often(rule: Often, zone: string, t: WorkingTime, after: number): Generator<Due> {
   let day = next(dateIn(t.timezone, after), -1);
   for (let i = 0; i < AHEAD_DAYS; i += 1, day = next(day)) {
-    for (const [from, until] of spansOn(t, day)) {
-      for (let when = step(Math.max(from, after + 1)); when < until; when = step(when + 1)) yield { at: when, key: `${new Date(when).toISOString().slice(0, 16)}Z` };
+    for (const works of spansOn(t, day)) {
+      for (const window of windowsIn(rule, zone, works)) {
+        const [step, until] = [stepOf(rule, zone, window), Math.min(works[1], window[1])];
+        for (let when = step(Math.max(works[0], window[0], after + 1)); when < until; when = step(when + 1)) yield { at: when, key: `${new Date(when).toISOString().slice(0, 16)}Z` };
+      }
     }
   }
 }
@@ -90,8 +99,7 @@ function* inHours(t: WorkingTime, after: number, step: (from: number) => number)
 // for: a year and its days off).
 export function* duesAfter(rule: TimeRule, zone: string | null, t: WorkingTime, after: number): Generator<Due> {
   const own = zoneOf(rule, zone, t.timezone);
-  if (rule.kind === "every") return yield* inHours(t, after, everyFrom(own, rule.minutes));
-  if (rule.kind === "hourly") return yield* inHours(t, after, hourlyFrom(own, rule.minute));
+  if (rule.kind === "every" || rule.kind === "hourly") return yield* often(rule, own, t, after);
   if (rule.kind === "once") {
     const [y, m, d] = rule.on.split("-").map(Number) as [number, number, number];
     const when = worksFrom(t, at(own, { y, m, d }, rule.at));
@@ -113,4 +121,21 @@ export function nextDues(rule: TimeRule, zone: string | null, t: WorkingTime, af
     out.push(due);
   }
   return out;
+}
+
+// Whether a rule asks for a time its employee does not work at, in an ordinary week (a day off is no plan of anybody's). What
+// names no days of its own asks for none but its employee's.
+export function asksBeyond(rule: TimeRule, zone: string | null, works: WorkingTime, now: number): boolean {
+  const t = { ...works, daysOff: [] };
+  const own = zoneOf(rule, zone, t.timezone);
+  const week = Array.from({ length: 7 }, (_, i) => next(dateIn(own, now), i));
+  const theirs = (moment: number): boolean => worksOn(t, dateIn(t.timezone, moment));
+  const named = (d: Day, days: readonly number[] | undefined, moment: number): boolean => (days === undefined ? theirs(moment) : days.includes(weekday(d.y, d.m, d.d)));
+  if (rule.kind === "every" || rule.kind === "hourly") {
+    const { days, hours } = rule;
+    if (hours === undefined) return days !== undefined && week.some((d) => named(d, days, 0) && !theirs(at(own, d, "12:00")));
+    return week.map((d) => [d, spanOf(own, d, hours)] as const).some(([d, window]) => named(d, days, window[0]) && !worksAllOf(t, window));
+  }
+  if (rule.kind !== "daily" && rule.kind !== "working_days" && rule.kind !== "weekdays") return false;
+  return week.map((d) => [d, at(own, d, rule.at)] as const).some(([d, moment]) => named(d, rule.kind === "weekdays" ? rule.days : undefined, moment) && !worksAllOf(t, [moment, moment + 1]));
 }

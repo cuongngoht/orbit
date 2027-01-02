@@ -54,8 +54,8 @@ describe("where something is asked for", () => {
       [asked("tool.connector", "mcp:handbook/search"), { of: "mcp_server", slug: "handbook" }],
       [asked("email.read", "email:c1/inbox/sub"), { of: "mailbox", id: "c1", to: [] }],
       [asked("email.send", "email:c1/outbound/o1", { recipients: recipientsParam(["Lan@Example.com"], ["an@example.com"]) }), { of: "mailbox", id: "c1", to: ["lan@example.com", "an@example.com"] }],
-      [asked("teams.read", "teams:t1/chat:19:x@thread.v2"), { of: "teams_account", id: "t1", to: [] }],
-      [asked("teams.send", "teams:t1/chat:19:x@thread.v2"), { of: "teams_account", id: "t1", to: ["chat:19:x@thread.v2"] }],
+      [asked("teams.read", "teams:t1/teams:channel:c1:t2:19:x@thread.tacv2"), { of: "teams_account", id: "t1", to: [] }],
+      [asked("teams.send", "teams:t1/teams:chat:c1:19:x@thread.v2"), { of: "teams_account", id: "t1", to: ["teams:chat:c1:19:x@thread.v2"] }],
       [asked("work.delegate", "tam", { employee: "tam", manager: "mai" }), { of: "colleague", id: "tam" }],
       [asked("performance.read", "department:ops"), { of: "department", id: "ops" }],
     ];

@@ -24,7 +24,7 @@ import { JobQueue } from "../contexts/shared/infrastructure/jobs.js";
 import { AzureAuthService } from "../modules/azure-auth/azure-auth.service.js";
 import { AcceptanceOffice, HCM } from "./acceptance-office.js";
 import { document } from "./autonomy-rows.js";
-import { executiveAnswer, readingRun } from "./executive-fixtures.js";
+import { draftRun, executiveAnswer, readingRun } from "./executive-fixtures.js";
 import type { GitHubRepo } from "./fake-github.js";
 import { program } from "./fake-process.js";
 import { scriptedEmployee } from "./fake-sandbox.js";
@@ -51,6 +51,9 @@ export const report = (over: Partial<ResponsibilityDocument> = {}): Responsibili
 export const aReading = (over: Record<string, unknown> = {}): string =>
   `\`\`\`orbit-reading\n${JSON.stringify({ category: "BUG", actionable: true, summary: "Something is broken.", requiresClarification: false, confidence: 0.9, ...over })}\n\`\`\``;
 
+// What an employee's AI makes of words, as it is asked to say it.
+export const aDraft = (said: Record<string, unknown>): string => `\`\`\`orbit-responsibility\n${JSON.stringify(said)}\n\`\`\``;
+
 export class AutonomyOffice extends AcceptanceOffice {
   // What its employees' AIs were asked about things found, whole, the first first -- and what each answers (null: its CLI
   // fails before it says anything).
@@ -60,6 +63,11 @@ export class AutonomyOffice extends AcceptanceOffice {
   private reading = 0;
   // How many were asked at one time, at most.
   readingAtOnce = 0;
+  // What they were asked to make of somebody's words, whole, the first first -- and what each makes of them (null: its CLI
+  // fails before it says anything).
+  readonly readWords: string[] = [];
+  makes: (question: string) => string | null = () => aDraft({});
+  private slowDraft: Promise<void> = Promise.resolve();
   // What the provider of its employees' AI says instead of doing any of their work (null: it does it).
   refuses: string | null = null;
 
@@ -75,6 +83,17 @@ export class AutonomyOffice extends AcceptanceOffice {
           void c.exited.then(() => (this.reading -= 1));
           if (answer === null) c.exit(1);
           else executiveAnswer(() => answer, { gate: () => this.slow })(c, call);
+        });
+      },
+    });
+    this.fake.on(draftRun, {
+      spawn: (c, call) => {
+        c.onInputClosed(() => {
+          const question = c.written.join("");
+          this.readWords.push(question);
+          const made = this.makes(question);
+          if (made === null) c.exit(1);
+          else executiveAnswer(() => made, { gate: () => this.slowDraft })(c, call);
         });
       },
     });
@@ -99,6 +118,13 @@ export class AutonomyOffice extends AcceptanceOffice {
   readsSlowly(): () => void {
     let go = (): void => undefined;
     this.slow = new Promise<void>((resolve) => (go = resolve));
+    this.staying.push(() => go());
+    return () => go();
+  }
+  // And so does everything that is made of words.
+  draftsSlowly(): () => void {
+    let go = (): void => undefined;
+    this.slowDraft = new Promise<void>((resolve) => (go = resolve));
     this.staying.push(() => go());
     return () => go();
   }
@@ -259,6 +285,7 @@ export class AutonomyOffice extends AcceptanceOffice {
     this.does.clear();
     this.refuses = null;
     this.says = () => aReading();
+    this.makes = () => aDraft({});
     const ids = async (of: string): Promise<string[]> => (await this.h.sql(`SELECT id FROM ${of} ORDER BY id`, [this.an.b.accountId])).map((r) => String(r.id));
     for (const id of await ids("autonomy.responsibilities WHERE account_id = $1 AND state <> 'retired'")) await this.acts(id, "retire");
     await this.delivered();

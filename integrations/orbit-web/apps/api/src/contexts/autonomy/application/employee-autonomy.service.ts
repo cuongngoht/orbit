@@ -37,6 +37,7 @@ import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.r
 import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
 import { EmployeePolicy, NOTHING_HELD } from "./employee-policy.js";
 import { Leads } from "./leads.js";
+import { withoutSecrets } from "./no-secrets.js";
 import { OpenFindings, type Since } from "./open-findings.js";
 
 const VERBS = {
@@ -162,7 +163,7 @@ export class EmployeeAutonomyService {
 
   pause(actor: Actor, employeeId: string, body: unknown, expected: number): Promise<EmployeeAutonomyView> {
     const now = this.clock.now();
-    const asked = accepted(checkPauseAutonomy(body, now.getTime()));
+    const asked = withoutSecrets(accepted(checkPauseAutonomy(body, now.getTime())));
     return this.change(actor, "pause", employeeId, expected, (kept) => {
       if (kept?.enabled !== true) throw conflictWith("invalid_transition", "This employee's autonomy is off: there is nothing to pause.");
       const held = kept.pause !== null && (kept.pause.until === null || Date.parse(kept.pause.until) > now.getTime());

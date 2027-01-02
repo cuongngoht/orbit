@@ -8,6 +8,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { HELD_NEW_WORK_LIMIT, PENDING_REVIEWS_LIMIT, type AssignmentState, type Employment, type HeldNewWork, type InboxKind, type PendingReview, type PendingReviews, type RunPurpose, type RunState } from "@orbit-web/contracts";
 import { Db, type Row } from "../../../infra/db/db.js";
+import { keepsBusy } from "../../execution/infrastructure/conversation-runs.repository.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { leadRunOf, reviewStatusOf, type LeadRun } from "../domain/review-status.js";
 import { assignmentTitle } from "./mission.queries.js";
@@ -78,7 +79,7 @@ export class PendingReviewsQueries {
                  WHERE y.account_id = l.account_id AND y.assignment_id = l.id AND y.state IN ('requested', 'waiting_for_resources', 'unschedulable', 'starting', 'running', 'unknown')) AS lead_runs,
               (l.id IS NOT NULL AND (
                  EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = l.account_id AND o.employee_id = l.employee_id AND o.assignment_id <> l.id AND o.state IN ('starting', 'running', 'unknown'))
-                 OR EXISTS (SELECT 1 FROM workforce.conversation_runs c WHERE c.account_id = l.account_id AND c.employee_id = l.employee_id AND c.state IN ('starting', 'running')))) AS lead_busy
+                 OR EXISTS (SELECT 1 FROM workforce.conversation_runs c WHERE c.account_id = l.account_id AND c.employee_id = l.employee_id AND c.state IN ('starting', 'running') AND ${keepsBusy("c")}))) AS lead_busy
        FROM workforce.assignments p
        JOIN workforce.missions m ON m.account_id = p.account_id AND m.id = p.mission_id
        JOIN workforce.employees pe ON pe.account_id = p.account_id AND pe.id = p.employee_id

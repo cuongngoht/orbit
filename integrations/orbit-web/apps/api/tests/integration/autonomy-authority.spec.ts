@@ -28,6 +28,7 @@ import {
   type ResponsibilityView,
   type RuntimeConnection,
   type StartedEmailSignIn,
+  type TeamsOutboundPage,
 } from "@orbit-web/contracts";
 import type { ActionKind, Rule } from "@orbit-web/governance-core";
 import { EMAIL_PROVIDERS } from "../../src/contexts/email/application/email-provider.port.js";
@@ -39,7 +40,9 @@ import { document } from "../../src/testing/autonomy-rows.js";
 import { FAKE_FOLDERS, FakeEmail } from "../../src/testing/fake-email.js";
 import { program } from "../../src/testing/fake-process.js";
 import type { ToolCaller } from "../../src/testing/fake-sandbox.js";
+import type { TeamsChatRoom } from "../../src/testing/fake-teams.js";
 import { eventually, ghApi, type Harness, type Reply } from "../../src/testing/harness.js";
+import { chatKey, employee } from "../../src/testing/teams-office.js";
 import { codeOf, ifMatch, ok } from "../../src/testing/today-kit.js";
 
 const LIMITS = { concurrentRuns: 1, hourlyRuns: 60, dailyRuns: 200, dailyMinutes: 1440, retryAttempts: 3, revisionCycles: 2 };
@@ -444,6 +447,27 @@ describe("what an employee's own work may do, and for how long", () => {
     }
     await office.delivered();
     assert.deepEqual([comments.length, sent().length], [1, 1]);
+    t.handsIn();
+    await handedIn(mission);
+  });
+
+  test("a message to a Teams chat goes to the one its responsibility names, with the account it names, and to no other (A064)", async () => {
+    const { contoso, microsoft } = office;
+    await office.setUp(an.b, contoso);
+    const account = await office.teams(an.b, an.ms, (await office.teams(an.b, an.ms)).id, false, true);
+    const minh = microsoft.person(contoso, "minh@contoso.example", "Minh Lê");
+    const [shops, board] = ["Shops", "Board"].map((topic) => microsoft.chat("group", [an.ms, minh], { topic })) as [TeamsChatRoom, TeamsChatRoom];
+    const keys = [shops, board].map((c) => chatKey(contoso, c)) as [string, string];
+    await office.give(employee("Tam"), account, keys, { propose: true });
+    const r = await office.looksAfter("Tam", waits("Tell the shops", ["workspace.execute", "teams.read", "teams.send"], on({ teamsAccounts: [account.id], recipients: [keys[0]] })));
+    await office.sweep();
+    const t = working("Tell the shops");
+    const mission = await begins(r);
+    const says = (conversation: string): Promise<Answer> => t.asks("teams_propose_message", { conversation, text: "The shops open at nine." });
+    const [there, elsewhere] = [await says(keys[0]), await says(keys[1])];
+    assert.deepEqual([there.isError, /^Proposed /.test(there.text)], [false, true], there.text);
+    refusedFor(elsewhere, /RESPONSIBILITY_RESOURCE_NOT_NAMED/);
+    assert.deepEqual(ok<TeamsOutboundPage>(await an.b.get("/api/teams/outbound")).items.map((m) => [m.conversation.name, m.state]).sort(), [["Board", "refused"], ["Shops", "awaiting_approval"]]);
     t.handsIn();
     await handedIn(mission);
   });

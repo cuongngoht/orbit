@@ -165,23 +165,22 @@ export class ResponsibilityViews {
   async preview(orbitId: string, id: string, body: unknown): Promise<ResponsibilityPreview> {
     const asked = accepted(checkPreviewResponsibility(body));
     const r = await this.known(orbitId, id);
-    const document = asked.document ?? r.document;
-    const fields = changedParts(r.document, document);
-    const shown = await this.previewOf(orbitId, await this.employee(orbitId, r.employeeId), document, r.id);
-    return { ...shown, change: fields.length === 0 ? null : { material: shown.digest !== r.digest, fields } };
+    return this.previewOf(orbitId, await this.employee(orbitId, r.employeeId), asked.document ?? r.document, r);
   }
 
   // The same of one that is not kept yet.
   async previewNew(orbitId: string, employeeId: string, body: unknown): Promise<ResponsibilityPreview> {
     const { document } = accepted(checkPreviewResponsibility(body));
     if (document === null) throw invalid("document_required", "Send the document to preview: there is none kept yet.");
-    return { ...(await this.previewOf(orbitId, await this.employee(orbitId, employeeId), document, null)), change: null };
+    return this.previewOf(orbitId, await this.employee(orbitId, employeeId), document, null);
   }
 
-  // (`id`: which it is; null: none yet.)
-  private async previewOf(orbitId: string, e: EmployeeOfProfile, d: ResponsibilityDocument, id: string | null): Promise<Omit<ResponsibilityPreview, "change">> {
-    const [{ next, problems, warnings }, shared] = await Promise.all([this.fitness.of(orbitId, e, d, id === null ? 0 : await this.started(orbitId, id)), this.sharedWith(orbitId, e, d, id)]);
-    return { digest: digestOf(e.id, d), grant: { actions: d.actions, resources: d.resources, expiresAt: d.expiry.at }, next, problems, warnings: [...warnings, ...shared] };
+  // What this document would do for an employee. (`r`: what it would change; null: it is a new one.)
+  async previewOf(orbitId: string, e: EmployeeOfProfile, d: ResponsibilityDocument, r: Responsibility | null): Promise<ResponsibilityPreview> {
+    const [{ next, problems, warnings, approvals }, shared] = await Promise.all([this.fitness.of(orbitId, e, d, r === null ? 0 : await this.started(orbitId, r.id)), this.sharedWith(orbitId, e, d, r?.id ?? null)]);
+    const digest = digestOf(e.id, d);
+    const fields = r === null ? [] : changedParts(r.document, d);
+    return { digest, grant: { actions: d.actions, resources: d.resources, expiresAt: d.expiry.at }, next, problems, warnings: [...warnings, ...shared], approvals, change: fields.length === 0 ? null : { material: digest !== r?.digest, fields } };
   }
 
   // Who else looks for the same work in the same place: nobody does it twice, and a person should know that before.

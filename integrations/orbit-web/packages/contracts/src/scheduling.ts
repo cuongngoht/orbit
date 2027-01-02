@@ -51,11 +51,13 @@ export function schedulingClassOf(o: { purpose: RunPurpose; attemptNo: number; o
 
 // WHAT A BOUNDED ANSWER OF AN EMPLOYEE IS FOR (0.9.0): it has no tool and no assignment, so it is no RunPurpose. A person
 // waits in CEO Chat for the CEO's; the plan of a day is prepared by itself, after every review and all work -- and so is
-// (0.9.1) what an employee's AI is asked about something one of their responsibilities found.
-export const CONVERSATION_PURPOSES = ["answer", "day_plan", "triage"] as const;
+// (0.9.1) what an employee's AI is asked about something one of their responsibilities found. And a person waits while it reads
+// what they wrote an employee is to look after (`draft`): that is no work of the employee's, so it waits for none of theirs,
+// and none of theirs waits for it.
+export const CONVERSATION_PURPOSES = ["answer", "day_plan", "triage", "draft"] as const;
 export type ConversationPurpose = (typeof CONVERSATION_PURPOSES)[number];
 
-const CONVERSATION_CLASSES: Record<ConversationPurpose, SchedulingClass> = { answer: "EXISTING_WORK_CONTINUATION", day_plan: "BACKGROUND", triage: "BACKGROUND" };
+const CONVERSATION_CLASSES: Record<ConversationPurpose, SchedulingClass> = { answer: "EXISTING_WORK_CONTINUATION", day_plan: "BACKGROUND", triage: "BACKGROUND", draft: "EXISTING_WORK_CONTINUATION" };
 // (`critical`: it is about something a person marked as critical, and that waits until it is answered.)
 export const conversationClassOf = (purpose: ConversationPurpose, critical = false): SchedulingClass => (critical ? "CRITICAL_INCIDENT" : CONVERSATION_CLASSES[purpose]);
 

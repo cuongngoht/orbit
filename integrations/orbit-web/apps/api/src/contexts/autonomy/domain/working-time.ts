@@ -1,7 +1,7 @@
 // WHEN AN EMPLOYEE WORKS BY ITSELF (pure: every instant is given, none is read). Its working days, less its days off; on
 // those, its hours; and never in its quiet hours. Everything is of its own time zone, over a change of the clocks too: an
 // hour that is skipped is not waited for, and one that comes twice is one span of time.
-import type { AutonomySettings, LocalHours } from "@orbit-web/contracts";
+import { daysInWords, type AutonomySettings, type LocalHours } from "@orbit-web/contracts";
 import { addDays, dateIn, instantOf, iso, wallAt, weekday, type Day } from "../../work/domain/schedule.js";
 
 export type WorkingTime = Pick<AutonomySettings, "timezone" | "workingDays" | "workingHours" | "quietHours" | "daysOff">;
@@ -13,7 +13,8 @@ export const AHEAD_DAYS = 430;
 
 const next = (d: Day, n = 1): Day => addDays(d.y, d.m, d.d, n);
 const at = (zone: string, d: Day, time: string): number => instantOf(zone, { ...d, h: Number(time.slice(0, 2)), mi: Number(time.slice(3, 5)) });
-const spanOf = (zone: string, d: Day, h: LocalHours | null): Span => (h === null ? [at(zone, d, "00:00"), at(zone, next(d), "00:00")] : [at(zone, d, h.from), at(zone, h.until > h.from ? d : next(d), h.until)]);
+// These hours of a local day (null: all of it).
+export const spanOf = (zone: string, d: Day, h: LocalHours | null): Span => (h === null ? [at(zone, d, "00:00"), at(zone, next(d), "00:00")] : [at(zone, d, h.from), at(zone, h.until > h.from ? d : next(d), h.until)]);
 const without = ([from, until]: Span, [off, on]: Span): Span[] => [[from, Math.min(until, off)] as const, [Math.max(from, on), until] as const].filter(([a, b]) => a < b);
 
 export const worksOn = (t: WorkingTime, d: Day): boolean => t.workingDays.includes(weekday(d.y, d.m, d.d)) && !t.daysOff.includes(iso(d.y, d.m, d.d));
@@ -24,6 +25,13 @@ export function spansOn(t: WorkingTime, d: Day): Span[] {
   const quiet = t.quietHours;
   const cuts = quiet === null ? [] : [-1, 0, 1].map((n) => spanOf(t.timezone, next(d, n), quiet));
   return cuts.reduce<Span[]>((spans, cut) => spans.flatMap((s) => without(s, cut)), [spanOf(t.timezone, d, t.workingHours)]).filter(([from, until]) => from < until);
+}
+
+// Whether it works through all of a span of time.
+export function worksAllOf(t: WorkingTime, span: Span): boolean {
+  let left: Span[] = [span];
+  for (let d = next(dateIn(t.timezone, span[0]), -1); left.length > 0 && at(t.timezone, d, "00:00") < span[1]; d = next(d)) left = spansOn(t, d).reduce((rest, works) => rest.flatMap((s) => without(s, works)), left);
+  return left.length === 0;
 }
 
 // When it works from `now` on: now, when it works now; else when it does next (null: not within a year).
@@ -76,3 +84,8 @@ export const dayBegan = (zone: string, now: number): number => at(zone, dateIn(z
 const INTO_THE_NEXT_MS = 30 * 3_600_000;
 // When the day is over that it is then.
 export const dayEnds = (zone: string, now: number): number => dayBegan(zone, dayBegan(zone, now) + INTO_THE_NEXT_MS);
+
+// ---- in words ------------------------------------------------------------------------------------------------------
+
+// "Monday to Friday, 08:00 to 18:00 (Asia/Ho_Chi_Minh)".
+export const inWords = (t: WorkingTime): string => `${daysInWords(t.workingDays)}, ${t.workingHours === null ? "the whole day" : `${t.workingHours.from} to ${t.workingHours.until}`} (${t.timezone})`;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bounded, redactSecrets, redactShapes, tail } from "./redact.js";
+import { bounded, redactSecrets, redactShapes, redactWritten, tail } from "./redact.js";
 
 const GH = `gho_${"A1b2C3d4E5".repeat(4)}`;
 const PAT = `github_pat_${"a".repeat(30)}_${"B".repeat(20)}`;
@@ -86,4 +86,16 @@ test("bounded and tail keep output small and masked", () => {
   assert.deepEqual(bounded("ab", 3), { text: "ab", truncated: false });
   assert.equal(tail(`a\nb\nc\nGH_TOKEN=${GH}\n`, 2), "c\nGH_TOKEN=[redacted-github-token]");
   assert.equal(tail("x\nMY_SECRET=plain\n", 1), "MY_SECRET=[redacted]");
+});
+
+test("what a person wrote keeps its words, and no credential: speaking of one gives nothing away", () => {
+  for (const plain of [
+    "Check that the token authentication-service answers, and Basic authentication too.", "API_KEY: see the vault", "Mỗi ngày kiểm tra các bug được giao cho tôi.", "毎朝9時にacme/toolsのissueを確認", "SECURITY_HEADERS=on", "https://dev.azure.com/acme/web",
+  ]) assert.equal(redactWritten(plain), plain);
+  const github = `ghp_${"a1B2c3D4e5".repeat(4)}`;
+  assert.equal(redactWritten(`Dùng ${github} để đọc repo`), "Dùng [redacted-github-token] để đọc repo");
+  assert.equal(redactWritten("Bearer abcdefgh12345678 please"), "Bearer [redacted] please");
+  assert.equal(redactWritten("DB_PASSWORD=hunter2 and DB_PASSWORD=correcthorsebatterystaple"), "DB_PASSWORD=[redacted] and DB_PASSWORD=[redacted]");
+  assert.equal(redactWritten("clone https://an:s3cret@github.com/acme/tools"), "clone https://[redacted]@github.com/acme/tools");
+  assert.equal(redactWritten(redactWritten(`${github} DB_PASSWORD=hunter2`)), "[redacted-github-token] DB_PASSWORD=[redacted]", "and once is enough");
 });

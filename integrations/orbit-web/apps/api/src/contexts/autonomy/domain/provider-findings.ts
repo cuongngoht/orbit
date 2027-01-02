@@ -74,7 +74,7 @@ const ran = (n: ProviderNews): boolean => n.kind === "check" || n.kind === "work
 // Its facts as the newest word on it says, those a condition may ask about first. `as`: what it was found as -- of a review
 // that is asked for, whoever it is asked of is who it is assigned to.
 function factsOf(n: ProviderNews, as: NewsOf | null, at: readonly Repository[], more: OccurrenceFacts): OccurrenceFacts {
-  const stands: OccurrenceFacts = ran(n) ? { check: n.name, conclusion: n.state } : { state: n.state, labels: n.labels, assignees: as === "review_requested" ? n.reviewers : n.assignees, author: n.author };
+  const stands: OccurrenceFacts = ran(n) ? { check: n.name, conclusion: n.state } : { state: n.state, open: n.open, labels: n.labels, assignees: as === "review_requested" ? n.reviewers : n.assignees, author: n.author };
   const where: OccurrenceFacts = { repository: at.length === 1 && n.kind !== "work_item" ? (at[0]?.fullName ?? null) : null, project: n.thing.startsWith("azure:") ? (at[0]?.project ?? n.place.project) : null };
   const rest: OccurrenceFacts = {
     branch: n.branch, base: n.base, draft: n.draft, fork: n.fork, priority: n.priority, severity: n.severity, itemType: n.type, number: n.number, commit: n.commit,

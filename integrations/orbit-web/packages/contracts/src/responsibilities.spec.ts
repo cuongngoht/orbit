@@ -24,6 +24,7 @@ import {
   RESPONSIBILITY_KINDS,
   STANDING_FROM,
   STANDING_KINDS,
+  usualResponsibility,
   type ResponsibilityDocument,
 } from "./index.js";
 
@@ -73,6 +74,14 @@ describe("a responsibility's document", () => {
     for (const kind of RESPONSIBILITY_KINDS) taken({ kind });
   });
 
+  test("the usual one leaves only what a person has to say, and may do nothing outside its sandbox", () => {
+    const c = checkResponsibilityDocument(usualResponsibility());
+    assert.deepEqual(c.ok ? [] : c.errors.map((e) => e.split(" ")[0]).sort(), ["name", "objective", "work.acceptanceCriteria", "work.instructions"]);
+    const { name, objective, work } = document() as unknown as ResponsibilityDocument;
+    const whole = checkResponsibilityDocument({ ...usualResponsibility(), name, objective, work });
+    assert.ok(whole.ok && whole.value.trigger.kind === "manual" && whole.value.actions.join() === "workspace.execute" && !whole.value.critical);
+  });
+
   test("every part is named; a part nobody knows is refused, a credential or a command with it", () => {
     for (const f of Object.keys(document()).filter((k) => !["description", "workTypes", "conditions"].includes(k)) as (keyof ResponsibilityDocument)[]) assert.ok(errorsOf({ [f]: undefined }).length > 0, f);
     for (const f of ["token", "password", "script", "sql", "command", "enabled", "state"]) assert.deepEqual(checkResponsibilityDocument({ ...document(), [f]: "x" }), { ok: false, errors: [`${f} is not a field of document`] });
@@ -89,7 +98,9 @@ describe("a responsibility's document", () => {
   test("an action names what it is done with", () => {
     refused({ resources: noResources() }, /resources\.repositories must name a repository for repository\.read/);
     refused({ actions: ["email.send"], resources: { ...noResources(), mailboxes: [ID] } }, /a mail address in resources\.recipients/);
-    refused({ actions: ["teams.send"], resources: { ...noResources(), teamsAccounts: [ID], recipients: ["lan@example.com"] } }, /a conversation in resources\.recipients/);
+    refused({ actions: ["teams.send"], resources: { ...noResources(), teamsAccounts: [ID], recipients: ["lan@example.com"] } }, /a chat in resources\.recipients/);
+    const chat = "teams:chat:3f2504e0-4f89-41d3-9a0c-0305e82c3301:19:abc@thread.v2";
+    assert.deepEqual(taken({ actions: ["teams.send"], resources: { ...noResources(), teamsAccounts: [ID], recipients: [chat] } }).resources.recipients, [chat], "a chat is called as Orbit Web calls it");
     taken({ actions: ["email.send"], resources: { ...noResources(), mailboxes: [ID], recipients: ["Lan@Example.com", "lan@example.com"] } });
     refused({ actions: ["work.delegate"], resources: noResources() }, /resources\.departments must name a department for work\.delegate/);
     refused({ actions: ["work.delegate"], resources: { ...noResources(), departments: ["Operations"] } }, /^resources\.departments must be at most 50 ids/);
@@ -155,6 +166,17 @@ describe("when it looks", () => {
     assert.deepEqual(checkTimeRule({ kind: "weekdays", days: [5, 1], at: "08:00" }), { ok: true, value: { kind: "weekdays", days: [1, 5], at: "08:00" } });
   });
 
+  test("what comes again and again may keep to days and hours of its own, and says nothing where it does not", () => {
+    const hours = { from: "08:00", until: "17:00" };
+    assert.deepEqual(checkTimeRule({ kind: "every", minutes: 30, days: [5, 1, 3], hours }), { ok: true, value: { kind: "every", minutes: 30, days: [1, 3, 5], hours } });
+    assert.deepEqual(checkTimeRule({ kind: "hourly", minute: 0, hours: { from: "22:00", until: "06:00" } }), { ok: true, value: { kind: "hourly", minute: 0, hours: { from: "22:00", until: "06:00" } } });
+    const turned = checkTimeRule({ kind: "every", minutes: 30, hours: { until: "17:00", from: "08:00" } });
+    assert.equal(JSON.stringify(turned.ok && turned.value), JSON.stringify({ kind: "every", minutes: 30, hours }), "in one order");
+    for (const nothing of [{}, { days: [], hours: null }, { days: null }]) assert.deepEqual(checkTimeRule({ kind: "every", minutes: 30, ...nothing }), { ok: true, value: { kind: "every", minutes: 30 } }, "one form for what says the same");
+    for (const over of [{ days: [0] }, { days: [1, 1] }, { days: "1" }, { hours: "08:00" }, { hours: { from: "08:00" } }, { hours: { from: "08:00", until: "08:00" } }, { hours: { ...hours, at: "09:00" } }]) assert.ok(!checkTimeRule({ kind: "every", minutes: 30, ...over }).ok, JSON.stringify(over));
+    assert.ok(!checkTimeRule({ kind: "daily", at: "09:00", hours }).ok, "one time of a day is one time");
+  });
+
   test("missed times are bounded: never more than the last few", () => {
     const time = (over: object): Record<string, unknown> => ({ kind: "time", rule: { kind: "every", minutes: 5 }, timezone: null, missed: "catch_up", catchUp: 7, ...over });
     assert.ok(checkTrigger(time({})).ok);
@@ -167,11 +189,11 @@ describe("when it looks", () => {
   });
 });
 
-test("who may be written to is a mail address or a Teams conversation, and nothing else", () => {
+test("who may be written to is a mail address or a Teams chat, and nothing else", () => {
   for (const v of ["lan@example.com", "ke.toan+bao-cao@example.com.vn"]) assert.ok(isMailRecipient(v), v);
   for (const v of ["lan", "@example.com", "lan@", "lan@example", "lan @example.com", "lan@example.com,bao@example.com", "https://example.com"]) assert.ok(!isMailRecipient(v), v);
-  assert.ok(isTeamsRecipient("chat:19:abc@thread.v2"));
-  for (const v of ["19:abc", "chat:", "chat:a b"]) assert.ok(!isTeamsRecipient(v), v);
+  assert.ok(isTeamsRecipient("teams:chat:3f2504e0-4f89-41d3-9a0c-0305e82c3301:19:abc@thread.v2"));
+  for (const v of ["19:abc@thread.v2", "chat:19:abc@thread.v2", "teams:chat:", "teams:chat:a b", "teams:channel:3f2504e0-4f89-41d3-9a0c-0305e82c3301:t:19:abc@thread.tacv2"]) assert.ok(!isTeamsRecipient(v), v);
 });
 
 test("saying yes names what it says yes to, by its digest; nothing else says yes", () => {

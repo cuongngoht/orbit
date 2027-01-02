@@ -39,7 +39,7 @@ describe("what became its owner's", () => {
   it("is found as the same thing a webhook tells of, with what Today knows of it and nothing it does not", () => {
     assert.deepEqual(found(ISSUE, [theirs(5, "observed")], ["github.issue_assigned"]), {
       subject: "github:issue:1:12", round: "opened", what: "github.issue_assigned", workType: "issue", title: "Parcels go missing", url: "https://github.com/acme/tools/issues/12", source: "today", entry: "i1", correlationId: "today:i1", causalDepth: 0,
-      facts: { today: "i1", state: "open", assignees: ["an", "binh"], author: "minh", repository: "acme/tools", number: 12 }, reference: "acme/tools#12", repositories: ["r-tools"],
+      facts: { today: "i1", state: "open", open: true, assignees: ["an", "binh"], author: "minh", repository: "acme/tools", number: 12 }, reference: "acme/tools#12", repositories: ["r-tools"],
     });
   });
   it("is no news where it was there before anybody watched: as Orbit first saw it, or as its provider dates it", () => {

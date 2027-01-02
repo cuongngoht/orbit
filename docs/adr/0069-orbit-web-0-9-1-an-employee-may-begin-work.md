@@ -250,7 +250,8 @@ the time the provider named. What one run learns, all of them know, since it is 
 **An answer is not work.** One employee, one run at a time: this protects the desk and everything that says who is at what. But the
 CEO's own work would then close CEO Chat for as long as it lasts, and nobody gave it to them. An answer has no desk, no tools and no
 part in any work. So it may stand beside an attempt the CEO began by themselves, and beside nothing else. Everybody else still has
-one run at a time, and so has the CEO with what they were given.
+one run at a time, and so has the CEO with what they were given. (One more such run has no desk, no tools and no part in any work:
+reading what a person wrote an employee is to look after. It is the person's question, so it stands beside anything.)
 
 **Nothing is said in money that nobody said.** AI CLIs report a cost for some runs, and for a subscription it is not what is paid.
 Those reports are added up with how many runs reported nothing beside them, and there is no limit in money: it would hold on some
@@ -313,6 +314,20 @@ Two things that look harmless decide something nobody decided. "Fixes #12" in a 
 And a review an employee begins by themselves takes the place of the one a rule of its owner's was about to have prepared. The first is
 given back; the second waits for the rule.
 
+### Words are read, and a person decides
+
+Setting a responsibility up takes twenty decisions, and a person has most of them in one sentence. So they may say it. An AI is good at
+telling which of their words mean what, and bad at two things that matter here: it fills a gap with what sounds right, and it does as
+it is told by whatever it reads. So it is asked for the first and trusted with neither of the others. It answers in the person's own
+names. Orbit Web looks them up, and what is not there, or is there twice, goes back to the person. It is told no id and given no tool,
+and there is no field in which it could allow something.
+
+What comes of it is what a form makes, sent where a form is sent. That is the whole of the safety: there is no second way in that
+would need to be guarded. And so the form is there first, and works with no AI at all.
+
+It is made anew each time somebody looks at it. A draft that was right on Monday may name a repository that is gone on Thursday, and it
+should say so then, not when it is switched on.
+
 ### A person accepts
 
 Nothing that began by itself is accepted, merged or deployed by itself. A result can be *verified* first, by evidence that
@@ -329,6 +344,10 @@ decides, and never their decision.
 | Budgets as counters that are reserved and released | Right only while nothing crashes. |
 | Ask GitHub and Azure DevOps themselves, for each responsibility | A second synchronization beside Orbit Today's, with a sign-in that is somebody's own, and a request each time nothing happened. What arrives by webhook and what Today has read anyway is enough, and what neither knows is said. |
 | Ask an AI about everything that is found, when it is found | It is paid for what rules say no to, for what may not begin today, and again for each look. An employee who watches a busy repository would think all day. |
+| Let an AI write the document, with its ids, and check that | It would have to be shown every id, and a wrong one that exists passes every check. A name that is not there cannot pass. |
+| Take the nearest thing where a name is not there | It is right most of the time. The rest is an employee who watches, or writes to, something nobody named. |
+| Merge what is said later into what was made of it before | Two rounds later nobody can say where a part came from. All the words are read again, whole. |
+| Keep what an AI made of the words as a responsibility that is switched off | There would be as many of those as tries, each of them somebody's obligation that nobody took on. |
 | A small model of Orbit Web's own to sort things | Another service, another bill and another place where a company's issues are read. The employee has an AI. |
 | Let a sure answer begin what an unsure one would ask about | How sure a model says it is, is a number it wrote. A rule of the policy, a mode and a grant say what may begin. |
 | Ask an AI whether two things are the same | It would be right most of the time. What it got wrong would be two people on one bug, or nobody, with no rule to look at. Names, rounds and purposes are compared; what they cannot settle is a person's. |

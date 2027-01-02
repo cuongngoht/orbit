@@ -2,7 +2,7 @@
 // person does about it -- and nothing else said with it.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { noResources, usualAutonomySettings, type ResponsibilityDocument, type ResponsibilityProblem } from "@orbit-web/contracts";
+import { noResources, usualAutonomySettings, type ResponsibilityDocument, type ResponsibilityProblem, type TimeRule } from "@orbit-web/contracts";
 import { fitnessOf, isOfWork, type Fitness, type Held, type HeldRepository, type LedDepartment, type Surroundings, type Watched } from "./fitness.js";
 
 // Friday, 09:00 in Hanoi.
@@ -64,6 +64,8 @@ describe("what it cannot be switched on with", () => {
     ["a condition none of its sources tells", { trigger: { kind: "condition", condition: { kind: "no_progress", workingDays: 2 }, everyMinutes: 60 } }, {}, ["trigger.condition never_heard"]],
     ["the owner's Orbit Today, where its employee may not read it", { sources: [{ kind: "today", repositories: [TOOLS] }] }, {}, ["sources[0] today_not_read"]],
     ["the work of a team nobody gave it", { trigger: { kind: "event", events: ["orbit.work_blocked"] }, sources: [{ kind: "orbit", reach: "team" }] }, {}, ["sources[0] reach_too_wide"]],
+    ["bugs on GitHub, where everything is an issue", { workTypes: ["bug"] }, {}, ["workTypes never_of_type"]],
+    ["a label of what Orbit Today knows, which knows none", { sources: [{ kind: "today", repositories: [TOOLS] }], conditions: { all: [{ field: "labels", op: "contains", value: "bug" }] } }, { settings: { ...settings, readsToday: true } }, ["conditions never_said"]],
     ["an MCP server that is gone", { actions: ["workspace.execute", "tool.connector"], resources: { ...noResources(), mcpServers: [id(99)] } }, {}, ["resources.mcpServers mcp_server_gone"]],
     ["a database it was not given", { resources: { ...noResources(), databases: [DATABASE] } }, heldBy({ databases: [held(DATABASE, "Orders", { reads: false })] }), ["resources.databases database_not_held"]],
     ["a mailbox it was not given", { actions: ["workspace.execute", "email.read"], resources: { ...noResources(), mailboxes: [MAIL] } }, heldBy({ mailboxes: [held(MAIL, "support@acme.example", { reads: false })] }), ["resources.mailboxes mailbox_not_held"]],
@@ -151,6 +153,40 @@ test("when it would look next: in its employee's hours, and not past its own end
   assert.deepEqual([some.next, said(some.problems)], [all.next.slice(0, 2), []]);
   const later = read({ trigger, sources: [] }, { settings: { ...settings, effectiveFrom: "2027-01-06T00:00:00.000Z" } });
   assert.equal(later.next[0], all.next[3]);
+});
+
+test("what waits for an approval each time is said for itself: it is in nobody's way", () => {
+  const may = { ...settings, backgroundAllowed: true };
+  const asked = (d: Partial<ResponsibilityDocument>, s: Partial<Surroundings>): string[] => {
+    const f = read(d, s);
+    assert.deepEqual(f.problems, []);
+    return said(f.approvals);
+  };
+  assert.deepEqual(asked({}, { settings: may }), []);
+  assert.deepEqual(asked({}, {}), ["askBeforeStart asks_first"], "its employee may begin nothing without asking");
+  assert.deepEqual(asked({ askBeforeStart: true }, { settings: may }), ["askBeforeStart asks_first"]);
+  assert.deepEqual(asked({ askBeforeStart: true }, { policy: { begins: "require_approval", actions: new Map() } }), ["askBeforeStart policy_asks"], "once, whoever asks");
+  assert.deepEqual(asked({}, { settings: { ...may, mode: "observe" } }), [], "who begins nothing asks about nothing");
+  const writes = { actions: ["workspace.execute", "connector.write"] as ResponsibilityDocument["actions"] };
+  const policy = { begins: "allow" as const, actions: new Map([["connector.write", "require_approval"], ["tool.web", "require_approval"]] as const) };
+  assert.deepEqual(asked(writes, { policy, settings: { ...may, mode: "governed_external" } }), ["actions action_asks"]);
+  assert.deepEqual(asked(writes, { policy, settings: may }), [], "nor about what its mode does not reach");
+  assert.equal(read(writes, { policy, settings: { ...may, mode: "governed_external" } }).approvals[0]?.words, "Each time it is to comment, change the state of a work item, or propose a change as a pull request from a new branch, that waits for your approval.");
+});
+
+test("what would never find anything says so, and what to do about it", () => {
+  const words = (d: Partial<ResponsibilityDocument>, s: Partial<Surroundings> = {}): string => read(d, s).problems[0]?.words ?? "";
+  assert.equal(words({ workTypes: ["bug", "task"] }), "It is about bugs, tasks, and what it waits for is never one of those (GitHub): it would find nothing. On GitHub everything is an issue: name issues, and tell them apart by a label.");
+  assert.equal(words({ trigger: { kind: "event", events: ["github.check_failed"] }, workTypes: ["issue"] }), "It is about issues, and what it waits for is never one of those (GitHub): it would find nothing.");
+  assert.equal(words({ conditions: { all: [{ field: "severity", op: "eq", value: "1" }] } }), 'Of what it looks for, nothing there says "severity" (GitHub): that condition never holds, and it would find nothing. Take it out, or have it watch something that says it.');
+  assert.deepEqual(read({ workTypes: ["bug"] }).problems.filter(isOfWork), [], "a person who has it run once is not held up by it");
+});
+
+test("a time its employee does not work at is said, and what becomes of it", () => {
+  const at = (rule: TimeRule, s: Partial<Surroundings> = {}): string => read({ trigger: { kind: "time", rule, timezone: null, missed: "skip", catchUp: 1 }, sources: [] }, s).warnings.map((w) => `${w.at} ${w.code}: ${w.words}`).join();
+  assert.equal(at({ kind: "every", minutes: 30, days: [1, 2, 3, 4, 5, 6, 7] }), "trigger.rule outside_its_hours: It asks for times when Tam does not work: nothing is looked at then. Tam works Monday to Friday, 08:00 to 18:00 (Asia/Ho_Chi_Minh).");
+  assert.match(at({ kind: "weekdays", days: [5, 6], at: "09:00" }, { settings: { ...settings, workingDays: [1, 3, 5], workingHours: null } }), /what comes after them does not come\. Tam works Monday, Wednesday and Friday, the whole day \(/);
+  assert.equal(at({ kind: "every", minutes: 30, hours: { from: "08:00", until: "17:00" } }), "");
 });
 
 test("a person who has it run once is held up by what its work needs, not by what it watches", () => {

@@ -9,7 +9,7 @@
 // account's policy and each responsibility's own grant let it: a wider mode gives none of these.
 import type { EffectiveAccessView } from "./access.js";
 import { isOutsideAction, type ResponsibilityAction, type ResponsibilityCounts } from "./responsibilities.js";
-import { isLocalDay, isLocalTime, todayInstant } from "./today.js";
+import { checkLocalHours, isLocalDay, todayInstant, type LocalHours } from "./today.js";
 import type { Checked } from "./validate.js";
 import { isTimeZone } from "./workforce.js";
 
@@ -49,12 +49,6 @@ export const AUTONOMY_LIMIT_NAMES = Object.keys(AUTONOMY_BOUNDS) as AutonomyLimi
 export type AutonomyLimits = Record<AutonomyLimitName, number>;
 
 export const AUTONOMY_LIMITS = { daysOff: 60, reasonLength: 300, pauseDaysMax: 365, historyPage: 100 } as const;
-
-// Local times of a day, "HH:MM". `until` before `from` is the next morning (22:00 until 06:00).
-export interface LocalHours {
-  from: string;
-  until: string;
-}
 
 // What a person sets for an employee. None of it switches it on.
 export interface AutonomySettings {
@@ -245,15 +239,6 @@ const reasonOf = (v: unknown): string | null => {
   const t = typeof v === "string" ? v.trim().replace(/\s+/g, " ") : null;
   return t !== null && t.length <= AUTONOMY_LIMITS.reasonLength && !CONTROL.test(t) ? t : null;
 };
-
-export function checkLocalHours(v: unknown, at: string): Checked<LocalHours | null> {
-  if (v === null || v === undefined) return { ok: true, value: null };
-  if (!isRecord(v)) return { ok: false, errors: [`${at} must be { from: "HH:MM", until: "HH:MM" } or null`] };
-  const errors = unknownFields(v, ["from", "until"], at);
-  if (!isLocalTime(v.from) || !isLocalTime(v.until)) errors.push(`${at} must be { from: "HH:MM", until: "HH:MM" } or null`);
-  else if (v.from === v.until) errors.push(`${at} begins and ends at the same time: use null for the whole day`);
-  return checked(errors, () => ({ from: v.from as string, until: v.until as string }));
-}
 
 export function checkAutonomyLimits(v: unknown): Checked<AutonomyLimits> {
   if (!isRecord(v)) return { ok: false, errors: ["limits must be a JSON object"] };

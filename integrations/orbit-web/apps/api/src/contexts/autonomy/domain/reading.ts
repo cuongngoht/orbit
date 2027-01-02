@@ -144,7 +144,8 @@ function taken(v: Json, labels: Labels, given: string): Read {
   return said.summary === "" ? { ok: false, why: "summary has to be a sentence" } : { ok: true, said, notes: notes.slice(0, ROOM.notes) };
 }
 
-// What names somebody or something all by itself. Of these an AI may say what it was given, and nothing else.
+// What names somebody or something all by itself. Of these an AI may say what it was given, and nothing else (`given`: in lower
+// case).
 const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
 const NAMES: readonly { of: string; is: RegExp }[] = [
   { of: "an address", is: /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"')\]]*[^\s<>"')\].,;:!?]/gi },
@@ -156,7 +157,7 @@ const NAMES: readonly { of: string; is: RegExp }[] = [
 ];
 const LEFT_OUT = "(left out)";
 
-function known(sentence: string, given: string, notes: string[]): string {
+export function known(sentence: string, given: string, notes: string[]): string {
   return NAMES.reduce((text, { of, is }) => text.replace(is, (name) => {
     if (given.includes(name.toLowerCase())) return name;
     notes.push(`It named ${of} it was not given (${lineOf(name, 80)}).`);

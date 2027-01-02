@@ -4,8 +4,9 @@
 // department's now), a repository it was handed no longer readable at that branch (0.8.2: the access resolver, every
 // layer read again -- the company's, its department's, its own, its lead's) -- the attempt is asked to stop
 // (ACCESS_REVOKED, recorded with why) and Work blocks its assignment saying so; nothing runs it again by itself. Checked
-// when something that decides access changes (the governance's access hooks, an employee's department), and by a
-// heartbeat for what no hook says. Fail-open: a check that cannot be made is tried again by the next.
+// when something that decides access changes (the governance's access hooks, an employee's department, who leads one: a
+// manager reads what its team hands in while they are its team -- so then everybody's attempts are), and by a heartbeat for
+// what no hook says. Fail-open: a check that cannot be made is tried again by the next.
 import { Inject, Injectable, Logger, Optional, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { branchAllowed } from "@orbit-web/contracts";
 import { Db } from "../../../infra/db/db.js";
@@ -44,7 +45,10 @@ export class AccessWatch implements OnModuleInit, OnModuleDestroy {
     this.hooks.on(async (accountId, change) => {
       await this.check(accountId, change.employeeId ?? null, change.cause ?? "access changed");
     });
-    this.dispatcher.register({ id: "execution.access", types: ["EmployeeDepartmentChanged"], handle: async (e) => void (await this.check(e.accountId, e.aggregateId, "department changed")) });
+    this.dispatcher.register({
+      id: "execution.access", types: ["EmployeeDepartmentChanged", "AppointmentChanged"],
+      handle: async (e) => void (await this.check(e.accountId, null, e.type === "AppointmentChanged" ? "an appointment changed" : "department changed")),
+    });
     this.timer = setInterval(() => void this.heartbeat(), HEARTBEAT_MS);
     this.timer.unref();
   }

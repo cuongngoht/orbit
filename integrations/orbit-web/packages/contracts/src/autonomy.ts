@@ -61,7 +61,8 @@ export interface AutonomySettings {
   mode: AutonomyMode;
   // It may begin work without asking first, in a mode that begins work. Without it every start is asked about.
   backgroundAllowed: boolean;
-  // What waits for it -- reviews, revisions, work people gave it -- comes before anything it finds by itself.
+  // What waits for it -- reviews, revisions, work people gave it -- comes before anything it finds by itself. (What its team
+  // handed in and waits for its decision always does, whatever this says: others go on once that is decided.)
   reviewFirst: boolean;
   // It may look at the owner's own Orbit Today for what its responsibilities watch: a person's own work, so it is asked
   // for by itself.

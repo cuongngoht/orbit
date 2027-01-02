@@ -34,6 +34,31 @@ export function leadNext(units: readonly { key: string; state: AssignmentState; 
 // Whether every part of a lead ended (its own hand-in waits for that).
 export const allEnded = (units: readonly { state: AssignmentState }[]): boolean => units.every((u) => DONE.includes(u.state));
 
+// OF WORK SOMEBODY BEGAN BY THEMSELVES (0.9.1) nobody looks at a plan before its parts are given, and nobody asked for what it
+// comes to: it is held to more. It is given in so many parts and no more, whoever of its leads gives them; and no two people
+// are asked for the same.
+export interface GivenAlready {
+  // Every part of its mission there is, whoever gave it and whatever became of it.
+  parts: number;
+  // What this lead asked of others that has not ended.
+  going: readonly { key: string; asked: string }[];
+}
+const said = (text: string): string => text.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+export function ownPlanProblems(units: readonly { key: string; title: string; goal: string }[], there: GivenAlready, most: number): string[] {
+  const problems: string[] = [];
+  const left = most - there.parts;
+  if (left <= 0) problems.push(`Work somebody began by themselves is given in ${most} parts at most, and this was: do the rest yourself, or say in your hand-in what is left.`);
+  else if (units.length > left) problems.push(`Work somebody began by themselves is given in ${most} parts at most, and this was given in ${there.parts}: give ${left} more at most.`);
+  const asked = new Map(there.going.map((p) => [said(p.asked), p.key]));
+  for (const u of units) {
+    const words = said(`${u.title} ${u.goal}`);
+    const other = asked.get(words);
+    if (other === undefined) asked.set(words, u.key);
+    else problems.push(`"${u.key}" asks for the same as "${other}": give it once, or say what is different.`);
+  }
+  return problems;
+}
+
 // The waits of a plan, ordered (Kahn); null when they make a cycle.
 export function orderOf(units: readonly { key: string; dependsOn: string[] }[]): string[] | null {
   const waits = new Map(units.map((u) => [u.key, new Set(u.dependsOn)]));

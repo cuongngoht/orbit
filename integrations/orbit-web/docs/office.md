@@ -63,13 +63,20 @@ flowchart LR
   offered and the tool door (`AttemptContext.team.denied`, `connectorsDenied`) and whether its hand-in is taken.
 - **CEO Chat** (`contexts/executive`, ADR 0062): a conversation is the company's; an answer (a TURN) is a CONVERSATION
   RUN of the CEO in office (`workforce.conversation_runs`), admitted by the same pass as attempts and never at the same
-  time as another run of the CEO (both ways); it runs the Claude CLI with no tool in a session sandbox of kind
+  time as another run of the CEO (both ways; since 0.9.1 but for work the CEO began by themselves); it runs the Claude CLI with no tool in a session sandbox of kind
   `executive`, decided by governance as the employee (run kind `executive`). Quick actions are Orbit's records
   (`executive/domain/records.ts`); a proposal becomes a mission only through `MissionsService.create`, where the CEO's
   plan sends it (0.8.2, below).
 - **The CEO belongs to no department**: an employee appointed CEO from a department leaves it in the same transaction
   (`EmployeeDepartmentChanged`), a move of the CEO into one is refused (`appointed_ceo`), and the database's
   `appointment_matches()` holds it at commit -- so the CEO's work is the company's: its policy, its room, its defaults.
+- **What a lead is told of whom it may give work to (0.9.1)**: under each name in its prompt, what the office's records say
+  (`work/domain/team-facts.ts`): skills, what somebody looks after, which of the mission's repositories they may read and
+  worked in before, what they have in hand, and -- where the policy lets it read `performance.read` of that department -- how
+  many of their results of 90 days were accepted, from five on. Of a department: what it is there for, and how many work in it.
+  What a lead *may* do with any of it is as it was.
+- **When somebody moves, is appointed, or is no longer (0.9.1)**, every attempt of the company that runs is checked again at
+  once (`AccessWatch`), not at its next minute: what one reads may have come from another.
 - **Pure rules of Work** (`contexts/work/domain/`): `authority.ts` (whom a lead may give work to: its appointment in force
   and its grants), `target.ts` (who a mission goes to), `team.ts` (a plan's rules, `leadNext`: review, answer or wait),
   `data-authorization.ts` (what one attempt may read), `assignment.ts` (the state machine). Workforce keeps

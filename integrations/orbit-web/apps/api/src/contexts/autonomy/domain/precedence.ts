@@ -141,6 +141,12 @@ export function commitmentsOf(hand: readonly InHand[]): Commitment[] {
     .sort((a, b) => Number(b.goesFirst) - Number(a.goesFirst) || rank(a.step) - rank(b.step) || b.of.priority - a.of.priority || ms(a.since) - ms(b.since) || (a.of.assignmentId < b.of.assignmentId ? -1 : 1));
 }
 
+// What of it may go before what its employee finds, as a person set that: everything -- or, where what it finds need not wait
+// for what it was given, only what its team handed in. Others stand still until that is decided, so nobody switches that off.
+const mayGoFirst = (c: Pick<Commitment, "step">, reviewFirst: boolean): boolean => reviewFirst || c.step === "review";
+export const goesFirst = (c: Pick<Commitment, "step" | "goesFirst">, reviewFirst: boolean): boolean => c.goesFirst && mayGoFirst(c, reviewFirst);
+export const inFront = (hand: readonly Commitment[], reviewFirst: boolean): Commitment[] => hand.filter((c) => mayGoFirst(c, reviewFirst));
+
 // What of it goes before something found that stands as this.
 export const goesBefore = (hand: readonly Commitment[], standsAs: WorkStep): Commitment[] => hand.filter((c) => c.goesFirst && rank(c.step) < rank(standsAs));
 

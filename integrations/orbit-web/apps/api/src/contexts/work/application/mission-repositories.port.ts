@@ -30,6 +30,8 @@ export interface MissionRepositories {
   // What resolve() would let work given to that employee bring now, each at its default branch: every registered
   // repository its employee -- or one of the departments named -- may read, and whose access lets it.
   offered(orbitId: string, employeeId: string, via?: RepositoryHolders): Promise<MissionRepositoryOffer[]>;
+  // What a mission brings, by its names, and which of these employees may read any of it now, at the branch it is brought at.
+  readersOf(orbitId: string, missionId: string, employeeIds: readonly string[]): Promise<{ repositories: string[]; readers: ReadonlySet<string> }>;
   keep(orbitId: string, missionId: string, repositories: readonly MissionRepository[], by: string): Promise<void>;
   of(orbitId: string, missionId: string): Promise<MissionRepository[]>;
 }

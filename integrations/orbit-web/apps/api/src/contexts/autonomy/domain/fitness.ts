@@ -25,6 +25,21 @@ export interface Held {
 export interface HeldRepository extends Held {
   source: RepositorySource;
 }
+// A department its document names, for the parts of its work it gives away.
+export interface LedDepartment {
+  id: string;
+  name: string;
+  // The Software Factory: nobody gives it a part of anything.
+  factory: boolean;
+  // Whether its employee gives work there at all: they manage it, are the CEO, or a person let them.
+  theirs: boolean;
+  // ... and only to whoever manages it, who gives it on.
+  through: boolean;
+  // How many people there could be given a part now.
+  people: number;
+  // Of the repositories its document names, those that nobody a part could come to there may read, by name.
+  unread: string[];
+}
 export interface Watched {
   id: string;
   name: string;
@@ -45,6 +60,8 @@ export interface Surroundings {
   // Everything of each kind the company has, as this employee holds it.
   held: { repositories: HeldRepository[]; mcpServers: Held[]; databases: Held[]; mailboxes: Held[]; teamsAccounts: Held[] };
   sources: Watched[];
+  // The departments its document names that are there.
+  departments: LedDepartment[];
   // The employee its document names to check its results (null: there is no such employee).
   reviewer: { id: string; name: string; cannot: NoAutonomyReason | null; works: boolean } | null;
   policy: { begins: Effect; actions: ReadonlyMap<ResponsibilityAction, Effect> };
@@ -168,7 +185,7 @@ function sourceWrong(w: Watched, named: boolean): Wrong | null {
 
 // ---- what its work may use and do ----------------------------------------------------------------------------------
 
-type Kind = Exclude<keyof ResponsibilityResources, "recipients" | "repositories">;
+type Kind = Exclude<keyof ResponsibilityResources, "recipients" | "repositories" | "departments">;
 const RESOURCES: Record<Kind, { kind: DependencyKind; one: string; verb: string; from: readonly ResponsibilityAction[] }> = {
   mcpServers: { kind: "mcp_server", one: "An MCP server", verb: "use", from: ["tool.connector"] },
   databases: { kind: "database", one: "A database", verb: "read", from: [] },
@@ -193,8 +210,30 @@ function resources(d: ResponsibilityDocument, s: Surroundings, f: Findings): voi
   if ((d.trigger.kind === "time" || d.trigger.kind === "manual") && brought > MAX_MISSION_REPOSITORIES) f.says("resources.repositories", missing("too_many_repositories", `One piece of work brings at most ${MAX_MISSION_REPOSITORIES} repositories along: name fewer, or make several responsibilities of it.`));
 }
 
+// Who may have parts of its work: nobody in a department that is not its employee's to give work to, and for now nobody where
+// nobody is.
+function gives(d: ResponsibilityDocument, s: Surroundings, f: Findings): void {
+  const at = "resources.departments";
+  const { name } = s.employee;
+  const named = d.resources.departments;
+  for (const id of named) {
+    const x = s.departments.find((y) => y.id === id);
+    const wrong = x === undefined ? missing("department_gone", "A department it names is not there any more: name another, or take it out.")
+      : x.factory ? missing("department_is_factory", `${x.name} builds what a requirement you accepted asks for, and takes nothing else: take it out.`)
+        : !x.theirs ? missing("department_not_theirs", `${name} gives no work to ${x.name}: name a department they manage, or let them give work there on their profile.`)
+          : x.people > 0 ? null
+            : wanting("department_empty", x.through ? `Nobody manages ${x.name} now: there is nobody there to give a part of its work to.` : `Nobody else works in ${x.name} now: ${name} does all of its work.`);
+    f.rests("department", id, x?.name ?? "A department that is gone", at, wrong, x?.through === true ? "Whoever manages it may be given parts of its work." : "Whoever works there may be given parts of its work.");
+    if (x !== undefined && wrong === null && x.unread.length > 0) f.says(at, wanting("nobody_reads", `Nobody in ${x.name} may read ${listed(x.unread)}: a part about it can only be done without it, until their access is changed.`));
+  }
+  if (named.length > 0 && !d.actions.includes("work.delegate")) f.says(at, wanting("named_and_not_used", "None of its actions gives parts of its work to anybody: the departments it names get none."));
+}
+
+const LISTED = 3;
+const listed = (names: readonly string[]): string => `${names.slice(0, LISTED).join(", ")}${names.length > LISTED ? ` and ${names.length - LISTED} more` : ""}`;
+
 // Whether something it names is its employee's to write to.
-const WRITES_TO: Partial<Record<ResponsibilityAction, { at: keyof ResponsibilityResources; held: keyof Surroundings["held"]; words: string }>> = {
+const WRITES_TO: Partial<Record<ResponsibilityAction, { at: Kind | "repositories"; held: keyof Surroundings["held"]; words: string }>> = {
   "connector.write": { at: "repositories", held: "repositories", words: "None of the repositories it names is its employee's to write to." },
   "email.send": { at: "mailboxes", held: "mailboxes", words: "None of the mailboxes it names is its employee's to send from." },
   "teams.send": { at: "teamsAccounts", held: "teamsAccounts", words: "In none of the Teams accounts it names may its employee write." },
@@ -211,7 +250,6 @@ function actions(d: ResponsibilityDocument, s: Surroundings, f: Findings): void 
     if (isOutsideAction(a) && s.on && !modeReaches(s.settings.mode, a)) f.says("actions", wanting("beyond_its_mode", `${s.employee.name}'s mode is ${MODE_WORDS[s.settings.mode]}: it does not reach ${a}.`));
     const to = WRITES_TO[a];
     if (to !== undefined && !s.held[to.held].some((h) => h.writes && d.resources[to.at].includes(h.id))) f.says(`resources.${to.at}`, missing("nothing_to_write_to", to.words));
-    if (a === "work.delegate" && s.employee.role === null) f.says("actions", missing("leads_nobody", `${s.employee.name} leads nobody: it has nobody to give parts of its work to.`));
     if (a === "tool.connector" && d.resources.repositories.length + d.resources.mcpServers.length === 0) f.says("actions", wanting("nothing_to_call", "It names no repository and no MCP server: there is nothing for it to ask."));
   }
 }
@@ -250,6 +288,7 @@ export function fitnessOf(d: ResponsibilityDocument, s: Surroundings): Fitness {
   whose(d, s, f);
   watches(d, s, f);
   resources(d, s, f);
+  gives(d, s, f);
   actions(d, s, f);
   checkedBy(d, s, f);
   when(d, s, f);

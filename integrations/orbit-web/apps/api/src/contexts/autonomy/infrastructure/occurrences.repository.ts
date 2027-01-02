@@ -112,6 +112,12 @@ export class OccurrencesRepository {
     return r === null ? null : occurrenceOf(r);
   }
 
+  // What a mission was begun about, by itself (null: somebody gave it).
+  async begunAs(orbitId: string, missionId: string): Promise<Occurrence | null> {
+    const r = await this.db.one("SELECT * FROM autonomy.occurrences WHERE account_id = $1 AND mission_id = $2 AND began_at IS NOT NULL", [orbitId, missionId]);
+    return r === null ? null : occurrenceOf(r);
+  }
+
   // Everything of a responsibility that is not settled, held to the end of the transaction: whoever changes what it was
   // found by says what becomes of it.
   async open(orbitId: string, responsibilityId: string): Promise<Occurrence[]> {

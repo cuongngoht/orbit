@@ -23,6 +23,7 @@ import { SourceReadsRepository } from "../infrastructure/source-reads.repository
 import { digestOf, purposeNameOf } from "./digest.js";
 import { EmployeePolicy, NOTHING_HELD } from "./employee-policy.js";
 import { ResponsibilityFitness } from "./fitness.service.js";
+import { Leads } from "./leads.js";
 
 const grantViewOf = (a: Authorization): ResponsibilityGrantView => ({
   id: a.id, once: a.once, revision: a.revision, actions: a.actions, resources: a.scope.resources, sources: a.scope.sources, grantedBy: a.grantedBy, grantedAt: a.grantedAt, expiresAt: a.expiresAt, endedAt: a.endedAt, endedBy: a.endedBy, endReason: a.endReason,
@@ -36,7 +37,7 @@ const named = (m: AccessMap, r: ResponsibilityResources): AccessMap => ({
   teams: m.teams.filter((x) => r.teamsAccounts.includes(x.connection.id)),
   databases: (m.databases ?? []).filter((x) => r.databases.includes(x.database.id)),
 });
-const KINDS: Record<Exclude<keyof ResponsibilityResources, "recipients">, AccessResourceKind> = { repositories: "repository", mcpServers: "mcp_server", databases: "database", mailboxes: "mailbox", teamsAccounts: "teams_account" };
+const KINDS: Record<Exclude<keyof ResponsibilityResources, "recipients" | "departments">, AccessResourceKind> = { repositories: "repository", mcpServers: "mcp_server", databases: "database", mailboxes: "mailbox", teamsAccounts: "teams_account" };
 
 // How many others that do the same are named.
 const NAMED = 3;
@@ -52,6 +53,7 @@ export class ResponsibilityViews {
     @Inject(ResponsibilityFitness) private readonly fitness: ResponsibilityFitness,
     @Inject(EmployeePolicy) private readonly policy: EmployeePolicy,
     @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService,
+    @Inject(Leads) private readonly leads: Leads,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -140,17 +142,22 @@ export class ResponsibilityViews {
   async effective(orbitId: string, id: string): Promise<ResponsibilityAccess> {
     const r = await this.known(orbitId, id);
     const e = await this.employee(orbitId, r.employeeId);
-    const [profile, resolved, begins, grant] = await Promise.all([this.profiles.get(orbitId, e.id), this.access.ofEmployee(orbitId, e.id), this.policy.begins(orbitId, e), this.responsibilities.authorization(orbitId, r.id)]);
+    const { departments, recipients } = r.document.resources;
+    const [profile, resolved, begins, grant, led] = await Promise.all([
+      this.profiles.get(orbitId, e.id), this.access.ofEmployee(orbitId, e.id), this.policy.begins(orbitId, e), this.responsibilities.authorization(orbitId, r.id), this.leads.of(orbitId, e.id, departments),
+    ]);
+    const gets = new Map(led.map((d) => [d.id, { name: d.name, people: d.factory || !d.theirs ? 0 : d.people }]));
     const mode = profile?.enabled === true ? profile.settings.mode : null;
     const map = named(resolved?.map ?? NOTHING_HELD, r.document.resources);
     const resources = viewsOf(map);
     const there = new Set(resources.map((x) => x.resourceId));
     return {
       responsibilityId: r.id, employeeId: e.id, revision: r.revision, mode, granted: covers(grant, r.digest, this.clock.now().getTime()), begins,
-      actions: await this.policy.actions(orbitId, e, map, mode, r.document.actions),
+      actions: await this.policy.actions(orbitId, e, map, [...gets.values()].some((d) => d.people > 0), mode, r.document.actions),
       resources,
       gone: (Object.keys(KINDS) as (keyof typeof KINDS)[]).flatMap((k) => r.document.resources[k].filter((x) => !there.has(x)).map((x) => ({ kind: KINDS[k], id: x }))),
-      recipients: r.document.resources.recipients,
+      departments: departments.map((d) => ({ id: d, name: gets.get(d)?.name ?? null, people: gets.get(d)?.people ?? 0 })),
+      recipients,
     };
   }
 

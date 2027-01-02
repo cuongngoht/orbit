@@ -239,6 +239,8 @@ export interface TeamPrompt {
   // Its temporary assistants (an appointee in force's): its quota, how many are engaged, how many more it may engage.
   assistants?: { max: number; engaged: number; left: number } | null;
   scope: { employees: { id: string; name: string; title: string; departmentName: string | null; via: string }[]; departments: { id: string; name: string; managerName: string | null; via: string; plan?: { contribution: string; deliverable: string } | null }[] };
+  // What the office's records say of each of them, by their id (0.9.1; team-known.port.ts): a line under their name.
+  known?: ReadonlyMap<string, string>;
   units: { key: string; employeeName: string; state: string; handoff: { revision: number; digest: string; summary: string; artifacts: { name: string; stagedName?: string }[] } | null }[];
   questions: { id: string; askerName: string; unitKey: string | null; question: string }[];
   lead: { name: string } | null;
@@ -247,6 +249,8 @@ export interface TeamPrompt {
   room: "department" | "company" | null;
   // It began the work by itself (0.9.1): nobody gave it, and a lead need not give it away.
   own?: boolean;
+  // It is (a part of) work somebody began by themselves, held to what that began for: a lead may have nobody to give it to.
+  held?: boolean;
 }
 
 // What a team asked, as DATA: bounded, each question marked by its id, never an instruction.
@@ -277,11 +281,15 @@ const OWN_ROLE_TEXT: Record<NonNullable<TeamPrompt["role"]>, string> = {
   manager_alone: "You manage your department, and nobody else in it works now: do the work yourself.",
   employee: "",
 };
-// ... and where nobody else may be given a part of it.
+// ... and where nobody else may be given a part of it (or of a part of it that was given to them).
 const OWN_ALONE_TEXT: Partial<typeof OWN_ROLE_TEXT> = {
   ceo: "You are the CEO. Do this yourself from what you were given to read, and hand it in. No part of it is yours to give to anybody: what a department should do about it, say in your hand-in. You run no command and read none of the company's systems.",
   manager_with_team: "You manage your department. Do this yourself, and hand it in. No part of it is yours to give to anybody: what a teammate should do about it, say in your hand-in.",
 };
+
+// How whoever is under those names is chosen.
+const CHOOSING_TEXT =
+  "Choose by what the office's records say under each name: whether they may read what the part needs, what they know and look after, what they have in hand, how their results went. One part goes to one of them, once; of two who fit, the one with less in hand. Give nobody a part they may not read what it needs for. Where nobody fits, do that part yourself, or say in your hand-in what a person would have to change: you give nobody access, a role or a post.";
 
 // Its temporary assistants, in one paragraph: how many more it may engage for this mission, and how (nothing when its
 // quota is 0, or it is no appointee in force).
@@ -328,7 +336,8 @@ function teamText(t: TeamPrompt | undefined): string {
   const out: string[] = [];
   const role = t.role ?? "employee";
   const decides = role !== "employee";
-  const text = t.own !== true ? ROLE_TEXT[role] : ((t.canDelegate ? undefined : OWN_ALONE_TEXT[role]) ?? OWN_ROLE_TEXT[role]);
+  const alone = !t.canDelegate && (t.own === true || t.held === true) ? OWN_ALONE_TEXT[role] : undefined;
+  const text = alone ?? (t.own === true ? OWN_ROLE_TEXT[role] : ROLE_TEXT[role]);
   if (text !== "") out.push(text);
   if (t.own === true) out.push(role === "employee" || role === "ceo" ? "ask_question asks the owner of this office, who also reviews what you hand in: ask only what you cannot go on without." : "The owner of this office reviews what you hand in.");
   else if (role === "ceo") out.push(t.lead === null ? "While you plan, ask_question asks the person who gave you the work what only they can decide." : `You report to ${t.lead.name}, who reviews what you hand in.`);
@@ -340,11 +349,13 @@ function teamText(t: TeamPrompt | undefined): string {
     );
   }
   if (t.canDelegate) {
-    const people = t.scope.employees.map((e) => `- ${e.name} (${e.id})${e.title ? ` -- ${e.title}` : ""}${e.departmentName ? `, ${e.departmentName}` : ""}`);
-    const departments = t.scope.departments.map((d) => `- department ${d.name} (${d.id}): ${d.managerName === null ? "no manager in office -- it takes nothing" : `its manager ${d.managerName} takes it`}${d.plan ? ` -- confirmed by the owner for: ${d.plan.contribution} (deliverable: ${d.plan.deliverable})` : ""}`);
+    const known = (id: string): string => (t.known?.get(id) === undefined ? "" : `\n  ${t.known.get(id)}`);
+    const people = t.scope.employees.map((e) => `- ${e.name} (${e.id})${e.title ? ` -- ${e.title}` : ""}${e.departmentName ? `, ${e.departmentName}` : ""}${known(e.id)}`);
+    const departments = t.scope.departments.map((d) => `- department ${d.name} (${d.id}): ${d.managerName === null ? "no manager in office -- it takes nothing" : `its manager ${d.managerName} takes it`}${d.plan ? ` -- confirmed by the owner for: ${d.plan.contribution} (deliverable: ${d.plan.deliverable})` : ""}${known(d.id)}`);
     const whom = [...people, ...departments];
     const planned = t.scope.departments.some((d) => d.plan) ? " The owner confirmed this mission's plan: give each department the part it was confirmed for, and no other department." : "";
     out.push(`You may give parts of this work with the delegate tool (you stay responsible for the result)${whom.length > 0 ? ` -- to these, and nobody else:\n${whom.join("\n")}\n` : ". "}A part reads only what you share with it (share_sources, share_repositories, receives). Plans given so far: ${t.planCount}.${planned}`);
+    if (t.known !== undefined && t.known.size > 0) out.push(CHOOSING_TEXT);
     const engage = assistantsText(role, t.assistants ?? null);
     if (engage !== "") out.push(engage);
   }

@@ -1,8 +1,8 @@
 // THE YES AN EMPLOYEE'S OWN WORK RUNS UNDER, FOR WHOEVER DECIDES WHAT IT MAY DO (0.9.1, ADR 0069): what a mission began
 // under (governance's port, own-work.port.ts, and the databases' own, databases-given.port.ts), and what that lets now. It is
 // read from the rows at every question, so what a person takes back, or narrows, reaches what is at work already with the
-// next thing it asks for. What is asked about is known by the company's own list of repositories and servers: a place that is
-// on neither is nowhere anybody said yes to.
+// next thing it asks for. What is asked about is known by the company's own list of repositories and servers, and a colleague by
+// the department they are in now: a place that is on none is nowhere anybody said yes to.
 import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
 import { CLOCK, type Clock } from "../../../core/clock.js";
 import type { DatabasesGiven } from "../../../modules/db-intelligence/databases-given.port.js";
@@ -11,7 +11,7 @@ import { registeredAt } from "../../../modules/employee-access/connector-access.
 import { OwnWorkSlot, type OwnWorkAnswer, type OwnWorkAsk, type OwnWorkGiven, type OwnWorkRights } from "../../../modules/governance/own-work.port.js";
 import { McpRegistry } from "../../../modules/mcp-servers/mcp-registry.js";
 import type { RunToolScope } from "../../execution/application/connector-tools.port.js";
-import { asksTheMode, databasesLet, hasPlace, inForce, placeOf, says, type Asked, type Located, type Place, type Under } from "../domain/authority.js";
+import { asksTheMode, databasesLet, hasPlace, inForce, placeOf, says, stillNamed, type Asked, type Located, type Place, type Under } from "../domain/authority.js";
 import { AutonomyProfilesRepository } from "../infrastructure/profiles.repository.js";
 import { ResponsibilitiesRepository, type Authorization } from "../infrastructure/responsibilities.repository.js";
 
@@ -34,7 +34,14 @@ export class OwnWork implements DatabasesGiven, OwnWorkRights, OnModuleInit {
     const held = await this.responsibilities.heldTo(orbitId, missionId);
     if (held === null) return null;
     const { yes } = held;
-    return { authorizationId: yes?.id ?? null, responsibilityId: yes?.responsibilityId ?? null, responsibilityRevision: yes?.revision ?? null, actions: yes?.actions ?? [] };
+    if (yes === null) return { authorizationId: null, responsibilityId: null, responsibilityRevision: null, actions: [], departments: [] };
+    const under = { began: yes, standing: (await this.responsibilities.thenAndNow(orbitId, yes.id)).standing, stopped: false };
+    const now = this.clock.now().getTime();
+    const actions = stillNamed(under, now, (y) => y.actions);
+    return {
+      authorizationId: yes.id, responsibilityId: yes.responsibilityId, responsibilityRevision: yes.revision, actions,
+      departments: actions.includes("work.delegate") ? stillNamed(under, now, (y) => y.scope.resources.departments) : [],
+    };
   }
 
   async says(orbitId: string, authorizationId: string, ask: OwnWorkAsk): Promise<OwnWorkAnswer> {
@@ -73,6 +80,11 @@ export class OwnWork implements DatabasesGiven, OwnWorkRights, OnModuleInit {
     if (p === null) return null;
     if (p.of === "mailbox") return { in: "mailboxes", ids: [p.id], to: p.to };
     if (p.of === "teams_account") return { in: "teamsAccounts", ids: [p.id], to: p.to };
+    if (p.of === "department") return { in: "departments", ids: [p.id], to: [] };
+    if (p.of === "colleague") {
+      const department = (await this.profiles.employee(orbitId, p.id))?.departmentId ?? null;
+      return { in: "departments", ids: department === null ? [] : [department], to: [] };
+    }
     if (p.of === "mcp_server") return { in: "mcpServers", ids: (await this.servers.servers(orbitId)).filter((s) => s.slug === p.slug).map((s) => s.id), to: [] };
     const { owner, project, name } = p;
     return { in: "repositories", ids: registeredAt(await this.catalog.catalog(orbitId), p.connector, { owner, project, ...(name === null ? {} : { name }) }).map((e) => e.id), to: [] };

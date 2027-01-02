@@ -12,6 +12,7 @@ import { grantOf, type DataGrant, type ShareFact } from "../domain/data-authoriz
 import { SourcesCheck } from "../infrastructure/sources.check.js";
 import { CONFINED_WORK, type ConfinedWork } from "./confined-work.port.js";
 import { FACTORY_TRANSFERRED_RECORDS, type FactoryTransferredRecordsPort } from "./factory-transferred-records.port.js";
+import { OWN_WORK_RESULTS, type OwnWorkResults } from "./own-work-results.port.js";
 
 interface AssignmentRow {
   id: string;
@@ -19,6 +20,8 @@ interface AssignmentRow {
   employeeId: string;
   // Its mission is confined: it is about files Orbit Web laid out for it.
   confined: boolean;
+  // Its employee began it by themselves (0.9.1), and has it still.
+  own: boolean;
   // The mission's input (a template's mission), while the mission is open: its digest (null: none, or it ended).
   inputDigest: string | null;
   parentId: string | null;
@@ -35,6 +38,7 @@ export class AttemptDataService {
     @Inject(SourcesCheck) private readonly sources: SourcesCheck,
     @Optional() @Inject(FACTORY_TRANSFERRED_RECORDS) private readonly transferredRecords: FactoryTransferredRecordsPort | null = null,
     @Optional() @Inject(CONFINED_WORK) private readonly confined: ConfinedWork | null = null,
+    @Optional() @Inject(OWN_WORK_RESULTS) private readonly found: OwnWorkResults | null = null,
   ) {}
 
   async of(orbitId: string, assignmentId: string): Promise<AttemptData | null> {
@@ -53,10 +57,11 @@ export class AttemptDataService {
       a.parentId === null && this.transferredRecords !== null
         ? await this.transferredRecords.recordsForAssignment(orbitId, assignmentId)
         : [];
+    const about = a.own && this.found !== null ? await this.found.of(orbitId, a.missionId, a.employeeId) : { handoffs: [], withheld: [] };
     const seen = new Set(baseHandoffs.map((h) => h.handoffId));
-    const handoffs = [...baseHandoffs, ...recordHandoffs.filter((h) => !seen.has(h.handoffId))];
+    const handoffs = [...baseHandoffs, ...[...recordHandoffs, ...about.handoffs].filter((h) => !seen.has(h.handoffId))];
     const laid = a.confined && this.confined !== null ? await this.confined.files(orbitId, a.missionId, a.employeeId) : { files: [], withheld: [] };
-    return { sources, handoffs, repositories: grant.repositories, withheld: [...grant.withheld, ...laid.withheld], input, files: laid.files };
+    return { sources, handoffs, repositories: grant.repositories, withheld: [...grant.withheld, ...laid.withheld, ...about.withheld], input, files: laid.files };
   }
 
   async file(orbitId: string, missionId: string, name: string): Promise<Buffer> {
@@ -81,7 +86,7 @@ export class AttemptDataService {
 
   private async row(orbitId: string, assignmentId: string): Promise<AssignmentRow | null> {
     const r = await this.db.one(
-      `SELECT a.id, a.mission_id, a.employee_id, a.parent_id, a.brief, m.confined IS NOT NULL AS confined, m.research_workspace_id, m.source_revision_ids,
+      `SELECT a.id, a.mission_id, a.employee_id, a.parent_id, a.brief, a.apart, m.origin_kind = 'responsibility' AS own, m.confined IS NOT NULL AS confined, m.research_workspace_id, m.source_revision_ids,
               (SELECT i.digest FROM workforce.mission_inputs i WHERE i.account_id = m.account_id AND i.mission_id = m.id AND m.state = 'open') AS input_digest
        FROM workforce.assignments a
        JOIN workforce.missions m ON m.account_id = a.account_id AND m.id = a.mission_id
@@ -94,6 +99,7 @@ export class AttemptDataService {
       missionId: String(r.mission_id),
       employeeId: String(r.employee_id),
       confined: r.confined === true,
+      own: r.apart === true && r.own === true,
       inputDigest: r.input_digest === null ? null : String(r.input_digest),
       parentId: r.parent_id === null ? null : String(r.parent_id),
       dependsOn: ((r.brief as { dependsOn?: string[] }).dependsOn ?? []).map(String),

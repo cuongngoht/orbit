@@ -16,6 +16,7 @@ import { cannotHave } from "../domain/profile.js";
 import { CompanySettingsRepository } from "../infrastructure/company-settings.repository.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
 import { EmployeePolicy, NOTHING_HELD } from "./employee-policy.js";
+import { Leads } from "./leads.js";
 
 type Access = AccessMap["repositories"][number]["access"];
 const held = (id: string, name: string, access: Access): Held => ({ id, name, reads: readable(access), writes: writable(access) });
@@ -40,6 +41,7 @@ export class ResponsibilityFitness {
     @Inject(EmployeeRepository) private readonly employees: EmployeeRepository,
     @Inject(ResourcesService) private readonly resources: ResourcesService,
     @Inject(CompanySettingsRepository) private readonly company: CompanySettingsRepository,
+    @Inject(Leads) private readonly leads: Leads,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -57,12 +59,14 @@ export class ResponsibilityFitness {
 
   private async surroundings(orbitId: string, e: EmployeeOfProfile, d: ResponsibilityDocument, started: number): Promise<Surroundings> {
     const { reviewerId } = d.verification;
-    const [profile, zone, access, above, sources, reviewer, begins, neverStarts, says] = await Promise.all([
+    const { departments, repositories } = d.resources;
+    const [profile, zone, access, above, sources, led, reviewer, begins, neverStarts, says] = await Promise.all([
       this.profiles.get(orbitId, e.id),
       this.profiles.accountZone(orbitId),
       this.access.ofEmployee(orbitId, e.id),
       this.profiles.above(orbitId, e),
       this.sources.named(orbitId, d.sources.flatMap((s) => (s.kind === "event_source" ? [s.sourceId] : []))),
+      this.leads.of(orbitId, e.id, departments, d.actions.includes("repository.read") ? repositories : []),
       reviewerId === null ? null : this.profiles.employee(orbitId, reviewerId),
       this.policy.begins(orbitId, e),
       this.neverStarts(orbitId, e.id),
@@ -75,6 +79,7 @@ export class ResponsibilityFitness {
       settings: profile?.settings ?? usualAutonomySettings(zone),
       held: heldOf(access?.map ?? NOTHING_HELD),
       sources: await Promise.all(sources.map(async (s) => ({ ...s, unread: await this.rights.unread(orbitId, s, e) }))),
+      departments: led,
       reviewer: reviewer === null ? null : { id: reviewer.id, name: reviewer.name, cannot: cannotHave(reviewer), works: reviewer.employment === "active" || reviewer.employment === "probation" },
       policy: { begins: begins.policy, actions: new Map(says) },
       neverStarts,

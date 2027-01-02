@@ -36,6 +36,7 @@ import { AutonomyProfilesRepository, type EmployeeOfProfile, type ProfileWrite }
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
 import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
 import { EmployeePolicy, NOTHING_HELD } from "./employee-policy.js";
+import { Leads } from "./leads.js";
 import { OpenFindings, type Since } from "./open-findings.js";
 
 const VERBS = {
@@ -70,6 +71,7 @@ export class EmployeeAutonomyService {
     @Inject(AutonomyReader) private readonly reader: AutonomyReader,
     @Inject(EmployeePolicy) private readonly policy: EmployeePolicy,
     @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService,
+    @Inject(Leads) private readonly leads: Leads,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -130,10 +132,10 @@ export class EmployeeAutonomyService {
   // What it could do by itself now, and what says so -- the same answers its work would get, asked without deciding.
   async effective(orbitId: string, employeeId: string): Promise<EffectiveAutonomyView> {
     const e = await this.known(orbitId, employeeId);
-    const [profile, resolved, begins] = await Promise.all([this.profiles.get(orbitId, e.id), this.access.ofEmployee(orbitId, e.id), this.policy.begins(orbitId, e)]);
+    const [profile, resolved, begins, leads] = await Promise.all([this.profiles.get(orbitId, e.id), this.access.ofEmployee(orbitId, e.id), this.policy.begins(orbitId, e), this.leads.any(orbitId, e.id)]);
     const mode = profile?.enabled === true ? profile.settings.mode : null;
     const map = resolved?.map ?? NOTHING_HELD;
-    return { employeeId: e.id, mode, begins, actions: await this.policy.actions(orbitId, e, map, mode, RESPONSIBILITY_ACTIONS), resources: viewsOf(map) };
+    return { employeeId: e.id, mode, begins, actions: await this.policy.actions(orbitId, e, map, leads, mode, RESPONSIBILITY_ACTIONS), resources: viewsOf(map) };
   }
 
   // ---- a person's commands -------------------------------------------------------------------------------------------

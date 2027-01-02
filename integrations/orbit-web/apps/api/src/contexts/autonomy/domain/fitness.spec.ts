@@ -3,16 +3,20 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { noResources, usualAutonomySettings, type ResponsibilityDocument, type ResponsibilityProblem } from "@orbit-web/contracts";
-import { fitnessOf, isOfWork, type Fitness, type Held, type HeldRepository, type Surroundings, type Watched } from "./fitness.js";
+import { fitnessOf, isOfWork, type Fitness, type Held, type HeldRepository, type LedDepartment, type Surroundings, type Watched } from "./fitness.js";
 
 // Friday, 09:00 in Hanoi.
 const NOW = Date.parse("2027-01-01T02:00:00Z");
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const [TAM, MAI, VY, TOOLS, WEB, HOOKS, MAIL, TEAMS, MCP, DATABASE] = Array.from({ length: 10 }, (_, i) => id(i + 1)) as [string, string, string, string, string, string, string, string, string, string];
+const [TAM, MAI, VY, TOOLS, WEB, HOOKS, MAIL, TEAMS, MCP, DATABASE, OPERATIONS] = Array.from({ length: 11 }, (_, i) => id(i + 1)) as [string, string, string, string, string, string, string, string, string, string, string];
 
 const held = (i: string, name: string, over: Partial<Held> = {}): Held => ({ id: i, name, reads: true, writes: false, ...over });
 const repository = (i: string, name: string, over: Partial<HeldRepository> = {}): HeldRepository => ({ ...held(i, name), source: "github", ...over });
 const source = (over: Partial<Watched> = {}): Watched => ({ id: HOOKS, name: "Acme on GitHub", kind: "github", state: "active", unread: null, ...over });
+
+const department = (over: Partial<LedDepartment> = {}): LedDepartment => ({ id: OPERATIONS, name: "Operations", factory: false, theirs: true, through: false, people: 2, unread: [], ...over });
+// A document that gives parts of its work away, there.
+const gives = { actions: ["workspace.execute", "work.delegate"] as ResponsibilityDocument["actions"], resources: { ...noResources(), departments: [OPERATIONS] } };
 
 const document = (over: Partial<ResponsibilityDocument> = {}): ResponsibilityDocument => ({
   name: "Look into new bugs", description: "", objective: "No bug waits a day.", kind: "investigate",
@@ -29,7 +33,7 @@ const around = (over: Partial<Surroundings> = {}): Surroundings => ({
     repositories: [repository(TOOLS, "acme/tools", { writes: true }), repository(WEB, "Fabrikam/Fiber/web", { source: "azure" })],
     mcpServers: [held(MCP, "Docs")], databases: [held(DATABASE, "Orders")], mailboxes: [held(MAIL, "support@acme.example", { writes: true })], teamsAccounts: [held(TEAMS, "an@acme.example")],
   },
-  sources: [source()], reviewer: null, policy: { begins: "allow", actions: new Map() }, neverStarts: null, started: 0, now: NOW, ...over,
+  sources: [source()], departments: [], reviewer: null, policy: { begins: "allow", actions: new Map() }, neverStarts: null, started: 0, now: NOW, ...over,
 });
 const heldBy = (over: Partial<Surroundings["held"]>): Partial<Surroundings> => ({ held: { ...around().held, ...over } });
 const said = (of: ResponsibilityProblem[]): string[] => of.map((p) => `${p.at} ${p.code}`);
@@ -70,7 +74,9 @@ describe("what it cannot be switched on with", () => {
     ["no sandbox to work in", { actions: ["repository.read"] }, {}, ["actions no_workspace"]],
     ["no room that anything it begins could ever have", {}, { neverStarts: "An answer to you takes what is left." }, ["employee never_starts"]],
     ["nothing it may write to, where it is to write", { actions: ["workspace.execute", "connector.write"], resources: { ...noResources(), repositories: [WEB] } }, { settings: { ...settings, mode: "governed_external" } }, ["resources.repositories nothing_to_write_to"]],
-    ["parts to give away, and nobody to give them to", { actions: ["workspace.execute", "work.delegate"] }, {}, ["actions leads_nobody"]],
+    ["a department for parts of its work that is gone", gives, {}, ["resources.departments department_gone"]],
+    ["the Software Factory for a part of its work", gives, { departments: [department({ factory: true })] }, ["resources.departments department_is_factory"]],
+    ["a department its employee gives no work to", gives, { departments: [department({ theirs: false })] }, ["resources.departments department_not_theirs"]],
     ["its own employee to check its results", { verification: { by: "employee", reviewerId: TAM, evidence: [] } }, {}, ["verification.reviewerId reviews_itself"]],
     ["nobody any more to check its results", { verification: { by: "employee", reviewerId: VY, evidence: [] } }, {}, ["verification.reviewerId reviewer_gone"]],
     ["a temporary assistant to check its results", { verification: { by: "employee", reviewerId: VY, evidence: [] } }, { reviewer: { id: VY, name: "Vy", cannot: "assistant", works: true } }, ["verification.reviewerId reviewer_cannot"]],
@@ -89,8 +95,8 @@ describe("what it cannot be switched on with", () => {
     });
 
   test("who leads watches as far as it leads, and gives parts of its work away", () => {
-    const d: Partial<ResponsibilityDocument> = { trigger: { kind: "event", events: ["orbit.work_blocked"] }, actions: ["workspace.execute", "work.delegate"], resources: noResources() };
-    const reach = (role: "ceo" | "manager" | null, to: "own" | "team" | "department" | "company"): string[] => said(read({ ...d, sources: [{ ...orbit, reach: to }] }, { employee: { id: TAM, name: "Tam", role } }).problems);
+    const d: Partial<ResponsibilityDocument> = { trigger: { kind: "event", events: ["orbit.work_blocked"] }, ...gives };
+    const reach = (role: "ceo" | "manager" | null, to: "own" | "team" | "department" | "company"): string[] => said(read({ ...d, sources: [{ ...orbit, reach: to }] }, { employee: { id: TAM, name: "Tam", role }, departments: [department()] }).problems);
     assert.deepEqual((["own", "team", "department", "company"] as const).map((r) => reach("manager", r)), [[], [], [], ["sources[0] reach_too_wide"]]);
     assert.deepEqual((["own", "team", "department", "company"] as const).map((r) => reach("ceo", r)), [[], [], ["sources[0] reach_too_wide"], []]);
   });
@@ -104,6 +110,9 @@ describe("what a person should know, and may switch on all the same", () => {
     ["nobody is above its employee", { escalation: { to: "manager", afterHours: 4 } }, { above: null }, ["escalation.to nobody_above"]],
     ["a source is paused", {}, { sources: [source({ state: "paused" })] }, ["sources[0] source_paused"]],
     ["it names what none of its actions uses", { resources: { ...noResources(), mcpServers: [MCP] } }, {}, ["resources.mcpServers named_and_not_used"]],
+    ["a department for parts of its work has nobody in it now", gives, { departments: [department({ people: 0 })] }, ["resources.departments department_empty"]],
+    ["nobody there may read what a part would be about", gives, { departments: [department({ unread: ["acme/tools"] })] }, ["resources.departments nobody_reads"]],
+    ["it names a department and gives nobody a part", { resources: gives.resources }, { departments: [department()] }, ["resources.departments named_and_not_used"]],
     ["the policy denies one thing it would do", { actions: ["workspace.execute", "repository.read", "tool.web"] }, { policy: { begins: "allow", actions: new Map([["tool.web", "deny"], ["repository.read", "require_approval"]]) } }, ["actions policy_denies_action"]],
     ["it would write outside, and its employee's mode does not reach that", { actions: ["workspace.execute", "connector.write"] }, {}, ["actions beyond_its_mode"]],
     ["it has nothing to ask of a connector", { actions: ["workspace.execute", "tool.connector"], resources: noResources() }, {}, ["actions nothing_to_call"]],
@@ -114,6 +123,12 @@ describe("what a person should know, and may switch on all the same", () => {
       const f = read(d, s);
       assert.deepEqual([said(f.problems), said(f.warnings)], [[], warnings]);
     });
+
+  test("who gives work to a department through its manager gives it to nobody while nobody manages it", () => {
+    const words = (over: Partial<LedDepartment>): string => read(gives, { departments: [department({ people: 0, ...over })] }).warnings[0]?.words ?? "";
+    assert.match(words({ through: true }), /^Nobody manages Operations now/);
+    assert.match(words({ through: false }), /^Nobody else works in Operations now: Tam does all of its work/);
+  });
 
   test("an approval the policy asks for is said where the policy is", () => {
     const f = read({}, { policy: { begins: "require_approval", actions: new Map() } });

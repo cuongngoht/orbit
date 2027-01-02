@@ -210,13 +210,22 @@ export class EffectiveAccessService {
   // `configured`: what its configuration lets it hold whatever its employment now (a suspension takes nothing it was let
   // use away for good) -- what an experience note it keeps stands on; without it, what it may use NOW.
   async ofEmployee(orbitId: string, employeeId: string, configured = false): Promise<EmployeeAccessResolution | null> {
-    const holder = await this.holder(orbitId, employeeId, configured);
-    if (holder === null) return null;
-    const lead = holder.assistant && holder.engagedBy !== null ? await this.holder(orbitId, holder.engagedBy, configured) : null;
-    const x = await this.inputs(orbitId, [holder.departmentId, lead?.departmentId ?? null], [holder.id, lead?.id ?? null]);
-    // A lead is resolved as the employee it is (never itself an assistant: an assistant engages none).
-    const leadMap = lead === null ? null : employeeMap({ ...lead, assistant: false }, x, null);
-    return { holder, lead, map: employeeMap(holder, x, leadMap) };
+    return [...(await this.ofEmployees(orbitId, [employeeId], configured)).values()][0] ?? null;
+  }
+
+  // The same of several at once, by who they are: as many queries as for one (one who is not there is not in it).
+  async ofEmployees(orbitId: string, employeeIds: readonly string[], configured = false): Promise<Map<string, EmployeeAccessResolution>> {
+    const holders = await this.holders(orbitId, employeeIds, configured);
+    if (holders.length === 0) return new Map();
+    const leads = new Map((await this.holders(orbitId, holders.flatMap((h) => (h.assistant && h.engagedBy !== null ? [h.engagedBy] : [])), configured)).map((l) => [l.id, l]));
+    const all = [...holders, ...leads.values()];
+    const x = await this.inputs(orbitId, all.map((h) => h.departmentId), all.map((h) => h.id));
+    return new Map(holders.map((holder) => {
+      const lead = holder.assistant && holder.engagedBy !== null ? (leads.get(holder.engagedBy) ?? null) : null;
+      // A lead is resolved as the employee it is (never itself an assistant: an assistant engages none).
+      const leadMap = lead === null ? null : employeeMap({ ...lead, assistant: false }, x, null);
+      return [holder.id, { holder, lead, map: employeeMap(holder, x, leadMap) }];
+    }));
   }
 
   // What a department's employees hold through it (before any employee's own rule).
@@ -259,16 +268,16 @@ export class EffectiveAccessService {
 
   // ---- inside -------------------------------------------------------------------------------------------------------
 
-  private async holder(orbitId: string, employeeId: string, configured = false): Promise<AccessHolder | null> {
-    if (!/^[0-9a-f-]{36}$/i.test(employeeId)) return null;
-    const r = await this.db.one(
+  private async holders(orbitId: string, employeeIds: readonly string[], configured: boolean): Promise<AccessHolder[]> {
+    const ids = [...new Set(employeeIds)].filter((id) => /^[0-9a-f-]{36}$/i.test(id));
+    if (ids.length === 0) return [];
+    const rows = await this.db.query(
       `SELECT id, name, kind, department_id, engaged_by,
               employment IN ('probation', 'active') AND (expires_at IS NULL OR expires_at > now()) AS active
-         FROM workforce.employees WHERE account_id = $1 AND id = $2`,
-      [orbitId, employeeId],
+         FROM workforce.employees WHERE account_id = $1 AND id = ANY($2::uuid[]) ORDER BY name, id`,
+      [orbitId, ids],
     );
-    if (r === null) return null;
-    return { id: String(r.id), name: String(r.name), assistant: r.kind === "assistant", departmentId: r.department_id === null ? null : String(r.department_id), engagedBy: r.engaged_by === null ? null : String(r.engaged_by), active: configured || r.active === true };
+    return rows.map((r) => ({ id: String(r.id), name: String(r.name), assistant: r.kind === "assistant", departmentId: r.department_id === null ? null : String(r.department_id), engagedBy: r.engaged_by === null ? null : String(r.engaged_by), active: configured || r.active === true }));
   }
 
   private async inputs(orbitId: string, departments: readonly (string | null)[], employees: readonly (string | null)[]): Promise<Inputs> {

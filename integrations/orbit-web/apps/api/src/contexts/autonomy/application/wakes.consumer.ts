@@ -30,6 +30,8 @@ const MOVED: readonly IntegrationEventType[] = [
 const ANYBODYS: readonly IntegrationEventType[] = ["ConnectionChanged", "BudgetChanged"];
 const READY_AGAIN: readonly IntegrationEventType[] = ["SandboxReady", "EmployeeActivated", "EmployeeProfileRevised", "SecurityHoldLifted", ...ANYBODYS];
 const MAY_GO_ON: readonly FailureClass[] = ["RESOURCE", "TRANSIENT", "HUMAN_DECISION"];
+// Whom somebody leads, and whom they may give work to, is what some of their work needs.
+const ROLES: readonly IntegrationEventType[] = ["AppointmentChanged", "DelegationGrantChanged"];
 
 @Injectable()
 export class AutonomyWakes implements OnModuleInit {
@@ -55,7 +57,7 @@ export class AutonomyWakes implements OnModuleInit {
     this.access.on((orbitId, change) => this.allowed(orbitId, change));
     // (Two, each with a transaction of its own: one holds what is listened with, the other what waits.)
     this.dispatcher.register({ id: "autonomy.heard", types: HEARD_TYPES, handle: (e) => this.heard(e) });
-    this.dispatcher.register({ id: "autonomy.room", types: [...MOVED, ...READY_AGAIN], handle: (e) => this.room(e) });
+    this.dispatcher.register({ id: "autonomy.room", types: [...MOVED, ...READY_AGAIN, ...ROLES], handle: (e) => this.room(e) });
   }
 
   private async heard({ accountId: orbitId, type }: IntegrationEvent): Promise<void> {
@@ -66,6 +68,7 @@ export class AutonomyWakes implements OnModuleInit {
     const { accountId: orbitId, type } = e;
     if (MOVED.includes(type)) return this.occurrences.wakeAfter(orbitId, e.id, this.at(0));
     const whose = ANYBODYS.includes(type) ? null : employeeOf(e);
+    if (ROLES.includes(type)) return whose === null ? undefined : this.allowed(orbitId, { employeeId: whose });
     if (ANYBODYS.includes(type) || whose !== null) await this.occurrences.wake(orbitId, { employeeId: whose ?? undefined, failures: MAY_GO_ON }, ["BLOCKED"], this.at(0), true);
   }
 

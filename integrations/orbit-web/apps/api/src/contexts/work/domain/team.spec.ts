@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { allEnded, leadNext, planProblems } from "./team.js";
+import { allEnded, leadNext, ownPlanProblems, planProblems } from "./team.js";
 import { resolveMissionTarget, sameAssignee, type SlotFacts } from "./target.js";
 
 describe("a lead's team: what it is woken for, and what makes a plan givable", () => {
@@ -28,6 +28,21 @@ describe("a lead's team: what it is woken for, and what makes a plan givable", (
     assert.equal(leadNext([u("a", "COMPLETED"), u("b", "RUNNING"), u("c", "QUEUED", ["a"])], 0), "wait", "already accepted: c starts on its own");
     assert.equal(leadNext([u("a", "RUNNING"), u("b", "QUEUED", ["a"])], 0), "wait");
     assert.equal(leadNext([], 0), "wait", "a lead with no parts has nothing to review");
+  });
+
+  test("of work somebody began by themselves no two are asked for the same, and it is given in so many parts and no more", () => {
+    const part = (key: string, title: string, goal: string) => ({ key, title, goal });
+    const none = { parts: 0, going: [] };
+    assert.deepEqual(ownPlanProblems([part("a", "Market size", "How big is it?"), part("b", "Prices", "What is asked for it?")], none, 12), []);
+    // The same words are the same work, however they are set.
+    assert.match(ownPlanProblems([part("a", "Market size", "How big  is it?"), part("b", "MARKET SIZE", " how big\nis it? ")], none, 12)[0] as string, /^"b" asks for the same as "a"/);
+    assert.match(ownPlanProblems([part("c", "Market size", "How big is it?")], { parts: 1, going: [{ key: "a", asked: "Market size\n\nHow big is it?" }] }, 12)[0] as string, /^"c" asks for the same as "a"/);
+    assert.deepEqual(ownPlanProblems([part("c", "Market size", "How big is it, by region?")], { parts: 1, going: [{ key: "a", asked: "Market size\n\nHow big is it?" }] }, 12), []);
+    // All of it together, whoever gave the rest.
+    const two = [part("x", "x", "1"), part("y", "y", "2")];
+    assert.deepEqual(ownPlanProblems(two, { parts: 10, going: [] }, 12), []);
+    assert.match(ownPlanProblems(two, { parts: 11, going: [] }, 12)[0] as string, /in 12 parts at most, and this was given in 11: give 1 more at most/);
+    assert.match(ownPlanProblems(two, { parts: 12, going: [] }, 12)[0] as string, /do the rest yourself/);
   });
 
   test("a plan's keys are unique among a lead's parts; a part receives only what it waits for; never to the lead itself", () => {

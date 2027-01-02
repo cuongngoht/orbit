@@ -44,6 +44,21 @@ describe("who an employee may give work to", () => {
     assert.match((resolveTarget(s, { department: "Legal" }) as { problem: string }).problem, /no manager in office/);
   });
 
+  test("(0.9.1) an employee's own work gives parts only in the departments it names, whoever leads there; where it names none, to nobody", () => {
+    const ceo: AuthorityFacts = { ...base, self: "an", appointment: { role: "ceo", departmentId: null } };
+    const only = delegationScope({ ...ceo, within: ["R", "gone"] });
+    assert.deepEqual([only.employees.map((e) => e.id), only.departments.map((d) => d.id)], [["minh"], ["R"]]);
+    for (const to of [{ department: "Finance" }, { employee: "Hoa" }, { employee: "Lan" }]) assert.match((resolveTarget(only, to) as { problem: string }).problem, /may have no part of this work\. You may give one to the department Research, or do it yourself/);
+    assert.equal((resolveTarget(only, { department: "Research" }) as { employeeId: string }).employeeId, "minh");
+    // A grant widens nothing here either, and who is in no department is in none of them.
+    const granted = delegationScope({ ...base, self: "minh", appointment: { role: "manager", departmentId: "R" }, grants: [{ kind: "employee", employeeId: "binh" }, { kind: "employee", employeeId: "an" }], within: ["R"] });
+    assert.deepEqual(granted.employees.map((e) => e.id), ["lan"]);
+    const nobody = delegationScope({ ...ceo, within: [] });
+    assert.ok(scopeIsEmpty(nobody));
+    assert.match((resolveTarget(nobody, { department: "Research" }) as { problem: string }).problem, /^No part of this work may be given to anybody: do it yourself/);
+    assert.equal(delegationScope({ ...ceo, within: null }).own, undefined, "what somebody gave is held to nothing of the kind");
+  });
+
   test("(0.8.2) a plan the owner confirmed holds the CEO's root to its departments -- each told what it was confirmed for -- and nothing else", () => {
     const plan = [{ departmentId: "F", name: "Finance", contribution: "Cost the launch.", deliverable: "costs.md" }];
     const s = delegationScope({ ...base, self: "an", appointment: { role: "ceo", departmentId: null }, confirmed: plan });

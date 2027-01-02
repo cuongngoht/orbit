@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import type { MissionAccepted, MissionDetail } from "@orbit-web/contracts";
+import { noResources, type MissionAccepted, type MissionDetail } from "@orbit-web/contracts";
 import type { Occurrence } from "../../src/contexts/autonomy/domain/occurrence.js";
 import type { Responsibility } from "../../src/contexts/autonomy/domain/responsibility.js";
 import { systemActor } from "../../src/contexts/shared/application/commands.js";
@@ -33,7 +33,7 @@ describe("work an employee begins by itself", () => {
     const orbitId = office.an.b.accountId as string;
     const known = looked.get(who);
     if (known !== undefined) return known;
-    const r = await rows.responsibility(orbitId, office.who[who] as string, { state: "enabled" }, document({ actions: ["workspace.execute", "work.delegate"] }));
+    const r = await rows.responsibility(orbitId, office.who[who] as string, { state: "enabled" }, document({ actions: ["workspace.execute", "work.delegate"], resources: { ...noResources(), departments: Object.values(office.dept) } }));
     const made = { r, yes: await rows.yes(orbitId, r) };
     looked.set(who, made);
     return made;

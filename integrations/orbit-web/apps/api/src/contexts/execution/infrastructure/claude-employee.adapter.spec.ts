@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BRIDGE_PREFIX, closedTools, emptyFacts, employeeArgs, employeeEnv, foldLine, initViolation, promptOf, systemPromptOf } from "./claude-employee.adapter.js";
+import { BRIDGE_PREFIX, closedTools, emptyFacts, employeeArgs, employeeEnv, foldLine, initViolation, promptOf, systemPromptOf, type TeamPrompt } from "./claude-employee.adapter.js";
 
 const input = (webSearch = false) => ({ model: "sonnet", effort: "medium", webSearch, bridge: { command: "node", args: ["/opt/orbit-web/bridge/main.js"], env: { ORBIT_TOOL_URL: "http://orbit-web/api/runtime/tools", ORBIT_RUN_TOKEN: "t" } }, systemPrompt: "You are Ana.", sessionId: "11111111-2222-3333-4444-555555555555" });
 const after = (args: string[], flag: string): string | undefined => args[args.indexOf(flag) + 1];
@@ -45,6 +45,21 @@ test("work it began by itself is told as what it is: on a copy of its desk, noth
   }
   assert.match(team("employee", true), /ask_question asks the owner of this office/);
   assert.doesNotMatch(team("manager_with_team", true), /ask_question/, "a manager decides alone, whoever began the work");
+});
+
+test("a lead is told what is known of each it may choose from, and where there is nobody to choose, to do it alone", () => {
+  const scope = { employees: [{ id: "e1", name: "Tam", title: "Developer", departmentName: "Engineering", via: "manager" }, { id: "e2", name: "Vy", title: "", departmentName: null, via: "manager" }], departments: [{ id: "d1", name: "Operations", managerName: "Lan", via: "grant" }] };
+  const of = (over: Partial<TeamPrompt>): string => promptOf({ goal: "Fix it", deliverables: [], criteria: [], revisions: [], answers: [], inputs: [], team: { role: "manager_with_team", canDelegate: true, scope, units: [], questions: [], lead: null, planCount: 0, room: null, ...over } });
+  const told = of({ known: new Map([["e1", "skills: TypeScript; nothing in hand"], ["d1", "3 people work there"]]) });
+  assert.match(told, /- Tam \(e1\) -- Developer, Engineering\n {2}skills: TypeScript; nothing in hand\n- Vy \(e2\)\n- department Operations \(d1\): its manager Lan takes it\n {2}3 people work there\n/);
+  assert.match(told, /Choose by what the office's records say under each name/);
+  assert.doesNotMatch(of({ known: new Map() }), /Choose by what/);
+  assert.doesNotMatch(of({}), /Choose by what/);
+  // A part of somebody's own work, whose lead may give no part of it to anybody: it is done, not given away.
+  const nobody = { canDelegate: false, scope: { employees: [], departments: [] } };
+  assert.match(of({ ...nobody, held: true }), /Do this yourself, and hand it in\. No part of it is yours to give to anybody/);
+  assert.doesNotMatch(of({ ...nobody, held: false }), /No part of it is yours to give/);
+  assert.match(of({ held: true }), /Delegate ONLY to the teammate/, "with somebody to give it to, a part is led as any other");
 });
 
 test("its environment points the CLI at the connection's own home; an API key only for an API-key connection", () => {

@@ -3,7 +3,7 @@ import { describe, test } from "node:test";
 import { WORK_STEPS, type AssignmentState, type ResponsibilityDocument, type WorkStep } from "@orbit-web/contracts";
 import { document, finding } from "../../../testing/autonomy-rows.js";
 import type { Occurrence } from "./occurrence.js";
-import { cameFirst, commitmentsOf, goesBefore, inOrder, isOverdue, isPutOff, MOST_DAYS, otherWorkFirst, placed, standsAs, stepOf, waitsSince, type Commitment, type InHand } from "./precedence.js";
+import { cameFirst, commitmentsOf, goesBefore, goesFirst, inFront, inOrder, isOverdue, isPutOff, MOST_DAYS, otherWorkFirst, placed, standsAs, stepOf, waitsSince, type Commitment, type InHand } from "./precedence.js";
 import type { WorkingTime } from "./working-time.js";
 
 // Monday the 4th of January 2027, nine in the morning in Hanoi.
@@ -105,6 +105,17 @@ describe("what goes before what it found", () => {
     assert.deepEqual(before("critical"), []);
     const given = commitmentsOf([hand("QUEUED")]);
     assert.deepEqual([goesBefore(given, "scheduled").length, goesBefore(given, "given").length], [1, 0], "what waited as long as that is asked for like work somebody gave");
+  });
+
+  test("where its work need not go first, what its team handed in still does: nobody switches that off", () => {
+    const team = { open: 2, toDecide: 1, since: ago(3) };
+    const all = commitmentsOf([hand("RUNNING", { run: live("work") }), hand("WAITING_FOR_SUBORDINATES", { parts: team }), hand("QUEUED", { sentBack: 1 })]);
+    assert.deepEqual(inFront(all, true), all);
+    assert.deepEqual(goesBefore(inFront(all, false), "scheduled").map((c) => c.step), ["review"]);
+    assert.deepEqual(all.map((c) => `${c.step} ${goesFirst(c, false)}`).sort(), ["review true", "revision false", "under_way false"]);
+    // (One whose attempt cannot start holds nothing back either way.)
+    const stuck = only(hand("REVIEWING", { parts: team, run: { purpose: "review", state: "cannot_start" } }));
+    assert.equal(goesFirst(stuck, false), false);
   });
 
   test("the reason says how much of what, and never what it is called", () => {

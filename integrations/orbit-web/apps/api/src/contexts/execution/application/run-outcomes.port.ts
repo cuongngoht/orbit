@@ -71,6 +71,8 @@ export interface GrantedHandoffInput {
   mode: "summary" | "full";
   origin: "mission" | "share" | "supervision";
   ref: string | null;
+  // (0.9.1) What it is, where its mission began about it (absent: a Company Record that was transferred with the mission).
+  about?: string;
   artifacts: { name: string; sha256: string }[];
 }
 

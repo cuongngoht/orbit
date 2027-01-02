@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, describe, test } from "node:test";
-import type { AssignmentState, OrbitReach } from "@orbit-web/contracts";
+import { noResources, type AssignmentState, type OrbitReach } from "@orbit-web/contracts";
 import { IncomingEventRepository } from "../../src/contexts/automation/infrastructure/events.repository.js";
 import { readTo } from "../../src/contexts/autonomy/application/work-sources.js";
 import type { Only } from "../../src/contexts/autonomy/domain/orbit-findings.js";
@@ -147,7 +147,7 @@ describe("what the sweep reads and keeps", () => {
       david = await rows.employee(orbitId);
       await rows.profiles.save(orbitId, write(david, { enabled: true }), act("enabled"));
     });
-    const hears = document({ trigger: { kind: "event", events: ["orbit.result_submitted"] }, sources: [{ kind: "orbit", reach: "own" }], workTypes: ["result"], resources: { repositories: [], mcpServers: [], databases: [], mailboxes: [], teamsAccounts: [], recipients: [] } });
+    const hears = document({ trigger: { kind: "event", events: ["orbit.result_submitted"] }, sources: [{ kind: "orbit", reach: "own" }], workTypes: ["result"], resources: noResources() });
     const on = (over: Partial<Responsibility> = {}, d = hears): Promise<Responsibility> => rows.responsibility(orbitId, david, { state: "enabled", ...over }, d);
 
     test("something happens: whoever listens is looked at, once for all of it -- but for who is off, paused or over", async () => {

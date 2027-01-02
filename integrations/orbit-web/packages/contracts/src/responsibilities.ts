@@ -58,6 +58,8 @@ export const RESPONSIBILITY_LIMITS = {
   minutesPerAttempt: { min: 10, usual: 60, max: 480 },
   // How many of its results may wait for a person before it begins nothing new.
   openResults: { min: 1, usual: 3, max: 20 },
+  // How many parts one piece of its work is given in, by everybody who leads any of it together.
+  partsOfOneWork: 12,
   expiresAfterStartsMax: 10_000,
   escalateAfterHoursMax: 168,
 } as const;
@@ -188,7 +190,8 @@ export type TriggerKind = (typeof TRIGGER_KINDS)[number];
 // ---- what it watches, and what its work may use --------------------------------------------------------------------
 
 // Whose work Orbit Web's own facts are about: the employee's own, its team's (whoever it manages), its department's (a
-// manager's), or the whole company's (the CEO's).
+// manager's), or the whole company's (the CEO's). Work it begins about any of that is given to read what was handed in of it --
+// while it is still its employee's to know, and never what is restricted, or about something nobody has approved.
 export const ORBIT_REACHES = ["own", "team", "department", "company"] as const;
 export type OrbitReach = (typeof ORBIT_REACHES)[number];
 
@@ -212,6 +215,9 @@ export interface ResponsibilityResources {
   // Mail connections, and Teams accounts (each with the conversations the employee was granted).
   mailboxes: string[];
   teamsAccounts: string[];
+  // The departments parts of its work may go to, of those its employee gives work to anyway: to whoever manages one, or is in
+  // it. One made later is not among them, and the Software Factory never is: that takes an accepted requirement.
+  departments: string[];
   // Who it may write to, where it may write at all: mail addresses, and Teams conversations by their keys.
   recipients: string[];
 }
@@ -441,7 +447,7 @@ export interface ResponsibilityPreview {
 
 // WHAT IT RESTS ON: everything its document names, and what has to be there for it to work -- each as it is now. What is
 // `missing` stops it from being switched on; what is `wanting` it can do without, or only for a while.
-export const DEPENDENCY_KINDS = ["employee", "manager", "reviewer", "event_source", "today", "orbit", "repository", "mcp_server", "database", "mailbox", "teams_account", "policy"] as const;
+export const DEPENDENCY_KINDS = ["employee", "manager", "reviewer", "event_source", "today", "orbit", "repository", "mcp_server", "database", "mailbox", "teams_account", "department", "policy"] as const;
 export type DependencyKind = (typeof DEPENDENCY_KINDS)[number];
 export interface ResponsibilityDependency {
   kind: DependencyKind;
@@ -472,6 +478,9 @@ export interface ResponsibilityAccess {
   // Each resource it names, as its employee holds it now; `gone`: those that are not the company's any more.
   resources: EffectiveAccessView[];
   gone: { kind: AccessResourceKind; id: string }[];
+  // Each department it names (`name` null: it is not there any more), and how many people of it could be given a part now: of
+  // one its employee gives to through its manager, nobody else.
+  departments: { id: string; name: string | null; people: number }[];
   recipients: string[];
 }
 
@@ -667,7 +676,7 @@ const CONVERSATION = /^(?:chat|channel):[\x21-\x7e]{1,300}$/;
 export const isMailRecipient = (v: string): boolean => ADDRESS.test(v);
 export const isTeamsRecipient = (v: string): boolean => CONVERSATION.test(v);
 
-export const noResources = (): ResponsibilityResources => ({ repositories: [], mcpServers: [], databases: [], mailboxes: [], teamsAccounts: [], recipients: [] });
+export const noResources = (): ResponsibilityResources => ({ repositories: [], mcpServers: [], databases: [], mailboxes: [], teamsAccounts: [], departments: [], recipients: [] });
 
 function resourcesOf(v: unknown, errors: string[]): ResponsibilityResources {
   if (!isRecord(v)) {
@@ -679,7 +688,7 @@ function resourcesOf(v: unknown, errors: string[]): ResponsibilityResources {
   const to = v.recipients ?? [];
   const recipients = Array.isArray(to) ? to.map((r) => (typeof r === "string" ? (r.includes("@") && !r.includes(":") ? r.trim().toLowerCase() : r.trim()) : "")) : [];
   if (!Array.isArray(to) || to.length > L.recipients || !recipients.every((r) => isMailRecipient(r) || isTeamsRecipient(r))) errors.push(`resources.recipients must be at most ${L.recipients} mail addresses or Teams conversations`);
-  return { repositories: of("repositories"), mcpServers: of("mcpServers"), databases: of("databases"), mailboxes: of("mailboxes"), teamsAccounts: of("teamsAccounts"), recipients: [...new Set(recipients)] };
+  return { repositories: of("repositories"), mcpServers: of("mcpServers"), databases: of("databases"), mailboxes: of("mailboxes"), teamsAccounts: of("teamsAccounts"), departments: of("departments"), recipients: [...new Set(recipients)] };
 }
 
 function workOf(v: unknown, errors: string[]): ResponsibilityDocument["work"] {
@@ -742,6 +751,7 @@ function agreement(d: ResponsibilityDocument, errors: string[]): void {
     ["email.read", r.mailboxes.length > 0, "resources.mailboxes must name a mailbox for email.read"],
     ["email.send", r.mailboxes.length > 0 && r.recipients.some(isMailRecipient), "email.send needs a mailbox in resources.mailboxes and a mail address in resources.recipients"],
     ["teams.read", r.teamsAccounts.length > 0, "resources.teamsAccounts must name a Teams account for teams.read"],
+    ["work.delegate", r.departments.length > 0, "resources.departments must name a department for work.delegate"],
     ["teams.send", r.teamsAccounts.length > 0 && r.recipients.some(isTeamsRecipient), "teams.send needs an account in resources.teamsAccounts and a conversation in resources.recipients"],
   ];
   for (const [action, there, said] of needs) if (actions.includes(action) && !there) errors.push(said);

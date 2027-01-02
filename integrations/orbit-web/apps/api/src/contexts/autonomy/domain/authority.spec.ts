@@ -3,7 +3,7 @@ import { describe, test } from "node:test";
 import { noResources, RESPONSIBILITY_ACTIONS, type AutonomyMode, type ResponsibilityAction, type ResponsibilityResources } from "@orbit-web/contracts";
 import { ACTION_KINDS } from "@orbit-web/governance-core";
 import { recipientsParam } from "../../email/domain/outbound.js";
-import { asksTheMode, databasesLet, hasPlace, inForce, placeOf, says, type Asked, type Located, type Under, type Yes } from "./authority.js";
+import { asksTheMode, databasesLet, hasPlace, inForce, placeOf, says, stillNamed, type Asked, type Located, type Under, type Yes } from "./authority.js";
 
 const NOW = Date.parse("2027-01-04T02:00:00.000Z");
 const at = (minutes: number): string => new Date(NOW + minutes * 60_000).toISOString();
@@ -56,6 +56,8 @@ describe("where something is asked for", () => {
       [asked("email.send", "email:c1/outbound/o1", { recipients: recipientsParam(["Lan@Example.com"], ["an@example.com"]) }), { of: "mailbox", id: "c1", to: ["lan@example.com", "an@example.com"] }],
       [asked("teams.read", "teams:t1/chat:19:x@thread.v2"), { of: "teams_account", id: "t1", to: [] }],
       [asked("teams.send", "teams:t1/chat:19:x@thread.v2"), { of: "teams_account", id: "t1", to: ["chat:19:x@thread.v2"] }],
+      [asked("work.delegate", "tam", { employee: "tam", manager: "mai" }), { of: "colleague", id: "tam" }],
+      [asked("performance.read", "department:ops"), { of: "department", id: "ops" }],
     ];
     assert.deepEqual(cases.map(([a]) => placeOf(a)), cases.map(([, want]) => want));
     const nowhere = [
@@ -67,7 +69,7 @@ describe("where something is asked for", () => {
   });
 
   test("each action that names something is asked where, and only what reaches outside asks how far it may go", () => {
-    assert.deepEqual(ALL.filter((a) => !hasPlace(a)), ["workspace.execute", "tool.web", "network.egress", "work.delegate"]);
+    assert.deepEqual(ALL.filter((a) => !hasPlace(a)), ["workspace.execute", "tool.web", "network.egress"]);
     assert.deepEqual(ALL.filter(asksTheMode), ["connector.write", "email.send", "teams.send"]);
   });
 });
@@ -86,7 +88,7 @@ describe("what a yes lets", () => {
 
   test("nothing no responsibility can name: what is the Software Factory's, a person's, or unknown", () => {
     const w = under(yes("a", { actions: ALL }));
-    const never = ACTION_KINDS.filter((a) => !(ALL as string[]).includes(a) && a !== "artifact.publish" && a !== "agent.run.start");
+    const never = ACTION_KINDS.filter((a) => !(ALL as string[]).includes(a) && a !== "artifact.publish" && a !== "agent.run.start" && a !== "performance.read");
     assert.ok(never.includes("repository.push") && never.includes("repository.merge") && never.includes("employee.hire_assistant") && never.includes("governance.policy.propose"));
     for (const a of [...never, "database.write", "anything"]) assert.equal(said(w, asked(a, "github:acme/tools"), inRepo("tools")), "RESPONSIBILITY_ACTION_NOT_NAMED", a);
   });
@@ -143,6 +145,28 @@ describe("what a yes lets", () => {
     assert.equal(said(w, asked("network.egress", "api.provider.example:443", {}, true)), "held");
     assert.equal(said(w, asked("network.egress", "api.provider.example:443")), "RESPONSIBILITY_ACTION_NOT_NAMED");
     assert.equal(said(w, asked("tool.connector", "github:acme/tools", {}, true), inRepo("tools")), "RESPONSIBILITY_ACTION_NOT_NAMED");
+  });
+
+  test("a part of it goes to whoever is in a department it names, and to nobody else", () => {
+    const w = under(yes("a", { actions: ["workspace.execute", "work.delegate"], resources: { departments: ["operations"] } }));
+    const give = asked("work.delegate", "tam");
+    const of = (...ids: string[]): Located => ({ in: "departments", ids, to: [] });
+    assert.deepEqual([said(w, give, of("operations")), said(w, give, of("engineering")), said(w, give, of())], ["held", "RESPONSIBILITY_RESOURCE_NOT_NAMED", "RESPONSIBILITY_RESOURCE_NOT_NAMED"]);
+    assert.equal(said(under(yes("a")), give, of("operations")), "RESPONSIBILITY_ACTION_NOT_NAMED");
+    // ... and it is told how work goes there, and nowhere else.
+    const know = asked("performance.read", "department:operations");
+    assert.deepEqual([said(w, know, of("operations")), said(w, know, of("engineering")), said(under(yes("a")), know, of("operations"))], ["held", "RESPONSIBILITY_RESOURCE_NOT_NAMED", "RESPONSIBILITY_ACTION_NOT_NAMED"]);
+  });
+
+  test("what is offered to it is what every yes it is held to names; of one that holds no more, what that named", () => {
+    const before = yes("a", { endedAt: at(-1), actions: ["workspace.execute", "work.delegate"], resources: { departments: ["operations", "sales"] } });
+    const now = yes("b", { digest: "d2", actions: ["tool.web", "work.delegate"], resources: { departments: ["sales", "legal"] } });
+    const named = (standing: Yes | null) => {
+      const w = { ...under(before, standing), began: before };
+      return [stillNamed(w, NOW, (y) => y.actions), stillNamed(w, NOW, (y) => y.scope.resources.departments)];
+    };
+    assert.deepEqual(named(now), [["work.delegate"], ["sales"]]);
+    assert.deepEqual(named(null), [["workspace.execute", "work.delegate"], ["operations", "sales"]]);
   });
 
   test("the databases it may ask are the ones every yes it is held to names", () => {

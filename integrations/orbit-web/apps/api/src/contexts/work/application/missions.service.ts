@@ -45,7 +45,6 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import { Db } from "../../../infra/db/db.js";
-import { OwnWorkSlot } from "../../../modules/governance/own-work.port.js";
 import { RunRequests } from "../../execution/application/run-requests.js";
 import type { AttemptContext, DelegatedUnit, ResolvedChildArtifact, RunEnd, RunOutcomes, SubmittedHandoff, TeamRoom } from "../../execution/application/run-outcomes.port.js";
 import { canDelegate } from "../domain/assistants.js";
@@ -151,7 +150,6 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     @Optional() @Inject(SECURITY_HOLDS) private readonly holds: SecurityHolds | null = null,
     @Optional() @Inject(FACTORY_VERIFICATION_GATE) private readonly factoryGate: FactoryVerificationGate | null = null,
     @Optional() @Inject(CONFINED_WORK) private readonly confined: ConfinedWork | null = null,
-    @Optional() @Inject(OwnWorkSlot) private readonly ownWork: OwnWorkSlot | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -714,12 +712,11 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     const b = a.data.brief;
     // What THIS attempt may read: the mission's sources for its root, what its lead shared for a part (§9).
     const data = await this.attemptData.of(orbitId, a.id);
-    const { scope, role, facts, assistants: quota } = await this.team.standing(orbitId, a);
+    const { scope, role, facts, assistants: quota, own } = await this.team.standing(orbitId, a);
     const confined = m?.data.confined ?? null;
-    const lets = m?.data.origin.kind !== "responsibility" || this.ownWork === null ? null : ((await this.ownWork.behind(orbitId, a.data.missionId))?.actions ?? null);
-    // (Nobody is engaged for what nobody here has approved, or asked for.)
-    const assistants = confined === null && lets === null ? quota : null;
-    const givesParts = lets === null || lets.includes("work.delegate");
+    const lets = own?.actions ?? null;
+    // (Nobody is engaged for what nobody here has approved.)
+    const assistants = confined === null ? quota : null;
     const ordinary = a.data.apart ? ownRules(rulesOf(role, true)) : rulesOf(role, a.data.parentId === null);
     const held = lets === null ? ordinary : heldRules(ordinary, lets);
     const rules = confined === null ? held : confinedRules(held);
@@ -748,7 +745,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         role,
         denied: rules.denied,
         connectorsDenied: rules.connectorsDenied,
-        canDelegate: givesParts && canDelegate(scope, facts.appointment, assistants),
+        canDelegate: canDelegate(scope, facts.appointment, assistants),
         assistants,
         scope: { employees: scope.employees.map((e) => ({ id: e.id, name: e.name, title: e.title, departmentName: e.departmentName, via: e.via })), departments: scope.departments.map((d) => ({ id: d.id, name: d.name, managerName: d.manager?.name ?? null, via: d.via, plan: d.plan ?? null })) },
         units: await this.team.units(orbitId, a.id),
@@ -800,13 +797,21 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     }
   }
 
+  // Why it does not hand in before it gave parts of this to anybody (null: it may). What is somebody's own is theirs to do; and
+  // nobody is made to give away what what it began for lets them give to nobody.
+  private async delegatesFirst(orbitId: string, a: Assignment, parts: number): Promise<{ code: string; message: string } | null> {
+    if (a.data.apart) return null;
+    const { role, scope, own } = await this.team.standing(orbitId, a);
+    return own !== null && scopeIsEmpty(scope) ? null : handInRefusal(rulesOf(role, a.data.parentId === null), parts);
+  }
+
   private async takeIn(actor: Actor, assignmentId: string, fence: number, h: SubmittedHandoff): Promise<{ revision: number; digest: string; missing: string[] }> {
     const orbitId = actor.command.orbitId;
     let out = { revision: 0, digest: "", missing: [] as string[] };
     await this.onRun(actor, assignmentId, fence, async (a) => {
       if (!a.acting(fence)) throw conflictWith("stale_fence", "This attempt has ended its work: its hand-in is not taken.");
       const parts = await this.team.units(actor.command.orbitId, a.id);
-      const refusal = a.data.apart ? null : handInRefusal(rulesOf((await this.team.standing(orbitId, a)).role, a.data.parentId === null), parts.length);
+      const refusal = await this.delegatesFirst(orbitId, a, parts.length);
       if (refusal !== null) throw conflictWith(refusal.code, refusal.message);
       if (!allEnded(parts)) throw conflictWith("parts_not_ended", `Your team's parts are not all ended (${parts.filter((u) => !DONE.includes(u.state)).map((u) => u.key).join(", ")}): review them before you hand in.`);
       const revision = a.data.handoffRevision + 1;

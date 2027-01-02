@@ -94,7 +94,11 @@ import { OrgReader } from "./work/infrastructure/org.reader.js";
 import { ReceiverAccess } from "./work/application/receiver-access.js";
 import { MissionInputRepository } from "./work/infrastructure/mission-inputs.js";
 import { MissionTemplateRepository } from "./work/infrastructure/mission-templates.repository.js";
+import { OWN_WORK_RESULTS } from "./work/application/own-work-results.port.js";
+import { STANDING_DUTIES } from "./work/application/standing-duties.port.js";
+import { TeamFacts } from "./work/application/team-facts.service.js";
 import { TeamService } from "./work/application/team.service.js";
+import { TeamFactsReader } from "./work/infrastructure/team-facts.reader.js";
 import { WorkLivenessService } from "./work/application/work-liveness.service.js";
 import { MissionsService } from "./work/application/missions.service.js";
 import { DecisionRepository } from "./work/infrastructure/decisions.js";
@@ -134,6 +138,7 @@ import { RepositoriesController } from "./workforce/presentation/repositories.co
 import { OfficeController } from "./workforce/presentation/office.controller.js";
 import { CONVERSATION_DISPATCH } from "./execution/application/conversation-dispatch.port.js";
 import { ConversationRouter } from "./execution/application/conversation-router.js";
+import { TEAM_KNOWN } from "./execution/application/team-known.port.js";
 import { WorkerSignals } from "./execution/application/worker-signals.js";
 import { ConversationRunRepository } from "./execution/infrastructure/conversation-runs.repository.js";
 import { ExecutiveContext } from "./executive/application/executive-context.js";
@@ -274,6 +279,9 @@ import { CompanyAutonomyService } from "./autonomy/application/company-autonomy.
 import { CompanyUse } from "./autonomy/application/company-use.js";
 import { EmployeeAutonomyService } from "./autonomy/application/employee-autonomy.service.js";
 import { EmployeePolicy } from "./autonomy/application/employee-policy.js";
+import { Duties } from "./autonomy/application/duties.js";
+import { FoundResults } from "./autonomy/application/found-results.js";
+import { Leads } from "./autonomy/application/leads.js";
 import { AutonomyEmployment } from "./autonomy/application/employment.consumer.js";
 import { EVENT_READERS, EventSourceSource, type EventReader } from "./autonomy/application/event-sources.js";
 import { ExistingWork } from "./autonomy/application/existing-work.js";
@@ -313,6 +321,7 @@ import { ExistingWorkReader } from "./autonomy/infrastructure/existing-work.read
 import { MomentsRepository } from "./autonomy/infrastructure/moments.repository.js";
 import { OccurrencesRepository } from "./autonomy/infrastructure/occurrences.repository.js";
 import { OrbitFactsReader } from "./autonomy/infrastructure/orbit-facts.reader.js";
+import { ResultsReader } from "./autonomy/infrastructure/results.reader.js";
 import { OutsideWritesRepository } from "./autonomy/infrastructure/outside-writes.repository.js";
 import { OwnUseReader } from "./autonomy/infrastructure/own-use.reader.js";
 import { AutonomyProfilesRepository } from "./autonomy/infrastructure/profiles.repository.js";
@@ -482,6 +491,8 @@ const PROVIDERS: Provider[] = [
   MissionInputRepository,
   NoticesService,
   TeamService,
+  TeamFacts,
+  TeamFactsReader,
   WorkLivenessService,
   AttemptDataService,
   OrgReader,
@@ -646,11 +657,13 @@ const PROVIDERS: Provider[] = [
   CompanySettingsRepository,
   InHandReader,
   OrbitFactsReader,
+  ResultsReader,
   MomentsRepository,
   TodayToldReader,
   TodayFindings,
   ReadingsRepository,
   EmployeePolicy,
+  Leads,
   EmployeeAutonomyService,
   AutonomyEmployment,
   ResponsibilityFitness,
@@ -659,6 +672,8 @@ const PROVIDERS: Provider[] = [
   ResponsibilitiesService,
   WorkStarts,
   OwnWork,
+  Duties,
+  FoundResults,
   RunOnce,
   StartApprovals,
   // (where they look: Orbit Web itself, what Automation's sources are sent, and the owner's Orbit Today where they let it)
@@ -840,6 +855,11 @@ export class OfficeModule {
       ...(bound.has(CONNECTOR_TOOLS)
         ? []
         : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, teams: TeamsTools, writing: TeamsSendTools, kept: ExperienceBroker, factoryEngine: EngineToolsService, factoryWorkflow: FactoryWorkflowToolsService, dbBroker: PgBrokerService, capFactory: CapabilityFactoryService) => composeTools([employee, email, sending, teams, writing, kept, factoryEngine, factoryWorkflow, dbBroker, capFactory]), inject: [EmployeeTools, EmailBroker, EmailSendTools, TeamsTools, TeamsSendTools, ExperienceBroker, EngineToolsService, FactoryWorkflowToolsService, PgBrokerService, CapabilityFactoryService] }]),
+      // What a lead is told of those it may give a part to, and what those look after by themselves (0.9.1).
+      ...(bound.has(TEAM_KNOWN) ? [] : [{ provide: TEAM_KNOWN, useExisting: TeamFacts }]),
+      ...(bound.has(STANDING_DUTIES) ? [] : [{ provide: STANDING_DUTIES, useExisting: Duties }]),
+      // What was handed in that an employee's own work began about, given to it to read (0.9.1).
+      ...(bound.has(OWN_WORK_RESULTS) ? [] : [{ provide: OWN_WORK_RESULTS, useExisting: FoundResults }]),
       // A mission's repositories: the company's registered ones its employee (or the departments it passes the work to) may
       // read, brought into its attempts as the employee's OWN managed copies (P13) -- each held again to what that
       // attempt's employee may read, synced by the control plane, mounted read-only, cloned into the work tree.

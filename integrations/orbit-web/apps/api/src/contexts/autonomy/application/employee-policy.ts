@@ -66,11 +66,12 @@ export class EmployeePolicy {
   }
 
   // Each of these actions, as its work would get it now: what its mode and the policy let it, of what it holds of `map`.
-  async actions(orbitId: string, e: Whose & { role: "ceo" | "manager" | null }, map: AccessMap, mode: AutonomyMode | null, of: readonly ResponsibilityAction[]): Promise<AutonomyActionView[]> {
+  // (`leads`: whether there is anybody it could give a part to.)
+  async actions(orbitId: string, e: Whose, map: AccessMap, leads: boolean, mode: AutonomyMode | null, of: readonly ResponsibilityAction[]): Promise<AutonomyActionView[]> {
     const byResource = await this.byResource(orbitId, e);
     return Promise.all(
       of.map(async (action) => {
-        const holds = HOLDS[action]?.(map, e.role !== null) ?? null;
+        const holds = HOLDS[action]?.(map, leads) ?? null;
         const says = await this.atWork(orbitId, e, action, action === "network.egress" ? ANY_HOST : e.id, holds);
         return { action, external: isOutsideAction(action), inMode: modeReaches(mode, action), holds, ...says, byResource: byResource.has(action) };
       }),

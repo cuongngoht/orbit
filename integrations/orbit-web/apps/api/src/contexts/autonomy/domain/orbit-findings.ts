@@ -101,6 +101,8 @@ const ORBIT = { url: null, source: "orbit" as const, repositories: [] as string[
 const factsOf = (w: WorkFact, f: For, since: string): OccurrenceFacts => known({
   state: w.root && w.missionState !== "open" ? w.missionState : w.state.toLowerCase(), priority: w.priority, employee: w.employee, department: w.department ?? undefined, hours: hoursOf(since, f.now),
   dueInDays: w.deadline === null ? undefined : daysTo(w.deadline, f.now), ownWork: isOwnWork(f, w.origin) ? true : undefined, mission: w.missionId,
+  // (What it says it needs, where it needs something: whoever looks into it begins there.)
+  reason: isBlocked(w) && w.reason !== null ? cut(w.reason) : undefined,
 });
 const ofWork = (w: WorkFact, f: For, as: { what: string; workType: WorkType; subject: string; round: string; since: string; title?: string }): Item => ({
   ...ORBIT, subject: as.subject, round: as.round, what: as.what, workType: as.workType, title: cut(as.title ?? w.title), facts: factsOf(w, f, as.since), causalDepth: w.causalDepth + 1, reference: cut(w.title, 200),

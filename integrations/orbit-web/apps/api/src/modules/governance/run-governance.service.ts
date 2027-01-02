@@ -315,6 +315,15 @@ export class RunGovernanceService implements OnApplicationBootstrap {
     return out;
   }
 
+  // Of these departments, those an attempt may be told about -- how the results of the people there went -- as the policy in
+  // effect says, asked as the run. What it says no to is left out of what it is told, and no refusal is recorded: nobody
+  // asked for it.
+  async mayKnow({ binding, scope }: RunPlan, departments: readonly string[]): Promise<string[]> {
+    const agent: Principal = { kind: "agent", binding };
+    const asked = await Promise.all(departments.map(async (id) => ({ id, says: await this.policy.preview(contextOf(agent), { action: "performance.read", resource: `department:${id}`, scope, params: { employee: `department:${id}` } }, agent) })));
+    return asked.flatMap(({ id, says }) => (says.verdict === "allow" ? [id] : []));
+  }
+
   // An EMPLOYEE'S ANSWER IN CEO CHAT (ADR 0062), held the same way: decided under its account's policy AS the employee
   // (its overrides apply, and its department's policy when it has one), its model held to the models the company lets
   // employees run on -- refused, never switched -- and bound to the employee. It has no tool, no gateway and no tool

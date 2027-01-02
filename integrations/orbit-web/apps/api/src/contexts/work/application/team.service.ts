@@ -19,8 +19,8 @@
 //   - a part may HIRE instead of naming someone (domain/assistants.ts): the CEO or a manager in force engages a temporary
 //     assistant for this mission, within its quota. The hires and the plan are decided together, as the lead: a plan
 //     with any problem -- a hire refused included -- gives nothing and engages nobody, and its decisions stay on record.
-import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
-import { isWorkforceId, WORKFORCE_LIMITS, type AssignmentState, type DataShareView, type Deliverable, type HireAssistantRequest, type RunPurpose, type TeamRoomChange } from "@orbit-web/contracts";
+import { Inject, Injectable, Optional, type OnModuleInit } from "@nestjs/common";
+import { isWorkforceId, RESPONSIBILITY_LIMITS, WORKFORCE_LIMITS, type AssignmentState, type DataShareView, type Deliverable, type HireAssistantRequest, type RunPurpose, type TeamRoomChange } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { Db } from "../../../infra/db/db.js";
 import { RunRequests } from "../../execution/application/run-requests.js";
@@ -35,12 +35,14 @@ import { Assignment, type AssignmentTargetData } from "../domain/assignment.js";
 import { placeHire, type Quota } from "../domain/assistants.js";
 import { delegationScope, resolveTarget, scopeIsEmpty, type AuthorityFacts, type ConfirmedDepartment, type DelegationScope } from "../domain/authority.js";
 import { roleFrom, type WorkRole } from "../domain/roles.js";
-import { allEnded, DONE, leadNext, planProblems } from "../domain/team.js";
+import { allEnded, DONE, leadNext, ownPlanProblems, planProblems } from "../domain/team.js";
 import { ClarificationRepository } from "../infrastructure/clarifications.repository.js";
 import { OrgReader } from "../infrastructure/org.reader.js";
 import { sharedSourcesOf, type ShareMode } from "../domain/data-authorization.js";
 import { AccessHooks } from "../../../modules/governance/access-hooks.js";
+import { OwnWorkSlot, type OwnWorkGiven } from "../../../modules/governance/own-work.port.js";
 import { AttemptDataService } from "./attempt-data.service.js";
+import { MISSION_REPOSITORIES, type MissionRepositories } from "./mission-repositories.port.js";
 import { DecisionRepository } from "../infrastructure/decisions.js";
 import { AssignmentRepository, HandoffRepository, MissionRepository } from "../infrastructure/repositories.js";
 
@@ -68,6 +70,10 @@ type ResolvedPart = UnitPlan & { employeeId: string; target: AssignmentTargetDat
 
 // What a plan came to: given (its events, and the assistants it engaged), or refused whole with every problem.
 export type PlanOutcome = { given: true; events: RaisedEvent[]; engaged: string[] } | { given: false; problems: string[] };
+
+// (0.8.2) The departments the owner confirmed for this mission (a CEO's plan of several), when this assignment is its root:
+// a part is held by its own lead's authority, never by the plan.
+const confirmedPlan = (a: Assignment, plan: ConfirmedDepartment[] | undefined): ConfirmedDepartment[] | null => (a.data.parentId === null ? (plan ?? null) : null);
 
 // Who takes a manager's hired part until its assistant is engaged: the assistant.
 const toAssistant = (key: string): string => `assistant:${key}`;
@@ -115,6 +121,8 @@ export class TeamService implements OnModuleInit {
     @Inject(OrgReader) private readonly org: OrgReader,
     @Inject(ClarificationRepository) private readonly clarifications: ClarificationRepository,
     @Inject(HiringService) private readonly hiring: HiringService,
+    @Inject(OwnWorkSlot) private readonly ownWork: OwnWorkSlot,
+    @Optional() @Inject(MISSION_REPOSITORIES) private readonly repositories: MissionRepositories | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -141,19 +149,14 @@ export class TeamService implements OnModuleInit {
 
   // Its standing in this work, from one read of the company's authority ON ITS MISSION (an assistant of another mission
   // is not there): whom it may give work to, its role (the CEO, a manager with or without a team, or an employee:
-  // domain/roles.ts), and -- an appointee in force -- its quota of temporary assistants.
-  async standing(orbitId: string, a: Assignment): Promise<{ scope: DelegationScope; role: WorkRole; facts: AuthorityFacts; assistants: Quota | null }> {
-    const chain = await this.org.chainOf(orbitId, a.id);
-    const facts: AuthorityFacts = { ...(await this.org.authority(orbitId, a.data.employeeId, chain, a.data.missionId)), confirmed: await this.confirmedPlan(orbitId, a) };
-    const assistants = facts.appointment === null ? null : await this.hiring.assistantQuota(orbitId, a.data.employeeId);
-    return { scope: delegationScope(facts), role: roleFrom(facts), facts, assistants };
-  }
-
-  // (0.8.2) The departments the owner confirmed for this mission (a CEO's plan of several), when this assignment is its
-  // root: a part is held by its own lead's authority, never by the plan.
-  private async confirmedPlan(orbitId: string, a: Assignment): Promise<ConfirmedDepartment[] | null> {
-    if (a.data.parentId !== null) return null;
-    return (await this.missions.get(orbitId, a.data.missionId))?.data.delegation?.departments ?? null;
+  // domain/roles.ts), and -- an appointee in force -- its quota of temporary assistants. Of work that is somebody's own
+  // (`own`), what it is held to: whoever works at it gives parts only where that lets it, and engages nobody.
+  async standing(orbitId: string, a: Assignment): Promise<{ scope: DelegationScope; role: WorkRole; facts: AuthorityFacts; assistants: Quota | null; own: OwnWorkGiven | null }> {
+    const [chain, mission] = [await this.org.chainOf(orbitId, a.id), (await this.missions.get(orbitId, a.data.missionId))?.data ?? null];
+    const own = mission?.origin.kind === "responsibility" ? await this.ownWork.behind(orbitId, a.data.missionId) : null;
+    const facts: AuthorityFacts = { ...(await this.org.authority(orbitId, a.data.employeeId, chain, a.data.missionId)), confirmed: confirmedPlan(a, mission?.delegation?.departments), within: own?.departments ?? null };
+    const assistants = facts.appointment === null || own !== null ? null : await this.hiring.assistantQuota(orbitId, a.data.employeeId);
+    return { scope: delegationScope(facts), role: roleFrom(facts), facts, assistants, own };
   }
 
   // The questions its team asked this lead, still open.
@@ -212,7 +215,7 @@ export class TeamService implements OnModuleInit {
   // the parts made and queued, what it shares with each, and the room.
   async delegate(actor: Actor, manager: Assignment, fence: number, units: UnitPlan[]): Promise<PlanOutcome> {
     const orbitId = manager.orbitId;
-    const { scope, facts } = await this.standing(orbitId, manager);
+    const { scope, facts, own } = await this.standing(orbitId, manager);
     if (scopeIsEmpty(scope) && !units.some((u) => u.hire !== undefined)) throw refused("no_authority", "You hold no appointment or grant that lets you give work to others: do it yourself.");
     if ((await this.depth(orbitId, manager)) >= WORKFORCE_LIMITS.delegationDepth) throw refused("delegation_too_deep", `Work is already given down ${WORKFORCE_LIMITS.delegationDepth} levels: do this part yourself.`);
     const problems: string[] = [];
@@ -223,9 +226,10 @@ export class TeamService implements OnModuleInit {
       else parts.push({ ...u, ...r });
     }
     const taken = new Set((await this.units(orbitId, manager.id)).map((u) => u.key));
-    problems.push(...planProblems(parts, manager.data.employeeId, taken));
+    if (parts.length > 0 || units.length === 0) problems.push(...planProblems(parts, manager.data.employeeId, taken));
+    if (own !== null) problems.push(...(await this.ownProblems(manager, units, parts, facts, scope)));
     const shared = await this.sharesOf(orbitId, manager, parts, problems);
-    const engagements = await this.decideHires(actor, manager, parts, problems);
+    const engagements = own === null ? await this.decideHires(actor, manager, parts, problems) : new Map<string, Engagement>();
     if (problems.length > 0) return { given: false, problems };
     const at = new Date().toISOString();
     manager.delegated(fence, parts.length, at);
@@ -271,6 +275,32 @@ export class TeamService implements OnModuleInit {
     // Its attempt ended here, by design: asked to stop, it ends as having handed its work to its team.
     await this.runs.stop(orbitId, manager.id, "delegated");
     return { given: true, events, engaged };
+  }
+
+  // What is wrong with a plan for work somebody began by themselves, besides (domain/team.ts): nobody is hired for it, and what
+  // it brings is given to read only where somebody may. (The account's chain is held: nobody else gives a part of it now.)
+  private async ownProblems(manager: Assignment, units: readonly UnitPlan[], parts: readonly ResolvedPart[], facts: AuthorityFacts, scope: DelegationScope): Promise<string[]> {
+    const { orbitId } = manager;
+    const rows = await this.db.query("SELECT unit_key, parent_id, state, brief ->> 'goal' AS asked FROM workforce.assignments WHERE account_id = $1 AND mission_id = $2 AND parent_id IS NOT NULL", [orbitId, manager.data.missionId]);
+    const going = rows.filter((r) => String(r.parent_id) === manager.id && !DONE.includes(String(r.state) as AssignmentState)).map((r) => ({ key: String(r.unit_key), asked: String(r.asked) }));
+    return [
+      ...units.filter((u) => u.hire !== undefined).map((u) => `"${u.key}": nobody is hired for work somebody began by themselves: give it to somebody who is here, or say in your hand-in who is missing.`),
+      ...ownPlanProblems(units, { parts: rows.length, going }, RESPONSIBILITY_LIMITS.partsOfOneWork),
+      ...(await this.unreadable(manager, parts.filter((u) => u.shareRepositories === true), facts, scope)),
+    ];
+  }
+
+  // The parts that are given the mission's repositories and go to somebody who may read none of them -- nor anybody in the
+  // department they manage, who could have it from them.
+  private async unreadable(manager: Assignment, parts: readonly ResolvedPart[], facts: AuthorityFacts, scope: DelegationScope): Promise<string[]> {
+    if (parts.length === 0 || this.repositories === null) return [];
+    const { repositories, readers } = await this.repositories.readersOf(manager.orbitId, manager.data.missionId, facts.working.map((w) => w.employeeId));
+    if (repositories.length === 0) return [];
+    const inTheir = (employeeId: string): string[] => facts.managers.filter((m) => m.employeeId === employeeId).map((m) => m.departmentId);
+    const may = (employeeId: string): boolean => readers.has(employeeId) || facts.working.some((w) => readers.has(w.employeeId) && w.departmentId !== null && inTheir(employeeId).includes(w.departmentId));
+    const others = [...scope.employees.filter((e) => e.via !== "ceo" && may(e.id)).map((e) => e.name), ...scope.departments.filter((d) => d.manager !== null && may(d.manager.employeeId)).map((d) => `the department ${d.name}`)].slice(0, 5);
+    const instead = others.length === 0 ? "nor may anybody else you can give it to: do it without, or say in your hand-in whose access is missing" : `${others.join(", ")} may: give it to them, or say in your hand-in whose access is missing`;
+    return parts.filter((u) => !may(u.employeeId)).map((u) => `"${u.key}": ${facts.working.find((w) => w.employeeId === u.employeeId)?.name ?? "They"} may read nothing of what this work brings (${repositories.join(", ")}); ${instead}.`);
   }
 
   // Who takes a part that hires (domain/assistants.ts): a manager's assistant itself, once engaged; the CEO's part goes to

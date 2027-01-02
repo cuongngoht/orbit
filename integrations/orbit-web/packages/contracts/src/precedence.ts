@@ -71,7 +71,7 @@ export interface QueuedFindingView {
 
 export interface AutonomyQueueView {
   employeeId: string;
-  // Whether what it has in hand goes before what it finds.
+  // Whether what it has in hand goes before what it finds (what its team handed in does either way: `goesFirst` says of each).
   reviewFirst: boolean;
   standing: AutonomyStandingView;
   commitments: CommitmentView[];

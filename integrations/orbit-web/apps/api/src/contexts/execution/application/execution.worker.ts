@@ -18,6 +18,7 @@
 //             cannot say, the run is `unknown`, the assignment RECOVERING, and a person decides.
 import { MANAGED_REPOSITORIES, repositoryRef, type AttemptAt, type AttemptRepository, type ManagedRepositories, type PreparedRepositories } from "./managed-repositories.port.js";
 import { CONVERSATION_DISPATCH, type ConversationDispatch } from "./conversation-dispatch.port.js";
+import { TEAM_KNOWN, type TeamKnown } from "./team-known.port.js";
 import { WorkerSignals } from "./worker-signals.js";
 import { ConversationRunRepository } from "../infrastructure/conversation-runs.repository.js";
 import { Inject, Injectable, Logger, Optional, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
@@ -213,6 +214,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     @Optional() @Inject(GRANT_USES) private readonly grantUses: GrantUses | null = null,
     // What a provider said of its limit, remembered of the connection an attempt ran on (0.9.1).
     @Optional() @Inject(ProviderLimits) private readonly limits: ProviderLimits | null = null,
+    // What a lead is told of whoever it may give a part to (0.9.1).
+    @Optional() @Inject(TEAM_KNOWN) private readonly teamKnown: TeamKnown | null = null,
   ) {
     this.timings = workerTimings(config.sourceEnv);
     this.owner = signals?.owner ?? `${hostname()}:${process.pid}:${randomBytes(4).toString("hex")}`;
@@ -549,12 +552,22 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const args = rt.args({ model: resolved.profile.model, effort: resolved.profile.effort, webSearch: resolved.profile.webSearch, bridge, systemPrompt, sessionId, modelFile, contained: handle.provider === "container" });
     const env = rt.env(this.modelPlaneBase(handle), home, apiKey);
     const promptUnits = this.withStagedNames(run.orbitId, ctx.team.units, staged);
-    const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: told, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason, own: ctx.own } }), resolved.profile.webSearch, profile.timeoutMinutes));
+    const known = await this.knownOf(run, ctx, prep.plan);
+    const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: told, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason, own: ctx.own, held: ctx.lets !== null, known } }), resolved.profile.webSearch, profile.timeoutMinutes));
     if (room !== null) await this.roomAfter(handle, run, room.id);
     if (ctx.confined === null) await this.notesAfter(handle, run);
     const end = this.endOf(entry, watched, profile);
     await this.limits?.ran(run.orbitId, resolved.connection.id, { began: watched.began, answered: end.state === "succeeded", said: saidAtTheEnd(watched), told: watched.facts.limit });
     await this.settle(entry, run, actor, prep.plan, watched, { ...end, reviewedUnits: shownUnits });
+  }
+
+  // What a lead is told of whoever it may give a part to. It can choose without: what cannot be read now is not told.
+  private async knownOf(run: RunRecord, ctx: AttemptContext, plan: RunPlan): Promise<ReadonlyMap<string, string>> {
+    if (this.teamKnown === null || !ctx.team.canDelegate) return new Map();
+    return this.teamKnown.of(run.orbitId, run.assignmentId, ctx.repositories, (departments) => this.governance.mayKnow(plan, departments)).catch((err: unknown) => {
+      this.logger.warn(`What is known of whom run ${run.id} may give parts to could not be read: ${this.messageOf(err)}`);
+      return new Map<string, string>();
+    });
   }
 
   // Pair each supervision unit's artifacts with the exact staged /input file names written for this attempt.

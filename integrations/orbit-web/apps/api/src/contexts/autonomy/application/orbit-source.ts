@@ -26,7 +26,7 @@ const idOf = (subject: string): string => subject.slice(subject.lastIndexOf(":")
 // Who may be told what: everybody of themselves, a manager of its team and its department, the CEO of its managers and the
 // whole company. (A responsibility that reaches further is not switched on; one whose employee has lost the role is told
 // nothing.)
-function reaches({ e }: Pick<Watch, "e">, reach: OrbitReach): Within | null {
+export function reaches({ e }: Pick<Watch, "e">, reach: OrbitReach): Within | null {
   const may = reach === "own" || (reach === "company" ? e.role === "ceo" : reach === "department" ? e.role === "manager" : e.role !== null);
   return may ? within(e, reach) : null;
 }

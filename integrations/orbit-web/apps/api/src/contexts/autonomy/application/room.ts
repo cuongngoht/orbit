@@ -10,7 +10,7 @@ import { ConnectionStore } from "../../../infra/connections/stores.js";
 import { EmployeeEligibility } from "../../workforce/application/eligibility.js";
 import { employeeHeld, NO_MINUTES, responsibilityHeld, togetherHeld, type Held } from "../domain/limits.js";
 import type { Occurrence } from "../domain/occurrence.js";
-import { commitmentsOf, type Commitment } from "../domain/precedence.js";
+import { commitmentsOf, inFront, type Commitment } from "../domain/precedence.js";
 import { reasonOf } from "../domain/reasons.js";
 import type { Responsibility } from "../domain/responsibility.js";
 import { AutonomyReader } from "../infrastructure/autonomy.reader.js";
@@ -40,9 +40,9 @@ export class Room {
     @Inject(EmployeeEligibility) private readonly eligibility: EmployeeEligibility,
   ) {}
 
-  // What it has in hand, where that goes before what it found (nothing, where its employee is not set to it).
+  // What it has in hand that may go before what it found.
   async inHand(orbitId: string, s: Stand): Promise<Commitment[]> {
-    return s.settings.reviewFirst ? commitmentsOf(await this.hands.of(orbitId, s.e.id)) : [];
+    return inFront(commitmentsOf(await this.hands.of(orbitId, s.e.id)), s.settings.reviewFirst);
   }
 
   // Why it may begin nothing at all now (null: it may).

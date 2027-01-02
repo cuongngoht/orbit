@@ -1,7 +1,8 @@
 // WHAT A PERSON'S YES LETS THE WORK DO THAT BEGAN UNDER IT (pure). Work an employee began by itself is held to the yes it
 // began under, whoever of the company works at it: to the actions that named, to where -- the repositories, servers,
-// mailboxes and accounts -- and to whom it may write, for as long as it holds. It narrows, and adds nothing: what it lets, the
-// employee's access and the account's policy still have to let as well (governance-core: EvaluationFacts.yes).
+// mailboxes and accounts, and the departments a part of it may go to -- and to whom it may write, for as long as it holds. It
+// narrows, and adds nothing: what it lets, the employee's access and the account's policy still have to let as well
+// (governance-core: EvaluationFacts.yes).
 //
 // IT IS READ AS IT STANDS NOW. One that was taken back, or ran out, lets nothing more. Where a person said yes again since, to
 // what the responsibility says now, what began before goes on with what BOTH let: what was taken out of it is gone at once,
@@ -66,7 +67,10 @@ export type Place =
   | { of: "repository"; connector: "github" | "azure"; owner: string; project: string | null; name: string | null }
   | { of: "mcp_server"; slug: string }
   | { of: "mailbox"; id: string; to: readonly string[] }
-  | { of: "teams_account"; id: string; to: readonly string[] };
+  | { of: "teams_account"; id: string; to: readonly string[] }
+  // (Whoever a part of the work is given to: known by the department they are in.)
+  | { of: "colleague"; id: string }
+  | { of: "department"; id: string };
 
 // The two halves of `a/b` (null: it has no two).
 function halves(s: string): [string, string] | null {
@@ -107,13 +111,19 @@ const PLACES: Partial<Record<ResponsibilityAction, (a: Asked) => Place | null>> 
     const of = a.resource.startsWith("teams:") ? halves(a.resource.slice("teams:".length)) : null;
     return of === null || !isTeamsRecipient(of[1]) ? null : { of: "teams_account", id: of[0], to: [of[1]] };
   },
+  "work.delegate": (a) => (a.resource.startsWith(DEPARTMENT) ? { of: "department", id: a.resource.slice(DEPARTMENT.length) } : { of: "colleague", id: a.resource }),
 };
-const isNamed = (action: string): action is ResponsibilityAction => (RESPONSIBILITY_ACTIONS as readonly string[]).includes(action);
+const DEPARTMENT = "department:";
 
-// Whether something is asked for somewhere at all, and where. (A command in its own sandbox, a colleague, the web: nowhere a
+// What a responsibility names it by (null: by nothing, so none ever lets it). Whoever may give a department parts of the work
+// may be told how work goes there: nothing else names that.
+const namedAs = (action: string): ResponsibilityAction | null => (action === "performance.read" ? "work.delegate" : ((RESPONSIBILITY_ACTIONS as readonly string[]).includes(action) ? (action as ResponsibilityAction) : null));
+const placed = (action: string): ((a: Asked) => Place | null) | null => PLACES[namedAs(action) ?? "workspace.execute"] ?? null;
+
+// Whether something is asked for somewhere at all, and where. (A command in its own sandbox, the web: nowhere a
 // responsibility names.)
-export const hasPlace = (action: string): boolean => isNamed(action) && PLACES[action] !== undefined;
-export const placeOf = (a: Asked): Place | null => (isNamed(a.action) ? (PLACES[a.action]?.(a) ?? null) : null);
+export const hasPlace = (action: string): boolean => placed(action) !== null;
+export const placeOf = (a: Asked): Place | null => placed(a.action)?.(a) ?? null;
 
 // The same, by the ids a responsibility names things by: any one of `ids` will do, and every one of `to` has to be there.
 export interface Located {
@@ -128,14 +138,18 @@ export interface Located {
 const namesIt = (y: Yes, action: ResponsibilityAction, at: Located | null): boolean => y.actions.includes(action) || (action === "tool.connector" && at?.in === "repositories" && y.actions.includes("connector.write"));
 
 function lacks(y: Yes, a: Asked, at: Located | null): OwnWorkReason | null {
-  if (!isNamed(a.action) || !namesIt(y, a.action, at)) return "RESPONSIBILITY_ACTION_NOT_NAMED";
+  const action = namedAs(a.action);
+  if (action === null || !namesIt(y, action, at)) return "RESPONSIBILITY_ACTION_NOT_NAMED";
   if (!hasPlace(a.action)) return null;
   const { resources } = y.scope;
   return at !== null && at.ids.some((id) => resources[at.in].includes(id)) && at.to.every((r) => resources.recipients.includes(r)) ? null : "RESPONSIBILITY_RESOURCE_NOT_NAMED";
 }
 
 // Whether anything has to be read of what an employee is set to before this can be answered.
-export const asksTheMode = (action: string): boolean => isNamed(action) && isOutsideAction(action);
+export const asksTheMode = (action: string): boolean => {
+  const named = namedAs(action);
+  return named !== null && isOutsideAction(named);
+};
 
 // What it may be done by (held), or why not. `mode`: how far its employee's own work may go (null: nobody can tell), and
 // whether that is switched on. (What a person had it do once is for that once: whatever the switch says, and no further than
@@ -152,6 +166,14 @@ export function says(w: Under, a: Asked, at: Located | null, mode: { set: Autono
   if (since !== undefined && lacks(since, a, at) !== null) return "RESPONSIBILITY_GRANT_CHANGED";
   const reached = mode.on || (since ?? first).once ? mode.set : null;
   return asksTheMode(a.action) && !modeReaches(reached, a.action as ResponsibilityAction) ? "AUTONOMY_MODE_INTERNAL" : "held";
+}
+
+// What every yes it goes on under names of something (`named`): all that is worth offering to its work. Of one that holds no
+// more, what it named: whatever is asked then is refused where it is asked, with the reason.
+export function stillNamed<Y extends Yes, T>(w: Under<Y> & { began: Y }, now: number, named: (y: Y) => readonly T[]): T[] {
+  const f = inForce(w, now);
+  const [first, ...since] = ("why" in f ? [w.began] : f.by).map(named);
+  return (first as readonly T[]).filter((x) => since.every((also) => also.includes(x)));
 }
 
 // The databases it may ask. (They are asked through one tool, which says by itself what it was given.)

@@ -265,6 +265,35 @@ work uses all of it as it is, with two differences from what somebody gave: its 
 made in its clone never becomes the line its employee begins other work from. So nobody has to clean up after it, and nothing of it
 turns up where somebody else would take it for theirs.
 
+### Who leads is an employee, too
+
+There is no company that works by itself, with a CEO at its top who hands the day out. Each of them is switched on, or is not. A
+developer works by themselves under a manager who does not; a manager gives work to people who begin nothing; and the CEO is no
+loop that runs for ever, but somebody who looks at what a responsibility of theirs says, when it says so.
+
+What is special about them is one thing: they can set others to work. So this is the one place where a grant to one person could
+become everybody's, and where a circle could close. Three things together rule that out, and none of them counts on an AI to behave:
+
+- A responsibility that gives work away names **the departments it may go to**. A lead's own authority says who could ever be given
+  something; this says for what. "Research the market" then goes to those who research, and no mission for it lands with the
+  engineers because a model thought of them.
+- **The whole tree is one mission under one grant.** Everybody in it is held to what its beginner was let, with what each may do
+  themselves. Its minutes come from one day's budget. So giving work away spreads no authority and multiplies no budget, and a grant
+  taken back ends it everywhere at once.
+- **A part goes down.** Never to somebody it came from, never for the same words twice, at most three levels and twelve parts. Two
+  leads who find the same thing find one piece of work, as any two do.
+
+A lead chooses whom to ask, as they did. What is new is that they are told what the office knows of each: what they can, what they look
+after, what they may read, what they have in hand, how their last results went. An AI that is told only names picks the first. The
+records are quoted and nothing is made of them: no mark, no ranking.
+
+They may read what their team handed in, since judging it is their work, for as long as it *is* their team. Somebody who moves away takes
+that along: what was given to read is asked about again, and an attempt that reads it is stopped. That is harsher than letting it end,
+and it is the same rule everybody's repositories have.
+
+Their team's results go before anything they find, and no setting changes that. Otherwise a manager who is switched on would be a worse
+manager than one who is not.
+
 ### A person accepts
 
 Nothing that began by itself is accepted, merged or deployed by itself. A result can be *verified* first, by evidence that
@@ -293,6 +322,10 @@ decides, and never their decision.
 | Let an employee take results in, when verification passes | The word "accepted" would then mean something else for half of the work. |
 | A pool of CPU and memory of its own for self-started work | It is empty when nothing is found and too small when much is, and people wait beside it in both cases. |
 | Stop self-started work when a person asks for something | It loses the work, and what it was writing outside is then uncertain. It takes a share small enough that it is not in the way. |
+| One switch for the whole office, or a CEO who hands out the day by themselves | It would be on for everybody the moment it is on for one, and nobody could say who began what on whose word. |
+| Let a lead give work of their own to anybody they have authority over | For a CEO that is the whole company. What a responsibility is for says who should hear of it. |
+| A grant of its own for each part given away | Many to take back instead of one, each with a budget, and a part that outlives what it was for. |
+| Work out the best person for a part with a score | It would be made of numbers that say little about somebody and look like a judgment of them. |
 | A limit in money | Nobody here knows what a subscription costs. A limit that counts a part of it would look like a promise. |
 | Try the next AI connection when one has no more | It is somebody's decision which account pays for what, and which account reads the company's issues. |
 | Let the software engineer of the Factory own responsibilities | The Factory takes work only from a requirement a person accepted. This is how it stays so. |

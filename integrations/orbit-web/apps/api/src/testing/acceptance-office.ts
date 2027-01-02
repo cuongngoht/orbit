@@ -229,7 +229,9 @@ export class AcceptanceOffice extends TeamsOffice {
   protected override works(t: ToolCaller): Promise<void> {
     this.prompts.push(t.prompt);
     if (/Software Work Order [0-9a-f-]{36}/.test(t.prompt)) return Promise.race([this.onGitHub.works(t), this.onAzure.works(t)]);
-    const own = [...this.does].find(([words]) => t.prompt.includes(words))?.[1];
+    // (What a lead is told of whom it may choose from -- what they look after, what they can do -- is no word of its own work.)
+    const work = t.prompt.replace(/ -- to these, and nobody else:\n[\s\S]*?\nA part reads only/, "");
+    const own = [...this.does].find(([words]) => work.includes(words))?.[1];
     return own === undefined ? super.works(t) : own(t);
   }
 

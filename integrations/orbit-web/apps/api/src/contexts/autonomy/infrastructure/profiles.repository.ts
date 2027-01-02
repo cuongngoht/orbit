@@ -103,12 +103,19 @@ export class AutonomyProfilesRepository {
     return r === null ? null : { id: s(r.id), name: s(r.name) };
   }
 
-  // The time zone a profile begins with: the account's own.
   // Every department of this company that has employees or may have them again, by name.
   async departments(orbitId: string): Promise<{ id: string; name: string }[]> {
     return (await this.db.query("SELECT id, name FROM workforce.departments WHERE account_id = $1 AND archived_at IS NULL ORDER BY position, name, id", [orbitId])).map((r) => ({ id: s(r.id), name: s(r.name) }));
   }
 
+  // Of these, the departments that are there, whichever they are.
+  async departmentsNamed(orbitId: string, ids: readonly string[]): Promise<{ id: string; name: string; factory: boolean }[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.db.query("SELECT id, name, system_kind IS NOT NULL AS factory FROM workforce.departments WHERE account_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NULL ORDER BY name, id", [orbitId, ids]);
+    return rows.map((r) => ({ id: s(r.id), name: s(r.name), factory: r.factory === true }));
+  }
+
+  // The time zone a profile begins with: the account's own.
   async accountZone(orbitId: string): Promise<string> {
     const zone = (await this.db.one("SELECT timezone FROM app.accounts WHERE id = $1", [orbitId]))?.timezone;
     return isTimeZone(zone) ? zone : "UTC";

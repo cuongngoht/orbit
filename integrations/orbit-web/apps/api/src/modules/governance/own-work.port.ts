@@ -14,8 +14,10 @@ export interface OwnWorkGiven {
   authorizationId: string | null;
   responsibilityId: string | null;
   responsibilityRevision: number | null;
-  // What that names, by the policy's words: what is worth asking about when an attempt of it starts.
+  // What that names, by the policy's words, as it stands now: what is worth asking about, and offering, to an attempt of it.
   actions: readonly string[];
+  // The departments parts of it may go to (none: no part of it is anybody else's).
+  departments: readonly string[];
 }
 
 export interface OwnWorkAsk {

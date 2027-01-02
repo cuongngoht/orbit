@@ -150,6 +150,12 @@ export class ResponsibilitiesRepository {
     return (await this.db.query(`${SELECT} WHERE r.account_id = $1 AND r.kind = $2 AND r.state IN ('enabled', 'paused') ORDER BY r.created_at, r.id`, [orbitId, kind])).map(responsibilityOf);
   }
 
+  // What is switched on, and can be read, of these employees: by its name.
+  async enabledOf(orbitId: string, employeeIds: readonly string[]): Promise<Responsibility[]> {
+    if (employeeIds.length === 0) return [];
+    return (await this.db.query(`${SELECT} WHERE r.account_id = $1 AND r.employee_id = ANY($2::uuid[]) AND r.state = 'enabled' ORDER BY r.employee_id, r.name, r.id`, [orbitId, [...employeeIds]])).map(responsibilityOf).filter((r) => r.problems.length === 0);
+  }
+
   async counts(orbitId: string, employeeId: string): Promise<ResponsibilityCounts> {
     const rows = await this.db.query("SELECT state, count(*) AS n FROM autonomy.responsibilities WHERE account_id = $1 AND employee_id = $2 GROUP BY state", [orbitId, employeeId]);
     return { ...(Object.fromEntries(RESPONSIBILITY_STATES.map((x) => [x, 0])) as ResponsibilityCounts), ...Object.fromEntries(rows.map((r) => [s(r.state), Number(r.n)])) };

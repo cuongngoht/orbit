@@ -11,7 +11,7 @@ import { Db } from "../../../infra/db/db.js";
 import { missing } from "../../shared/domain.js";
 import { OF_ITS_EMPLOYEE, type Held } from "../domain/limits.js";
 import { isByHand, type Occurrence } from "../domain/occurrence.js";
-import { commitmentsOf, goesBefore, inOrder, otherWorkFirst, placed, type Commitment, type Placed } from "../domain/precedence.js";
+import { commitmentsOf, goesBefore, goesFirst, inFront, inOrder, otherWorkFirst, placed, type Commitment, type Placed } from "../domain/precedence.js";
 import { reasonOf, type Reason } from "../domain/reasons.js";
 import type { Responsibility } from "../domain/responsibility.js";
 import { AutonomyReader } from "../infrastructure/autonomy.reader.js";
@@ -46,8 +46,8 @@ interface Line {
   found: InLine[];
 }
 
-const commitmentViewOf = ({ step, of, since, goesFirst, words }: Commitment, reviewFirst: boolean): CommitmentView => ({
-  step, assignmentId: of.assignmentId, missionId: of.missionId, title: of.title, state: of.state, own: of.own, priority: of.priority, since, goesFirst: goesFirst && reviewFirst, words,
+const commitmentViewOf = (c: Commitment, reviewFirst: boolean): CommitmentView => ({
+  step: c.step, assignmentId: c.of.assignmentId, missionId: c.of.missionId, title: c.of.title, state: c.of.state, own: c.of.own, priority: c.of.priority, since: c.since, goesFirst: goesFirst(c, reviewFirst), words: c.words,
 });
 const findingViewOf = ({ p, waits }: InLine, place: number | null, occurrence: AutonomyOccurrenceView): QueuedFindingView => ({
   place, occurrence, step: p.step, standsAs: p.standsAs, workingDaysWaited: p.workingDaysWaited, points: p.points, why: p.why, waits,
@@ -114,7 +114,7 @@ export class AutonomyQueues {
     const open = await this.occurrences.foremost(orbitId, employeeId, OPEN, null, A_LOOK);
     const all = also === null || open.some((o) => o.id === also.id) ? open : [...open, also];
     const held = s.state.state === "on" ? await this.room.ofEmployee(orbitId, s, now) : null;
-    const before = s.settings.reviewFirst ? hand : [];
+    const before = inFront(hand, s.settings.reviewFirst);
     // (Everything of one responsibility has the same room, but for what was approved already.)
     const rooms = new Map<string, Promise<Held | null>>();
     const roomOf = (o: Occurrence): Promise<Held | null> => {

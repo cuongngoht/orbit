@@ -91,6 +91,9 @@ describe("a responsibility's document", () => {
     refused({ actions: ["email.send"], resources: { ...noResources(), mailboxes: [ID] } }, /a mail address in resources\.recipients/);
     refused({ actions: ["teams.send"], resources: { ...noResources(), teamsAccounts: [ID], recipients: ["lan@example.com"] } }, /a conversation in resources\.recipients/);
     taken({ actions: ["email.send"], resources: { ...noResources(), mailboxes: [ID], recipients: ["Lan@Example.com", "lan@example.com"] } });
+    refused({ actions: ["work.delegate"], resources: noResources() }, /resources\.departments must name a department for work\.delegate/);
+    refused({ actions: ["work.delegate"], resources: { ...noResources(), departments: ["Operations"] } }, /^resources\.departments must be at most 50 ids/);
+    assert.deepEqual(taken({ actions: ["work.delegate"], resources: { ...noResources(), departments: [ID, ID] } }).resources.departments, [ID]);
   });
 
   test("it can only react to what one of its sources can tell", () => {

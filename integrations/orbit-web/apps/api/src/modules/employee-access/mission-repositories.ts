@@ -74,6 +74,13 @@ export class MissionRepositoryGrants implements MissionRepositories {
     return out;
   }
 
+  async readersOf(orbitId: string, missionId: string, employeeIds: readonly string[]): Promise<{ repositories: string[]; readers: ReadonlySet<string> }> {
+    const brought = await this.store.missionRepositories(orbitId, missionId);
+    const maps = brought.length === 0 ? new Map<string, { map: AccessMap }>() : await this.access.ofEmployees(orbitId, employeeIds);
+    const reads = (map: AccessMap): boolean => brought.some((r) => readsAt(map, r.entry.id, r.branch ?? r.entry.defaultBranch));
+    return { repositories: brought.map((r) => r.entry.fullName), readers: new Set([...maps].flatMap(([id, { map }]) => (reads(map) ? [id] : []))) };
+  }
+
   async keep(orbitId: string, missionId: string, repositories: readonly MissionRepository[], by: string): Promise<void> {
     await this.store.keepMissionRepositories(orbitId, missionId, repositories.map((r) => ({ repositoryId: r.repositoryId, branch: r.branch })), by);
   }

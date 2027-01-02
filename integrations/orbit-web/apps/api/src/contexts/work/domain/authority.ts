@@ -6,7 +6,9 @@
 //   - anyone gives work to whom a person granted it: an employee, or a department (through its manager);
 //   - never to itself, nor to anyone above it in this mission's chain of leads;
 //   - (0.8.2) the root of a mission given from a CEO's plan the owner confirmed (several departments, each for its own
-//     contribution) gives parts only to THOSE departments -- through their managers, or to someone in them a grant names.
+//     contribution) gives parts only to THOSE departments -- through their managers, or to someone in them a grant names;
+//   - (0.9.1) work an employee began by itself gives parts -- and parts of parts -- only to the departments that what it
+//     looks after names, and to none where it names none.
 //
 // ONE function feeds what the attempt is told, whether its delegate tool is offered at all, and what its plan is held to.
 
@@ -26,6 +28,8 @@ export interface AuthorityFacts {
   grants: readonly ({ kind: "employee"; employeeId: string } | { kind: "department"; departmentId: string })[];
   // The plan the owner confirmed for this mission, when this assignment is its root (absent or null: no such limit).
   confirmed?: readonly ConfirmedDepartment[] | null;
+  // The departments parts of this work may go to at all: it is some employee's own (absent or null: somebody gave it).
+  within?: readonly string[] | null;
 }
 
 export interface ConfirmedDepartment {
@@ -60,6 +64,8 @@ export interface DelegationScope {
   departments: ScopeDepartment[];
   // The departments a confirmed plan holds this work to, by name (absent: no plan).
   confirmed?: string[];
+  // It is for work that is somebody's own: what is left of what they may give otherwise.
+  own?: true;
 }
 
 export const scopeIsEmpty = (s: DelegationScope): boolean => s.employees.length === 0 && s.departments.length === 0;
@@ -94,22 +100,46 @@ export function delegationScope(f: AuthorityFacts): DelegationScope {
     else addDepartment(g.departmentId, "grant");
   }
   const scope = { employees: [...employees.values()], departments: [...departments.values()] };
-  return f.confirmed === undefined || f.confirmed === null ? scope : heldToPlan(scope, f, f.confirmed);
+  const planned = f.confirmed === undefined || f.confirmed === null ? scope : heldToPlan(scope, f, f.confirmed);
+  return f.within === undefined || f.within === null ? planned : heldWithin(planned, f, f.within);
 }
+
+// The department an employee works in now.
+const departmentOf = (f: AuthorityFacts, id: string): string | null => f.working.find((w) => w.employeeId === id)?.departmentId ?? null;
 
 // What a confirmed plan leaves of a scope: its departments (each told what it was confirmed for) and the people in them.
 function heldToPlan(scope: DelegationScope, f: AuthorityFacts, plan: readonly ConfirmedDepartment[]): DelegationScope {
   const planned = new Map(plan.map((p) => [p.departmentId, p]));
-  const departmentOf = (id: string) => f.working.find((w) => w.employeeId === id)?.departmentId ?? null;
   return {
-    employees: scope.employees.filter((e) => planned.has(departmentOf(e.id) ?? "")),
+    employees: scope.employees.filter((e) => planned.has(departmentOf(f, e.id) ?? "")),
     departments: scope.departments.filter((d) => planned.has(d.id)).map((d) => ({ ...d, plan: { contribution: planned.get(d.id)?.contribution ?? "", deliverable: planned.get(d.id)?.deliverable ?? "" } })),
     confirmed: plan.map((p) => p.name),
   };
 }
 
+// What is left of it for work that is an employee's own: who is in the departments that may have parts of it.
+function heldWithin(scope: DelegationScope, f: AuthorityFacts, within: readonly string[]): DelegationScope {
+  const named = new Set(within);
+  return {
+    ...scope,
+    employees: scope.employees.filter((e) => named.has(departmentOf(f, e.id) ?? "")),
+    departments: scope.departments.filter((d) => named.has(d.id)),
+    own: true,
+  };
+}
+
 const outsidePlan = (scope: DelegationScope, named: string): string | null =>
   scope.confirmed === undefined ? null : `"${named}" is outside the departments the owner confirmed for this mission (${scope.confirmed.join(", ")}): give the part to one of them, or do it yourself.`;
+
+// Who may have a part of somebody's own work, when somebody else was named for one (null: it is no such work).
+const NAMED = 12;
+function notTheirs(scope: DelegationScope, named: string): string | null {
+  if (scope.own !== true) return null;
+  // (What the CEO gives to a manager goes to their department: it is named once.)
+  const whom = [...scope.departments.map((d) => `the department ${d.name}`), ...scope.employees.filter((e) => e.via !== "ceo").map((e) => e.name)];
+  if (whom.length === 0) return "No part of this work may be given to anybody: do it yourself, and say in your hand-in what somebody else should do.";
+  return `"${named}" may have no part of this work. You may give one to ${whom.slice(0, NAMED).join(", ")}${whom.length > NAMED ? ` or ${whom.length - NAMED} more` : ""}, or do it yourself.`;
+}
 
 export interface ResolvedTarget {
   employeeId: string;
@@ -123,13 +153,15 @@ const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.tri
 export function resolveTarget(scope: DelegationScope, to: { employee?: string; department?: string }): ResolvedTarget | { problem: string } {
   if (to.department !== undefined && to.department.trim() !== "") {
     const d = scope.departments.find((x) => x.id === to.department || same(x.name, to.department ?? ""));
-    if (d === undefined) return { problem: outsidePlan(scope, to.department) ?? `"${to.department}" is not a department you may give work to.` };
+    if (d === undefined) return { problem: outsidePlan(scope, to.department) ?? notTheirs(scope, to.department) ?? `"${to.department}" is not a department you may give work to.` };
     if (d.manager === null) return { problem: `${d.name} has no manager in office: nobody there can take it.` };
     return { employeeId: d.manager.employeeId, target: { kind: "department", departmentId: d.id, appointmentId: d.manager.appointmentId, appointmentRevision: d.manager.slotRevision } };
   }
   const who = to.employee ?? "";
   const e = scope.employees.find((x) => x.id === who || same(x.name, who));
   if (e === undefined) {
+    const own = notTheirs(scope, who);
+    if (own !== null) return { problem: own };
     const hint = scope.departments.length > 0 ? ` Give it to a department instead (${scope.departments.map((d) => d.name).join(", ")}): it goes to its manager.` : "";
     const plan = scope.confirmed === undefined ? "" : ` The plan the owner confirmed for this mission holds it to ${scope.confirmed.join(", ")}.`;
     return { problem: `"${who}" is not someone you may give work to.${plan}${hint}` };

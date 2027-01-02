@@ -23,6 +23,9 @@ export interface Watch {
   readsToday: boolean;
   // What the clock says: how old a thing is goes by it.
   now: number;
+  // What it would have found is asked, and not what there is to find (trying.ts): everything that was told is told again,
+  // each round of each thing as it was then and whether or not it is so still -- and nothing of it is kept.
+  replay?: true;
 }
 // Whose work it would be: their own doing is told apart.
 export const whoseOf = ({ r, e }: Pick<Watch, "r" | "e">): Whose => ({ id: r.id, employeeId: e.id, kind: r.document.kind });
@@ -63,4 +66,6 @@ export interface WorkSource<S extends ResponsibilitySource = ResponsibilitySourc
   gathered(w: Watch, s: S, b: Between): Promise<Read<ToDo>>;
   // How what was found in it stands now. (What only ever happened, happened.)
   now(w: Watch, s: S, o: Occurrence): Promise<Now>;
+  // When anything was heard of it last (null: never, or it is Orbit Web itself, which knows at once).
+  heardAt(w: Watch, s: S): Promise<string | null>;
 }

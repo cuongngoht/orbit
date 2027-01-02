@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import { Client } from "pg";
-import { noResources, type AutonomyOccurrenceView, type DatabaseConnectionView, type EmailConnectionView, type EventSourceView, type EventSourceWithSecret, type McpServerView, type PgAttestationReport, type ResponsibilityDocument, type ResponsibilityView, type StartedEmailSignIn, type TodayConnectionsView, type TodayConnectionView } from "@orbit-web/contracts";
+import { noResources, type AutonomyOccurrenceView, type DatabaseConnectionView, type EmailConnectionView, type EventSourceView, type EventSourceWithSecret, type McpServerView, type PgAttestationReport, type ResponsibilityDocument, type ResponsibilitySimulation, type ResponsibilityView, type StartedEmailSignIn, type TodayConnectionsView, type TodayConnectionView } from "@orbit-web/contracts";
 import { EMAIL_PROVIDERS } from "../../src/contexts/email/application/email-provider.port.js";
 import { MailSync } from "../../src/contexts/email/application/mail-sync.js";
 import { TeamsSubscriptionsService } from "../../src/contexts/today/application/teams-subscriptions.service.js";
@@ -30,7 +30,7 @@ const SAID = "osprey-nine";
 const SHARED: FakeMailbox = { subject: "ms-orders", mailbox: "orders@contoso.example", displayName: null };
 const INBOX = FAKE_FOLDERS.microsoft.inbox;
 const at = (day: number): string => new Date(`2038-03-${String(day).padStart(2, "0")}T09:00:05+07:00`).toISOString();
-const DAYS = [2, 3, 4, 5, 8, 9, 10, 11, 12];
+const DAYS = [2, 3, 4, 5, 8, 9, 10, 11, 12, 15];
 
 describe("what is somebody's own, and what a person lets an employee use, in work that begins by itself", () => {
   const office = new AutonomyOffice();
@@ -66,6 +66,9 @@ describe("what is somebody's own, and what a person lets an employee use, in wor
     assert.deepEqual([r.status, codeOf(r)], [422, "responsibility_not_ready"]);
     return (r.body as { error: { details: { problems: { code: string }[] } } }).error.details.problems.map((p) => p.code);
   };
+  // What would come of it for somebody, were they to look after it: nothing is looked after for that.
+  const tried = async (name: string, d: ResponsibilityDocument): Promise<ResponsibilitySimulation> => ok(await an.b.send("POST", `/api/employees/${office.who[name]}/responsibilities/simulate`, { document: d, days: 1 }));
+  const comes = (s: ResponsibilitySimulation): Record<string, string> => Object.fromEntries(s.things.map((t) => [t.title, `${t.outcome} ${t.reason.code}`]));
   // What its employee does once it works on something like that: what it asks for, and what it is answered, by these words.
   const answers = new Map<string, unknown>();
   const does = (words: string, body: (t: ToolCaller, given: Record<string, unknown>) => Promise<unknown>): void =>
@@ -151,6 +154,18 @@ describe("what is somebody's own, and what a person lets an employee use, in wor
       office.does.clear();
     });
 
+    test("what would come of it is said to whoever may have it read, and never what was written", async () => {
+      await office.give(employee("Tam"), account, [key]);
+      await write("what would come of this?");
+      const s = await tried("Tam", waits("teams.message_received", source));
+      // (What was written here before, and was answered, is none of these.)
+      assert.deepEqual([s.things.filter((t) => t.outcome === "begins").map((t) => t.title), s.unread, s.preview.problems], [["Huy Pham wrote in Customers"], 0, []]);
+      assert.ok(s.sources[0]?.heardAt !== null && !JSON.stringify(s).includes(SAID));
+      const nobodys = await tried("Vy", waits("teams.message_received", source));
+      assert.deepEqual([nobodys.looked, nobodys.unread, nobodys.things, nobodys.preview.problems.map((p) => p.code)], [0, 1, [], ["source_not_readable"]], "and of whom nobody let read it, that they do not know");
+      assert.match(nobodys.sources[0]?.failing ?? "", /^Vy may not read /);
+    });
+
     test("once it may not read it any more, nothing of it is found or begun; and it goes on once it may", async () => {
       await office.give(employee("Tam"), account, [key]);
       const r = await office.looksAfter("Tam", waits("teams.message_received", source, { askBeforeStart: true }));
@@ -216,6 +231,9 @@ describe("what is somebody's own, and what a person lets an employee use, in wor
       await office.sweep();
       await arrives("The order of Monday");
       await arrives("Lunch?");
+      // (Seen beside it, for a question of another kind: what would be looked into is there, and what it says is not.)
+      const s = await tried("Binh", { ...r.document, kind: "report" });
+      assert.deepEqual([comes(s), JSON.stringify(s).includes(SAID)], [{ "The order of Monday": "begins begins", "Lunch?": "not_matching not_matching" }, false]);
       const o = await only(r.id, "LINKED");
       assert.deepEqual([o.what, o.title, (await only(r.id, "NO_ACTION")).reason?.code], ["email.mail_received", "The order of Monday", "not_matching"]);
       await worked(o);

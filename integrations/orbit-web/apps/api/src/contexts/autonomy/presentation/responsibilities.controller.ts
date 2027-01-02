@@ -4,10 +4,12 @@
 //
 //   GET   /api/employees/:id/responsibilities?state=retired               what it looks after (or: what of it is over)
 //   POST  /api/employees/:id/responsibilities         (Idempotency-Key)   a new draft { document, template }
-//   POST  /api/employees/:id/responsibilities/preview                     what one would do that is not kept yet { document }
+//   POST  /api/employees/:id/responsibilities/preview                     what one may do that is not kept yet { document }
+//   POST  /api/employees/:id/responsibilities/simulate                    ... and what it would: { document, days, as, examples }
 //   GET   /api/responsibilities/:id
 //   PUT   /api/responsibilities/:id                   (If-Match)          a new revision { document, authorize }
-//   POST  /api/responsibilities/:id/preview                               what switching it on would do { document | null }
+//   POST  /api/responsibilities/:id/preview                               what switching it on would let it { document | null }
+//   POST  /api/responsibilities/:id/simulate                              what would come of it: { document | null, days, as, examples }
 //   POST  /api/responsibilities/:id/enable            (If-Match)          yes to what it says now { digest, expiresInDays }
 //   POST  /api/responsibilities/:id/disable           (If-Match)
 //   POST  /api/responsibilities/:id/pause             (If-Match)          { until, reason }
@@ -21,13 +23,14 @@
 //   GET   /api/responsibilities/:id/dependencies                          what it rests on, each as it is now
 //   GET   /api/responsibilities/:id/effective-access                      what its work could reach now, and what says so
 import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Inject, Param, Post, Put, Query, Req, Res } from "@nestjs/common";
-import { IDEMPOTENCY_HEADER, type AutonomyOccurrencePage, type ResponsibilityAccess, type ResponsibilityDependencies, type ResponsibilityHistory, type ResponsibilityList, type ResponsibilityPreview, type ResponsibilityView } from "@orbit-web/contracts";
+import { IDEMPOTENCY_HEADER, type AutonomyOccurrencePage, type ResponsibilityAccess, type ResponsibilityDependencies, type ResponsibilityHistory, type ResponsibilityList, type ResponsibilityPreview, type ResponsibilitySimulation, type ResponsibilityView } from "@orbit-web/contracts";
 import type { Request, Response } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion, sendStored } from "../../shared/presentation/http.js";
 import { ResponsibilitiesService } from "../application/responsibilities.service.js";
 import { ResponsibilityViews } from "../application/responsibility-views.js";
 import { RunOnce } from "../application/run-once.service.js";
+import { ResponsibilitySimulations } from "../application/simulation.service.js";
 
 const KEY = IDEMPOTENCY_HEADER.toLowerCase();
 
@@ -36,6 +39,7 @@ export class EmployeeResponsibilitiesController {
   constructor(
     @Inject(ResponsibilitiesService) private readonly responsibilities: ResponsibilitiesService,
     @Inject(ResponsibilityViews) private readonly views: ResponsibilityViews,
+    @Inject(ResponsibilitySimulations) private readonly simulations: ResponsibilitySimulations,
   ) {}
 
   @Get()
@@ -53,6 +57,12 @@ export class EmployeeResponsibilitiesController {
   preview(@Param("id") id: string, @Body() body: unknown): Promise<ResponsibilityPreview> {
     return this.views.previewNew(ownerActor().command.orbitId, id, body);
   }
+
+  @Post("simulate")
+  @HttpCode(HttpStatus.OK)
+  simulate(@Param("id") id: string, @Body() body: unknown): Promise<ResponsibilitySimulation> {
+    return this.simulations.ofNew(ownerActor().command.orbitId, id, body);
+  }
 }
 
 @Controller("responsibilities/:id")
@@ -61,6 +71,7 @@ export class ResponsibilitiesController {
     @Inject(ResponsibilitiesService) private readonly responsibilities: ResponsibilitiesService,
     @Inject(ResponsibilityViews) private readonly views: ResponsibilityViews,
     @Inject(RunOnce) private readonly once: RunOnce,
+    @Inject(ResponsibilitySimulations) private readonly simulations: ResponsibilitySimulations,
   ) {}
 
   @Get()
@@ -77,6 +88,12 @@ export class ResponsibilitiesController {
   @HttpCode(HttpStatus.OK)
   preview(@Param("id") id: string, @Body() body: unknown): Promise<ResponsibilityPreview> {
     return this.views.preview(ownerActor().command.orbitId, id, body);
+  }
+
+  @Post("simulate")
+  @HttpCode(HttpStatus.OK)
+  simulate(@Param("id") id: string, @Body() body: unknown): Promise<ResponsibilitySimulation> {
+    return this.simulations.ofKept(ownerActor().command.orbitId, id, body);
   }
 
   @Post("enable")

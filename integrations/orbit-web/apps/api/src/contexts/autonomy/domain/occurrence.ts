@@ -34,11 +34,14 @@ export interface Found {
   reference: string;
   // Which of the company's repositories it is about, by their ids (none: it is about none, or nobody can say).
   repositories: string[];
+  // When it was told of, for whoever asks what would have been found (simulation.ts). Nothing keeps it: what is kept says when
+  // it was found.
+  toldAt?: string;
 }
 
 // One thing a piece of work is about, where it is about several. (`entry`: the event it is, of what is one and nothing else.
 // `before`: how often its employee was given it among others already, just as it is.)
-export type Item = Omit<Found, "entry" | "correlationId"> & { entry?: string | null; before?: number };
+export type Item = Omit<Found, "entry" | "correlationId" | "toldAt"> & { entry?: string | null; before?: number };
 // What was there when its time came (`until`): those things, how many more there were than one piece of work is given, and from
 // where each of its sources is read on the next time. Of what somebody else is at: what that is (`taken`), and the news among
 // it that their work began before, which waits for the next time (`waits`, each with when it was written down).

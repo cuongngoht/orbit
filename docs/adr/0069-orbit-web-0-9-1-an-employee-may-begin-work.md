@@ -328,6 +328,20 @@ would need to be guarded. And so the form is there first, and works with no AI a
 It is made anew each time somebody looks at it. A draft that was right on Monday may name a repository that is gone on Thursday, and it
 should say so then, not when it is switched on.
 
+### Seen before it is switched on, by the same rules
+
+To say yes to what somebody will do by themselves, a person has to see what that is. A description of it is the writer's idea of the
+rules. So a responsibility can be tried on what really came in the days before: each thing is asked what the real thing asks, by the code
+that asks it, and comes to one answer with its reason. What a second set of rules for showing things would get wrong is exactly what
+nobody would notice: the cases in which the two differ.
+
+To try must cost nothing and change nothing. That it does not is not a promise of the code: it reads in a transaction the database
+itself keeps from writing. What only the beginning of work could find out (an AI's opinion, a provider's sign-in) is left out and named,
+since asking would be neither free nor unseen.
+
+Two kinds of not knowing are kept apart from "nothing". What could not be read is said to be unknown. And what is counted on from a
+few days to many is called an estimate, with what it rests on.
+
 ### A person accepts
 
 Nothing that began by itself is accepted, merged or deployed by itself. A result can be *verified* first, by evidence that
@@ -371,6 +385,10 @@ decides, and never their decision.
 | Tell the same failure by its check's name and branch | It would be another on the next branch, and the same one although something else is wrong now. |
 | Ask an AI whether it is the same failure | It decides whether work goes round. That has to come out the same each time it is asked. |
 | Count the repairs of a delivery in a column | There are two truths then. The pull requests that were opened are there, and say it. |
+| Show what it would do with a small evaluator of its own, or by asking an AI to foretell it | It would agree with the real one until the day a rule is changed in one place. That day nobody is told. |
+| Try it for real in a transaction that is rolled back | It holds the rows other people's work waits for, and one thing done outside of it is not rolled back. A transaction that cannot write needs no trust. |
+| Keep each simulation as a record | It is out of date with the next event, and it would be one more place where the titles of a company's issues are. |
+| Let the sources be asked at the provider again, to be sure | It costs the company's rate limit each time somebody looks at a page, and the real thing knows no more than what was told either. |
 | Let the software engineer of the Factory own responsibilities | The Factory takes work only from a requirement a person accepted. This is how it stays so. |
 
 ## Consequences

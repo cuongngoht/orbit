@@ -58,6 +58,17 @@ describe("what happened in the office, as something found", () => {
     assert.deepEqual(found.map((f) => [f.subject, f.round, f.entry, f.correlationId, f.causalDepth]), [["orbit:objective:o1", "2", "2", "c", 1], ["orbit:assignment:a1", "blocked-7", "3", "later", 3]]);
   });
 
+  test("had it been watched: each round of it, with when it was told, also where that is over by now", () => {
+    const replay = { ...FOR, replay: true as const };
+    const every = (lines: Happening[], k: Known): unknown[] => happened(lines, k, replay).map((f) => [f.subject, f.round, f.toldAt]);
+    const lines = [line("AssignmentBlocked", "a1", { seq: "1", aggregateVersion: 3, at: at(-3) }), line("AssignmentBlocked", "a1", { seq: "3", aggregateVersion: 7, at: at(-1) })];
+    assert.deepEqual(every(lines, known({ work: [work({ state: "RUNNING" })] })), [["orbit:assignment:a1", "blocked-3", at(-3)], ["orbit:assignment:a1", "blocked-7", at(-1)]], "it goes on again");
+    assert.deepEqual(names(lines, known({ work: [work({ state: "RUNNING" })] })), []);
+    const handed = [1, 2].map((revision) => line("HandoffSubmitted", "a1", { payload: { revision }, at: at(-revision) }));
+    assert.deepEqual(every(handed, known({ work: [work({ state: "COMPLETED", handedIn: { revision: 2, at: at(-2) } })] })), [["orbit:assignment:a1", "hand-in-1", at(-1)], ["orbit:assignment:a1", "hand-in-2", at(-2)]]);
+    assert.deepEqual(every([line("HandoffSubmitted", "gone", { payload: { revision: 1 } })], known()), [], "and what nobody knows here is not there either");
+  });
+
   test("its own work says so, and what its work is called is the mission's name and no more", () => {
     const [own] = happened([line("MissionCompleted", "m1")], known({ missions: [work({ missionState: "completed", origin: of("me") })] }), FOR);
     assert.deepEqual([own?.facts.ownWork, own?.facts.state, own?.reference], [true, "completed", "Compare two suppliers"]);

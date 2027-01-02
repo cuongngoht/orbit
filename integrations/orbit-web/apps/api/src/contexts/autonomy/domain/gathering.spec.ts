@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { Work } from "./already.js";
-import { AT_ONCE, gatheringOf, type AtIt, type Before, type Said, type ToDo } from "./gathering.js";
+import { AT_ONCE, gatheringOf, sortOut, type AtIt, type Before, type LeftOut, type Said, type ToDo } from "./gathering.js";
 import type { Gathering, Item, OccurrenceFacts } from "./occurrence.js";
 
 const at = (minutes: number): string => new Date(Date.parse("2027-01-04T02:00:00Z") + minutes * 60_000).toISOString();
@@ -32,6 +32,19 @@ describe("what one piece of work is given to do", () => {
     const bug: OccurrenceFacts = { labels: ["bug"] };
     const g = given(d, [said([there(1, { facts: bug }), there(2), there(3, { facts: bug, workType: "task" }), there(4, { facts: { ...bug, ownWork: true } }), there(5, { facts: bug, causalDepth: 9 })])], [], at(60));
     assert.deepEqual([subjects(g), g.leftOut], [["1"], 0], "and what is not is not said to be left out");
+  });
+
+  test("what became of each thing there is, each once (for whoever asks why one is not among them)", () => {
+    const d: Asked = { kind: "investigate", workTypes: [], conditions: { all: [{ field: "labels", op: "contains", value: "bug" }] } };
+    const bug = { facts: { labels: ["bug"] } };
+    const atWork: Work = { missionId: "m", whose: "colleague", stands: "at_work", round: "1", began: at(0), exact: true };
+    const many = Array.from({ length: AT_ONCE }, (_, i) => news(`n${i}`, i, bug));
+    const found = [news("had", 1, bug), news("own", 2, { facts: { ...bug.facts, ownWork: true } }), news("deep", 3, { ...bug, causalDepth: 9 }), news("other", 4), news("theirs", 5, bug), ...many, there("last", bug)];
+    const { gathering, things } = sortOut(d, [said(found), said([there("other", bug), there("n1", bug)])], { had: [item("had")], waited: [] }, new Map([["thing:theirs", [atWork]]]), at(600));
+    const became = new Map(things.map((t) => [t.item.subject.slice(6), t.out]));
+    assert.deepEqual(["had", "own", "deep", "theirs", "n0", "n1", "last"].map((n) => became.get(n)), ["handed_over", "own_work", "too_deep", "taken", null, null, "no_room"] satisfies (LeftOut | null)[]);
+    assert.equal(became.get("other"), "no_room", "as whoever knows that it is its business says");
+    assert.deepEqual([things.length, things.filter((t) => t.out === null).length], [5 + AT_ONCE + 1, gathering.items.length]);
   });
 
   test("the same thing twice is one thing", () => {

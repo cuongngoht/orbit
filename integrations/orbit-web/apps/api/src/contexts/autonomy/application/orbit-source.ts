@@ -88,6 +88,10 @@ export class OrbitSource implements WorkSource<Orbit> {
     return whose === null ? { barred: TOO_FAR } : { so: await this.stillSo(w, whose, o) };
   }
 
+  heardAt(): Promise<null> {
+    return Promise.resolve(null);
+  }
+
   private async stillSo(w: Watch, whose: Within, o: Occurrence): Promise<boolean> {
     const id = idOf(o.subject);
     if (o.subject.startsWith("orbit:question:")) return (await this.facts.questions(w.orbitId, whose, [id], 1)).some((q) => q.open);
@@ -100,7 +104,7 @@ export class OrbitSource implements WorkSource<Orbit> {
   }
 
   private for(w: Watch): For {
-    return { ...whoseOf(w), now: w.now };
+    return { ...whoseOf(w), now: w.now, ...(w.replay === true ? { replay: w.replay } : {}) };
   }
 
   // What the journal's lines are about, as it is now.

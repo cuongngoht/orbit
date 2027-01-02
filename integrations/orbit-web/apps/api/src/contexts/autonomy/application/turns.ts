@@ -28,7 +28,7 @@ import { lineOf } from "../../shared/domain.js";
 import { entered } from "../../shared/infrastructure/company-gate.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import type { ConnectorRefusals } from "../../work/application/mission-repositories.port.js";
-import { ASKED_STILL, asksFirst, triedAgainAt } from "../domain/evaluation.js";
+import { ASKED_STILL, lastWord, triedAgainAt } from "../domain/evaluation.js";
 import type { Held } from "../domain/limits.js";
 import type { Occurrence, OccurrenceFacts } from "../domain/occurrence.js";
 import { cameFirst, goesBefore, inOrder, isOverdue, otherWorkFirst, placed, type Commitment, type Placed } from "../domain/precedence.js";
@@ -232,8 +232,9 @@ export class Turns {
     const at = iso(now);
     const d = await this.starts.decide(s);
     const note: StepNote = { ...BY_ITSELF, evidence: { decision: d.decisionId, step: p.step, standsAs: p.standsAs, points: p.points, after, passed } };
-    if (d.verdict === "deny") return this.occurrences.step(orbitId, o, "BLOCKED", "sweep", { reason: reasonOf("policy_denies", `The account's policy does not let it begin (${d.reasonCodes.join(", ")}).`), failure: "AUTHORIZATION" }, at, note);
-    const asks = its.approved ? null : its.named !== null ? reasonOf("seems_at_work") : d.verdict === "require_approval" ? reasonOf("policy_asks") : (its.asks ?? asksFirst(r.document, c.s.settings));
+    const word = lastWord(r.document, c.s.settings, { policy: d, approved: its.approved, named: its.named !== null, said: its.asks });
+    if ("denied" in word) return this.occurrences.step(orbitId, o, "BLOCKED", "sweep", { reason: word.denied, failure: "AUTHORIZATION" }, at, note);
+    const { asks } = word;
     const authorizationId = o.authorizationId as string;
     if (asks !== null) {
       const beside = its.named === null ? "" : ` The mission "${lineOf(its.named.title, 120)}" names it, and may be about it already.`;

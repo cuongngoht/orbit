@@ -15,6 +15,7 @@ import { entered } from "../../shared/infrastructure/company-gate.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { alreadyOf, leftOutOf } from "../domain/already.js";
 import { anythingToDo, ASKED_STILL, firstLook, isItsBusiness, lastDay, mayBegin, stillSo, tooOften, triedAgainAt, type Fresh, type Gathered, type Permission, type Verdict } from "../domain/evaluation.js";
+import type { AtIt } from "../domain/gathering.js";
 import { withFailure } from "../domain/failures.js";
 import { isByHand, type Gathering, type Occurrence, type Shows } from "../domain/occurrence.js";
 import { doesEach } from "../domain/purpose.js";
@@ -23,13 +24,13 @@ import { covers, type Responsibility } from "../domain/responsibility.js";
 import { TIME } from "../domain/time-findings.js";
 import { OccurrencesRepository, type StepNote } from "../infrastructure/occurrences.repository.js";
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
-import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
+import { SourceReadsRepository, type SourceRead } from "../infrastructure/source-reads.repository.js";
 import { ExistingWork } from "./existing-work.js";
 import { Failures } from "./failures.js";
 import { OpenFindings } from "./open-findings.js";
 import { ResponsibilityViews } from "./responsibility-views.js";
 import { Standings, type Stand } from "./standings.js";
-import { Watching } from "./watching.js";
+import { Watching, type GatheredUp } from "./watching.js";
 import type { Watch } from "./work-sources.js";
 import { WorkStarts } from "./work-starts.js";
 
@@ -41,6 +42,9 @@ const BEFORE = 10;
 const TRIES = 5;
 
 const iso = (ms: number): string => new Date(ms).toISOString();
+
+// What is in the way of its work (null: nothing), where that is asked.
+type InItsWay = () => Promise<DomainError | null>;
 
 // One thing found, held, with everything there is to know of it now.
 export interface Case {
@@ -113,10 +117,25 @@ export class Judging {
   // What its sources say there is to do about now, beyond what was handed over before; and how far each was read, kept.
   async gather(c: Pick<Case, "orbitId" | "r" | "s" | "now">): Promise<Exclude<Gathered, null>> {
     const { orbitId, r, now } = c;
-    const kept = (await this.reads.of(orbitId, [r.id])).get(r.id) ?? [];
-    const { gathered, sources } = await this.watching.gather(this.watch(c), kept, await this.occurrences.gatherings(orbitId, r.id, BEFORE), (things) => this.existing.about(orbitId, r, things));
+    const { gathered, sources } = await this.thereIs(c, (await this.reads.of(orbitId, [r.id])).get(r.id) ?? []);
     await this.watching.keep(orbitId, r.id, sources, iso(now));
     return gathered;
+  }
+
+  // The same, from these places on, and nothing of it kept -- with what became of each thing, and who is at what of it.
+  async thereIs(c: Pick<Case, "orbitId" | "r" | "s" | "now">, places: readonly SourceRead[]): Promise<GatheredUp & { atIt: AtIt }> {
+    const { orbitId, r } = c;
+    let atIt: AtIt = new Map();
+    const up = await this.watching.gather(this.watch(c), places, await this.occurrences.gatherings(orbitId, r.id, BEFORE), async (things) => (atIt = await this.existing.about(orbitId, r, things)));
+    return { ...up, atIt };
+  }
+
+  // What would come of it, had its owner said yes to its responsibility (trying.ts): the questions 1 to 7, and the ninth,
+  // with nothing held and nothing written. (`made`: somebody made it up, so nobody is asked whether it is so, or who is at it.)
+  async would(was: Case, lacks: InItsWay, made = false): Promise<{ c: Case; verdict: Verdict }> {
+    const { o, r, s, started, now } = was;
+    const { c, nothing } = made ? { c: was, nothing: firstLook({ o, r, employee: s.state, started, now }) } : await this.nothing(was);
+    return { c, verdict: nothing ?? (await this.may(c, { id: o.id }, lacks)) };
   }
 
   // What was said of it, written down. `before`: where it was -- the same again is no news, and nobody is told.
@@ -222,7 +241,7 @@ export class Judging {
   private async asItIs(c: Case, is: Fresh): Promise<Case> {
     return is.facts.commit === c.o.facts.commit && (await this.approved(c)) ? c : { ...c, o: { ...c.o, title: is.title, url: is.url, facts: withFailure(c.o, is) } };
   }
-  private async approved({ orbitId, o }: Case): Promise<boolean> {
+  async approved({ orbitId, o }: Pick<Case, "orbitId" | "o">): Promise<boolean> {
     const s = o.approvalId === null ? null : await this.starts.of(orbitId, o);
     return s !== null && this.starts.approved(s);
   }
@@ -236,15 +255,18 @@ export class Judging {
   }
 
   // Question 9.
-  private async permitted({ orbitId, o, r, s, started, now }: Case): Promise<Verdict> {
+  private async permitted(c: Case): Promise<Verdict> {
+    const { orbitId, o, r, s, started, now } = c;
     const kept = await this.responsibilities.authorization(orbitId, r.id);
-    const yes = kept !== null && covers(kept, r.digest, now) ? { id: kept.id } : null;
-    // (For whoever only observes, or has nobody's yes, nothing else is looked up.)
-    const barred = s.mode === null || s.mode === "observe" || yes === null ? null : await this.starts.barred(orbitId, r, s.e, o, started);
+    return this.may(c, kept !== null && covers(kept, r.digest, now) ? { id: kept.id } : null, () => this.starts.barred(orbitId, r, s.e, o, started));
+  }
+  // (For whoever only observes, or has nobody's yes, nothing else is looked up.)
+  private async may({ o, s, now }: Case, yes: Permission["yes"], inItsWay: InItsWay): Promise<Verdict> {
+    const barred = s.mode === null || s.mode === "observe" || yes === null ? null : await inItsWay();
     return mayBegin({ mode: s.mode, yes, barred: barred === null ? null : inTheWay(barred), failures: o.failures, seed: o.id }, now);
   }
 
-  private watch({ orbitId, r, s, now }: Pick<Case, "orbitId" | "r" | "s" | "now">): Watch {
+  watch({ orbitId, r, s, now }: Pick<Case, "orbitId" | "r" | "s" | "now">): Watch {
     return { orbitId, r, e: s.e, works: s.settings, readsToday: s.settings.readsToday, now };
   }
 }

@@ -10,7 +10,7 @@ import type { ToDo } from "../domain/gathering.js";
 import { nameOf } from "../domain/listens.js";
 import type { Found, Occurrence } from "../domain/occurrence.js";
 import { areasOf, repositoriesAt, type Repository } from "../domain/places.js";
-import { asItIs, happenedTo, lately, momentsOf, standsSo, type Thing } from "../domain/provider-findings.js";
+import { asItIs, everyRound, happenedTo, lately, momentsOf, standsSo, type Thing } from "../domain/provider-findings.js";
 import { MomentsRepository } from "../infrastructure/moments.repository.js";
 import { deaf, EVENTS, nothingBecomesSo, SINCE_THE_LAST, type EventReader, type OfAutomation, type SourceNamed } from "./event-sources.js";
 import { Places } from "./places.js";
@@ -42,8 +42,9 @@ export class ProviderEvents implements EventReader {
     const { watched, lost } = await this.places.of(w.orbitId, w.e, s.repositories);
     if (watched.length === 0) return { failing: lost ?? "It names no repository to watch there." };
     const told = await this.events.things(w.orbitId, source.id, areasOf(watched), b.from, b.until, EVENTS);
-    const { things, unplaced } = await this.known(w, source, watched, told.map((x) => x.thing), OF_ONE, true);
-    return { found: things.flatMap((t) => happenedTo(t, nameOf(s), w.r.document, b.since) ?? []), ...readTo(told.map((x) => x.receivedAt), EVENTS, b), missing: lost ?? (unplaced ? NO_PLACE : null) };
+    const { things, unplaced } = await this.known(w, source, watched, told.map((x) => x.thing), OF_ONE, w.replay !== true);
+    const found = w.replay === true ? everyRound : happenedTo;
+    return { found: things.flatMap((t) => found(t, nameOf(s), w.r.document, b.since) ?? []), ...readTo(told.map((x) => x.receivedAt), EVENTS, b), missing: lost ?? (unplaced ? NO_PLACE : null) };
   }
 
   async standing(w: Watch, source: SourceNamed, s: OfAutomation, b: Between): Promise<Read<Found>> {
@@ -54,7 +55,7 @@ export class ProviderEvents implements EventReader {
     const areas = areasOf(watched);
     const failing = c.kind === "unresolved" ? [] : await this.events.failing(w.orbitId, source.id, areas, new Date(w.now - c.hours * HOUR).toISOString(), c.times, THINGS);
     const names = c.kind === "unresolved" ? await this.events.openItems(w.orbitId, source.id, areas, THINGS) : failing.map((f) => f.thing);
-    const { things, unplaced } = await this.known(w, source, watched, names, OF_MANY, true);
+    const { things, unplaced } = await this.known(w, source, watched, names, OF_MANY, w.replay !== true);
     return { found: things.flatMap((t) => standsSo(t, nameOf(s), c, failing.find((f) => f.thing === t.history[0]?.news.thing) ?? null, w.now) ?? []), until: b.until, cut: false, missing: lost ?? (unplaced ? NO_PLACE : null) };
   }
 

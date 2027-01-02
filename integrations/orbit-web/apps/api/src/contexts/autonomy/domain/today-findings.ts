@@ -17,7 +17,7 @@ import type { ToDo } from "./gathering.js";
 import { cameTo, exactly, known, REOPENED, type Moment } from "./moments.js";
 import type { Found, Occurrence, OccurrenceFacts } from "./occurrence.js";
 import type { Place, Repository } from "./places.js";
-import { asItIs, foundOf, happenedTo, lately, standsSo, type Thing } from "./provider-findings.js";
+import { asItIs, everyRound, foundOf, happenedTo, lately, standsSo, type Thing } from "./provider-findings.js";
 import { localDay, workingDaysLater, type WorkingTime } from "./working-time.js";
 
 export const TODAY = "today";
@@ -145,6 +145,9 @@ export function happenedOnToday(t: Thing, i: OnToday, d: Parameters<typeof happe
   const f = happenedTo(t, TODAY, d, since);
   return f === null ? null : asKnown(f, i, zone);
 }
+
+// The same of every round of it. (Of what is its owner's no more, Today says nothing.)
+export const everyRoundOnToday = (t: Thing, i: OnToday, d: Parameters<typeof happenedTo>[2], since: string, zone: string): Found[] => everyRound(t, TODAY, d, since).map((f) => asKnown(f, i, zone));
 
 // Since when a review waits; on which day something is due.
 function standsThere(t: Thing, i: OnToday, c: StandingCondition, works: WorkingTime, now: number): Found | null {

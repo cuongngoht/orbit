@@ -6,7 +6,7 @@ import { usualAutonomySettings, type ConditionGroup, type ResponsibilityEvent, t
 import { REOPENED, type Moment } from "./moments.js";
 import type { Found } from "./occurrence.js";
 import type { Repository } from "./places.js";
-import { asOnToday, happenedOnToday, momentsOnToday, namesOnToday, onToday, standsOnToday, subjectOf, thereOnToday, type OnToday, type TodayTold } from "./today-findings.js";
+import { asOnToday, everyRoundOnToday, happenedOnToday, momentsOnToday, namesOnToday, onToday, standsOnToday, subjectOf, thereOnToday, type OnToday, type TodayTold } from "./today-findings.js";
 
 const TOOLS: Repository = { id: "r-tools", source: "github", externalId: "acme/tools", fullName: "acme/tools", owner: "acme", project: null, name: "tools" };
 const LOGISTICS: Repository = { id: "r-logistics", source: "azure", externalId: "fabrikam/guid-9", fullName: "fabrikam/fiber/logistics", owner: "fabrikam", project: "fiber", name: "logistics" };
@@ -59,6 +59,16 @@ describe("what became its owner's", () => {
     assert.deepEqual([subjectOf(ITEM), subjectOf(AZURE_PULL), subjectOf(PULL)], ["azure:work_item:fabrikam:1234", "azure:pull:guid-9:31", "github:pull:1:7"]);
     const f = found(ITEM, [theirs(5, "observed")], ["azure.work_item_assigned"], [], [LOGISTICS, BILLING]);
     assert.deepEqual([f?.reference, f?.workType, f?.facts.repository, f?.facts.project, f?.repositories], ["fabrikam/fiber #1234", "bug", undefined, "fiber", ["r-logistics", "r-billing"]], "a work item is about all of its project's");
+  });
+});
+
+describe("everything that would have been found on Today", () => {
+  it("is found with what Today knows of it, and with when Today was told", () => {
+    const history = onToday(ISSUE, [theirs(5, "observed")], at(0), [], [TOOLS]);
+    const [f, ...more] = everyRoundOnToday(history, ISSUE, waitsFor(["github.issue_assigned"]), at(0), "Asia/Ho_Chi_Minh");
+    assert.deepEqual([f?.round, f?.source, f?.facts.today, f?.toldAt, more.length], ["opened", "today", "i1", at(5), 0]);
+    const over = { ...ISSUE, open: false, state: "closed" };
+    assert.equal(found(over, [theirs(5, "observed")], ["github.issue_assigned"]), null);
   });
 });
 

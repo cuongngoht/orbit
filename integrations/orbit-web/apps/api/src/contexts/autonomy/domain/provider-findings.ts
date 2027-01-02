@@ -143,6 +143,20 @@ export function happenedTo(t: Thing, source: string, d: Pick<ResponsibilityDocum
   return found.find((f) => isItsBusiness(d, f)) ?? found[0] ?? null;
 }
 
+// Everything of it a responsibility would have found by now, had it watched since then: each round of it once, as it was known
+// when it was told of -- when it first was the responsibility's business or, where it never was, the last time. (Whether that is
+// still so is not said here.)
+export function everyRound(t: Thing, source: string, d: Parameters<typeof happenedTo>[2], since: string): Found[] {
+  const told = t.history.filter((h) => h.taken && ms(h.receivedAt) >= ms(since)).sort((a, b) => ms(a.receivedAt) - ms(b.receivedAt));
+  const rounds = new Map<string, Found>();
+  for (const h of told) {
+    const found = happenedTo({ ...t, history: t.history.filter((x) => ms(x.receivedAt) <= ms(h.receivedAt)) }, source, d, since);
+    const before = found === null ? undefined : rounds.get(found.round);
+    if (found !== null && (before === undefined || !isItsBusiness(d, before))) rounds.set(found.round, { ...found, toldAt: h.receivedAt });
+  }
+  return [...rounds.values()];
+}
+
 // ---- what has become so ----------------------------------------------------------------------------------------------------------
 
 // Since when a check, a workflow or a build fails, and how often it did lately.

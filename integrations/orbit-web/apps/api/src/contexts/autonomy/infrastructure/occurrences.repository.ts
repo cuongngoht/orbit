@@ -106,6 +106,16 @@ export class OccurrencesRepository {
     return r === null ? null : occurrenceOf(r);
   }
 
+  // What one responsibility found before of these, by the thing and its round. (What was put aside would be found anew.)
+  async foundBefore(orbitId: string, responsibilityId: string, things: readonly Pick<Found, "subject" | "round">[]): Promise<Occurrence[]> {
+    if (things.length === 0) return [];
+    const rows = await this.db.query(
+      "SELECT * FROM autonomy.occurrences WHERE account_id = $1 AND responsibility_id = $2 AND state <> 'SUPERSEDED' AND (subject, round) IN (SELECT * FROM unnest($3::text[], $4::text[]))",
+      [orbitId, responsibilityId, things.map((t) => t.subject), things.map((t) => t.round)],
+    );
+    return rows.map(occurrenceOf);
+  }
+
   // What waits for an approval, by the approval (null: nothing does any more).
   async ofApproval(orbitId: string, approvalId: string, hold = false): Promise<Occurrence | null> {
     const r = await this.db.one(`SELECT * FROM autonomy.occurrences WHERE account_id = $1 AND approval_id = $2 AND state = 'WAITING_APPROVAL'${hold ? " FOR UPDATE" : ""}`, [orbitId, approvalId]);

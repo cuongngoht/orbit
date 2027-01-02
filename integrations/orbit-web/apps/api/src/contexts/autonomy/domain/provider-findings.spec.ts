@@ -7,7 +7,7 @@ import type { NewsOf, ProviderNews, ToldOfThing } from "../../automation/domain/
 import { exactly, REOPENED, type Moment } from "./moments.js";
 import type { Found } from "./occurrence.js";
 import type { Repository } from "./places.js";
-import { asItIs, happenedTo, lately, momentsOf, standsSo, type Thing } from "./provider-findings.js";
+import { asItIs, everyRound, happenedTo, lately, momentsOf, standsSo, type Thing } from "./provider-findings.js";
 
 const TOOLS: Repository = { id: "r-tools", source: "github", externalId: "acme/tools", fullName: "acme/tools", owner: "acme", project: null, name: "tools" };
 const LOGISTICS: Repository = { id: "r-logistics", source: "azure", externalId: "fabrikam/g", fullName: "fabrikam/fiber/logistics", owner: "fabrikam", project: "fiber", name: "logistics" };
@@ -207,5 +207,33 @@ describe("one of several things to do about", () => {
     assert.equal("entry" in t.item, false);
     assert.equal(lately(thing(history.slice(0, 2)), SOURCE, at(0)).item.round, at(5));
     assert.deepEqual([lately(thing([told(1, [])]), SOURCE, at(0)).item.what, lately(thing([told(1, ["failed"], CHECK)]), SOURCE, at(0)).item.what], ["github.issue", "github.check_failed"]);
+  });
+});
+
+describe("everything that would have been found, had it been watched", () => {
+  const every = (t: Thing, ...of: Parameters<typeof waitsFor>): string[] => everyRound(t, SOURCE, waitsFor(...of), at(0)).map((f) => `${f.round} ${f.entry} ${f.toldAt}`);
+  const closed = told(10, ["closed"], { state: "closed", open: false });
+
+  it("is found as it was when it was told of, also where it is over by now", () => {
+    const history = [told(1, ["opened"]), closed];
+    assert.equal(found(thing(history), ["github.issue_opened"]), null, "whoever looks only now finds nothing");
+    assert.deepEqual(every(thing(history), ["github.issue_opened"]), [`opened e1 ${at(1)}`]);
+  });
+  it("is found once in each life and for each commit, and not before it is watched", () => {
+    const again = told(20, ["reopened"], {});
+    const history = [told(1, ["opened"]), closed, again];
+    assert.deepEqual(every(thing(history, { moments: momentsOf(history, [], false) }), ["github.issue_opened", "github.issue_reopened"]), [`opened e1 ${at(1)}`, `reopened-${at(20)} e20 ${at(20)}`]);
+    const pulls = [told(1, ["opened"], PULL), told(5, ["updated"], { ...PULL, commit: B }), told(6, [], { ...PULL, commit: B, title: "Count parcels three times" })];
+    assert.deepEqual(every(thing(pulls), ["github.pull_request_opened", "github.pull_request_updated"]).map((x) => x.split(" ")[0]), [A, B]);
+    assert.deepEqual(every(thing([told(-5, ["opened"])]), ["github.issue_opened"]), []);
+    assert.deepEqual(every(thing([told(1, ["opened"], {}, { taken: false })]), ["github.issue_opened"]), [], "nor while its source was paused");
+  });
+  it("is found when it first became its business, and otherwise as it was last", () => {
+    const bugs: ConditionGroup = { all: [{ field: "labels", op: "contains", value: "bug" }] };
+    const history = [told(1, ["opened"]), told(2, ["labelled"], { labels: ["idea"] }), told(3, ["labelled"], { labels: ["bug"] }), told(4, [], { labels: ["bug"], title: "Later" })];
+    const [f] = everyRound(thing(history), SOURCE, waitsFor(["github.issue_opened"], bugs), at(0));
+    assert.deepEqual([f?.toldAt, f?.facts.labels, f?.title], [at(3), ["bug"], "Parcels go missing"]);
+    const [never] = everyRound(thing(history.slice(0, 2)), SOURCE, waitsFor(["github.issue_opened"], bugs), at(0));
+    assert.deepEqual([never?.toldAt, never?.facts.labels], [at(2), ["idea"]]);
   });
 });

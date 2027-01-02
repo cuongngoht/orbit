@@ -201,6 +201,23 @@ export function asksFirst(d: Pick<ResponsibilityDocument, "askBeforeStart">, set
   return d.askBeforeStart ? reasonOf("asks_first", "This responsibility asks for your approval before each piece of work.") : null;
 }
 
+// What one that may begin is asked last: what the account's policy says of it, and whether its owner is asked before it does.
+// (`named`: a mission under way names it, and may be about it already: nobody but a person says. `said`: what its employee's
+// AI said of it makes it a question. Whoever said yes to just this is asked nothing more.)
+export interface AskedLast {
+  policy: { verdict: "allow" | "deny" | "require_approval"; reasonCodes: readonly string[] };
+  approved: boolean;
+  named: boolean;
+  said: Reason | null;
+}
+// (`asks` null: nobody is asked, and it begins.)
+export function lastWord(d: Pick<ResponsibilityDocument, "askBeforeStart">, settings: { mode: string; backgroundAllowed: boolean }, { policy, approved, named, said }: AskedLast): { denied: Reason } | { asks: Reason | null } {
+  if (policy.verdict === "deny") return { denied: reasonOf("policy_denies", `The account's policy does not let it begin (${policy.reasonCodes.join(", ")}).`) };
+  if (approved) return { asks: null };
+  if (named) return { asks: reasonOf("seems_at_work") };
+  return { asks: policy.verdict === "require_approval" ? reasonOf("policy_asks") : (said ?? asksFirst(d, settings)) };
+}
+
 // When something that failed by no fault of its own is tried again: later each time, and after as many tries as its employee
 // is allowed not by itself any more.
 export const triedAgainAt = (failures: number, tries: number, seed: string, now: number): number | null => (failures >= tries ? null : now + backoff(failures + 1, seed));

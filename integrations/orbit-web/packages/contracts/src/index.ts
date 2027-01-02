@@ -70,6 +70,7 @@ export * from "./autonomy.js";
 export * from "./responsibilities.js";
 export * from "./responsibility-words.js";
 export * from "./responsibility-drafts.js";
+export * from "./responsibility-simulation.js";
 export * from "./occurrences.js";
 export * from "./precedence.js";
 export * from "./autonomy-chain.js";

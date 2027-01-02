@@ -33,7 +33,7 @@ export class MessageEvents implements EventReader {
 
   async happened(w: Watch, source: SourceNamed, _s: OfAutomation, b: Between): Promise<Read<Found>> {
     const read = await this.taken(w, source, b, EVENTS, ["nothing"]);
-    return "failing" in read ? read : { ...read.to, found: read.found.map((f) => f.found), missing: read.missing };
+    return "failing" in read ? read : { ...read.to, found: read.found.map((f) => (w.replay === true ? { ...f.found, toldAt: f.at } : f.found)), missing: read.missing };
   }
   standing(_w: Watch, _source: SourceNamed, _s: OfAutomation, b: Between): Promise<Read<Found>> {
     return nothingBecomesSo(b);

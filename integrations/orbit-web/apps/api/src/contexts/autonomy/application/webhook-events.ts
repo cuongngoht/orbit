@@ -17,7 +17,7 @@ export class WebhookEvents implements EventReader {
 
   async happened(w: Watch, source: SourceNamed, _s: OfAutomation, b: Between): Promise<Read<Found>> {
     const { found, to } = await this.taken(w, source, b, EVENTS);
-    return { ...to, found: found.map((f) => f.found) };
+    return { ...to, found: found.map((f) => (w.replay === true ? { ...f.found, toldAt: f.at } : f.found)) };
   }
   standing(_w: Watch, _source: SourceNamed, _s: OfAutomation, b: Between): Promise<Read<Found>> {
     return nothingBecomesSo(b);

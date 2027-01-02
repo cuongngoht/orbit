@@ -101,11 +101,24 @@ export class WorkStarts {
   // when it looks is not asked: this is about doing it -- and, of the repositories it names, about those this piece is about.
   // `started`: how many it has begun, ever.
   async barred(orbitId: string, r: Responsibility, e: EmployeeOfProfile, o: Pick<Occurrence, "repositories">, started: number): Promise<DomainError | null> {
+    return this.never(r, e) ?? (await this.heldUp(orbitId, e)) ?? this.lacks(orbitId, r, e, o, started);
+  }
+
+  // Why nobody could ever do it as it is (null: somebody can).
+  never(r: Pick<Responsibility, "problems">, e: EmployeeOfProfile): DomainError | null {
     const cannot = cannotHave(e);
     if (cannot !== null) return unprocessable("autonomy_not_possible", CANNOT_WORDS[cannot], { reason: cannot });
-    if (r.problems.length > 0) return unprocessable("responsibility_unreadable", `What this responsibility says cannot be read (${r.problems.slice(0, 3).join("; ")}): save it again first.`);
+    return r.problems.length === 0 ? null : unprocessable("responsibility_unreadable", `What this responsibility says cannot be read (${r.problems.slice(0, 3).join("; ")}): save it again first.`);
+  }
+
+  // What holds everybody, or this employee, for now.
+  private async heldUp(orbitId: string, e: EmployeeOfProfile): Promise<DomainError | null> {
     if ((await this.profiles.stop(orbitId)).since !== null) return conflictWith("autonomy_stopped", "The company's emergency stop holds everybody: nothing an employee looks after begins before it is lifted.");
-    if (e.employment !== "active" && e.employment !== "probation") return conflictWith("employee_away", `${e.name} does not work now: what it looks after waits until it does.`);
+    return e.employment === "active" || e.employment === "probation" ? null : conflictWith("employee_away", `${e.name} does not work now: what it looks after waits until it does.`);
+  }
+
+  // What doing it needs, and is not there.
+  async lacks(orbitId: string, r: Responsibility, e: EmployeeOfProfile, o: Pick<Occurrence, "repositories">, started: number): Promise<DomainError | null> {
     const repositories = workedOn(r.document, o);
     if (r.document.actions.includes("repository.read") && repositories.length > MAX_MISSION_REPOSITORIES) return unprocessable("too_many_repositories", `One piece of work brings at most ${MAX_MISSION_REPOSITORIES} repositories along, and this one is about ${repositories.length}: with nothing that says which, it cannot be run.`);
     return this.fitness.refusal(orbitId, e, { ...r.document, resources: { ...r.document.resources, repositories } }, started, "run", isOfWork);

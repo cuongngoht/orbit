@@ -310,9 +310,11 @@ import { ResponsibilityDrafts } from "./autonomy/application/responsibility-draf
 import { ResponsibilityViews } from "./autonomy/application/responsibility-views.js";
 import { Room } from "./autonomy/application/room.js";
 import { RunOnce } from "./autonomy/application/run-once.service.js";
+import { ResponsibilitySimulations } from "./autonomy/application/simulation.service.js";
 import { Standings } from "./autonomy/application/standings.js";
 import { StartApprovals } from "./autonomy/application/start-approvals.js";
 import { TodaySource } from "./autonomy/application/today-source.js";
+import { Trying } from "./autonomy/application/trying.js";
 import { Turns } from "./autonomy/application/turns.js";
 import { AutonomyWakes } from "./autonomy/application/wakes.consumer.js";
 import { Watching } from "./autonomy/application/watching.js";
@@ -681,6 +683,8 @@ const PROVIDERS: Provider[] = [
   Duties,
   FoundResults,
   RunOnce,
+  Trying,
+  ResponsibilitySimulations,
   StartApprovals,
   // (where they look: Orbit Web itself, what Automation's sources are sent, and the owner's Orbit Today where they let it)
   Places,

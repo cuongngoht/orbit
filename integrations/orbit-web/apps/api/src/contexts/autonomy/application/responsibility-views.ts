@@ -4,7 +4,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import {
   AUTONOMY_ACTIVITY_FILTERS, checkPreviewResponsibility, isWorkforceId,
-  type AccessResourceKind, type AutonomyOccurrencePage, type ResponsibilityAccess, type ResponsibilityDependencies, type ResponsibilityDocument, type ResponsibilityGrantView, type ResponsibilityHistory, type ResponsibilityList,
+  type AccessResourceKind, type AutonomyMode, type AutonomyOccurrencePage, type ResponsibilityAccess, type ResponsibilityDependencies, type ResponsibilityDocument, type ResponsibilityGrantView, type ResponsibilityHistory, type ResponsibilityList,
   type ResponsibilityPreview, type ResponsibilityProblem, type ResponsibilityResources, type ResponsibilityView,
 } from "@orbit-web/contracts";
 import { accepted } from "../../../common/errors.js";
@@ -22,7 +22,7 @@ import { ResponsibilitiesRepository, type Authorization } from "../infrastructur
 import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
 import { digestOf, purposeNameOf } from "./digest.js";
 import { EmployeePolicy, NOTHING_HELD } from "./employee-policy.js";
-import { ResponsibilityFitness } from "./fitness.service.js";
+import { ResponsibilityFitness, type TakenAs } from "./fitness.service.js";
 import { Leads } from "./leads.js";
 
 const grantViewOf = (a: Authorization): ResponsibilityGrantView => ({
@@ -142,21 +142,25 @@ export class ResponsibilityViews {
   async effective(orbitId: string, id: string): Promise<ResponsibilityAccess> {
     const r = await this.known(orbitId, id);
     const e = await this.employee(orbitId, r.employeeId);
-    const { departments, recipients } = r.document.resources;
-    const [profile, resolved, begins, grant, led] = await Promise.all([
-      this.profiles.get(orbitId, e.id), this.access.ofEmployee(orbitId, e.id), this.policy.begins(orbitId, e), this.responsibilities.authorization(orbitId, r.id), this.leads.of(orbitId, e.id, departments),
-    ]);
-    const gets = new Map(led.map((d) => [d.id, { name: d.name, people: d.factory || !d.theirs ? 0 : d.people }]));
+    const [profile, grant] = await Promise.all([this.profiles.get(orbitId, e.id), this.responsibilities.authorization(orbitId, r.id)]);
     const mode = profile?.enabled === true ? profile.settings.mode : null;
-    const map = named(resolved?.map ?? NOTHING_HELD, r.document.resources);
+    return { responsibilityId: r.id, employeeId: e.id, revision: r.revision, mode, granted: covers(grant, r.digest, this.clock.now().getTime()), ...(await this.accessOf(orbitId, e, r.document, mode)) };
+  }
+
+  // The same of what a document names, kept or not, in the mode its employee has or would have.
+  async accessOf(orbitId: string, e: EmployeeOfProfile, d: ResponsibilityDocument, mode: AutonomyMode | null): Promise<Omit<ResponsibilityAccess, "responsibilityId" | "employeeId" | "revision" | "mode" | "granted">> {
+    const { departments, recipients } = d.resources;
+    const [resolved, begins, led] = await Promise.all([this.access.ofEmployee(orbitId, e.id), this.policy.begins(orbitId, e), this.leads.of(orbitId, e.id, departments)]);
+    const gets = new Map(led.map((x) => [x.id, { name: x.name, people: x.factory || !x.theirs ? 0 : x.people }]));
+    const map = named(resolved?.map ?? NOTHING_HELD, d.resources);
     const resources = viewsOf(map);
     const there = new Set(resources.map((x) => x.resourceId));
     return {
-      responsibilityId: r.id, employeeId: e.id, revision: r.revision, mode, granted: covers(grant, r.digest, this.clock.now().getTime()), begins,
-      actions: await this.policy.actions(orbitId, e, map, [...gets.values()].some((d) => d.people > 0), mode, r.document.actions),
+      begins,
+      actions: await this.policy.actions(orbitId, e, map, [...gets.values()].some((x) => x.people > 0), mode, d.actions),
       resources,
-      gone: (Object.keys(KINDS) as (keyof typeof KINDS)[]).flatMap((k) => r.document.resources[k].filter((x) => !there.has(x)).map((x) => ({ kind: KINDS[k], id: x }))),
-      departments: departments.map((d) => ({ id: d, name: gets.get(d)?.name ?? null, people: gets.get(d)?.people ?? 0 })),
+      gone: (Object.keys(KINDS) as (keyof typeof KINDS)[]).flatMap((k) => d.resources[k].filter((x) => !there.has(x)).map((x) => ({ kind: KINDS[k], id: x }))),
+      departments: departments.map((x) => ({ id: x, name: gets.get(x)?.name ?? null, people: gets.get(x)?.people ?? 0 })),
       recipients,
     };
   }
@@ -175,9 +179,10 @@ export class ResponsibilityViews {
     return this.previewOf(orbitId, await this.employee(orbitId, employeeId), document, null);
   }
 
-  // What this document would do for an employee. (`r`: what it would change; null: it is a new one.)
-  async previewOf(orbitId: string, e: EmployeeOfProfile, d: ResponsibilityDocument, r: Responsibility | null): Promise<ResponsibilityPreview> {
-    const [{ next, problems, warnings, approvals }, shared] = await Promise.all([this.fitness.of(orbitId, e, d, r === null ? 0 : await this.started(orbitId, r.id)), this.sharedWith(orbitId, e, d, r?.id ?? null)]);
+  // What this document would do for an employee. (`r`: what it would change; null: it is a new one. `set`: how its employee is
+  // taken to be set, where that is not how they are.)
+  async previewOf(orbitId: string, e: EmployeeOfProfile, d: ResponsibilityDocument, r: Responsibility | null, set: TakenAs = null): Promise<ResponsibilityPreview> {
+    const [{ next, problems, warnings, approvals }, shared] = await Promise.all([this.fitness.of(orbitId, e, d, r === null ? 0 : await this.started(orbitId, r.id), set), this.sharedWith(orbitId, e, d, r?.id ?? null)]);
     const digest = digestOf(e.id, d);
     const fields = r === null ? [] : changedParts(r.document, d);
     return { digest, grant: { actions: d.actions, resources: d.resources, expiresAt: d.expiry.at }, next, problems, warnings: [...warnings, ...shared], approvals, change: fields.length === 0 ? null : { material: digest !== r?.digest, fields } };

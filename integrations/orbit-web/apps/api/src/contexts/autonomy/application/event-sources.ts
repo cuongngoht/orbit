@@ -70,6 +70,10 @@ export class EventSourceSource implements WorkSource<OfAutomation> {
     return source === undefined || reader === undefined ? { failing: GONE } : reader.now(w, source, s, o);
   }
 
+  async heardAt(w: Watch, s: OfAutomation): Promise<string | null> {
+    return (await this.sources.get(w.orbitId, s.sourceId, new Date(w.now).toISOString()))?.lastEventAt ?? null;
+  }
+
   private async ask<T>(w: Watch, s: OfAutomation, question: (reader: EventReader, source: SourceNamed) => Promise<Read<T>>): Promise<Read<T>> {
     const source = await this.source(w, s);
     const words = deaf(source);

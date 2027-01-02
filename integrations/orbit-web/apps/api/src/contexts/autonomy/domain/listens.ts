@@ -17,6 +17,9 @@ export interface WrittenAt {
 }
 export const BY_THE_CLOCK: readonly string[] = ["today"];
 export const writtenAt = (source: string, at: WrittenAt): string => (BY_THE_CLOCK.includes(source) ? at.clock : at.computer);
+// The other way: when it was, by the clock everybody's day goes by, that a source wrote something down. (`now`: one moment, by
+// both of them.)
+export const byTheClock = (source: string, at: string, now: WrittenAt): string => (BY_THE_CLOCK.includes(source) ? at : new Date(Date.parse(at) + Date.parse(now.clock) - Date.parse(now.computer)).toISOString());
 
 const isOrbits = (e: ResponsibilityEvent): boolean => e.startsWith("orbit.");
 

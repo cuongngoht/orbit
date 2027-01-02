@@ -4,6 +4,7 @@
 // again when it is so anew.
 //
 // What is found is what is so, never what was: a result that was accepted before anybody looked is no result that waits.
+// (Whoever asks what would have been found until now is told both.)
 import type { IntegrationEventType, StandingCondition, WorkType } from "@orbit-web/contracts";
 import { isOwnWork, type Origin, type Whose } from "./evaluation.js";
 import type { ToDo } from "./gathering.js";
@@ -83,9 +84,11 @@ export interface Happening {
   at: string;
 }
 
-// For whom: the responsibility and its employee (their own work is told apart), and the moment.
+// For whom: the responsibility and its employee (their own work is told apart), and the moment. `replay`: what would have been
+// found is asked, line by line, and not what there is to find (application/trying.ts).
 export interface For extends Whose {
   now: number;
+  replay?: true;
 }
 
 const hoursOf = (from: string, now: number): number => Math.max(0, Math.floor((now - Date.parse(from)) / HOUR));
@@ -131,7 +134,8 @@ export const isBlocked = (w: WorkFact): boolean => w.state === "BLOCKED" && w.wa
 
 // ---- what happened --------------------------------------------------------------------------------------------------
 
-// What the journal's line says, as it is now (null: it is not so any more, or nobody here may know of it).
+// What the journal's line says, as it is now (null: it is not so any more -- and nobody asks what was --, or nobody here may
+// know of it).
 // (`chain`: what it goes by, where its work began by itself.)
 type Told = { item: Item; chain: string | null } | null;
 export interface Known {
@@ -144,6 +148,7 @@ export interface Known {
 }
 
 const of = (item: Item, { correlationId: chain }: { correlationId: string | null } = { correlationId: null }): Told => ({ item, chain });
+const isToTell = (so: boolean, f: For): boolean => so || f.replay === true;
 const SAID: Record<string, (h: Happening, k: Known, f: For) => Told> = {
   MissionCompleted: (h, k, f) => {
     const w = k.missions.get(h.aggregateId);
@@ -151,15 +156,16 @@ const SAID: Record<string, (h: Happening, k: Known, f: For) => Told> = {
   },
   HandoffSubmitted: (h, k, f) => {
     const w = k.work.get(h.aggregateId);
-    return w === undefined || !waitsForAcceptance(w) || w.handedIn?.revision !== h.payload.revision ? null : of(ofWork(w, f, { what: "orbit.result_submitted", workType: "result", subject: ofAssignment(w), round: `hand-in-${w.handedIn.revision}`, since: w.handedIn.at }), w);
+    const handedIn = w !== undefined && waitsForAcceptance(w) && w.handedIn?.revision === h.payload.revision ? w.handedIn : null;
+    return w === undefined || !isToTell(handedIn !== null, f) ? null : of(ofWork(w, f, { what: "orbit.result_submitted", workType: "result", subject: ofAssignment(w), round: `hand-in-${String(h.payload.revision)}`, since: handedIn?.at ?? h.at }), w);
   },
   ClarificationRequested: (h, k, f) => {
     const q = k.questions.get(h.aggregateId);
-    return q === undefined || !q.open ? null : of(ofQuestion(q, f, "orbit.question_asked"), q);
+    return q === undefined || !isToTell(q.open, f) ? null : of(ofQuestion(q, f, "orbit.question_asked"), q);
   },
   AssignmentBlocked: (h, k, f) => {
     const w = k.work.get(h.aggregateId);
-    return w === undefined || !isBlocked(w) ? null : of(ofWork(w, f, { what: "orbit.work_blocked", workType: "problem", subject: ofAssignment(w), round: `blocked-${h.aggregateVersion}`, since: w.movedAt }), w);
+    return w === undefined || !isToTell(isBlocked(w), f) ? null : of(ofWork(w, f, { what: "orbit.work_blocked", workType: "problem", subject: ofAssignment(w), round: `blocked-${h.aggregateVersion}`, since: w.movedAt }), w);
   },
   FactoryVerificationSettled: (h, k, f) => {
     const w = h.missionId === null ? undefined : k.missions.get(h.missionId);
@@ -198,14 +204,17 @@ export const HEARD_TYPES: readonly IntegrationEventType[] = [...new Set(Object.v
 // What is said when one of them is written.
 export const heardAs = (type: IntegrationEventType): string[] => Object.entries(TOLD_BY).filter(([, types]) => types.includes(type)).map(([event]) => event);
 
-// What of it there is to find, the newest round of each thing only, in the order it happened.
+// What of it there is to find, the newest round of each thing only, in the order it happened. (What would have been found: each
+// round of it, and when it was told of.)
 export function happened(lines: readonly Happening[], k: Known, f: For): Found[] {
   const newest = new Map<string, Found>();
   for (const h of lines) {
     const told = SAID[h.type]?.(h, k, f) ?? null;
     if (told === null) continue;
-    newest.delete(told.item.subject);
-    newest.set(told.item.subject, { ...told.item, entry: h.seq, correlationId: told.chain ?? h.correlationId });
+    const { subject, round } = told.item;
+    const key = f.replay === true ? `${subject}\n${round}` : subject;
+    newest.delete(key);
+    newest.set(key, { ...told.item, entry: h.seq, correlationId: told.chain ?? h.correlationId, ...(f.replay === true ? { toldAt: h.at } : {}) });
   }
   return [...newest.values()];
 }

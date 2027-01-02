@@ -15,7 +15,7 @@ import { TodayPlanRepository } from "../../today/infrastructure/plans.repository
 import type { Now } from "../domain/evaluation.js";
 import type { ToDo } from "../domain/gathering.js";
 import type { Found, Occurrence } from "../domain/occurrence.js";
-import { asOnToday, happenedOnToday, momentsOnToday, onToday, standsOnToday, subjectOf, thereOnToday, type OnToday } from "../domain/today-findings.js";
+import { asOnToday, everyRoundOnToday, happenedOnToday, momentsOnToday, onToday, standsOnToday, subjectOf, thereOnToday, type OnToday } from "../domain/today-findings.js";
 import { kindOfSubject, kindsFor, readingOf, type Reading } from "../domain/today-reading.js";
 import type { Thing } from "../domain/provider-findings.js";
 import { reasonOf } from "../domain/reasons.js";
@@ -62,8 +62,9 @@ export class TodaySource implements WorkSource<OfToday> {
     const there = await this.there(w, s.repositories, kinds);
     if (!there.any) return { failing: wordsOf(there) };
     const lately = await this.written.lately(w.orbitId, there.of.map((x) => x.id), b.from, b.until, EVENTS);
-    const known = await this.known(w, there, [...new Set(lately.map((x) => x.itemId))], b.since, true);
-    return { found: known.flatMap(({ i, thing }) => happenedOnToday(thing, i, w.r.document, b.since, w.works.timezone) ?? []), ...readTo(lately.map((x) => x.at), EVENTS, b), missing: missingOf(there) };
+    const known = await this.known(w, there, [...new Set(lately.map((x) => x.itemId))], b.since, w.replay !== true);
+    const found = w.replay === true ? everyRoundOnToday : happenedOnToday;
+    return { found: known.flatMap(({ i, thing }) => found(thing, i, w.r.document, b.since, w.works.timezone) ?? []), ...readTo(lately.map((x) => x.at), EVENTS, b), missing: missingOf(there) };
   }
 
   async standing(w: Watch, s: OfToday, b: Between): Promise<Read<Found>> {
@@ -72,7 +73,7 @@ export class TodaySource implements WorkSource<OfToday> {
     if (c === null || kinds.length === 0) return { found: [], until: b.until, cut: false };
     const there = await this.there(w, s.repositories, kinds);
     if (!there.any) return { failing: wordsOf(there) };
-    const known = await this.known(w, there, null, iso(w.now), true);
+    const known = await this.known(w, there, null, iso(w.now), w.replay !== true);
     return { found: known.flatMap(({ i, thing }) => standsOnToday(thing, i, c, w.works, w.now) ?? []), until: b.until, cut: false, missing: missingOf(there) };
   }
 
@@ -100,6 +101,13 @@ export class TodaySource implements WorkSource<OfToday> {
     if (found === null) return { so: false };
     const off = (await this.putOff(w, [is])).get(is.i.id);
     return { so: true, is: found, later: off === undefined ? null : { reason: reasonOf(off.waits ? "waiting_on" : "snoozed"), until: off.until } };
+  }
+
+  // (Of several places, what is said of them is as old as the one that was not read for the longest.)
+  async heardAt(w: Watch, s: OfToday): Promise<string | null> {
+    const ids = new Set((await this.there(w, s.repositories, kindsFor(w.r.document))).of.map((x) => x.id));
+    const read = (await this.board.watching(w.orbitId)).filter((x) => ids.has(x.view.id)).map((x) => x.view.lastSuccessAt);
+    return read.length === 0 || read.includes(null) ? null : (read as string[]).reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a));
   }
 
   // Which of these its owner put off on their list, and until when.

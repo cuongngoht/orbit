@@ -35,6 +35,15 @@ export interface Before {
 }
 export type AtIt = ReadonlyMap<string, readonly Work[]>;
 
+// Why one of them is not handed over: it was before; it came of its own work, or of a long chain of it; it is none of the
+// responsibility's business; somebody is at it, or was; or there is no room for it this time (null: it is).
+export type LeftOut = "handed_over" | "own_work" | "too_deep" | "not_matching" | "taken" | "no_room";
+// What is handed over, and what became of each thing there is, each once.
+export interface SortedOut {
+  gathering: Gathering;
+  things: readonly (ToDo & { out: LeftOut | null })[];
+}
+
 // How many things one piece of work is about at most, and how much may be said of them together (bytes).
 export const AT_ONCE = 100;
 const ROOM = 45_000;
@@ -64,18 +73,25 @@ function roomFor<T>(all: readonly T[], most: number, room: number, as: (t: T) =>
   return out;
 }
 
+function leftOut(d: Pick<ResponsibilityDocument, "kind" | "workTypes" | "conditions">, t: ToDo, handed: ReadonlySet<string>): LeftOut | null {
+  if (isNews(t) && handed.has(keyOf(t.item))) return "handed_over";
+  if (t.item.facts.ownWork === true) return "own_work";
+  if (isTooDeep(t.item)) return "too_deep";
+  return isItsBusiness(d, t.item) ? null : "not_matching";
+}
+
 // `until`: when it is read. (Where there was more than was read, or than there is room for, that source is read on from there.)
-export function gatheringOf(d: Pick<ResponsibilityDocument, "kind" | "workTypes" | "conditions">, said: readonly Said[], { had, waited }: Before, atIt: AtIt, until: string): Gathering {
+export function sortOut(d: Pick<ResponsibilityDocument, "kind" | "workTypes" | "conditions">, said: readonly Said[], { had, waited }: Before, atIt: AtIt, until: string): SortedOut {
   const handed = new Set(had.map(keyOf));
   const there = said.flatMap((s) => s.found);
   const named = new Set(there.map((t) => t.item.subject));
-  const seen = new Set<string>();
-  const fits = [...there, ...waited.filter((t) => !named.has(t.item.subject))].filter((t) => {
-    const key = keyOf(t.item);
-    if (seen.has(key) || (isNews(t) && handed.has(key)) || t.item.facts.ownWork === true || isTooDeep(t.item) || !isItsBusiness(d, t.item)) return false;
-    seen.add(key);
-    return true;
-  });
+  // (Each thing once: as the first who says so says it, of whom it would be handed over.)
+  const once = new Map<string, ToDo & { out: LeftOut | null }>();
+  for (const t of [...there, ...waited.filter((w) => !named.has(w.item.subject))]) {
+    const before = once.get(keyOf(t.item));
+    if (before === undefined || before.out !== null) once.set(keyOf(t.item), before !== undefined && leftOut(d, t, handed) !== null ? before : { ...t, out: leftOut(d, t, handed) });
+  }
+  const fits: ToDo[] = [...once.values()].filter((t) => t.out === null).map(({ item, newsAt }) => ({ item, newsAt }));
   const works = (i: Item): readonly Work[] => (doesEach(d.kind) ? (atIt.get(i.subject) ?? []) : []);
   const taken = fits.flatMap((t) => {
     const out = leftOutOf(t.item.round, works(t.item));
@@ -90,9 +106,15 @@ export function gatheringOf(d: Pick<ResponsibilityDocument, "kind" | "workTypes"
   const share = Math.floor(ROOM / Math.max(1, Math.min(all.length, AT_ONCE)));
   const items = roomFor(all.map((t) => t.item), AT_ONCE, ROOM, (i) => within(i, share));
   const stays = new Set(said.filter((s) => s.stays).map((s) => s.source));
-  const later = taken.filter((t) => t.out === "waits" && !stays.has(t.item.source)).map(({ item, newsAt }) => ({ item, newsAt })).filter(isNews).sort(oldestFirst);
+  const later = taken.filter((t) => t.out === "waits" && !stays.has(t.item.source)).map(({ item, newsAt }): ToDo => ({ item, newsAt })).filter(isNews).sort(oldestFirst);
   const waits = roomFor(later, AT_ONCE, KEPT, ({ item, newsAt }) => ({ item: within(item, KEPT_OF_ONE), newsAt }));
   const again = [...all.slice(items.length), ...later.slice(waits.length)].filter(isNews);
   const next = said.map((s) => [s.source, earliest([s.until, ...again.flatMap((t) => (t.item.source === s.source ? [t.newsAt] : []))])] as const);
-  return { items, leftOut: all.length - items.length, until, next: Object.fromEntries(next), taken: roomFor(taken.map((t) => t.item.reference), AT_ONCE, NAMES, (r) => r), waits };
+  const noRoom = new Set(all.slice(items.length).map((t) => keyOf(t.item)));
+  const became = (t: ToDo & { out: LeftOut | null }): LeftOut | null => t.out ?? (theirs.has(keyOf(t.item)) ? "taken" : noRoom.has(keyOf(t.item)) ? "no_room" : null);
+  return {
+    gathering: { items, leftOut: all.length - items.length, until, next: Object.fromEntries(next), taken: roomFor(taken.map((t) => t.item.reference), AT_ONCE, NAMES, (r) => r), waits },
+    things: [...once.values()].map((t) => ({ ...t, out: became(t) })),
+  };
 }
+export const gatheringOf = (...of: Parameters<typeof sortOut>): Gathering => sortOut(...of).gathering;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { AutonomyStandingView } from "@orbit-web/contracts";
 import { document, finding } from "../../../testing/autonomy-rows.js";
-import { AGAIN_A_DAY, anythingToDo, asksFirst, failureOf, firstLook, isItsBusiness, isOnlyNotNow, isOwnWork, lastDay, mayBegin, OF_ONE_A_DAY, stillSo, TAKEN, tooOften, triedAgainAt, type Origin, type Permission, type Seen, type Verdict } from "./evaluation.js";
+import { AGAIN_A_DAY, anythingToDo, asksFirst, failureOf, firstLook, isItsBusiness, isOnlyNotNow, isOwnWork, lastDay, lastWord, mayBegin, OF_ONE_A_DAY, stillSo, TAKEN, tooOften, triedAgainAt, type AskedLast, type Origin, type Permission, type Seen, type Verdict } from "./evaluation.js";
 import type { Occurrence } from "./occurrence.js";
 import { reasonOf } from "./reasons.js";
 import type { Responsibility } from "./responsibility.js";
@@ -173,6 +173,21 @@ describe("whether it may begin", () => {
     const ask = (askBeforeStart: boolean, mode: string, backgroundAllowed: boolean): boolean => asksFirst({ askBeforeStart }, { mode, backgroundAllowed }) !== null;
     assert.deepEqual([ask(false, "internal", true), ask(false, "governed_external", true)], [false, false]);
     assert.deepEqual([ask(false, "recommend", true), ask(false, "internal", false), ask(true, "internal", true)], [true, true, true], "whoever recommends, whoever was not let begin by itself, and what asks itself");
+  });
+
+  test("what it is asked last: the policy before anybody, and whoever was asked already nothing more", () => {
+    const free = { mode: "internal", backgroundAllowed: true };
+    const last = (over: Partial<AskedLast> = {}, settings = free, askBeforeStart = false): string | null => {
+      const word = lastWord({ askBeforeStart }, settings, { policy: { verdict: "allow", reasonCodes: ["ALLOWED"] }, approved: false, named: false, said: null, ...over });
+      return "denied" in word ? `denied ${word.denied.code}` : word.asks === null ? null : word.asks.code;
+    };
+    const [denies, asks] = [{ verdict: "deny" as const, reasonCodes: ["RULE_MATCHED"] }, { verdict: "require_approval" as const, reasonCodes: [] }];
+    assert.equal(last(), null, "nobody is asked, and it begins");
+    assert.deepEqual([last({ policy: denies, approved: true }), last({ policy: denies, named: true })], ["denied policy_denies", "denied policy_denies"], "no yes gets round it");
+    assert.deepEqual([last({ policy: asks }), last({ policy: asks, approved: true })], ["policy_asks", null]);
+    assert.deepEqual([last({ named: true, policy: asks }), last({ named: true, approved: true })], ["seems_at_work", null], "somebody may be at it: a person says");
+    assert.deepEqual([last({ said: reasonOf("unclear") }), last({ said: reasonOf("unclear"), policy: asks })], ["unclear", "policy_asks"]);
+    assert.deepEqual([last({}, { mode: "recommend", backgroundAllowed: true }), last({}, free, true), last({ approved: true }, free, true)], ["asks_first", "asks_first", null]);
   });
 });
 

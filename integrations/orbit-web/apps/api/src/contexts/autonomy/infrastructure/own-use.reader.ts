@@ -28,11 +28,27 @@ export interface Said {
   unknown: number;
 }
 
+// As many of the last pieces of work of one responsibility as what an attempt takes is measured by.
+const MEASURED = 50;
+
 const APART = "EXISTS (SELECT 1 FROM workforce.assignments root WHERE root.account_id = m.account_id AND root.mission_id = m.id AND root.parent_id IS NULL AND root.apart)";
 
 @Injectable()
 export class OwnUseReader {
   constructor(@Inject(Db) private readonly db: Db) {}
+
+  // What the attempts at the last pieces of a responsibility's work took, those that are over (null: there was none).
+  async attempts(orbitId: string, responsibilityId: string): Promise<{ attempts: number; minutesEach: number } | null> {
+    const r = await this.db.one(
+      `SELECT count(*) AS n, avg(extract(epoch FROM r.ended_at - r.started_at)) / 60 AS minutes
+         FROM (SELECT mission_id FROM autonomy.occurrences WHERE account_id = $1 AND responsibility_id = $2 AND began_at IS NOT NULL ORDER BY began_at DESC LIMIT ${MEASURED}) o
+         JOIN workforce.assignments a ON a.account_id = $1 AND a.mission_id = o.mission_id
+         JOIN workforce.runs r ON r.account_id = $1 AND r.assignment_id = a.id AND r.started_at IS NOT NULL AND r.ended_at IS NOT NULL`,
+      [orbitId, responsibilityId],
+    );
+    const n = Number(r?.n ?? 0);
+    return n === 0 ? null : { attempts: n, minutesEach: Math.round(Number(r?.minutes) * 10) / 10 };
+  }
 
   // (Nobody is left out: who used nothing has used nothing.)
   async minutes(orbitId: string, of: readonly OnADay[], now: string): Promise<Map<string, OwnMinutes>> {

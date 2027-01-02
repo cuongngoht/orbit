@@ -2,7 +2,7 @@
 // holds it -- by the company's one resolver of access, the sources' own rows, the policy in effect -- and what that makes of
 // it (domain/fitness.ts). Nothing is decided and nothing is written: whatever then happens is decided when it happens.
 import { Inject, Injectable } from "@nestjs/common";
-import { usualAutonomySettings, type ResponsibilityDocument, type ResponsibilityProblem } from "@orbit-web/contracts";
+import { usualAutonomySettings, type AutonomyMode, type ResponsibilityDocument, type ResponsibilityProblem } from "@orbit-web/contracts";
 import { CLOCK, type Clock } from "../../../core/clock.js";
 import { EffectiveAccessService, readable, writable, type AccessMap } from "../../../modules/employee-access/effective-access.service.js";
 import { ReadingRights } from "../../automation/application/reading-rights.js";
@@ -29,6 +29,8 @@ const heldOf = (m: AccessMap): Surroundings["held"] => ({
   teamsAccounts: m.teams.map((x) => held(x.connection.id, x.connection.account, x.access)),
 });
 
+export type TakenAs = { mode: AutonomyMode; backgroundAllowed: boolean } | null;
+
 @Injectable()
 export class ResponsibilityFitness {
   constructor(
@@ -45,9 +47,11 @@ export class ResponsibilityFitness {
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
-  // `started`: how many pieces of work it has begun, ever.
-  async of(orbitId: string, e: EmployeeOfProfile, d: ResponsibilityDocument, started: number): Promise<Fitness> {
-    return fitnessOf(d, await this.surroundings(orbitId, e, d, started));
+  // `started`: how many pieces of work it has begun, ever. (`set`: how its employee is taken to be set, where that is not how
+  // they are.)
+  async of(orbitId: string, e: EmployeeOfProfile, d: ResponsibilityDocument, started: number, set: TakenAs = null): Promise<Fitness> {
+    const s = await this.surroundings(orbitId, e, d, started);
+    return fitnessOf(d, { ...s, settings: { ...s.settings, ...set } });
   }
 
   // The refusal of what it cannot be `what` for: every reason `of` counts, and the first of them in words (null: none).

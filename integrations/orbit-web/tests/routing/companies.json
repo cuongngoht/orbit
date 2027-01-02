@@ -1,0 +1,194 @@
+{
+  "sen-vang": {
+    "name": "Công ty Sen Vàng",
+    "about": "Sells kitchen appliances online and to resellers. Nobody wrote what its departments are for, and one name says something else than the work (Kỹ thuật looks after machines, not software).",
+    "ceo": { "name": "Phan Anh Tuấn", "title": "Giám đốc điều hành", "duties": "Điều hành công ty." },
+    "departments": [
+      { "name": "Kỹ thuật", "purpose": "", "people": [
+        { "name": "Trần Quốc Huy", "title": "Trưởng phòng Kỹ thuật", "duties": "Bảo trì máy đóng gói, băng chuyền, điện và nước của kho.", "lead": true },
+        { "name": "Phạm Văn Lực", "title": "Kỹ thuật viên bảo trì", "duties": "Sửa máy dán thùng và máy co màng, đặt và thay phụ tùng." }] },
+      { "name": "Công nghệ", "purpose": "", "people": [
+        { "name": "Lê Thu Trang", "title": "Trưởng nhóm phần mềm", "duties": "Website bán hàng, ứng dụng đặt hàng, thanh toán và hoá đơn điện tử.", "lead": true },
+        { "name": "Phạm Đức Anh", "title": "Lập trình viên", "duties": "Viết và sửa mã nguồn website và ứng dụng." },
+        { "name": "Đinh Hoài Nam", "title": "Kỹ sư kiểm thử", "duties": "Kiểm thử website và ứng dụng trước khi phát hành." }] },
+      { "name": "Kế toán", "purpose": "", "people": [
+        { "name": "Nguyễn Thị Hà", "title": "Kế toán trưởng", "duties": "Sổ sách, báo cáo thuế, công nợ nhà cung cấp và đại lý.", "lead": true },
+        { "name": "Võ Ngọc Lan", "title": "Kế toán thuế", "duties": "Kê khai thuế, đối chiếu sổ sách hằng tháng." }] },
+      { "name": "Kinh doanh", "purpose": "", "people": [
+        { "name": "Đỗ Minh Khoa", "title": "Trưởng phòng Kinh doanh", "duties": "Bán sỉ cho đại lý: báo giá, chiết khấu, hợp đồng.", "lead": true },
+        { "name": "Bùi Hải Yến", "title": "Nhân viên kinh doanh", "duties": "Chăm đại lý, làm báo giá, theo dõi đơn sỉ." }] },
+      { "name": "Truyền thông", "purpose": "", "people": [
+        { "name": "Hoàng Gia Linh", "title": "Trưởng phòng Truyền thông", "duties": "Quảng cáo, nội dung, mạng xã hội, ra mắt sản phẩm.", "lead": true },
+        { "name": "Ngô Tuấn Kiệt", "title": "Chuyên viên nội dung", "duties": "Viết bài, chụp ảnh và dựng phim sản phẩm." }] },
+      { "name": "Chăm sóc khách hàng", "purpose": "", "people": [
+        { "name": "Đặng Mỹ Duyên", "title": "Trưởng nhóm chăm sóc khách hàng", "duties": "Trả lời khách, khiếu nại, đổi trả và bảo hành.", "lead": true },
+        { "name": "Trịnh Bảo Châu", "title": "Nhân viên chăm sóc khách hàng", "duties": "Trực điện thoại và tin nhắn của khách." }] },
+      { "name": "Vận hành", "purpose": "", "people": [
+        { "name": "Lý Quốc Bình", "title": "Trưởng phòng Vận hành", "duties": "Kho hàng, đóng gói, giao hàng, làm việc với hãng vận chuyển.", "lead": true },
+        { "name": "Phan Văn Tài", "title": "Nhân viên kho", "duties": "Nhập, xuất và kiểm kê kho." }] }
+    ]
+  },
+  "harbour-pine": {
+    "name": "Harbour & Pine",
+    "about": "An online shop with a marketplace. What each department is for is written, and several names mislead (Delivery writes software, Platform looks after resellers).",
+    "ceo": { "name": "Grace", "title": "Chief executive", "duties": "Runs the company." },
+    "departments": [
+      { "name": "Delivery", "purpose": "Builds and releases the online shop and its mobile apps: features, defects, tests, releases.", "people": [
+        { "name": "Owen", "title": "Delivery lead", "duties": "Leads the developers.", "lead": true },
+        { "name": "Priya", "title": "Developer", "duties": "Writes and mends the shop and the apps." }] },
+      { "name": "Fulfilment", "purpose": "Gets parcels to customers: the warehouse, packing, couriers, and goods that come back.", "people": [
+        { "name": "Marta", "title": "Fulfilment manager", "duties": "Runs the warehouse and the couriers.", "lead": true },
+        { "name": "Sam", "title": "Packing supervisor", "duties": "How things are packed." }] },
+      { "name": "Platform", "purpose": "The partner platform: finds and looks after the resellers who sell on our marketplace -- joining, commissions, contracts. No software.", "people": [
+        { "name": "Tomas", "title": "Partner manager", "duties": "Looks after the resellers.", "lead": true },
+        { "name": "Ines", "title": "Partner associate", "duties": "Commissions and contracts." }] },
+      { "name": "Insights", "purpose": "Customer research: interviews, surveys, usability tests. Does not do sales figures.", "people": [
+        { "name": "Noor", "title": "Research lead", "duties": "Plans and runs research with customers.", "lead": true },
+        { "name": "Ben", "title": "Researcher", "duties": "Interviews customers." }] },
+      { "name": "Growth", "purpose": "Numbers: dashboards, analysis of sales and campaigns, forecasts.", "people": [
+        { "name": "Lena", "title": "Head of analytics", "duties": "Dashboards and forecasts.", "lead": true },
+        { "name": "Ravi", "title": "Analyst", "duties": "Analyses campaigns and repeat buyers." }] },
+      { "name": "Studio", "purpose": "Words, photos and film for the shop, the newsletter and social media.", "people": [
+        { "name": "Iris", "title": "Creative lead", "duties": "Everything that is written and shown.", "lead": true },
+        { "name": "Theo", "title": "Copywriter", "duties": "Writes the newsletter and the product pages." }] },
+      { "name": "Care", "purpose": "Answers customers: questions, complaints, refunds.", "people": [
+        { "name": "Joy", "title": "Care lead", "duties": "Answers customers.", "lead": true },
+        { "name": "Karl", "title": "Care agent", "duties": "Refunds and complaints." }] },
+      { "name": "People", "purpose": "Hiring, joining, leave, questions about pay.", "people": [
+        { "name": "Ruth", "title": "People partner", "duties": "Hires and looks after staff.", "lead": true }] }
+    ]
+  },
+  "nam-phong": {
+    "name": "Tập đoàn Nam Phong",
+    "about": "Twenty departments. About half say what they are for, two do neighbouring things in several places (Tài chính and Kế toán, IT nội bộ and Phát triển sản phẩm số), and one has no manager.",
+    "ceo": { "name": "Vũ Hồng Sơn", "title": "Tổng giám đốc", "duties": "Điều hành tập đoàn." },
+    "departments": [
+      { "name": "Pháp chế", "purpose": "Hợp đồng, pháp lý, bản quyền và nhãn hiệu.", "people": [
+        { "name": "Lâm Thanh Hương", "title": "Trưởng ban Pháp chế", "duties": "Soát hợp đồng, xử lý tranh chấp.", "lead": true }] },
+      { "name": "Tài chính", "purpose": "Ngân sách, dòng tiền, vay ngân hàng. Không ghi sổ hằng ngày.", "people": [
+        { "name": "Cao Đình Phúc", "title": "Giám đốc tài chính", "duties": "Kế hoạch vốn và làm việc với ngân hàng.", "lead": true },
+        { "name": "Mai Khánh Vy", "title": "Chuyên viên nguồn vốn", "duties": "Kế hoạch trả nợ, dự báo dòng tiền." }] },
+      { "name": "Kế toán", "purpose": "", "people": [
+        { "name": "Đoàn Thị Sen", "title": "Kế toán trưởng", "duties": "Ghi sổ, báo cáo thuế, công nợ.", "lead": true },
+        { "name": "Hồ Văn Lộc", "title": "Kế toán tổng hợp", "duties": "Khoá sổ tháng, đối chiếu công nợ." }] },
+      { "name": "Nhân sự", "purpose": "Tuyển dụng, lương, hợp đồng lao động.", "people": [
+        { "name": "Tạ Minh Nguyệt", "title": "Trưởng phòng Nhân sự", "duties": "Tuyển dụng và chính sách lương.", "lead": true }] },
+      { "name": "Hành chính", "purpose": "", "people": [
+        { "name": "Kiều Anh Thư", "title": "Trưởng phòng Hành chính", "duties": "Văn phòng phẩm, phòng họp, xe công tác.", "lead": true }] },
+      { "name": "IT nội bộ", "purpose": "Máy tính, tài khoản, email và mạng văn phòng cho nhân viên. Không làm phần mềm cho khách.", "people": [
+        { "name": "Trương Công Danh", "title": "Trưởng nhóm IT", "duties": "Tài khoản và thiết bị của nhân viên.", "lead": true },
+        { "name": "Lưu Gia Bảo", "title": "Kỹ thuật viên IT", "duties": "Hỗ trợ nhân viên ở các chi nhánh." }] },
+      { "name": "Phát triển sản phẩm số", "purpose": "Ứng dụng và cổng khách hàng của tập đoàn.", "people": [
+        { "name": "Nguyễn Hoàng Long", "title": "Trưởng phòng sản phẩm số", "duties": "Cổng khách hàng và ứng dụng di động.", "lead": true },
+        { "name": "Bạch Tuyết Mai", "title": "Lập trình viên", "duties": "Viết và sửa cổng khách hàng." }] },
+      { "name": "Dữ liệu", "purpose": "", "people": [
+        { "name": "Triệu Quang Vinh", "title": "Trưởng nhóm dữ liệu", "duties": "Kho dữ liệu, báo cáo bán hàng, mô hình dự báo nhu cầu.", "lead": true },
+        { "name": "Quách Ngọc Ánh", "title": "Chuyên viên phân tích", "duties": "Phân tích bán hàng theo cửa hàng và theo vùng." }] },
+      { "name": "An ninh thông tin", "purpose": "", "people": [
+        { "name": "Ninh Đức Thắng", "title": "Chuyên viên an ninh", "duties": "Theo dõi cảnh báo, vá lỗ hổng." }] },
+      { "name": "Mua hàng", "purpose": "Chọn nhà cung cấp, đấu thầu, đàm phán giá.", "people": [
+        { "name": "Phùng Thị Loan", "title": "Trưởng phòng Mua hàng", "duties": "Nhà cung cấp bao bì và nguyên liệu.", "lead": true }] },
+      { "name": "Kho miền Bắc", "purpose": "", "people": [
+        { "name": "Vương Đình Khải", "title": "Quản lý kho Hà Nội", "duties": "Nhập, xuất, kiểm kê kho miền Bắc.", "lead": true }] },
+      { "name": "Kho miền Nam", "purpose": "", "people": [
+        { "name": "Thái Văn Hiếu", "title": "Quản lý kho Bình Dương", "duties": "Nhập, xuất, kiểm kê kho miền Nam.", "lead": true }] },
+      { "name": "Vận tải", "purpose": "", "people": [
+        { "name": "Giang Hải Đăng", "title": "Trưởng đội vận tải", "duties": "Lịch xe tải, tuyến giao hàng, hãng vận chuyển.", "lead": true }] },
+      { "name": "Chất lượng", "purpose": "Kiểm tra chất lượng hàng nhập và khiếu nại về chất lượng.", "people": [
+        { "name": "Từ Mỹ Hạnh", "title": "Trưởng phòng Chất lượng", "duties": "Kiểm mẫu, giữ lô lỗi, làm việc với nhà cung cấp về lỗi.", "lead": true }] },
+      { "name": "Bán lẻ", "purpose": "36 cửa hàng.", "people": [
+        { "name": "Hà Trọng Nghĩa", "title": "Giám đốc bán lẻ", "duties": "Vận hành cửa hàng, trưng bày, nhân viên bán hàng.", "lead": true }] },
+      { "name": "Bán hàng doanh nghiệp", "purpose": "Khách hàng công ty: báo giá, hợp đồng khung.", "people": [
+        { "name": "Chu Bích Phượng", "title": "Trưởng phòng khách hàng doanh nghiệp", "duties": "Khách mua sỉ và hợp đồng khung.", "lead": true }] },
+      { "name": "Thương mại điện tử", "purpose": "Gian hàng trên các sàn.", "people": [
+        { "name": "Lương Tú Uyên", "title": "Trưởng nhóm gian hàng", "duties": "Đơn hàng, giá và khuyến mãi trên các sàn.", "lead": true }] },
+      { "name": "Thương hiệu", "purpose": "Logo, hình ảnh, tài trợ, báo chí.", "people": [
+        { "name": "Tôn Nhật Hào", "title": "Trưởng phòng Thương hiệu", "duties": "Hình ảnh và quan hệ báo chí.", "lead": true }] },
+      { "name": "Trải nghiệm khách hàng", "purpose": "", "people": [
+        { "name": "Diệp Thảo My", "title": "Trưởng tổng đài", "duties": "Tổng đài và khảo sát hài lòng.", "lead": true }] },
+      { "name": "Nghiên cứu thị trường", "purpose": "Khảo sát thị trường, đối thủ và giá ngoài thị trường.", "people": [
+        { "name": "Ông Gia Khiêm", "title": "Trưởng nhóm nghiên cứu", "duties": "Theo dõi đối thủ, khảo sát người tiêu dùng.", "lead": true }] }
+    ]
+  },
+  "dai-phat": {
+    "name": "Công ty Đại Phát",
+    "about": "Makes and sells water filters. What each department is for is written, its name is an everyday word that could mean something else (Phát triển opens new regions, Hỗ trợ looks after the staff's computers), and every manager is called just Trưởng phòng.",
+    "ceo": { "name": "Châu Ngọc Diễm", "title": "Giám đốc", "duties": "Điều hành công ty." },
+    "departments": [
+      { "name": "Phát triển", "purpose": "Mở đại lý và tỉnh mới: tìm nhà phân phối, khảo sát địa bàn, ký hợp đồng đầu tiên. Không làm phần mềm.", "people": [
+        { "name": "Lương Hữu Phước", "title": "Trưởng phòng", "duties": "Phụ trách phòng.", "lead": true },
+        { "name": "Tô Kim Chi", "title": "Nhân viên", "duties": "Theo phân công của trưởng phòng." }] },
+      { "name": "Giải pháp", "purpose": "Phần mềm của công ty: trang đặt hàng cho đại lý, ứng dụng của thợ lắp đặt, và các phần nối với hệ thống khác.", "people": [
+        { "name": "Mạc Thế Vinh", "title": "Trưởng phòng", "duties": "Phụ trách phòng.", "lead": true },
+        { "name": "Khúc Anh Dũng", "title": "Nhân viên", "duties": "Theo phân công của trưởng phòng." }] },
+      { "name": "Hỗ trợ", "purpose": "Lo máy tính, tài khoản, email, máy in và mạng cho nhân viên trong công ty. Không làm việc với khách hàng.", "people": [
+        { "name": "Tăng Bá Lộc", "title": "Trưởng phòng", "duties": "Phụ trách phòng.", "lead": true },
+        { "name": "Giáp Thu Hiền", "title": "Nhân viên", "duties": "Theo phân công của trưởng phòng." }] },
+      { "name": "Dịch vụ", "purpose": "Làm việc với khách đã mua: lắp đặt, bảo hành, sửa tại nhà, khiếu nại.", "people": [
+        { "name": "Nghiêm Xuân Mai", "title": "Trưởng phòng", "duties": "Phụ trách phòng.", "lead": true },
+        { "name": "Lại Văn Toàn", "title": "Nhân viên", "duties": "Theo phân công của trưởng phòng." }] },
+      { "name": "Kế hoạch", "purpose": "Lịch sản xuất của nhà máy, và mua vật tư cho kịp lịch.", "people": [
+        { "name": "Đàm Quang Hưng", "title": "Trưởng phòng", "duties": "Phụ trách phòng.", "lead": true },
+        { "name": "Ngạc Thị Liên", "title": "Nhân viên", "duties": "Theo phân công của trưởng phòng." }] },
+      { "name": "Tổng hợp", "purpose": "Người của công ty: tuyển, nghỉ phép, lương, bảo hiểm, giấy tờ văn phòng.", "people": [
+        { "name": "Ninh Thuỳ Dương", "title": "Trưởng phòng", "duties": "Phụ trách phòng.", "lead": true },
+        { "name": "Viên Hồng Nhung", "title": "Nhân viên", "duties": "Theo phân công của trưởng phòng." }] },
+      { "name": "Nội dung", "purpose": "Chữ và hình cho bên ngoài: trang sản phẩm, tờ rơi, phim, mạng xã hội.", "people": [
+        { "name": "Âu Dương Khánh", "title": "Trưởng phòng", "duties": "Phụ trách phòng.", "lead": true },
+        { "name": "Mẫn Thiên Ân", "title": "Nhân viên", "duties": "Theo phân công của trưởng phòng." }] },
+      { "name": "Phân tích", "purpose": "Số liệu: báo cáo bán hàng, dự báo, bảng theo dõi.", "people": [
+        { "name": "Bế Gia Huy", "title": "Trưởng phòng", "duties": "Phụ trách phòng.", "lead": true },
+        { "name": "Cung Nhã Trúc", "title": "Nhân viên", "duties": "Theo phân công của trưởng phòng." }] }
+    ]
+  },
+  "lumen-row": {
+    "name": "Lumen & Row",
+    "about": "Sells a web app for small firms. Its teams have names that say nothing, nobody wrote what they are for, every manager is called just Lead. Only what each person does says who should have what.",
+    "ceo": { "name": "Adele", "title": "Chief executive", "duties": "Runs the company." },
+    "departments": [
+      { "name": "North", "purpose": "", "people": [
+        { "name": "Hana", "title": "Lead", "duties": "Leads the people who build billing: invoices, cards, tax.", "lead": true },
+        { "name": "Milo", "title": "Engineer", "duties": "Writes the billing service." }] },
+      { "name": "Harbor", "purpose": "", "people": [
+        { "name": "Otis", "title": "Lead", "duties": "Leads the people who run the servers: releases, backups, alerts at night.", "lead": true },
+        { "name": "Pia", "title": "Engineer", "duties": "Deployments, monitoring and backups." }] },
+      { "name": "Atlas", "purpose": "", "people": [
+        { "name": "Greta", "title": "Lead", "duties": "Leads the people who build the web app customers sign in to.", "lead": true },
+        { "name": "Sol", "title": "Engineer", "duties": "Writes the web app: pages, forms, search." }] },
+      { "name": "Signal", "purpose": "", "people": [
+        { "name": "Remy", "title": "Lead", "duties": "Leads the people who answer customers.", "lead": true },
+        { "name": "Ada", "title": "Agent", "duties": "Answers tickets and calls customers back." }] },
+      { "name": "Ember", "purpose": "", "people": [
+        { "name": "Lior", "title": "Lead", "duties": "Leads the people who find new customers: campaigns, talks, the newsletter.", "lead": true },
+        { "name": "Juno", "title": "Writer", "duties": "Writes the newsletter, the blog and the landing pages." }] },
+      { "name": "Quill", "purpose": "", "people": [
+        { "name": "Vera", "title": "Lead", "duties": "Contracts, privacy questions, terms of service.", "lead": true }] },
+      { "name": "Orchard", "purpose": "", "people": [
+        { "name": "Amos", "title": "Lead", "duties": "Keeps the books: salaries, suppliers, year end.", "lead": true }] },
+      { "name": "Kite", "purpose": "", "people": [
+        { "name": "Tess", "title": "Lead", "duties": "Leads the people who talk with users and try designs with them.", "lead": true },
+        { "name": "Noa", "title": "Designer", "duties": "Draws the screens and tries them with users." }] }
+    ]
+  },
+  "an-khang": {
+    "name": "Nhà thuốc An Khang",
+    "about": "Twelve chemist's shops. What each department is for is written, and the two that most of its cases belong to have no manager: they take nothing. Somebody else has to, and it should be said.",
+    "ceo": { "name": "Trang Mỹ Linh", "title": "Tổng giám đốc", "duties": "Điều hành chuỗi nhà thuốc." },
+    "departments": [
+      { "name": "Dược", "purpose": "Tư vấn dùng thuốc, tương tác thuốc, kiểm đơn của bác sĩ.", "people": [
+        { "name": "Hứa Minh Châu", "title": "Dược sĩ trưởng", "duties": "Chịu trách nhiệm chuyên môn của các nhà thuốc.", "lead": true }] },
+      { "name": "Kho", "purpose": "Nhập hàng, bảo quản lạnh, hạn dùng, chia hàng về cửa hàng.", "people": [
+        { "name": "Đinh Công Tráng", "title": "Quản lý kho", "duties": "Kho thuốc và hàng lạnh.", "lead": true }] },
+      { "name": "Cửa hàng", "purpose": "12 nhà thuốc: xếp ca, bán hàng, tiền mặt cuối ngày.", "people": [
+        { "name": "Vi Thị Ngân", "title": "Quản lý chuỗi cửa hàng", "duties": "Vận hành 12 nhà thuốc.", "lead": true }] },
+      { "name": "Công nghệ", "purpose": "Phần mềm bán hàng, website đặt thuốc, máy tính và máy quét ở cửa hàng.", "people": [
+        { "name": "Kha Tấn Tài", "title": "Lập trình viên", "duties": "Website đặt thuốc và phần mềm bán hàng." }] },
+      { "name": "Pháp lý", "purpose": "Giấy phép nhà thuốc, quảng cáo thuốc đúng luật, làm việc với thanh tra.", "people": [
+        { "name": "Doãn Khánh Vân", "title": "Chuyên viên pháp lý", "duties": "Hồ sơ giấy phép." }] },
+      { "name": "Truyền thông", "purpose": "Bài viết sức khoẻ, khuyến mãi, mạng xã hội.", "people": [
+        { "name": "Phí Hoàng Yến", "title": "Trưởng nhóm truyền thông", "duties": "Nội dung và khuyến mãi.", "lead": true }] },
+      { "name": "Tài chính", "purpose": "Sổ sách, thuế, trả nhà cung cấp.", "people": [
+        { "name": "Lục Văn Thành", "title": "Kế toán trưởng", "duties": "Sổ sách và thanh toán.", "lead": true }] }
+    ]
+  }
+}

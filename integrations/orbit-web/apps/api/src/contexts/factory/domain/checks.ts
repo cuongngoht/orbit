@@ -48,6 +48,14 @@ export interface CheckRun extends Trace {
   readonly url: string;
   readonly startedAt: string;
   readonly changedAt: string;
+  // What went wrong in it (null: it did not fail, or nobody has read that yet).
+  readonly failure: RunFailure | null;
+}
+
+// Its mark is the same for two runs that failed the same way (null: nobody can say whether they did).
+export interface RunFailure {
+  readonly mark: string | null;
+  readonly words: string | null;
 }
 
 // The change that was verified: its commit, that commit's tree, and the commit it was made and verified on.
@@ -201,7 +209,7 @@ const STATE: Record<CheckOutcome, FactoryCheckState> = { running: "running", suc
 
 type Itself = Pick<FactoryCheckView, "provider" | "workflowId" | "name" | "path">;
 const itself = (check: ProjectRequiredWorkflow): Itself => ({ provider: check.provider, workflowId: check.workflowId, name: check.name, path: check.path });
-const noneOf = (check: ProjectRequiredWorkflow, state: "missing" | "unread" | "held", why: string | null = null): FactoryCheckView => ({ ...itself(check), state, said: null, url: null, runNumber: null, attempt: null, startedBy: null, tested: null, testedCommit: null, why, at: null });
+const noneOf = (check: ProjectRequiredWorkflow, state: "missing" | "unread" | "held", why: string | null = null): FactoryCheckView => ({ ...itself(check), state, said: null, url: null, runNumber: null, attempt: null, startedBy: null, tested: null, testedCommit: null, why, failed: null, at: null });
 
 const shown = (r: CheckRun, state: FactoryCheckState, why: string | null): Omit<FactoryCheckView, keyof Itself> => ({
   state,
@@ -213,6 +221,7 @@ const shown = (r: CheckRun, state: FactoryCheckState, why: string | null): Omit<
   tested: r.tested === "head" || r.tested === "merge" ? r.tested : null,
   testedCommit: r.testedCommit,
   why,
+  failed: r.outcome === "failed" ? (r.failure?.words ?? null) : null,
   at: r.changedAt,
 });
 

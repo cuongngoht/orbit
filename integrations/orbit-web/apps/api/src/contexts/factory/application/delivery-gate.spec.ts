@@ -175,13 +175,13 @@ function gateOf(order: FactoryOrderView | null, o: { problems?: string[]; look?:
 const HEAD = "6".repeat(40);
 const OPENED = proposed({ state: "completed", intent: { id: "i1", state: "completed", branchAt: null, dueAt: null, errorDetail: null }, pull: { number: 88, url: "https://github.com/acme/app/pull/88", state: "open", draft: false } });
 const CI: ProjectRequiredWorkflow = { provider: "github_actions", repositoryId: "r1", workflowId: "7", name: "ci", path: ".github/workflows/ci.yml", revision: null };
-const run = (over: Partial<CheckRun> = {}): CheckRun => ({ workflowId: "7", runKey: "901", runNumber: 12, attempt: 1, startedBy: "push", said: "success", outcome: "succeeded", headCommit: HEAD, tested: "head", testedCommit: HEAD, baseCommit: null, why: null, revision: null, url: "https://github.com/acme/app/actions/runs/901", startedAt: "2026-12-18T08:05:00.000Z", changedAt: "2026-12-18T08:09:00.000Z", ...over });
+const run = (over: Partial<CheckRun> = {}): CheckRun => ({ workflowId: "7", runKey: "901", runNumber: 12, attempt: 1, startedBy: "push", said: "success", outcome: "succeeded", headCommit: HEAD, tested: "head", testedCommit: HEAD, baseCommit: null, why: null, revision: null, url: "https://github.com/acme/app/actions/runs/901", startedAt: "2026-12-18T08:05:00.000Z", changedAt: "2026-12-18T08:09:00.000Z", failure: null, ...over });
 const READ_AT = "2026-12-18T08:10:00.000Z";
 // Its pull request is open, and this is what was read of it.
 const out = (runs: CheckRun[], over: Partial<DeliveryReviewInput> = {}): Partial<DeliveryReviewInput> => ({
   required: [CI],
   handedIn: true,
-  followed: [{ proposalId: "p1", repositoryId: "r1", state: "open", head: HEAD, openedAt: "2026-12-18T08:04:00.000Z", baseBranch: "main", seenHead: HEAD, goesOnto: "main", mergedAs: null, checkedAt: READ_AT, askedFor: ["7"], dueAt: null, problem: null, runs }],
+  followed: [{ proposalId: "p1", repositoryId: "r1", state: "open", head: HEAD, openedAt: "2026-12-18T08:04:00.000Z", baseBranch: "main", seenHead: HEAD, goesOnto: "main", mergedAs: null, checkedAt: READ_AT, askedFor: ["7"], dueAt: null, problem: null, runs, sinceTheirWord: true }],
   ...over,
 });
 
@@ -236,6 +236,32 @@ describe("what an engineer may hand in", () => {
     assert.deepEqual([refused?.refusal?.code, refused?.lacks], ["factory_checks_failed", "required_checks"]);
     assert.match(refused?.refusal?.message ?? "", /ci \(run 12: failure\) did not pass on 666666666666 \(https:\/\/github\.com\/acme\/app\/actions\/runs\/901\)\. Find out why/);
     assert.match(refused?.decisionReason ?? "", /^Verified PASS .* · Checks: ci \(run 12: failure\) did not pass$/);
+  });
+
+  test("what went wrong in it is said as far as it was read; and once it is not mended any further by itself, a report is the way on", async () => {
+    const failed = run({ outcome: "failed", said: "failure", failure: { mark: "a", words: "test › npm test: ✖ rounds to cents" } });
+    const first = await handIn(sampleOrder({}, [OPENED], out([failed])));
+    assert.match(first?.refusal?.message ?? "", /\/901\)\. What went wrong: ci: test › npm test: ✖ rounds to cents\. Find out why in your clone/);
+    assert.doesNotMatch(first?.summary ?? "", /Mended for Its Checks/);
+    assert.match(first?.summary ?? "", /\*\*What Failed\*\*: ci: test › npm test: ✖ rounds to cents/);
+
+    // The one before it failed in the same way.
+    const [now] = out([failed]).followed ?? [];
+    assert.ok(now !== undefined);
+    const before = { ...now, proposalId: "p0", head: "9".repeat(40), runs: [{ ...failed, runKey: "900", headCommit: "9".repeat(40), testedCommit: "9".repeat(40) }] };
+    const spent = await handIn(sampleOrder({}, [OPENED], { ...out([]), followed: [now, before] }));
+    assert.deepEqual([spent?.refusal?.code, spent?.lacks], ["factory_repairs_spent", "required_checks"]);
+    assert.match(spent?.refusal?.message ?? "", /What went wrong: .* No other pull request is proposed for this work by itself: what was to mend it failed in the same way as the one before .* diagnostic_only: true/);
+    assert.match(spent?.summary ?? "", /\*\*Mended for Its Checks\*\*: 1 of at most 2 times since you last had a word on it; no further by itself, because what was to mend it failed/);
+    assert.match(spent?.decisionReason ?? "", /did not pass · Not mended any further before you send it back: what was to mend it failed in the same way/);
+
+    // Another change was verified since: it has no pull request, and may have none.
+    const verified = await handIn(sampleOrder({}, [{ ...OPENED, tree: "e".repeat(40) }], { ...out([]), followed: [now, before] }));
+    assert.deepEqual([verified?.refusal?.code, verified?.lacks], ["factory_repairs_spent", "pull_request"]);
+    assert.match(verified?.refusal?.message ?? "", /The change that is verified now has no pull request\. No other pull request is proposed/);
+    // (Its owner had a word since: it goes on.)
+    const anew = await handIn(sampleOrder({}, [OPENED], { ...out([]), followed: [now, { ...before, sinceTheirWord: false }] }));
+    assert.equal(anew?.refusal?.code, "factory_checks_failed");
   });
 
   test("its provider is asked first, of the pull request that stands for the work and of no other", async () => {

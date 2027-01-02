@@ -125,6 +125,8 @@ export interface FactoryCheckView {
   testedCommit: string | null;
   // Why it does not count (null: there is nothing to say).
   why: string | null;
+  // What went wrong in it, as it said so itself (null: it did not fail, or nobody could read what it said).
+  failed: string | null;
   // When its provider last changed it.
   at: string | null;
 }
@@ -162,6 +164,17 @@ export interface FactoryChecksReview {
   problem: FactoryChecksProblem | null;
   // When Orbit Web reads them again by itself (null: it does not).
   nextAt: string | null;
+}
+
+// ---- how often it is mended ------------------------------------------------------------------------------------------------
+
+// The pull requests that were opened for one work in one repository, one after the other, since its owner last had a word on
+// it and since the last one that passed its checks. Each after the first was to mend the one before.
+export interface FactoryRepairsView {
+  made: number;
+  most: number;
+  // Why no other is proposed until its owner sends the work back (null: one may be).
+  over: string | null;
 }
 
 // ---- the whole way of a delivery -------------------------------------------------------------------------------------------

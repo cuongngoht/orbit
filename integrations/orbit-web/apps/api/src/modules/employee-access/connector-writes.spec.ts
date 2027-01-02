@@ -96,6 +96,8 @@ function setupFixture(o: { verdict?: "allow" | "require_approval"; whom?: Outsid
   return {
     writes,
     ctx,
+    // The same, in work its employee began by themselves.
+    own: { principal: { kind: "agent", binding: { ...binding, authorizationId: "yes-1" } } } as unknown as GovernanceContext,
     asked,
     ghCalls,
     originBare,
@@ -189,6 +191,25 @@ test("proposePullRequest validates patch, captures diffstat on approval, and pus
 // A state of a work item, and words on one and on an issue.
 const STATE: ConnectorWrite = { connector: "azure", operation: "state", owner: "fabrikam", container: "fiber", item: 42, value: "Resolved" };
 const WORDS: ConnectorWrite[] = [{ ...STATE, operation: "comment", value: "It is done." }, { connector: "github", operation: "comment", owner: "octo", container: "toolkit", item: 7, value: "It is done." }];
+
+test("work an employee began by themselves closes no ticket with the words of its pull request; what somebody gave them says what it is to", async () => {
+  const f = setupFixture();
+  try {
+    for (const over of [{ title: "Fix #12: round freight" }, { body: "Rounds to whole cents.\n\nFixes #12" }, { commitMessage: "fix: round freight\n\nCloses octo/toolkit#12" }]) {
+      const refused = await f.writes.propose(f.own, { ...PR_BASE, ...over });
+      assert.equal(refused.isError, true);
+      assert.match(refused.text, /would close or move that ticket once the pull request is merged.*Refs #12/);
+    }
+    assert.deepEqual([f.asked.length, f.branches()], [0, ["main"]]);
+    const named = await f.writes.propose(f.own, { ...PR_BASE, body: "Rounds to whole cents.\n\nRefs #12" });
+    assert.equal(named.isError, false, named.text);
+    const given = await f.writes.propose(f.ctx, { ...PR_BASE, body: "Rounds to whole cents.\n\nFixes #12" });
+    assert.equal(given.isError, false, given.text);
+    assert.equal(f.asked.length, 2);
+  } finally {
+    f.cleanup();
+  }
+});
 
 test("what its provider tells of again is told before it is written, and its number after: for the mission it is written in, by its run or once it was approved", async () => {
   const told: unknown[] = [];

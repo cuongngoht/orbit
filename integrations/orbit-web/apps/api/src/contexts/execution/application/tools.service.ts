@@ -10,7 +10,19 @@
 // The account's connectors (GitHub, Azure DevOps) the employee was let use add their tools (CONNECTOR_TOOLS): Orbit Web
 // asks them with its own sign-in, never the sandbox.
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
-import { checkHireAssistant, CLARIFICATION_KINDS, EXPERIENCE_DIR, EXPERIENCE_KINDS, EXPERIENCE_LIMITS, experienceNameOf, isDeliverableName, type HireAssistantRequest } from "@orbit-web/contracts";
+import {
+  checkHireAssistant,
+  CLARIFICATION_KINDS,
+  EXPERIENCE_DIR,
+  EXPERIENCE_KINDS,
+  EXPERIENCE_LIMITS,
+  experienceNameOf,
+  isDeliverableName,
+  PREPARED_REQUIREMENT,
+  PREPARED_REQUIREMENT_FORM,
+  readPreparedRequirement,
+  type HireAssistantRequest,
+} from "@orbit-web/contracts";
 import { createHash } from "node:crypto";
 import { conflictWith, invalid, refused } from "../../shared/domain.js";
 import { employeeActor, OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
@@ -545,6 +557,15 @@ export class ToolsService {
     return { text: `${status}${r.truncated ? " (output cut)" : ""}\n--- stdout ---\n${r.stdout}\n--- stderr ---\n${r.stderr}`, isError: r.code !== 0 };
   }
 
+  // What is wrong with the requirement an employee prepares in work they began by themselves (null: nothing, or there is none).
+  // It is said while they can still mend it: nobody drafts one from a file that says none.
+  private unfitRequirement(orbitId: string, staged: readonly StagedArtifact[]): string | null {
+    const file = staged.find((a) => a.name === PREPARED_REQUIREMENT);
+    if (file === undefined) return null;
+    const r = readPreparedRequirement(this.artifacts.read(orbitId, file.sha256)?.toString("utf8") ?? "");
+    return r.ok ? null : `Cannot hand in "${PREPARED_REQUIREMENT}": ${r.errors.join("; ")}. ${PREPARED_REQUIREMENT_FORM} Mend the file, or leave it out and say in your summary why no requirement follows, and hand in again.`;
+  }
+
   private async submit(run: RunRecord, h: AttemptHandle, args: Record<string, unknown>, actor: Actor): Promise<ToolAnswer> {
     const summary = text(args.summary, "summary", 8000).trim();
     if (summary.length === 0) throw invalid("bad_argument", "summary must say what was done.");
@@ -622,6 +643,8 @@ export class ToolsService {
         })
       : [];
     const ctx = await this.outcomes.current(run.orbitId, run.assignmentId, run.fence);
+    const unfit = ctx?.own === true ? this.unfitRequirement(run.orbitId, staged) : null;
+    if (unfit !== null) return { text: unfit, isError: true };
     const briefText =
       ctx === null
         ? ""

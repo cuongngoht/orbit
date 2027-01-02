@@ -82,6 +82,7 @@ export const factoryCheck = (over: Partial<FactoryCheckView> = {}): FactoryCheck
   tested: "merge",
   testedCommit: null,
   why: null,
+  failed: null,
   at: "2026-12-18T08:20:00.000Z",
   ...over,
 });
@@ -124,6 +125,7 @@ export const deliveryReview = (over: Partial<FactoryDeliveryReviewView> = {}): F
   },
   pullRequest: pullRequest(),
   checks: factoryChecks(),
+  repairs: null,
   short: ["its pull request is not open"],
   steps: factorySteps({ verification: "done", approval: "yours" }),
   next: { whose: "you", move: "approve" },

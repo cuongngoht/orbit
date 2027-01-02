@@ -19,10 +19,14 @@ import { redactSecrets } from "../../infra/security/redact.js";
 import type { GovernanceContext } from "../auth/principal.js";
 import { PolicyService } from "../governance/policy.service.js";
 import { AZURE_DEVOPS_RESOURCE } from "../sources/azure-parse.js";
+import { runAt } from "../../contexts/automation/domain/run-failure.js";
+import { hasFailed, RunFailures } from "../../contexts/automation/infrastructure/run-failures.js";
+import { ProviderError } from "../../infra/providers/transport.js";
 import { ofConnector, readOf, refRefusal, writeRefusal } from "./connector-access.js";
+import { buildText, checksText, type ChecksTold } from "./connector-checks.js";
 import { parseWorkItemUrl, untrusted, workItemText } from "./connector-text.js";
 import { ConnectorWrites, type ConnectorWrite } from "./connector-writes.js";
-import { EffectiveAccessService, readable, writable } from "./effective-access.service.js";
+import { EffectiveAccessService, readable, writable, type RepositoryAccess } from "./effective-access.service.js";
 import { FACTORY_PR_GATE, type FactoryPrGate, type PullRequestAsk } from "./factory-pr-gate.port.js";
 import { asked, asking, type Asks } from "./provider-asks.js";
 
@@ -33,6 +37,12 @@ const int = (description: string) => ({ type: "integer", description });
 const GITHUB_TOOLS: ToolSpec[] = [
   { name: "github_issue", description: "Read a GitHub issue -- its text, labels and comments -- of a repository you were let use.", inputSchema: obj({ repository: str("owner/name"), number: int("The issue's number") }, ["repository", "number"]) },
   { name: "github_pull_request", description: "Read a GitHub pull request -- its text and the files it changes -- of a repository you were let use.", inputSchema: obj({ repository: str("owner/name"), number: int("The pull request's number") }, ["repository", "number"]) },
+  {
+    name: "github_checks",
+    description:
+      "Read what the checks of a commit came to -- of a branch, a tag or a commit -- in a GitHub repository you were let use: each check with how it ended and, of each that failed, the step that did, what it said and the end of its log. What passed on one commit says nothing of another: name the commit where it matters.",
+    inputSchema: obj({ repository: str("owner/name"), ref: str("A commit, a branch or a tag (the default branch when none)") }, ["repository"]),
+  },
   { name: "github_file", description: "Read a file, or list a directory, of a GitHub repository you were let use (at a branch, tag or commit; the default branch when none).", inputSchema: obj({ repository: str("owner/name"), path: str("The file or directory, e.g. docs/spec.md"), ref: str("A branch, tag or commit (optional)") }, ["repository", "path"]) },
 ];
 
@@ -44,6 +54,12 @@ const AZURE_TOOLS: ToolSpec[] = [
   },
   { name: "azure_devops_query", description: "Find work items with a WIQL query in an Azure DevOps project you were let use: their ids, types, titles and states (at most 200).", inputSchema: obj({ organization: str("The organization"), project: str("The project"), wiql: str("The query, e.g. SELECT [System.Id] FROM WorkItems WHERE [System.State] = 'Active'") }, ["organization", "project", "wiql"]) },
   { name: "azure_devops_wiki_page", description: "Read a page of an Azure DevOps project's wiki, in a project you were let use.", inputSchema: obj({ organization: str("The organization"), project: str("The project"), wiki: str("The wiki's name or id"), path: str("The page's path, e.g. /Requirements/Export") }, ["organization", "project", "wiki", "path"]) },
+  {
+    name: "azure_devops_checks",
+    description:
+      "Read what Azure Pipelines came to in an Azure DevOps repository you were let use: one run by its URL (https://dev.azure.com/<organization>/<project>/_build/results?buildId=<id>), or the newest run of each pipeline on a branch. Each with the commit it built and how it ended and, of each that failed, the task that did, what it said and the end of its log.",
+    inputSchema: obj({ url: str("A run's URL"), organization: str("The organization (without a URL)"), project: str("The project (without a URL)"), repository: str("The repository's name (without a URL)"), branch: str("The branch (without a URL; the default one when none)") }, []),
+  },
   { name: "azure_devops_file", description: "Read a file, or list a folder, of an Azure DevOps repository you were let use (at a branch; the default one when none).", inputSchema: obj({ organization: str("The organization"), project: str("The project"), repository: str("The repository's name"), path: str("The file, e.g. /docs/spec.md"), branch: str("A branch (optional)") }, ["organization", "project", "repository", "path"]) },
 ];
 
@@ -166,6 +182,13 @@ function pullRequestAsk(connector: AccessConnector, args: Json, t: Target): Pull
   };
 }
 
+// What is read at a branch, a tag or a commit.
+const AT_A_REF = ["github_file", "github_checks", "azure_devops_file", "azure_devops_checks"];
+// Of so many checks that failed it is told why.
+const FAILED_TOLD = 6;
+// (Azure DevOps' repositories are kept as <organization>/<id>.)
+const repositoryIdOf = (externalId: string): string => externalId.slice(externalId.lastIndexOf("/") + 1).toLowerCase();
+
 @Injectable()
 export class ConnectorBroker implements ConnectorTools {
   constructor(
@@ -174,6 +197,7 @@ export class ConnectorBroker implements ConnectorTools {
     @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService,
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(ConnectorWrites) private readonly writes: ConnectorWrites,
+    @Inject(RunFailures) private readonly runs: RunFailures,
     @Optional() @Inject(FACTORY_PR_GATE) private readonly factoryPrGate: FactoryPrGate | null = null,
   ) {}
 
@@ -239,11 +263,14 @@ export class ConnectorBroker implements ConnectorTools {
       if (write.connector === "azure" && write.operation !== "pull_request") await this.ownItem(write.owner, write.container, write.item);
       return this.writes.propose(ctx, write);
     }
-    if (read.repository !== null && (name === "github_file" || name === "azure_devops_file")) {
-      const ref = name === "github_file" ? args.ref : args.branch;
-      const why = refRefusal(read.repository, ref === undefined || ref === null ? null : refNamed(ref, name === "github_file" ? "ref" : "branch"));
+    if (read.repository !== null && AT_A_REF.includes(name)) {
+      const by = name.startsWith("github_") ? "ref" : "branch";
+      const ref = args[by];
+      const why = refRefusal(read.repository, ref === undefined || ref === null ? null : refNamed(ref, by));
       if (why !== null) refuse(why);
     }
+    if (name === "github_checks") return answer(await this.gitHubChecks(read.repository as RepositoryAccess, args.ref === undefined ? null : refNamed(args.ref, "ref")));
+    if (name === "azure_devops_checks") return answer(await this.azureChecks(ofConnector(map as NonNullable<typeof map>, "azure"), target, read.repository, args, used));
     return answer(await this.ask(name, args, target));
   }
 
@@ -288,8 +315,13 @@ export class ConnectorBroker implements ConnectorTools {
       if (ref === null) return refuse("url must be an Azure DevOps work item's URL: https://dev.azure.com/<organization>/<project>/_workitems/edit/<id>.");
       return { owner: ref.organization, project: ref.project };
     }
+    if (name === "azure_devops_checks" && typeof args.url === "string") {
+      const run = runAt(args.url.trim());
+      if (run === null || run.provider !== "azure") return refuse("url must be that of a run of Azure Pipelines: https://dev.azure.com/<organization>/<project>/_build/results?buildId=<id>.");
+      return { owner: run.organization, project: run.project };
+    }
     const base = { owner: named(args.organization, "organization", ORGANIZATION), project: named(args.project, "project") };
-    return name === "azure_devops_file" || name === "azure_devops_create_pull_request" ? { ...base, name: named(args.repository, "repository") } : base;
+    return name === "azure_devops_file" || name === "azure_devops_checks" || name === "azure_devops_create_pull_request" ? { ...base, name: named(args.repository, "repository") } : base;
   }
 
   private async ask(name: string, args: Json, t: Target): Promise<string> {
@@ -312,6 +344,51 @@ export class ConnectorBroker implements ConnectorTools {
         return this.azureFile(t.owner, t.project ?? "", t.name ?? "", repoPath(args.path), args.branch === undefined ? null : refNamed(args.branch, "branch"));
       default:
         return refuse(`There is no tool named ${name}.`);
+    }
+  }
+
+  // ---- what ran ----------------------------------------------------------------------------------------------------
+
+  private async gitHubChecks({ entry }: RepositoryAccess, ref: string | null): Promise<string> {
+    const at = ref ?? entry.defaultBranch ?? refuse(`GitHub names no default branch of ${entry.fullName}: name a branch or a commit.`);
+    const r = { owner: entry.owner, name: entry.name };
+    const checks = await this.ran(() => this.runs.checksAt(r, at));
+    const failed = checks.filter((c) => hasFailed(c.conclusion)).slice(0, FAILED_TOLD);
+    const why = new Map(await this.ran(() => Promise.all(failed.map(async (c) => [c.id, await this.runs.ofCheck(r, c)] as const))));
+    const told = checks.map((c): ChecksTold => ({ name: c.name, stands: c.conclusion ?? c.status, url: c.url, failed: why.get(c.id) ?? [] }));
+    return untrusted(`GitHub checks of ${entry.fullName} at ${at}`, checksText(told));
+  }
+
+  // (A run is of one repository of its project: where its employee may not read that one, nothing is said of it.)
+  private async azureChecks(held: readonly RepositoryAccess[], t: Target, named: RepositoryAccess | null, args: Json, used: { scope: string }): Promise<string> {
+    const at = { organization: t.owner, project: t.project ?? "" };
+    if (typeof args.url !== "string") {
+      const entry = (named as RepositoryAccess).entry;
+      const branch = args.branch === undefined || args.branch === null ? (entry.defaultBranch ?? refuse(`Azure DevOps names no default branch of ${entry.fullName}: name one.`)) : refNamed(args.branch, "branch");
+      const builds = await this.ran(() => this.runs.newestOn({ ...at, repositoryId: repositoryIdOf(entry.externalId), branch }));
+      const failed = builds.filter((b) => b.result === "failed").slice(0, FAILED_TOLD);
+      const why = new Map(await this.ran(() => Promise.all(failed.map(async (b) => [b.id, await this.runs.ofBuild({ ...at, build: b.id })] as const))));
+      return untrusted(`Azure Pipelines of ${entry.fullName} on ${branch}`, builds.length === 0 ? "No pipeline ran on it." : builds.map((b) => buildText(b, why.get(b.id) ?? [])).join("\n\n"));
+    }
+    const run = runAt(args.url.trim()) as Extract<ReturnType<typeof runAt>, { provider: "azure" }>;
+    const b = await this.ran(() => this.runs.build(run));
+    const of = b === null ? undefined : held.find((r) => readable(r.access) && repositoryIdOf(r.entry.externalId) === b.repositoryId.toLowerCase());
+    if (b === null || of === undefined) return refuse(`The run ${run.build} is not one of a repository of ${t.owner}/${t.project ?? ""} you may read.`);
+    used.scope = `repository:${of.entry.id}`;
+    const branch = b.ref?.startsWith("refs/heads/") === true ? b.ref.slice("refs/heads/".length) : null;
+    const why = of.access.branches.length === 0 ? null : refRefusal(of, branch ?? b.ref ?? "a run of no branch");
+    if (why !== null) refuse(why);
+    return untrusted(`Azure Pipelines run ${b.id} of ${of.entry.fullName}`, buildText(b, b.result === "failed" ? await this.ran(() => this.runs.ofBuild({ ...at, build: b.id })) : []));
+  }
+
+  // (What its provider says no with is an answer: not there, not let in, asked to wait.)
+  private async ran<T>(read: () => Promise<T>): Promise<T> {
+    asked();
+    try {
+      return await read();
+    } catch (err) {
+      if (err instanceof ProviderError) return refuse(redactSecrets(err.message).slice(0, 500));
+      throw err;
     }
   }
 
@@ -340,7 +417,7 @@ export class ConnectorBroker implements ConnectorTools {
     const [pull, files] = await Promise.all([this.gh(`repos/${repo}/pulls/${n}`), this.gh(`repos/${repo}/pulls/${n}/files?per_page=100`)]);
     const p = isRecord(pull) ? pull : {};
     const ref = (v: unknown) => (isRecord(v) ? String(v.ref ?? "?") : "?");
-    const lines = [`Pull request #${n} of ${repo}: ${String(p.title ?? "")}`, `State: ${String(p.state ?? "?")}${p.merged === true ? " (merged)" : ""} · ${ref(p.head)} → ${ref(p.base)} · by ${isRecord(p.user) ? String(p.user.login ?? "?") : "?"}`, "", String(p.body ?? "(no text)")];
+    const lines = [`Pull request #${n} of ${repo}: ${String(p.title ?? "")}`, `State: ${String(p.state ?? "?")}${p.merged === true ? " (merged)" : ""} · ${ref(p.head)} → ${ref(p.base)} · by ${isRecord(p.user) ? String(p.user.login ?? "?") : "?"}`, ...(isRecord(p.head) && typeof p.head.sha === "string" ? [`Commit: ${p.head.sha}`] : []), "", String(p.body ?? "(no text)")];
     const list = Array.isArray(files) ? files.filter(isRecord) : [];
     if (list.length > 0) lines.push("", "Files:", ...list.map((f) => `${String(f.status ?? "")} ${String(f.filename ?? "")} (+${String(f.additions ?? 0)} -${String(f.deletions ?? 0)})`));
     return untrusted(`GitHub pull request ${repo}#${n}`, lines.join("\n"));

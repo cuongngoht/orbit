@@ -294,6 +294,25 @@ and it is the same rule everybody's repositories have.
 Their team's results go before anything they find, and no setting changes that. Otherwise a manager who is switched on would be a worse
 manager than one who is not.
 
+### Software is delivered one way
+
+An employee who looks after bugs or failing builds will want to mend them. There is a way from a wish to a verified pull request
+already, and every step of it was paid for with a defect somebody found: the Software Factory. So an employee finds out what is wrong
+and writes down what is to change, and that becomes a requirement **when its owner says so**. Accepting a result, accepting a
+requirement, giving it to the Factory, approving its pull request, accepting its delivery and closing the ticket stay six things,
+because each has been mistaken for another before. What an employee writes cannot say where a change is delivered, by whom, or on
+whose word: those fields do not exist for them.
+
+What makes this kind of work different is that it can go round. A build fails, somebody mends it, it fails again. The commit is another
+each time, so nothing that compares commits sees that nothing has changed. So *what went wrong* is read where it ran and gets a name
+of its own, made of what it said and not of when or where. The same failure is one thing for everybody who finds it; it is tried so
+often, each time by somebody who knows what was tried before, and then a person looks. The Factory's own engineer is held to the
+same. What nobody could read has no name: a guess here would either stop work that is new or hide that it goes round.
+
+Two things that look harmless decide something nobody decided. "Fixes #12" in a pull request closes a ticket when somebody merges it.
+And a review an employee begins by themselves takes the place of the one a rule of its owner's was about to have prepared. The first is
+given back; the second waits for the rule.
+
 ### A person accepts
 
 Nothing that began by itself is accepted, merged or deployed by itself. A result can be *verified* first, by evidence that
@@ -328,6 +347,11 @@ decides, and never their decision.
 | Work out the best person for a part with a score | It would be made of numbers that say little about somebody and look like a judgment of them. |
 | A limit in money | Nobody here knows what a subscription costs. A limit that counts a part of it would look like a promise. |
 | Try the next AI connection when one has no more | It is somebody's decision which account pays for what, and which account reads the company's issues. |
+| Let an employee who found a bug mend it and open the pull request by themselves, as the usual way | There would be two ways to deliver software, and only one of them asks for a requirement, an independent verification and the checks of that very commit. Where a responsibility names the action, it is still possible, and decided on as any outside act. |
+| Draft the requirement by itself when the result is accepted | To say that an investigation is right is not to say that this is to be built. |
+| Tell the same failure by its check's name and branch | It would be another on the next branch, and the same one although something else is wrong now. |
+| Ask an AI whether it is the same failure | It decides whether work goes round. That has to come out the same each time it is asked. |
+| Count the repairs of a delivery in a column | There are two truths then. The pull requests that were opened are there, and say it. |
 | Let the software engineer of the Factory own responsibilities | The Factory takes work only from a requirement a person accepted. This is how it stays so. |
 
 ## Consequences

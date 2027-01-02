@@ -40,7 +40,7 @@ function hosts(ends: Record<string, number>, o: { merged?: boolean; tree?: strin
   const github = { pullRequest: async () => ({ ...PULL, open: mergeCommit === null, merged: mergeCommit !== null, mergeCommit }), pullRequestsFrom: async () => [], eventsOf: page("events", { event: "labeled", at: "2026-06-01T07:00:00.000Z" }) };
   const actions = { runsOf: page("runs", RUN), workflows: page("workflows", WORKFLOW), folder: async () => new Map(), commit };
   const azure = { repository: async () => ({ id: REPOSITORY, name: "Web", project: { id: REPOSITORY, name: "Fiber" }, disabled: false, defaultBranch: "main" }), pullRequestsFrom: async () => [{ id: 5, status: mergeCommit === null ? "active" : "completed", draft: false, base: { ref: "main", sha: BASE }, head: { ref: "feat/x", sha: HEAD }, mergeCommit }] };
-  const build = { id: 501, pipelineId: 7, pipelineRevision: 1, repositoryId: REPOSITORY, reason: "individualCI", status: "completed", result: "succeeded", ref: "refs/heads/feat/x", commit: HEAD, queuedAt: RUN.createdAt, changedAt: RUN.updatedAt };
+  const build = { id: 501, pipelineId: 7, pipelineName: "Web", pipelineRevision: 1, repositoryId: REPOSITORY, reason: "individualCI", status: "completed", result: "succeeded", ref: "refs/heads/feat/x", commit: HEAD, queuedAt: RUN.createdAt, changedAt: RUN.updatedAt };
   const pipelines = { builds: page("builds", build), pipelines: page("pipelines", { id: 7, name: "CI", folder: "\\", revision: 1, file: null, enabled: true }), attemptOf: async () => 1, commit };
   const sources = { pushRemote: async () => ({}) };
   const git = { tips: async () => ({ defaultBranch: "main", at: new Map([["main", BASE], ["feat/x", HEAD]]) }) };

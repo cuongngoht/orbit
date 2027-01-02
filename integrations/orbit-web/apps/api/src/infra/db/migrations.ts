@@ -6680,6 +6680,16 @@ CREATE INDEX missions_of_own_work ON workforce.missions (account_id, updated_at)
 CREATE INDEX occurrences_begun_lately ON autonomy.occurrences (account_id, began_at) WHERE began_at IS NOT NULL;
 `;
 
+// 0.9.1 (ADR 0069), technical work: what goes wrong in a check is one thing for as long as it goes wrong in the same way, and
+// nobody mends it for ever.
+const TECHNICAL_WORK = String.raw`
+-- What went wrong in a run that failed, as it was read where it ran: {mark, words}, the mark being the same for two that failed
+-- in the same way (null: nobody has read it).
+ALTER TABLE factory.check_runs ADD COLUMN failure jsonb CHECK (failure IS NULL OR (outcome = 'failed' AND jsonb_typeof(failure) = 'object' AND octet_length(failure::text) <= 4096));
+-- What was drafted from the result of a mission is found by that mission.
+CREATE INDEX requirement_revisions_by_source ON factory.requirement_revisions USING GIN (source_mission_ids);
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -6919,5 +6929,10 @@ ALTER TABLE workforce.assignments
     version: 41,
     name: "autonomy_shares",
     sql: AUTONOMY_SHARES,
+  },
+  {
+    version: 42,
+    name: "technical_work",
+    sql: TECHNICAL_WORK,
   },
 ];

@@ -25,6 +25,8 @@ export interface ProviderRequest {
   body?: unknown;
   // What an unchanged answer is recognised by (GitHub): the answer is then 304, with no body.
   etag?: string | null;
+  // What it answers is no JSON but text as it stands (the log of a run).
+  text?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
   // Counts it, and is told what it asked for (RequestMeter).
@@ -35,7 +37,7 @@ export interface ProviderAnswer {
   status: number;
   // By lower-case name.
   headers: ReadonlyMap<string, string>;
-  // The answer's JSON; null when there was none (204, 304).
+  // The answer's JSON, or its text where that was asked for; null when there was none (204, 304).
   body: unknown;
   // The provider answered, and asks the next request to wait this long.
   retryAfterMs: number | null;
@@ -275,7 +277,8 @@ function limitOf(answer: ProviderAnswer, message: string | null): number | null 
   return null;
 }
 
-// The JSON of a body, or why it is none. A provider that answers a request with a page is asking for a sign-in.
+// The JSON of a body (or its text, where that was asked for), or why it is none. A provider that answers a request with a
+// page is asking for a sign-in.
 export function bodyOf(provider: ProviderName, request: ProviderRequest, status: number, headers: ReadonlyMap<string, string>, text: string): unknown {
   const trimmed = text.trim();
   if (trimmed === "") return null;
@@ -285,6 +288,7 @@ export function bodyOf(provider: ProviderName, request: ProviderRequest, status:
     const page = /text\/html/i.test(headers.get("content-type") ?? "") || /^<(!doctype|html)/i.test(trimmed);
     if (page && status < 400) throw new ProviderError(provider, `${NAMES[provider]} answered with its sign-in page: this sign-in is no longer accepted`, { problem: "unauthorized", status });
     if (status >= 400) return null;
+    if (request.text === true) return trimmed;
     throw new ProviderError(provider, `${NAMES[provider]}'s answer could not be read`, { problem: "invalid_answer", status, mayHaveHappened: changes(request.method) });
   }
 }

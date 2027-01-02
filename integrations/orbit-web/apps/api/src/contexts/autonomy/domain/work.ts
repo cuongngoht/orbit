@@ -5,11 +5,11 @@
 // What was found is never in its words. Somebody outside may have written it -- an issue, a message -- and whatever they
 // wrote is data to work with: it goes along as the mission's request (/input/request.json), and its title says what it is
 // about only by names and numbers Orbit Web checked.
-import { WORKFORCE_LIMITS, type CreateMissionRequest, type MissionRepositoryRequest, type ResponsibilityDocument, type WorkReading } from "@orbit-web/contracts";
+import { PREPARED_REQUIREMENT, PREPARED_REQUIREMENT_FORM, WORKFORCE_LIMITS, type CreateMissionRequest, type MissionRepositoryRequest, type ResponsibilityDocument, type WorkReading } from "@orbit-web/contracts";
+import { failureOf } from "./failures.js";
 import { nameOf } from "./listens.js";
-import { isByHand, type Item, type Occurrence } from "./occurrence.js";
+import { isByHand, isOneThing, type Item, type Occurrence } from "./occurrence.js";
 import { doesEach } from "./purpose.js";
-import { TIME } from "./time-findings.js";
 
 // Which of the repositories its responsibility names one piece of work is about: where what was found says which, those;
 // else any of them may be.
@@ -29,7 +29,9 @@ export function toBeRead(d: ResponsibilityDocument, o: Pick<Occurrence, "what" |
 // like.)
 export function workOf(employeeId: string, d: ResponsibilityDocument, repositories: readonly MissionRepositoryRequest[]): Omit<CreateMissionRequest, "priority"> {
   const { instructions, deliverables, acceptanceCriteria } = d.work;
-  return { title: d.name, goal: `${d.objective}\n\n${instructions}`, target: { kind: "employee", employeeId }, whenBusy: "reject", repositories: [...repositories], deliverables, acceptanceCriteria };
+  // (Where a requirement is to be prepared, its employee is told what one looks like: it is held to that when it is handed in.)
+  const form = deliverables.some((x) => x.name === PREPARED_REQUIREMENT) ? `\n\n${PREPARED_REQUIREMENT_FORM}` : "";
+  return { title: d.name, goal: `${d.objective}\n\n${instructions}${form}`, target: { kind: "employee", employeeId }, whenBusy: "reject", repositories: [...repositories], deliverables, acceptanceCriteria };
 }
 export const priorityOf = (d: Pick<ResponsibilityDocument, "priority">, o: Pick<Occurrence, "priority">): number => o.priority ?? d.priority;
 
@@ -39,12 +41,12 @@ export const priorityOf = (d: Pick<ResponsibilityDocument, "priority">, o: Pick<
 export type Pressing = "critical" | "asked" | null;
 export const pressingOf = (d: Pick<ResponsibilityDocument, "critical">, o: Pick<Occurrence, "what">, waitedLong = false): Pressing => (d.critical ? "critical" : isByHand(o) || waitedLong ? "asked" : null);
 
-// Whether its work is about the one thing that was found (and not about whatever there is when its time comes, or a person has
-// it run).
-export const isOneThing = (o: Pick<Occurrence, "what">): boolean => o.what !== TIME && !isByHand(o);
-// The things its work does something with, so that nobody else does the same with them meanwhile.
+// The things its work does something with, so that nobody else does the same with them meanwhile: of a check that failed, what
+// went wrong in it as well, which fails others.
 export function worksOn(d: Pick<ResponsibilityDocument, "kind">, o: Occurrence): Pick<Item, "subject" | "round">[] {
-  return isOneThing(o) ? [o] : doesEach(d.kind) ? (o.gathered?.items ?? []) : [];
+  if (!isOneThing(o)) return doesEach(d.kind) ? (o.gathered?.items ?? []) : [];
+  const failure = failureOf(o);
+  return failure === null ? [o] : [o, { subject: failure, round: o.round }];
 }
 
 // What a mission of it is called: what it is for, and what it is about this time.

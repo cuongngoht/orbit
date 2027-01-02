@@ -253,6 +253,7 @@ export class CheckHosts {
       url: `https://dev.azure.com/${[organization, r.project.name].map(encodeURIComponent).join("/")}/_build/results?buildId=${b.id}`,
       startedAt: b.queuedAt,
       changedAt: b.changedAt,
+      failure: null,
     };
   }
 
@@ -322,6 +323,7 @@ function gitHubRun(r: GitHubRepositoryName, x: GitHubRun, trace: Trace, revision
     url: `https://github.com/${r.owner}/${r.name}/actions/runs/${x.id}${x.attempt > 1 ? `/attempts/${x.attempt}` : ""}`,
     startedAt: x.createdAt,
     changedAt: x.updatedAt,
+    failure: null,
   };
 }
 

@@ -12,6 +12,7 @@ import type {
   FactoryEngineReceiptView,
   FactoryEvidenceRecordView,
   FactoryOrderView,
+  FactoryRepairsView,
   FactoryRequirementRevisionView,
   FactoryRequirementView,
   FactoryStage,
@@ -30,6 +31,7 @@ import type { ReleaseFact } from "../domain/delivery-way.js";
 import { MAY_STAND, type DispatchIntentRecord } from "../domain/external-effects.js";
 import { overOf, standsAs, wasAccepted } from "../domain/order-end.js";
 import type { ProposedPullRequest } from "../domain/pull-request-standing.js";
+import { repairsOf } from "../domain/repairs.js";
 import { followedDeliveries, requiredOf } from "./delivery-checks.repository.js";
 import { GOES_ON, ORDERS_AND_WORK } from "./orders.sql.js";
 
@@ -1216,6 +1218,12 @@ export class FactoryRepository {
       createdAt: iso(row.created_at),
       updatedAt: iso(row.updated_at),
     };
+  }
+
+  // How often an order was mended by itself for the checks of one repository (repairs.ts; null: nothing of it is to be mended).
+  async repairs(orbitId: string, orderId: string, repositoryId: string): Promise<FactoryRepairsView | null> {
+    const project = await this.db.one("SELECT b.config FROM factory.orders o JOIN factory.project_bindings b ON b.account_id = o.account_id AND b.id = o.project_binding_id WHERE o.account_id = $1 AND o.id = $2", [orbitId, orderId]);
+    return repairsOf(await followedDeliveries(this.db, orbitId, orderId), requiredOf(project?.config), repositoryId);
   }
 
   // What was sent into an environment for an order, the last first: by what was let go and sent, whether or not a release was

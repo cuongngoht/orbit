@@ -40,6 +40,7 @@ import { CandidateGit, patchDigestOf, type NotMade } from "../infrastructure/can
 import { EffectsRepository } from "../infrastructure/effects.repository.js";
 import { FactoryRepository, type FactoryOrderStanding } from "../infrastructure/factory.repository.js";
 import { PullRequestHosts, type HostedRepository } from "../infrastructure/pull-request.hosts.js";
+import { NO_FURTHER } from "./delivery-gate.js";
 import { EXTERNAL_EFFECT_DRIVER, type ExternalEffectDriver } from "./effect-driver.port.js";
 import { FactoryVerifierService } from "./factory-verifier.service.js";
 import { PullRequestRecord } from "./pull-request-record.js";
@@ -141,6 +142,8 @@ export class PullRequestProposals {
     const wanted = await this.wanted(w, ask, await this.verified(orbitId, order.id), rules);
     const before = await this.before(orbitId, order, wanted);
     if (before !== null) return { text: before, isError: false };
+    const spent = (await this.factory.repairs(orbitId, order.id, wanted.repositoryId))?.over ?? null;
+    if (spent !== null) throw conflictWith("factory_repairs_spent", `Nothing was proposed, and no other pull request is for this work by itself: ${spent}. ${NO_FURTHER}`);
     const patch = await this.patchOf(w, ask, wanted.baseBranch);
     // GitHub or Azure DevOps is asked from here on.
     asked();

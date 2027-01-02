@@ -165,7 +165,7 @@ export function FactoryDeliveryReviewCard({ order, onChanged, standalone = false
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
-  const { testEvidence, pullRequest, checks } = order.deliveryReview;
+  const { testEvidence, pullRequest, checks, repairs } = order.deliveryReview;
   const checked = checks.status !== "not_applicable";
   const made = pullRequest.tree !== null && pullRequest.tree === testEvidence.candidateTree && pullRequest.headCommit !== testEvidence.candidateCommit ? pullRequest.headCommit : null;
   const content = (
@@ -173,7 +173,7 @@ export function FactoryDeliveryReviewCard({ order, onChanged, standalone = false
       <FactoryWay review={order.deliveryReview} resultAt={standalone ? null : officeHref("mission", order.missionId, "handoffs")} />
       <div className={s.grid} role="region" aria-label={t("factory.review.about")}>
         <FactoryPullRequest review={pullRequest} onChanged={onChanged} />
-        {checked && <FactoryChecks review={checks} intentId={pullRequest.status === "opened" && pullRequest.may.includes("look") ? pullRequest.intentId : null} onChanged={onChanged} />}
+        {checked && <FactoryChecks review={checks} intentId={pullRequest.status === "opened" && pullRequest.may.includes("look") ? pullRequest.intentId : null} repairs={repairs} onChanged={onChanged} />}
         <Verified te={testEvidence} across={checked} made={made} />
       </div>
     </div>

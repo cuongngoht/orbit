@@ -11,8 +11,8 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { AccessConnector, DeliveryTarget, FactoryChecksProblem, ProjectRequiredWorkflow } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { notDeleting } from "../../../infra/db/company-fence.js";
-import { Db, type Row } from "../../../infra/db/db.js";
-import type { CheckOutcome, CheckRun, Delivered, FollowedPullRequest, Tested } from "../domain/checks.js";
+import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
+import type { CheckOutcome, CheckRun, Delivered, FollowedPullRequest, RunFailure, Tested } from "../domain/checks.js";
 import type { FollowedDelivery } from "../domain/delivery-review.js";
 import { overOf, wasAccepted } from "../domain/order-end.js";
 import { GOES_ON, ORDERS_AND_WORK } from "./orders.sql.js";
@@ -40,6 +40,7 @@ const runOf = (r: Row): CheckRun => ({
   url: str(r.url),
   startedAt: iso(r.started_at),
   changedAt: iso(r.changed_at),
+  failure: (r.failure ?? null) as RunFailure | null,
 });
 
 const followedOf = (r: Row): FollowedPullRequest => ({
@@ -240,21 +241,22 @@ export class DeliveryChecksRepository {
     await this.db.run("UPDATE factory.pull_requests SET check_due_at = $4, check_news_at = $4 WHERE account_id = $1 AND order_id = $2 AND tree = $3", [orbitId, orderId, tree, now]);
   }
 
-  // One try of a run, as it was read.
+  // One try of a run, as it was read. (What went wrong in it is read once: a try that failed stays one.)
   async keepRun(orbitId: string, id: string, r: CheckRun, observedAt: string): Promise<void> {
     await this.db.run(
-      `INSERT INTO factory.check_runs AS k (id, account_id, pull_request_id, workflow_key, run_key, run_number, attempt, started_by, outcome, said, head_commit, tested, tested_commit, base_commit, why, revision, url, started_at, changed_at, observed_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+      `INSERT INTO factory.check_runs AS k (id, account_id, pull_request_id, workflow_key, run_key, run_number, attempt, started_by, outcome, said, head_commit, tested, tested_commit, base_commit, why, revision, url, started_at, changed_at, observed_at, failure)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21::jsonb)
        ON CONFLICT (account_id, pull_request_id, workflow_key, run_key, attempt) DO UPDATE
          SET outcome = excluded.outcome, said = excluded.said, url = excluded.url, changed_at = excluded.changed_at, observed_at = excluded.observed_at,
              revision = COALESCE(excluded.revision, k.revision),
              tested = CASE k.tested WHEN 'unproven' THEN excluded.tested ELSE k.tested END,
              tested_commit = CASE k.tested WHEN 'unproven' THEN excluded.tested_commit ELSE k.tested_commit END,
              base_commit = CASE k.tested WHEN 'unproven' THEN excluded.base_commit ELSE k.base_commit END,
-             why = CASE k.tested WHEN 'unproven' THEN excluded.why ELSE k.why END`,
+             why = CASE k.tested WHEN 'unproven' THEN excluded.why ELSE k.why END,
+             failure = CASE excluded.outcome WHEN 'failed' THEN COALESCE(k.failure, excluded.failure) END`,
       [
         ...[randomUUID(), orbitId, id, r.workflowId, r.runKey, r.runNumber, r.attempt, r.startedBy.slice(0, 80), r.outcome, r.said.slice(0, 80), r.headCommit],
-        ...[r.tested, r.testedCommit, r.baseCommit, r.why?.slice(0, 500) ?? null, r.revision, r.url, r.startedAt, r.changedAt, observedAt],
+        ...[r.tested, r.testedCommit, r.baseCommit, r.why?.slice(0, 500) ?? null, r.revision, r.url, r.startedAt, r.changedAt, observedAt, r.failure === null ? null : jsonParam(r.failure)],
       ],
     );
   }
@@ -282,10 +284,20 @@ export class DeliveryChecksRepository {
   }
 }
 
-// Those of one work order, each with every run that was read of it, as delivery-review.ts reads them.
+// Those of one work order, each with every run that was read of it, as delivery-review.ts reads them. (What its owner sent
+// back was proposed by an attempt that had begun before they did.)
 export async function followedDeliveries(db: Db, orbitId: string, orderId: string): Promise<FollowedDelivery[]> {
-  const pulls = await db.query("SELECT * FROM factory.pull_requests WHERE account_id = $1 AND order_id = $2 ORDER BY created_at DESC, id DESC", [orbitId, orderId]);
+  const pulls = await db.query(
+    `SELECT r.*, NOT EXISTS (
+              SELECT 1 FROM factory.external_proposals p
+                JOIN workforce.runs w ON w.account_id = p.account_id AND w.id = p.run_id
+                JOIN workforce.handoffs h ON h.account_id = w.account_id AND h.assignment_id = w.assignment_id AND h.status = 'revision_requested' AND (h.review->>'at')::timestamptz > w.created_at
+               WHERE p.account_id = r.account_id AND p.id = r.proposal_id) AS since_their_word
+       FROM factory.pull_requests r
+      WHERE r.account_id = $1 AND r.order_id = $2 ORDER BY r.created_at DESC, r.id DESC`,
+    [orbitId, orderId],
+  );
   if (pulls.length === 0) return [];
   const runs = await db.query("SELECT k.* FROM factory.check_runs k JOIN factory.pull_requests r ON r.account_id = k.account_id AND r.id = k.pull_request_id WHERE k.account_id = $1 AND r.order_id = $2 ORDER BY k.run_number DESC, k.attempt DESC", [orbitId, orderId]);
-  return pulls.map((p) => ({ ...followedOf(p), proposalId: str(p.proposal_id), repositoryId: str(p.repository_id), mergedAs: maybe(p.merged_as), runs: runs.filter((r) => r.pull_request_id === p.id).map(runOf) }));
+  return pulls.map((p) => ({ ...followedOf(p), proposalId: str(p.proposal_id), repositoryId: str(p.repository_id), mergedAs: maybe(p.merged_as), runs: runs.filter((r) => r.pull_request_id === p.id).map(runOf), sinceTheirWord: p.since_their_word === true }));
 }

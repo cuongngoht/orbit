@@ -1,8 +1,8 @@
 // THE RESULTS A PIECE OF WORK BEGAN ABOUT, AND WHAT OF THEM IT IS GIVEN TO READ (pure). Something found of Orbit Web's own work
 // names a piece of work: what was handed in of it comes along, as it stood when this began -- the very hand-in that was found,
-// where it was a hand-in. What nobody here has approved, and what its owner keeps to themselves, is not given; what is too much
-// comes as its summary. Each of these is said of each by itself: what becomes of one result never takes another away from
-// somebody who is reading it.
+// where it was a hand-in. And whoever works on something once more is given what they handed in about it before. What nobody
+// here has approved, and what its owner keeps to themselves, is not given; what is too much comes as its summary. Each of these
+// is said of each by itself: what becomes of one result never takes another away from somebody who is reading it.
 import type { Item } from "./occurrence.js";
 
 export interface AskedFor {
@@ -17,6 +17,8 @@ export interface AskedFor {
 
 export interface HandedIn {
   n: number;
+  // It is what its own employee handed in about the same before.
+  before: boolean;
   handoffId: string;
   assignmentId: string;
   revision: number;
@@ -33,7 +35,7 @@ export interface HandedIn {
 // So much is laid out for one piece of work: a single result with all its files; of several the first ones with theirs, as far
 // as each is small, and the rest as summaries.
 const MIB = 1024 * 1024;
-export const RESULTS_GIVEN = { results: 40, inFull: 10, ofOne: { files: 100, bytes: 48 * MIB }, ofMany: { files: 10, bytes: 3 * MIB } } as const;
+export const RESULTS_GIVEN = { before: 3, results: 40, inFull: 10, ofOne: { files: 100, bytes: 48 * MIB }, ofMany: { files: 10, bytes: 3 * MIB } } as const;
 
 const ASSIGNMENT = "orbit:assignment:";
 const MISSION = "orbit:mission:";
@@ -55,7 +57,7 @@ const KEPT: Record<Exclude<HandedIn["kept"], null>, string> = {
   restricted: "its record is restricted",
   factory: "what the Software Factory builds is read where it delivers it",
 };
-const what = (h: HandedIn): string => `what ${h.employee} handed in of "${h.title}" (revision ${h.revision}${h.accepted ? ", accepted" : ""})`;
+const what = (h: HandedIn): string => `what ${h.before ? "you handed in about the same before: " : `${h.employee} handed in of `}"${h.title}" (revision ${h.revision}${h.accepted ? ", accepted" : ""})`;
 
 export interface Given {
   // `full`: with its files.

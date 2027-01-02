@@ -28,10 +28,10 @@ import type { ConnectorRefusals } from "../../work/application/mission-repositor
 import { MissionsService } from "../../work/application/missions.service.js";
 import { failureOf, TAKEN } from "../domain/evaluation.js";
 import { isOfWork } from "../domain/fitness.js";
-import type { Occurrence } from "../domain/occurrence.js";
+import { isOneThing, type Occurrence } from "../domain/occurrence.js";
 import { cannotHave, CANNOT_WORDS } from "../domain/profile.js";
 import type { Responsibility } from "../domain/responsibility.js";
-import { depthOf, inputOf, isOneThing, pressingOf, priorityOf, titleOf, workedOn, worksOn, workOf, type Pressing } from "../domain/work.js";
+import { depthOf, inputOf, pressingOf, priorityOf, titleOf, workedOn, worksOn, workOf, type Pressing } from "../domain/work.js";
 import { ClaimsRepository } from "../infrastructure/claims.repository.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
 import { ReadingsRepository, type Reading } from "../infrastructure/readings.repository.js";
@@ -150,16 +150,18 @@ export class WorkStarts {
     });
   }
 
-  // What a mission is about is its employee's from now on, for that purpose -- or nobody makes it. (Of several things it was
-  // given to do about, those somebody has meanwhile stay theirs: its owner said yes to all of them.)
+  // What a mission is about is its employee's from now on, for that purpose -- or nobody makes it: of one thing that was found,
+  // all of it. (Of several things it was given to do about, those somebody has meanwhile stay theirs: its owner said yes to
+  // all of them.)
   async claimed({ orbitId, o, document }: Pick<Start, "orbitId" | "o" | "document">, missionId: string): Promise<void> {
     const things = worksOn(document, o);
     if (things.length === 0) return;
     const at = this.clock.now().toISOString();
     const purpose = purposeNameOf({ id: o.responsibilityId, document });
     await this.claims.settle(orbitId, things.map((t) => t.subject), purpose, at);
-    const its = await this.claims.claim(orbitId, { purpose, occurrenceId: o.id, responsibilityId: o.responsibilityId, employeeId: o.employeeId, missionId }, things, things.length > 1, at);
-    if (its === 0 && isOneThing(o)) throw conflictWith(TAKEN, "Somebody began on the same meanwhile.");
+    const one = isOneThing(o);
+    const its = await this.claims.claim(orbitId, { purpose, occurrenceId: o.id, responsibilityId: o.responsibilityId, employeeId: o.employeeId, missionId }, things, !one && things.length > 1, at);
+    if (one && its < things.length) throw conflictWith(TAKEN, "Somebody began on the same meanwhile.");
   }
 
   // The same, where what the office or a connector has against it is an answer: why, and what kind of failure that is.

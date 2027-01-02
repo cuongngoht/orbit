@@ -16,6 +16,8 @@ export type ReviewRule = TriggerRuleView & { document: { review: ReviewTerms } }
 
 export const isAboutReviews = (r: TriggerRuleView): r is ReviewRule => r.document.review !== null;
 
+const GONE = "its automation grant is gone";
+
 export const plus = (u: GrantUsageNow, n: number): GrantUsageNow => ({ lastHour: u.lastHour + n, lastDay: u.lastDay + n, open: u.open + n });
 
 // The rules of one account, and what they began, for one look.
@@ -48,15 +50,24 @@ export class ReviewStarts {
   async inTheWay(orbitId: string, s: Starting, rule: ReviewRule, r: ReviewRequest, repository: RepositoryCatalogEntry, now: number): Promise<string | null> {
     const d = rule.document;
     const grant = s.grants.get(d.grantId);
-    if (grant === undefined) return "its automation grant is gone";
+    if (grant === undefined) return GONE;
     if (d.cooldownSeconds > 0 && ((s.begun.get(rule.id) ?? 0) > 0 || (rule.lastStartedAt !== null && Date.now() - Date.parse(rule.lastStartedAt) < d.cooldownSeconds * 1000))) return "the rule started work a moment ago";
     const begun = s.rules.reduce((n, x) => n + (x.document.grantId === grant.id ? (s.begun.get(x.id) ?? 0) : 0), 0);
     const limit = limitReached(grant.scope.limits, plus(grant.usage, begun));
-    if (limit !== null) return limitWords(limit, grant.scope.limits);
+    return limit !== null ? limitWords(limit, grant.scope.limits) : this.barred(orbitId, s, rule, r, repository, now);
+  }
+
+  // Why it cannot, and will not by itself (null: it can, sooner or later -- also where its grant lets it start no more for now).
+  async barred(orbitId: string, s: Starting, rule: ReviewRule, r: ReviewRequest, repository: RepositoryCatalogEntry, now: number): Promise<string | null> {
+    const d = rule.document;
+    const grant = s.grants.get(d.grantId);
+    if (grant === undefined) return GONE;
     // The rule as it is about this one alone: a repository it may not have read is no reason to leave the others.
     const review: ReviewTerms = { ...d.review, repositoryIds: [repository.id], baseBranches: r.baseRef !== null && isBranchName(r.baseRef) ? [r.baseRef] : [] };
     const told = await this.rules.simulate(orbitId, { document: { ...d, review }, event: { type: REVIEW_EVENT_TYPE, payload: factsBefore({ rule: rule.id, review: rule.id }, repository, r, now) } });
-    if (told.blockers.length > 0 || told.mission === null) return told.blockers[0] ?? "its mission template is gone";
+    const full = limitReached(grant.scope.limits, grant.usage);
+    const blockers = told.blockers.filter((words) => full === null || words !== limitWords(full, grant.scope.limits));
+    if (blockers.length > 0 || told.mission === null) return blockers[0] ?? "its mission template is gone";
     const to = await this.missions.preview(orbitId, told.mission.target);
     return to.responsible === null ? (to.reason ?? "nobody can receive its work now") : null;
   }

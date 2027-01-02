@@ -6,7 +6,7 @@ import { askedFor, given, RESULTS_GIVEN, type HandedIn } from "./results.js";
 
 const file = (size: number, name = "summary.md"): HandedIn["files"][number] => ({ name, sha256: "x", size });
 const result = (n: number, over: Partial<HandedIn> = {}): HandedIn => ({
-  n, handoffId: `h${n}`, assignmentId: `a${n}`, revision: 1, digest: "d", summary: "s", title: `Work ${n}`, employee: "Tam", accepted: false, kept: null, files: [file(10)], ...over,
+  n, before: false, handoffId: `h${n}`, assignmentId: `a${n}`, revision: 1, digest: "d", summary: "s", title: `Work ${n}`, employee: "Tam", accepted: false, kept: null, files: [file(10)], ...over,
 });
 
 describe("which results something found is about", () => {
@@ -28,6 +28,11 @@ describe("what of them is given", () => {
     const g = given([result(1), result(2, { revision: 3, accepted: true })], 2);
     assert.deepEqual(g.results.map((r) => [r.full, r.about]), [[true, 'what Tam handed in of "Work 1" (revision 1)'], [true, 'what Tam handed in of "Work 2" (revision 3, accepted)']]);
     assert.deepEqual(g.withheld, []);
+  });
+
+  test("what its own employee handed in about the same before is said to be theirs", () => {
+    const g = given([result(1, { before: true, accepted: true })], 1);
+    assert.deepEqual(g.results.map((r) => r.about), ['what you handed in about the same before: "Work 1" (revision 1, accepted)']);
   });
 
   test("nothing that is kept from it, and that is said without what it says", () => {

@@ -186,7 +186,7 @@ for (const [where, place] of PLACES) {
       const first = await office.checks(one.orderId);
       assert.deepEqual([first.status, first.commit, states(first), first.problem], ["waiting", one.head, [["CI", "missing"]], null]);
       assert.ok(first.readAt !== null && first.nextAt !== null, "it is read by itself, and will be again");
-      assert.deepEqual((await one.fae.order()).requiredChecks, { named: [{ name: "CI", file: ci.path }], status: "waiting", said: "waiting for CI (no run yet)", runs: [{ name: "CI", state: "missing", said: null, url: null, why: null }] });
+      assert.deepEqual((await one.fae.order()).requiredChecks, { named: [{ name: "CI", file: ci.path }], status: "waiting", said: "waiting for CI (no run yet)", runs: [{ name: "CI", state: "missing", said: null, url: null, why: null, failed: null }] });
 
       const run = there.starts(ci, { number: one.number });
       office.later(2);
@@ -267,6 +267,69 @@ for (const [where, place] of PLACES) {
       await read(two);
       assert.match(await toAccept(two), new RegExp(`^Verified PASS .* · Checks: CI passed on ${two.head.slice(0, 12)}$`), "and nothing is said to be missing that is there");
       await accepted(two);
+    });
+
+    test("what went wrong is read where it ran; it is mended so often by itself, and no further before its owner has a word", async () => {
+      const one = await opened("feat/mend", [office.requires(ci)]);
+      const fails = async (d: Delivery, ...says: string[]): Promise<FactoryChecksReview> => {
+        there.fails(there.starts(ci, { number: d.number }), ...says);
+        return read(d);
+      };
+      let n = 1;
+      const mended = async (): Promise<Delivery> => {
+        n += 1;
+        const branch = `feat/mend-${n}`;
+        return deliveryOf(one.fae, one.project, branch, await one.fae.verifiedAgain(fileOf("feat/mend", n)), await one.fae.propose({ headBranch: branch }));
+      };
+      const repairs = async (): Promise<unknown> => (await office.delivery(one.orderId)).repairs;
+      assert.deepEqual(await repairs(), { made: 0, most: 2, over: null });
+
+      const begun = there.asked();
+      const first = await fails(one, "✖ rounds to cents (3.1ms)", "Expected 12.50 but got 12.49");
+      const whole = there.asked() - begun;
+      assert.match(only(first).failed ?? "", /^test › (Run )?npm test: .*✖ rounds to cents .* Expected 12\.50 but got 12\.49/);
+      // Its engineer is told why, and that it may be mended; asked again, nobody reads that run once more.
+      const told = await one.fae.order();
+      assert.deepEqual([told.requiredChecks.runs[0]?.failed, told.repairs], [only(first).failed, { made: 0, most: 2, over: null }]);
+      const refused = await one.fae.handsIn();
+      assert.match(refused.text, /What went wrong: CI: test › .* Find out why in your clone/);
+      const asked = there.asked();
+      assert.equal(only(await read(one)).failed, only(first).failed);
+      assert.ok(there.asked() - asked < whole, "what is known of that run is not asked again");
+      const two = await mended();
+      assert.deepEqual(await repairs(), { made: 1, most: 2, over: null });
+      await fails(two, "✖ converts to dollars", "Expected 9.10 but got 9.1");
+      assert.deepEqual(await repairs(), { made: 1, most: 2, over: null }, "it is another failure");
+
+      // The third fails as the second did, whatever its numbers say: it ends there.
+      const three = await mended();
+      await fails(three, "✖ converts to dollars", "Expected 19.20 but got 19.2");
+      const over = (await office.delivery(one.orderId)).repairs;
+      assert.deepEqual([over?.made, over?.most], [2, 2]);
+      assert.match(over?.over ?? "", /^what was to mend it failed in the same way as the one before \(test › /);
+      const pulls = there.pulls().length;
+      const change = await one.fae.verifiedAgain(fileOf("feat/mend", 9));
+      assert.equal((await one.fae.order()).readyForPullRequest, false);
+      const more = await one.fae.propose({ headBranch: "feat/mend-9" });
+      assert.deepEqual([more.isError, /^Nothing was proposed, and no other pull request is for this work by itself: what was to mend it failed in the same way/.test(more.text), there.pulls().length], [true, true, pulls], more.text);
+      const not = await one.fae.handsIn();
+      assert.deepEqual([not.isError, /has no pull request\. No other pull request is proposed for this work by itself/.test(not.text)], [true, true], not.text);
+      assert.equal(await next(one), "engineer: hand_in");
+
+      // It says so in a report, and its owner has the word: what they send back goes on.
+      fine(await one.fae.handsIn({ diagnostic_only: true }));
+      assert.match(await toAccept(one), / · Not mended any further before you send it back: what was to mend it failed/);
+      assert.equal(await next(one), "you: revise");
+      ok(await office.revise(one.orderId, "The cents are cut off in the importer. Look there."));
+      const fae = await office.engineerOf(await office.order(one.orderId));
+      assert.equal((await fae.order()).repairs, null);
+      const four = await deliveryOf(fae, one.project, "feat/mend-9", change, await fae.propose({ headBranch: "feat/mend-9" }));
+      assert.deepEqual(await repairs(), { made: 0, most: 2, over: null });
+      there.ran(ci, { number: four.number });
+      await read(four);
+      assert.equal(await repairs(), null);
+      fine(await fae.handsIn());
+      await accepted(four);
     });
 
     test("work that goes back to a change it had verified before goes back to that one's pull request, and to what ran on it", async () => {

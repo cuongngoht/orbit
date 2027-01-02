@@ -36,6 +36,7 @@ const run = (over: Partial<CheckRun> = {}): CheckRun => {
     url: `https://github.com/acme/app/actions/runs/${next}`,
     startedAt: "2026-06-01T08:00:00.000Z",
     changedAt: "2026-06-01T08:05:00.000Z",
+    failure: null,
     ...over,
   };
 };
@@ -140,7 +141,7 @@ describe("how a run ended", () => {
 describe("which run speaks for a check", () => {
   test("none, and it is missing: one of another commit or of another workflow of the same name is none", () => {
     assert.deepEqual([stands([]), stands([run({ headCommit: MOVED })]), stands([run({ workflowId: "8" })])], ["missing", "missing", "missing"]);
-    assert.deepEqual(standOf(check(), [], READ), { provider: "github_actions", workflowId: "7", name: "ci", path: ".github/workflows/ci.yml", state: "missing", said: null, url: null, runNumber: null, attempt: null, startedBy: null, tested: null, testedCommit: null, why: null, at: null });
+    assert.deepEqual(standOf(check(), [], READ), { provider: "github_actions", workflowId: "7", name: "ci", path: ".github/workflows/ci.yml", state: "missing", said: null, url: null, runNumber: null, attempt: null, startedBy: null, tested: null, testedCommit: null, why: null, failed: null, at: null });
   });
 
   test("a run that was started again speaks with its last try: a failure takes the success before it back", () => {

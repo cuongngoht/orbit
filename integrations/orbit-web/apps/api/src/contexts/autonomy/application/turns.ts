@@ -4,7 +4,8 @@
 //
 //   1  in one transaction: whether it may begin anything, and of what is ready the first its responsibility may begin --
 //      taken in hand, for a while (meanwhile it is nobody else's turn)
-//   2  with none open: what the connectors say of the repositories it would bring
+//   2  with none open: what the connectors say of the repositories it would bring, and of a check that failed why it did
+//      (failures.ts)
 //   3  in one transaction: everything asked again that could have changed since -- its employee, its responsibility, its
 //      limits, whether what was found is still so and nobody is at it by now; then what its employee's AI says of it, where
 //      that is asked (asking.ts: it waits until the AI has answered); and what the policy in effect says -- and then it
@@ -29,7 +30,7 @@ import { Outbox } from "../../shared/infrastructure/outbox.js";
 import type { ConnectorRefusals } from "../../work/application/mission-repositories.port.js";
 import { ASKED_STILL, asksFirst, triedAgainAt } from "../domain/evaluation.js";
 import type { Held } from "../domain/limits.js";
-import type { Occurrence } from "../domain/occurrence.js";
+import type { Occurrence, OccurrenceFacts } from "../domain/occurrence.js";
 import { cameFirst, goesBefore, inOrder, isOverdue, otherWorkFirst, placed, type Commitment, type Placed } from "../domain/precedence.js";
 import { heeded, isAsked } from "../domain/reading.js";
 import { reasonOf, REASONS, type Reason } from "../domain/reasons.js";
@@ -40,6 +41,7 @@ import { OccurrencesRepository, type StepNote } from "../infrastructure/occurren
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
 import { Asking } from "./asking.js";
 import { ExistingWork } from "./existing-work.js";
+import { Failures } from "./failures.js";
 import { Judging, type Case } from "./judging.js";
 import { ResponsibilityViews } from "./responsibility-views.js";
 import { Room } from "./room.js";
@@ -66,6 +68,12 @@ interface Next {
   passed: number;
 }
 
+// What was asked of others about it, with nothing held.
+interface Asked {
+  against: ConnectorRefusals;
+  failed: OccurrenceFacts;
+}
+
 @Injectable()
 export class Turns {
   constructor(
@@ -79,6 +87,7 @@ export class Turns {
     @Inject(Judging) private readonly judging: Judging,
     @Inject(Asking) private readonly asking: Asking,
     @Inject(ExistingWork) private readonly existing: ExistingWork,
+    @Inject(Failures) private readonly failures: Failures,
     @Inject(WorkStarts) private readonly starts: WorkStarts,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -91,8 +100,10 @@ export class Turns {
     const { o } = next.p;
     try {
       const s = await this.starts.of(orbitId, o);
-      const against = s === null ? null : await this.starts.refusals(this.starts.scopeOf(s), s.repositories);
-      if (s !== null && against !== null) await this.begin({ ...s, pressing: pressingOf(s.document, o, isOverdue(next.p.standsAs)) }, next, against, now);
+      if (s === null) return;
+      // (What its owner said yes to is what was known of it then.)
+      const [against, failed] = await Promise.all([this.starts.refusals(this.starts.scopeOf(s), s.repositories), this.starts.approved(s).then((yes) => (yes ? {} : this.failures.read(o)))]);
+      await this.begin({ ...s, pressing: pressingOf(s.document, o, isOverdue(next.p.standsAs)) }, next, { against, failed }, now);
     } catch (err) {
       await this.judging.wentWrong(orbitId, o.id, o.takenBy, now);
       throw err;
@@ -168,11 +179,11 @@ export class Turns {
 
   // ---- it begins -------------------------------------------------------------------------------------------------------
 
-  private async begin(s: Start, next: Next, against: ConnectorRefusals, now: number): Promise<void> {
+  private async begin(s: Start, next: Next, { against, failed }: Asked, now: number): Promise<void> {
     const actor = this.starts.actorOf(s);
     await this.governance.command(actor, COMMAND, s.o.id, async () => {
       await this.governance.holdChain(actor);
-      const c = await this.held(s, now);
+      const c = await this.held(s, failed, now);
       if (c === null) return;
       const after = await this.goesOn(c, s, next, against);
       await this.outbox.touched(s.orbitId, ["autonomy"]);
@@ -181,12 +192,12 @@ export class Turns {
   }
 
   // It, its employee and its responsibility, held (null: it is not in this hand any more).
-  private async held({ orbitId, o: taken }: Start, now: number): Promise<Case | null> {
+  private async held({ orbitId, o: taken }: Start, failed: OccurrenceFacts, now: number): Promise<Case | null> {
     const stand = await this.standings.of(orbitId, taken.employeeId, now, true);
     const r = await this.responsibilities.get(orbitId, taken.responsibilityId, true);
     const o = await this.occurrences.get(orbitId, taken.id, true);
     if (stand === null || r === null || o === null || o.state !== "DISPATCHING" || o.takenBy !== taken.takenBy) return null;
-    return { orbitId, o, r, s: stand, started: await this.views.started(orbitId, r.id), now };
+    return { orbitId, o: { ...o, facts: { ...o.facts, ...failed } }, r, s: stand, started: await this.views.started(orbitId, r.id), now };
   }
 
   // It begins, as it stands now -- or why it does not after all is written down.

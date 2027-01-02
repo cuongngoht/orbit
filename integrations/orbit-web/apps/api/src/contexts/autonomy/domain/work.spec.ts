@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkCreateMission, noResources, RESPONSIBILITY_LIMITS, WORKFORCE_LIMITS, type ResponsibilityDocument } from "@orbit-web/contracts";
+import { checkCreateMission, noResources, PREPARED_REQUIREMENT, PREPARED_REQUIREMENT_FORM, RESPONSIBILITY_LIMITS, WORKFORCE_LIMITS, type ResponsibilityDocument } from "@orbit-web/contracts";
 import { reasonOf, REASONS, type ReasonCode } from "./reasons.js";
 import { finding } from "../../../testing/autonomy-rows.js";
 import type { Gathering, Occurrence } from "./occurrence.js";
-import { depthOf, inputOf, isOneThing, titleOf, workedOn, worksOn, workOf } from "./work.js";
+import { isOneThing } from "./occurrence.js";
+import { depthOf, inputOf, titleOf, workedOn, worksOn, workOf } from "./work.js";
 
 const document: ResponsibilityDocument = {
   name: "Prepare a daily report", description: "For whoever asks.", objective: "Everybody knows where things stand.", kind: "report", trigger: { kind: "manual" }, sources: [], workTypes: [], conditions: { all: [] }, triage: { ai: false, question: "" },
@@ -21,6 +22,14 @@ test("its work is a mission for its own employee, said in its own words, and one
   assert.ok(!("priority" in m), "where it comes among everything else is no part of what is approved");
   assert.deepEqual([m.deliverables, m.acceptanceCriteria, m.repositories], [document.work.deliverables, document.work.acceptanceCriteria, repositories]);
   assert.equal(checkCreateMission(m).ok, true);
+});
+
+test("where it is to prepare a requirement it is told what one looks like, and the longest of that fits a mission too", () => {
+  const prepares = (instructions: string): ResponsibilityDocument => ({ ...document, work: { ...document.work, instructions, deliverables: [{ name: "root-cause.md", required: true }, { name: PREPARED_REQUIREMENT, required: false }] } });
+  assert.equal(workOf(TAM, prepares("Look into it."), []).goal, `Everybody knows where things stand.\n\nLook into it.\n\n${PREPARED_REQUIREMENT_FORM}`);
+  assert.ok(!workOf(TAM, document, []).goal.includes(PREPARED_REQUIREMENT), "and where it is not, nothing is said of one");
+  const longest = workOf(TAM, { ...prepares("x".repeat(4_000)), objective: "x".repeat(RESPONSIBILITY_LIMITS.objectiveLength) }, []);
+  assert.equal(checkCreateMission(longest).ok, true);
 });
 
 test("it is given the repositories it is about, of those it may work with -- and all of those where nobody can say", () => {

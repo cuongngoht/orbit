@@ -5,7 +5,7 @@
 // says which commit it built -- for a pull request's own run, the merge Azure Repos made to try it.
 import { Inject, Injectable } from "@nestjs/common";
 import { AzureDevOpsApi, guid, id, instant, isRecord, organizationUrl, sha, text, unreadable, valuesOf, type AzureCall, type AzureRepository } from "./azure-devops.api.js";
-import type { GitCommit } from "./github-checks.api.js";
+import { textOf, type GitCommit } from "./github-checks.api.js";
 import { ProviderError } from "./transport.js";
 
 export interface AzurePipeline {
@@ -23,6 +23,7 @@ export interface AzurePipeline {
 export interface AzureBuild {
   id: number;
   pipelineId: number;
+  pipelineName: string | null;
   pipelineRevision: number | null;
   repositoryId: string;
   // What started it (individualCI, batchedCI, pullRequest, manual, schedule, ...).
@@ -35,6 +36,29 @@ export interface AzureBuild {
   commit: string | null;
   queuedAt: string;
   changedAt: string;
+}
+
+// One part of a run: a stage, a job, or a task of a job, with what it said went wrong.
+export interface AzurePart {
+  id: string;
+  // The part it belongs to (null: it is one of the first).
+  within: string | null;
+  type: string;
+  name: string;
+  // How it ended (null: it has not).
+  result: string | null;
+  attempt: number;
+  errors: string[];
+  // The number of what it wrote, among the run's logs (null: it wrote nothing).
+  log: number | null;
+}
+
+export function parseAzurePart(v: unknown): AzurePart | null {
+  if (!isRecord(v)) return null;
+  const [key, type] = [text(v.id), text(v.type)];
+  if (key === null || type === null) return null;
+  const errors = (Array.isArray(v.issues) ? v.issues : []).flatMap((i) => (isRecord(i) && i.type === "error" && text(i.message) !== null ? [text(i.message) as string] : []));
+  return { id: key, within: text(v.parentId), type, name: text(v.name) ?? type, result: text(v.result), attempt: id(v.attempt) ?? 1, errors, log: isRecord(v.log) ? id(v.log.id) : null };
 }
 
 export function parseAzurePipeline(v: unknown): AzurePipeline | null {
@@ -53,6 +77,7 @@ export function parseAzureBuild(v: unknown): AzureBuild | null {
   return {
     id: key,
     pipelineId,
+    pipelineName: text(v.definition.name),
     pipelineRevision: id(v.definition.revision),
     repositoryId,
     reason,
@@ -104,10 +129,35 @@ export class AzureChecksApi {
 
   // How often a run was tried: its parts are started again one by one, and each says which try it is at.
   async attemptOf(profile: string, organization: string, r: AzureRepository, buildId: number, o: AzureCall = {}): Promise<number> {
-    const a = await this.api.versioned(profile, "timeline", organization, `${r.project.id}/_apis/build/builds/${buildId}/timeline`, {}, o);
+    return Math.max(1, ...(await this.partsOf(profile, organization, r.project.id, buildId, o)).map((p) => p.attempt));
+  }
+
+  // Every part of a run, each at its last try. (A run nothing of which was started yet has none.) `project`: by its id or its
+  // name.
+  async partsOf(profile: string, organization: string, project: string, buildId: number, o: AzureCall = {}): Promise<AzurePart[]> {
+    const a = await this.api.versioned(profile, "timeline", organization, `${encodeURIComponent(project)}/_apis/build/builds/${buildId}/timeline`, {}, o);
     const records = isRecord(a.body) ? a.body.records : null;
-    // (A run nothing of which was started yet has no timeline.)
-    return Math.max(1, ...(Array.isArray(records) ? records : []).map((x) => (isRecord(x) ? (id(x.attempt) ?? 1) : 1)));
+    return (Array.isArray(records) ? records : []).flatMap((x) => parseAzurePart(x) ?? []);
+  }
+
+  // The newest run of each pipeline that builds a repository, for one branch. `repository`: by its id.
+  async newestOf(profile: string, organization: string, project: string, repository: string, branch: string, o: AzureCall = {}): Promise<AzureBuild[]> {
+    const query = { repositoryId: repository, repositoryType: "TfsGit", branchName: `refs/heads/${branch}`, maxBuildsPerDefinition: "1", queryOrder: "queueTimeDescending", $top: String(AZURE_BUILDS_A_PAGE) };
+    return valuesOf(await this.api.versioned(profile, "builds", organization, `${encodeURIComponent(project)}/_apis/build/builds`, query, o), `the runs of ${branch}`, parseAzureBuild);
+  }
+
+  // Everything one part of a run wrote. (Azure DevOps answers it as text, or as a list of its lines.)
+  async logOf(profile: string, organization: string, project: string, buildId: number, log: number, o: AzureCall = {}): Promise<string> {
+    const { body } = await this.api.versioned(profile, "logs", organization, `${encodeURIComponent(project)}/_apis/build/builds/${buildId}/logs/${log}`, {}, { ...o, text: true });
+    return isRecord(body) && Array.isArray(body.value) ? body.value.filter((x) => typeof x === "string").join("\n") : textOf(body);
+  }
+
+  // One run, by its number.
+  async build(profile: string, organization: string, project: string, buildId: number, o: AzureCall = {}): Promise<AzureBuild> {
+    const a = await this.api.versioned(profile, "builds", organization, `${encodeURIComponent(project)}/_apis/build/builds/${buildId}`, {}, o);
+    const found = parseAzureBuild(a.body);
+    if (found === null || found.id !== buildId) throw unreadable(`the run ${buildId}`);
+    return found;
   }
 
   async commit(profile: string, organization: string, r: AzureRepository, commit: string, o: AzureCall = {}): Promise<GitCommit> {

@@ -223,8 +223,9 @@ export interface ResponsibilityResources {
 }
 
 // WHAT ITS WORK MAY DO, by the names the account's policy knows (governance-core ACTIONS). What is not here is refused to
-// work that began by itself, whatever its employee may do for somebody: a deployment, a merge, a push or a pull request (the
-// Software Factory's), a write to a database, an assistant hired.
+// work that began by itself, whatever its employee may do for somebody: a deployment, a merge, a push onto a branch that is
+// there, a write to a database, an assistant hired. (`connector.write` is a comment, a work item's state, or a change proposed
+// as a pull request from a new branch. What is to be built goes to the Software Factory, as a requirement: factory.ts.)
 export const RESPONSIBILITY_ACTIONS = ["workspace.execute", "repository.read", "tool.connector", "tool.web", "network.egress", "email.read", "teams.read", "work.delegate", "connector.write", "email.send", "teams.send"] as const;
 export type ResponsibilityAction = (typeof RESPONSIBILITY_ACTIONS)[number];
 // Those that change something outside Orbit Web: only in the mode governed_external.

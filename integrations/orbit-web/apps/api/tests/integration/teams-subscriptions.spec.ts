@@ -479,7 +479,8 @@ describe("Microsoft says when something is written in Teams", () => {
     const app = await kit.app(owner);
     ok(await owner.send("DELETE", "/api/microsoft/app", undefined, ifMatch(app.version)));
     await eventually(async () => teams.standing().filter((s) => s.url.startsWith(DOOR)).length, (n) => n === 0, 20_000);
-    assert.deepEqual(await h.sql("SELECT count(*) AS n FROM today.teams_subscriptions WHERE state <> 'ended'"), [{ n: 0 }]);
+    // (Each account ends by itself, one after the other: the last may have had nothing at Microsoft to take back.)
+    await eventually(async () => Number((await h.sql("SELECT count(*) AS n FROM today.teams_subscriptions WHERE state <> 'ended'"))[0]?.n), (n) => n === 0, 20_000);
   });
 
   test("no secret, no address and nothing anybody wrote is in a log or a stream", async () => {

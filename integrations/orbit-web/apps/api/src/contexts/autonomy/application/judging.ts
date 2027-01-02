@@ -15,6 +15,7 @@ import { entered } from "../../shared/infrastructure/company-gate.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { alreadyOf, leftOutOf } from "../domain/already.js";
 import { anythingToDo, ASKED_STILL, firstLook, isItsBusiness, lastDay, mayBegin, stillSo, tooOften, triedAgainAt, type Fresh, type Gathered, type Permission, type Verdict } from "../domain/evaluation.js";
+import { withFailure } from "../domain/failures.js";
 import { isByHand, type Gathering, type Occurrence, type Shows } from "../domain/occurrence.js";
 import { doesEach } from "../domain/purpose.js";
 import { reasonOf } from "../domain/reasons.js";
@@ -24,6 +25,7 @@ import { OccurrencesRepository, type StepNote } from "../infrastructure/occurren
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
 import { SourceReadsRepository } from "../infrastructure/source-reads.repository.js";
 import { ExistingWork } from "./existing-work.js";
+import { Failures } from "./failures.js";
 import { OpenFindings } from "./open-findings.js";
 import { ResponsibilityViews } from "./responsibility-views.js";
 import { Standings, type Stand } from "./standings.js";
@@ -62,6 +64,7 @@ export class Judging {
     @Inject(Standings) private readonly standings: Standings,
     @Inject(Watching) private readonly watching: Watching,
     @Inject(ExistingWork) private readonly existing: ExistingWork,
+    @Inject(Failures) private readonly failures: Failures,
     @Inject(OpenFindings) private readonly findings: OpenFindings,
     @Inject(WorkStarts) private readonly starts: WorkStarts,
     @Inject(Outbox) private readonly outbox: Outbox,
@@ -187,16 +190,22 @@ export class Judging {
     // (What they put off among their own things, and said yes to all the same, is not put off for its employee.)
     if (over !== null && !(over.to === "DEFERRED" && "so" in said && (asked || (await this.approved(c))))) return { c, nothing: over };
     const is = "is" in said && said.is !== undefined ? await this.asItIs(c, said.is) : c;
-    return { c: is, nothing: isItsBusiness(r.document, is.o) ? await this.again(is) : { to: "NO_ACTION", reason: reasonOf("not_matching"), decision: "NO_ACTION" } };
+    return isItsBusiness(r.document, is.o) ? this.again(is) : { c: is, nothing: { to: "NO_ACTION", reason: reasonOf("not_matching"), decision: "NO_ACTION" } };
   }
 
-  // Questions 6 and 7. (What its owner said yes to waits for nobody else's yes.)
-  private async again(c: Case): Promise<Verdict | null> {
+  // Questions 6 and 7: of a check that failed the sixth is asked of what went wrong in it as well, which fails others. (What its
+  // owner said yes to waits for nobody else's yes.)
+  private async again(c: Case): Promise<{ c: Case; nothing: Verdict | null }> {
     const { orbitId, o, r, now } = c;
-    const works = (await this.existing.about(orbitId, r, [o], o.id)).get(o.subject) ?? [];
+    const failed = this.failures.askedOf(o);
+    const at = await this.existing.about(orbitId, r, failed === null ? [o] : [o, failed], o.id);
+    const works = at.get(o.subject) ?? [];
     const begun = works.filter((w) => w.stands !== "about_to");
     const which = begun.length < works.length && (await this.approved(c)) ? begun : works;
-    return alreadyOf(o, which, now) ?? tooOften(o, await this.occurrences.lately(orbitId, o, lastDay(now)), now);
+    const already = alreadyOf(o, which, now);
+    if (already !== null && already.to !== "DEFERRED") return { c, nothing: already };
+    const same = failed === null ? { c, nothing: null } : await this.failures.again(c, failed.subject, at.get(failed.subject) ?? [], () => this.approved(c));
+    return { c: same.c, nothing: same.nothing ?? already ?? tooOften(o, await this.occurrences.lately(orbitId, o, lastDay(now)), now) };
   }
 
   // Whether somebody began on part of what it was given to do since that was read: then it is read again, at once. (What its
@@ -211,7 +220,7 @@ export class Judging {
   // (What its owner said yes to is what it was then, whatever is written there since -- but for another commit: that is
   // another thing to work on, and they are asked about it again.)
   private async asItIs(c: Case, is: Fresh): Promise<Case> {
-    return is.facts.commit === c.o.facts.commit && (await this.approved(c)) ? c : { ...c, o: { ...c.o, title: is.title, url: is.url, facts: is.facts } };
+    return is.facts.commit === c.o.facts.commit && (await this.approved(c)) ? c : { ...c, o: { ...c.o, title: is.title, url: is.url, facts: withFailure(c.o, is) } };
   }
   private async approved({ orbitId, o }: Case): Promise<boolean> {
     const s = o.approvalId === null ? null : await this.starts.of(orbitId, o);

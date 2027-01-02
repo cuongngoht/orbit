@@ -145,6 +145,7 @@ describe("Azure Pipelines", () => {
     assert.deepEqual(parseAzureBuild(build), {
       id: 501,
       pipelineId: 11,
+      pipelineName: "Build",
       pipelineRevision: 4,
       repositoryId: REPOSITORY,
       reason: "pullRequest",

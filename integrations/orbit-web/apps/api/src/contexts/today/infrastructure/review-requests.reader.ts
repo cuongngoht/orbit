@@ -73,6 +73,19 @@ export class ReviewRequestReader {
     return rows.map((r) => requestOf(r, now)).sort((a, b) => Date.parse(a.since.at) - Date.parse(b.since.at) || a.number - b.number);
   }
 
+  // The repositories whose pull requests are read for the person, and when each was last read to the end (null: never yet).
+  async read(orbitId: string): Promise<{ place: NonNullable<ReturnType<typeof companyPlaceOf>>; at: string | null }[]> {
+    const rows = await this.db.query(
+      `SELECT s.kind, s.organization, s.project, s.name, s.last_success_at FROM today.sources s JOIN today.connections c ON c.account_id = s.account_id AND c.id = s.connection_id
+        WHERE s.account_id = $1 AND s.kind IN ('github_repository', 'azure_repository') AND s.state = 'active' AND c.state = 'connected'`,
+      [orbitId],
+    );
+    return rows.flatMap((r) => {
+      const place = companyPlaceOf({ kind: String(r.kind) as TodaySourceKind, organization: String(r.organization), project: maybe(r.project), name: String(r.name) });
+      return place === null ? [] : [{ place, at: maybe(r.last_success_at) }];
+    });
+  }
+
   // These, whatever became of them.
   async of(orbitId: string, itemIds: readonly string[], now: number): Promise<Map<string, ReviewRequest>> {
     if (itemIds.length === 0) return new Map();

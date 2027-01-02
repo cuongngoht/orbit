@@ -1,8 +1,10 @@
 // WHO IS AT SOMETHING ALREADY, OR WAS (0.9.1, ADR 0069): everything Orbit Web knows of work about a thing, for what a
 // responsibility's would be -- what employees began by themselves, and wait for a yes to begin; and what a person or a rule
-// gave somebody. What that makes of the thing found is domain/already.ts's to say. Whoever asks is told that somebody is at
-// it, and nothing of what they do: a match is no right to see it.
+// gave somebody, or is going to. What that makes of the thing found is domain/already.ts's to say. Whoever asks is told that
+// somebody is at it, and nothing of what they do: a match is no right to see it.
 import { Inject, Injectable } from "@nestjs/common";
+import { ReviewsToCome } from "../../pull-reviews/application/reviews-to-come.js";
+import { pullKey } from "../../pull-reviews/infrastructure/reviews.repository.js";
 import { isDoneWithIt } from "../domain/purpose.js";
 import { standsOf, type Work } from "../domain/already.js";
 import type { AtIt } from "../domain/gathering.js";
@@ -24,6 +26,7 @@ export class ExistingWork {
     @Inject(ClaimsRepository) private readonly claims: ClaimsRepository,
     @Inject(ExistingWorkReader) private readonly given: ExistingWorkReader,
     @Inject(OccurrencesRepository) private readonly occurrences: OccurrencesRepository,
+    @Inject(ReviewsToCome) private readonly rules: ReviewsToCome,
   ) {}
 
   // What there is about each of these, by the thing. (`beside`: what is asked about is no answer to itself. Where its owner
@@ -32,8 +35,12 @@ export class ExistingWork {
     const { kind, independent } = f.document;
     const purpose = purposeNameOf(f);
     const subjects = [...new Set(things.map((t) => t.subject))];
-    const [claimed, asked, given] = await Promise.all([
-      this.claims.works(orbitId, subjects, purpose), this.occurrences.askedAbout(orbitId, subjects, beside), this.given.of(orbitId, independent ? [] : things.filter((t) => isDoneWithIt(kind, t.workType)), kind === "review"),
+    const withIt = independent ? [] : things.filter((t) => isDoneWithIt(kind, t.workType));
+    const [claimed, asked, given, toCome] = await Promise.all([
+      this.claims.works(orbitId, subjects, purpose),
+      this.occurrences.askedAbout(orbitId, subjects, beside),
+      this.given.of(orbitId, withIt, kind === "review"),
+      kind === "review" ? this.toCome(orbitId, withIt) : [],
     ]);
     const works = new Map<string, Work[]>();
     const add = ({ subject, work }: { subject: string; work: Work | null }): void => {
@@ -41,8 +48,22 @@ export class ExistingWork {
     };
     for (const c of claimed) add({ subject: c.subject, work: ofClaim(c, f) });
     for (const a of asked) if (purposeNameOf({ id: a.responsibilityId, document: a.document }) === purpose) add({ subject: a.subject, work: ofAsked(a, f) });
-    for (const g of given) add({ subject: g.subject, work: ofGiven(g) });
+    for (const g of [...given, ...toCome]) add({ subject: g.subject, work: ofGiven(g) });
     return works;
+  }
+
+  // The reviews one of its owner's rules has prepared next, each of the version it was found at: those are the rule's.
+  private async toCome(orbitId: string, things: readonly Asked[]): Promise<Given[]> {
+    const pulls = things.flatMap((t) => {
+      const [repositoryId, ...others] = t.repositories;
+      const { number } = t.facts;
+      return repositoryId === undefined || others.length > 0 || typeof number !== "number" ? [] : [{ t, version: { repositoryId, number, commit: t.round, foundAt: t.foundAt ?? null } }];
+    });
+    const come = await this.rules.of(orbitId, pulls.map((p) => p.version));
+    return pulls.flatMap(({ t, version }) => {
+      const since = come.get(pullKey(version));
+      return since === undefined ? [] : [{ subject: t.subject, round: t.round, began: since, exact: true, work: null }];
+    });
   }
 
   // The mission under way that may be about it, because it names it, where nothing says so for certain (null: none).

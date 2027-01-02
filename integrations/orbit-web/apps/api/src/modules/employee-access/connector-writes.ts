@@ -31,6 +31,7 @@ import { ApprovalService, type ExecutionResult, type Executor } from "../governa
 import { PolicyService } from "../governance/policy.service.js";
 import { AZURE_DEVOPS_RESOURCE } from "../sources/azure-parse.js";
 import { SourcesService } from "../sources/sources.module.js";
+import { closingWords } from "./closing-words.js";
 import { writeRefusal } from "./connector-access.js";
 import { EffectiveAccessService } from "./effective-access.service.js";
 import { OutsideWritesSlot, type OutsideWriting } from "./outside-writes.port.js";
@@ -195,6 +196,14 @@ interface PreparedPr {
   change: { files: number; insertions: number; deletions: number; commits: number; diffstat: string };
 }
 
+// Why what an employee began by themselves may not say that of a ticket (null: it says nothing that would change one, or
+// somebody gave them this work, and what it is to say with it).
+function closesATicket({ principal }: GovernanceContext, w: ConnectorPullRequestWrite): string | null {
+  if (principal.kind !== "agent" || !principal.binding.authorizationId) return null;
+  const words = [w.title, w.body, w.commitMessage].flatMap((text) => closingWords(text, w.connector) ?? [])[0];
+  return words === undefined ? null : `"${words}" would close or move that ticket once the pull request is merged, and nobody decided that. Say which ticket it is about without such a word (for example "Refs #12"): whether it is done is said where it is kept.`;
+}
+
 function forOf({ principal }: GovernanceContext): For | null {
   return principal.kind === "agent" && principal.binding.missionId ? { orbitId: principal.binding.accountId, missionId: principal.binding.missionId } : null;
 }
@@ -286,7 +295,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
   // ---- pull request proposal & execution (control plane only) -------------------------------------------------------
 
   private async proposePullRequest(ctx: GovernanceContext, w: ConnectorPullRequestWrite): Promise<{ text: string; isError: boolean }> {
-    const err = this.validatePullRequest(w);
+    const err = this.validatePullRequest(w) ?? closesATicket(ctx, w);
     if (err !== null) return { text: err, isError: true };
     const prepared = await this.preparePullRequest(w);
     if (typeof prepared === "string") return { text: prepared, isError: true };

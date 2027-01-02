@@ -937,8 +937,9 @@ repository it may read, a file at a branch its access names (a tag or a commit o
 DevOps project's work items and wiki when it may read one of the project's repositories. A sign-in that reaches more never
 widens it. Its tools then include, for Azure DevOps, *read a
 work item* (by its URL, with its description, acceptance criteria, comments and attachments' names), *find work items*
-(WIQL), *read a wiki page* and *read a file*; for GitHub, *read an issue*, *read a pull request* and *read a file*. Orbit
-Web makes each ask itself, with the installation's sign-in (`az rest`, `gh api`), on its own side: **the sign-in never
+(WIQL), *read a wiki page*, *read a file* and *read what Azure Pipelines came to*; for GitHub, *read an issue*, *read a pull
+request*, *read a file* and *read the checks of a commit* (since 0.9.1, of each that failed: its step, what it said and the end of
+its log). Orbit Web makes each ask itself, with the installation's sign-in (`az rest`, `gh api`), on its own side: **the sign-in never
 enters the employee's sandbox**, and nothing is written (reading only). Each ask is held to what was granted, decided by
 the account's policy (`tool.connector`, the repository or project its resource) and recorded; its answer is fenced as
 data the employee must not take instructions from, and cut to 256 KiB. Turned off, the next ask is refused.
@@ -2371,7 +2372,7 @@ you.
 | *Waits for somebody* | What for stands under it. GitHub runs it once somebody there approved the run, its environment holds it, or its pipeline is paused: do that there. Nothing started it: it does not run for this branch or for pull requests, so change when it runs, or start it at the provider |
 | *Does not count: the branch it goes onto moved …* | Have the check run for the branch itself (`on: push`), or ask for a revision on the new base |
 | *Another version* | Its file changed since you held it to one: choose the version that is there now, if you trust it |
-| *Failed* | Before the hand-in the engineer mends it by themselves. After it, **Request revision** is filled in with what failed and where. A run that is started again at the provider counts, too |
+| *Failed* | Under it stands what went wrong, as the run said it. Before the hand-in the engineer mends it by themselves, each time in a pull request of its own: twice at most, and no further when it fails in the very same way again. Then it is yours, and the card says so. **Request revision** is filled in with what failed and where, and lets them go on. A run that is started again at the provider counts, too |
 | *Not what was verified* | Somebody pushed to the branch, or it goes onto another: put it back, or ask for a revision |
 | *Nothing was accepted: … could not be read just now* | The provider did not answer. Accept again when it does; what is known is still shown, and since when |
 | *They could not be read since: …*, and it is your move | It does not pass by itself: the sign-in the company's work uses ended or may not read there, or the repository is another one now or was archived. Put that right (Settings → Connectors, Company settings → Repositories), then **Read them now** |

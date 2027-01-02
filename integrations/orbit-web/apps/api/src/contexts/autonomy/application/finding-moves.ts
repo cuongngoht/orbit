@@ -96,7 +96,8 @@ export class FindingMoves {
   takeUp(actor: Actor, id: string, body: unknown, expected: number): Promise<AutonomyOccurrenceDetail> {
     accepted(checkNothing(body));
     return this.move(actor, "take_up", id, expected, async ({ since, o }) => {
-      if (o.putOff === null) throw conflictWith("invalid_transition", "Nobody put this off: it goes on by itself.");
+      // (What waits for a person's word goes on with it, as well as what they put off.)
+      if (o.putOff === null && o.failure !== "HUMAN_DECISION") throw conflictWith("invalid_transition", "Nobody put this off: it goes on by itself.");
       await this.findings.takeUp(since, o);
       return "looked at now";
     });

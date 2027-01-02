@@ -2,7 +2,7 @@
 // permanent engineer setup and lifecycle, frozen requirements, owner-authorized transfers, project bindings,
 // delivery targets, checkpoints, evidence, verification receipts, and capability development.
 import { isRuntimeKind, RUNTIME_KINDS, type RuntimeKind } from "./ai-connections.js";
-import { requiredWorkflowsOf, type FactoryChecksReview, type FactoryDeliveryStepView, type FactoryNextView, type ProjectRequiredWorkflow } from "./factory-checks.js";
+import { requiredWorkflowsOf, type FactoryChecksReview, type FactoryDeliveryStepView, type FactoryNextView, type FactoryRepairsView, type ProjectRequiredWorkflow } from "./factory-checks.js";
 import { checkResourceProfile, type ResourceProfile, type SandboxState } from "./resources.js";
 import { isBranchName, type Checked } from "./validate.js";
 import { isWorkforceId, type AppointmentState, type Deliverable, type Department, type Employment, type ExpectedAssignee } from "./workforce.js";
@@ -534,6 +534,8 @@ export interface FactoryDeliveryReviewView {
   testEvidence: FactoryTestEvidenceSummary;
   pullRequest: FactoryPullRequestReview;
   checks: FactoryChecksReview;
+  // How often it was mended for its checks (null: none of its pull requests is without having passed them).
+  repairs: FactoryRepairsView | null;
   // What keeps it from being what its delivery target says, in words (none: it is, as far as anything out there says).
   short: string[];
   // Where each step of it stands, in the order they are taken; and whose move is next.
@@ -970,6 +972,58 @@ export function checkFactoryRequirementDraft(body: unknown): Checked<FactoryRequ
     deliverables,
     projectBindingId: projectBindingId as string | null,
   }));
+}
+
+// ---- a requirement an employee prepared (0.9.1, ADR 0069) -------------------------------------------------------------------
+
+// The file of a result that says what is to be changed, as a requirement. It is a proposal and nothing more: the account's
+// owner drafts a requirement from the result they accepted, and accepting and transferring that are theirs as for any other.
+// It says what is to be built and how that is shown -- never where, by whom, or on whose word.
+export const PREPARED_REQUIREMENT = "requirement.json";
+export type PreparedRequirement = Pick<
+  FactoryRequirementDraftRequest,
+  "objective" | "functionalRequirements" | "nonFunctionalRequirements" | "acceptanceCriteria" | "constraints" | "exclusions" | "risks"
+>;
+const PREPARED_FIELDS: readonly (keyof PreparedRequirement)[] = ["objective", "functionalRequirements", "nonFunctionalRequirements", "acceptanceCriteria", "constraints", "exclusions", "risks"];
+// What the Factory hands in for one: nobody who prepares it has to say.
+export const PREPARED_DELIVERABLES: readonly Deliverable[] = [{ name: "report.md", required: true }];
+
+// What it has to look like, for whoever writes one.
+export const PREPARED_REQUIREMENT_FORM = `${PREPARED_REQUIREMENT} says what is to be changed as a requirement of the Software Factory's, for the owner to look at: it starts nothing. It is one JSON object with these fields and no others: "objective" (text: what is wrong or wanted, and what is to be true afterwards), "acceptanceCriteria" (1 to 50 of {"id": "AC-1", "description": "..."}, each of which a test can show), and -- each a list of short lines, left out where there is nothing to say -- "functionalRequirements", "nonFunctionalRequirements", "constraints", "exclusions" and "risks".`;
+
+export function checkPreparedRequirement(v: unknown): Checked<PreparedRequirement> {
+  if (!isRecord(v)) return { ok: false, errors: ["it is not one JSON object"] };
+  const wrong = Object.keys(v).filter((k) => !(PREPARED_FIELDS as readonly string[]).includes(k)).map((k) => `${k} is not one of its fields`);
+  const own = Object.fromEntries(PREPARED_FIELDS.flatMap((k) => (v[k] === undefined ? [] : [[k, v[k]]])));
+  const r = checkFactoryRequirementDraft({ ...own, sourceKind: "direct", deliverables: PREPARED_DELIVERABLES });
+  const errors = [...wrong, ...(r.ok ? [] : r.errors)];
+  if (!r.ok || errors.length > 0) return { ok: false, errors };
+  return { ok: true, value: Object.fromEntries(PREPARED_FIELDS.map((k) => [k, r.value[k]])) as unknown as PreparedRequirement };
+}
+
+// The same, as it stands in the file.
+export function readPreparedRequirement(file: string): Checked<PreparedRequirement> {
+  try {
+    return checkPreparedRequirement(JSON.parse(file.replace(/^\uFEFF/, "")));
+  } catch {
+    return { ok: false, errors: ["it is not valid JSON"] };
+  }
+}
+
+// POST /api/factory/requirements/from-result -- the draft of a requirement, as the accepted result of a mission prepared it.
+// (`projectBindingId`: the project it is for; left out: the one project that holds every repository the work was given.)
+export interface DraftFromResultRequest {
+  missionId: string;
+  projectBindingId?: string | null;
+}
+
+export function checkDraftFromResult(body: unknown): Checked<DraftFromResultRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["missionId", "projectBindingId"]);
+  const { missionId, projectBindingId } = body;
+  if (!isWorkforceId(missionId)) errors.push("missionId is the id of the mission whose result it is");
+  if (projectBindingId !== undefined && projectBindingId !== null && !isWorkforceId(projectBindingId)) errors.push("projectBindingId must be a UUID or null");
+  return checked(errors, () => ({ missionId: missionId as string, ...(projectBindingId === undefined ? {} : { projectBindingId: projectBindingId as string | null }) }));
 }
 
 export function checkFactoryAcceptRequirement(body: unknown): Checked<FactoryAcceptRequirementRequest> {

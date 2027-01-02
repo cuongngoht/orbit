@@ -77,6 +77,14 @@ flowchart LR
   What a lead *may* do with any of it is as it was.
 - **When somebody moves, is appointed, or is no longer (0.9.1)**, every attempt of the company that runs is checked again at
   once (`AccessWatch`), not at its next minute: what one reads may have come from another.
+- **Why a run failed (0.9.1)** is asked in one place (`automation/infrastructure/run-failures.ts`): the jobs and steps of a check, a
+  workflow or a build that failed, what they said, and a mark that two failures have in common when they are one. Three ask it: the
+  employees' tools `github_checks` and `azure_devops_checks`, a responsibility that is about to look into one, and the Factory for the
+  checks of its deliveries. It only reads, and never with a transaction open.
+- **A requirement from a result (0.9.1)**: an employee may hand in `requirement.json`, and `POST
+  /api/factory/requirements/from-result {missionId, projectBindingId?}` has its owner draft one requirement from a result they
+  accepted ([how](0.9.1-architecture.md#technical-work-and-the-software-factory)). Accepting it and giving it to the Factory are
+  acts of their own, as before.
 - **Pure rules of Work** (`contexts/work/domain/`): `authority.ts` (whom a lead may give work to: its appointment in force
   and its grants), `target.ts` (who a mission goes to), `team.ts` (a plan's rules, `leadNext`: review, answer or wait),
   `data-authorization.ts` (what one attempt may read), `assignment.ts` (the state machine). Workforce keeps

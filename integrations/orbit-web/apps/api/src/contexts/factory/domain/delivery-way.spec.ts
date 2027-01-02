@@ -30,10 +30,10 @@ const pull = (over: Partial<FactoryPullRequestReview> = {}): FactoryPullRequestR
   earlier: [],
   ...over,
 });
-const one = (over: Partial<FactoryCheckView> = {}): FactoryCheckView => ({ provider: "github_actions", workflowId: "7", name: "ci", path: ".github/workflows/ci.yml", state: "passed", said: "success", url: "https://github.com/acme/app/actions/runs/1", runNumber: 12, attempt: 1, startedBy: "push", tested: "head", testedCommit: HEAD, why: null, at: null, ...over });
+const one = (over: Partial<FactoryCheckView> = {}): FactoryCheckView => ({ provider: "github_actions", workflowId: "7", name: "ci", path: ".github/workflows/ci.yml", state: "passed", said: "success", url: "https://github.com/acme/app/actions/runs/1", runNumber: 12, attempt: 1, startedBy: "push", tested: "head", testedCommit: HEAD, why: null, failed: null, at: null, ...over });
 const AT = "2026-06-01T08:06:00.000Z";
 const checks = (over: Partial<FactoryChecksReview> = {}): FactoryChecksReview => ({ status: "passed", commit: HEAD, required: [one()], why: null, readAt: AT, problem: null, nextAt: AT, ...over });
-const way = (over: Partial<WayOf> = {}): WayOf => ({ deliveryTarget: "PR_VERIFIED", accepted: false, over: false, handedIn: false, verdict: "PASS", pullRequest: pull(), checks: checks(), release: "not_needed", publication: null, ...over });
+const way = (over: Partial<WayOf> = {}): WayOf => ({ deliveryTarget: "PR_VERIFIED", accepted: false, over: false, handedIn: false, verdict: "PASS", pullRequest: pull(), checks: checks(), spent: false, release: "not_needed", publication: null, ...over });
 const states = (w: WayOf): string => stepsOf(w).map((s) => `${s.step}:${s.state}`).join(" ");
 const next = (over: Partial<WayOf>): string => Object.values(nextOf(way(over))).join(" ");
 
@@ -79,6 +79,9 @@ describe("whose move is next", () => {
       [{ pullRequest: NOT_OPENED, checks: NO_CHECKS }, "propose"],
       [{ pullRequest: pull({ status: "outdated" }), checks: NO_CHECKS }, "propose"],
       [{ checks: checks({ status: "failed" }) }, "mend"],
+      // (It is not mended any further by itself: what there is to do is to say so.)
+      [{ checks: checks({ status: "failed" }), spent: true }, "hand_in"],
+      [{ pullRequest: NOT_OPENED, checks: NO_CHECKS, spent: true }, "hand_in"],
       [{ checks: checks({ status: "failed", problem: { why: "Orbit Web is not signed in to GitHub", passes: false } }) }, "mend"],
     ];
     for (const [over, move] of short) assert.deepEqual([next(over), next({ ...over, handedIn: true })], [`engineer ${move}`, "you revise"], move);

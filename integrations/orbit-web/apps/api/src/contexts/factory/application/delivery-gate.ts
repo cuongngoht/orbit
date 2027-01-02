@@ -16,7 +16,7 @@ import { AuditService } from "../../../modules/governance/audit.service.js";
 import type { Actor } from "../../shared/application/commands.js";
 import type { FactoryAcceptance, FactoryGateEvaluation, FactoryHandoffEnrichment, FactoryLook, FactoryRefusal, FactoryVerificationGate } from "../../work/application/factory-verification-gate.port.js";
 import { acceptedAs, enrichFactoryHandoffSummary, formatFactoryDecisionReason, pullRequestLabel } from "../domain/delivery-review.js";
-import { checksInWords } from "../domain/delivery-way.js";
+import { checksInWords, failuresInWords } from "../domain/delivery-way.js";
 import { sentence } from "../domain/pull-request.js";
 import type { VerificationGateResult } from "../domain/workflow.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
@@ -84,16 +84,22 @@ const runsOf = (c: FactoryChecksReview): string => c.required.map((r) => `${r.pr
 
 const AGAIN = "github_create_pull_request (or azure_devops_create_pull_request) with repositoryLeaf";
 const REPORT = "pass diagnostic_only: true to hand in a diagnostic report";
+// Where it is not mended any further before its owner has a word (repairs.ts): what its engineer does then.
+export const NO_FURTHER = "Hand in a diagnostic report (submit_handoff with diagnostic_only: true) that says what was tried, what still goes wrong and what you would do about it. The work goes on once its owner sends it back.";
 
 function notToBeHandedIn(d: FactoryDeliveryReviewView): Pick<FactoryHandoffEnrichment, "refusal" | "lacks"> {
   const details = { orderId: d.orderId };
   const pull = lacksPullRequest(d);
-  if (pull !== null) return { refusal: refusal("factory_pr_required", `Software Factory hand-in refused: ${pull}`, details), lacks: "pull_request" };
+  const spent = d.repairs?.over ?? null;
+  const noFurther = (why: string): FactoryRefusal => refusal("factory_repairs_spent", `Software Factory hand-in refused: ${why} No other pull request is proposed for this work by itself: ${spent}. ${NO_FURTHER}`, details);
+  if (pull !== null) return { refusal: spent === null ? refusal("factory_pr_required", `Software Factory hand-in refused: ${pull}`, details) : noFurther(`The change that is verified now has no pull request.`), lacks: "pull_request" };
   if (d.checks.status !== "failed") return { refusal: null, lacks: null };
   const where = d.checks.required.flatMap((c) => (c.state === "failed" && c.url !== null ? [c.url] : [])).join(", ");
-  const why = `${checksInWords(d.checks)} on ${(d.checks.commit ?? "").slice(0, 12)} (${where})`;
+  const failed = failuresInWords(d.checks);
+  const why = `${checksInWords(d.checks)} on ${(d.checks.commit ?? "").slice(0, 12)} (${where}).${failed === null ? "" : ` What went wrong: ${failed}.`}`;
+  if (spent !== null) return { refusal: noFurther(why), lacks: "required_checks" };
   return {
-    refusal: refusal("factory_checks_failed", `Software Factory hand-in refused: ${why}. Find out why in your clone, mend it there, run factory_verify_candidate on the new commit, and call ${AGAIN} to propose it on a branch of its own; or ${REPORT}.`, details),
+    refusal: refusal("factory_checks_failed", `Software Factory hand-in refused: ${why} Find out why in your clone, mend it there, run factory_verify_candidate on the new commit, and call ${AGAIN} to propose it on a branch of its own; or ${REPORT}.`, details),
     lacks: "required_checks",
   };
 }

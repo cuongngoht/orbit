@@ -1,6 +1,7 @@
 // WHAT OF AN EMPLOYEE'S GOES FIRST (Orbit Web 0.9.1, ADR 0069). Before it begins anything by itself, an employee looks at
 // what it has in hand already: what it can go on with NOW goes first, and what only waits for somebody holds nothing back.
 // One order of steps, the same for a CEO, a manager and everybody else; what it found by itself is the last of it.
+import type { AutonomyChainView } from "./autonomy-chain.js";
 import type { AutonomyStandingView } from "./autonomy.js";
 import type { AutonomyDecisionView, AutonomyOccurrenceView } from "./occurrences.js";
 import { todayInstant } from "./today.js";
@@ -86,6 +87,8 @@ export interface AutonomyOccurrenceDetail {
   occurrence: AutonomyOccurrenceView;
   // Where it stands among what its employee has to do (null: it is settled, or a person had it run).
   queued: QueuedFindingView | null;
+  // What came of it, and how far that is.
+  chain: AutonomyChainView;
   decisions: AutonomyDecisionView[];
 }
 

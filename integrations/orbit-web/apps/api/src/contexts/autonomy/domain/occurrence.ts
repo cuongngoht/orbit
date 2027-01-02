@@ -13,6 +13,7 @@
 // hand may move it on. Having it in hand ends by itself (`dueAt`), so whoever did not come back blocks nobody.
 import { isSettledOccurrence, type AutonomyOccurrenceState, type FailureClass, type WorkDecision } from "@orbit-web/contracts";
 import { conflictWith } from "../../shared/domain.js";
+import { TIME } from "./time-findings.js";
 
 export type OccurrenceFacts = Record<string, string | number | boolean | null | string[]>;
 
@@ -86,6 +87,9 @@ export interface Occurrence extends Found {
 // A person had it run once: nothing was found, and the yes it rests on may be to this one piece of work alone.
 export const BY_HAND = "manual";
 export const isByHand = (o: Pick<Found, "what">): boolean => o.what === BY_HAND;
+// Whether it is about the one thing that was found (and not about whatever there is when its time comes, or a person has it
+// run).
+export const isOneThing = (o: Pick<Found, "what">): boolean => o.what !== TIME && !isByHand(o);
 
 export type Mover = "sweep" | "person" | "system";
 type Shown = "reason" | "due" | "hand" | "failure" | "authorization" | "approval" | "mission";

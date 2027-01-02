@@ -12,6 +12,7 @@
 //   PATCH  /api/factory/bindings/:id                   Update project binding (If-Match)
 //   GET    /api/factory/requirements                   List frozen requirements
 //   POST   /api/factory/requirements                   Draft requirement (direct or CEO research-backed)
+//   POST   /api/factory/requirements/from-result       Draft the requirement an accepted result prepared (requirement.json)
 //   GET    /api/factory/requirements/:id               Get requirement and current revision
 //   POST   /api/factory/requirements/:id/revisions     Create new immutable revision (If-Match)
 //   POST   /api/factory/requirements/:id/accept        Accept exact revision & digest (If-Match, zero missions created)
@@ -73,6 +74,7 @@ import { FactoryMetricsService } from "../application/factory-metrics.service.js
 import { FactoryOrchestratorService } from "../application/factory-orchestrator.service.js";
 import { FactoryProvisioningService } from "../application/factory-provisioning.service.js";
 import { FactoryRequirementsService } from "../application/factory-requirements.service.js";
+import { PreparedRequirements } from "../application/prepared-requirements.service.js";
 import { FactoryVerifierService } from "../application/factory-verifier.service.js";
 import { PullRequestsService } from "../application/pull-requests.service.js";
 import { ReleasePipelineService } from "../application/release-pipeline.service.js";
@@ -84,6 +86,7 @@ export class FactoryController {
   constructor(
     @Inject(FactoryProvisioningService) private readonly provisioning: FactoryProvisioningService,
     @Inject(FactoryRequirementsService) private readonly requirements: FactoryRequirementsService,
+    @Inject(PreparedRequirements) private readonly prepared: PreparedRequirements,
     @Inject(EngineToolsService) private readonly engineTools: EngineToolsService,
     @Inject(FactoryOrchestratorService) private readonly orchestrator: FactoryOrchestratorService,
     @Inject(FactoryVerifierService) private readonly verifier: FactoryVerifierService,
@@ -172,6 +175,12 @@ export class FactoryController {
   @HttpCode(HttpStatus.CREATED)
   draftRequirement(@Body() body: unknown): Promise<FactoryRequirementView> {
     return this.requirements.draftRequirement(ownerActor(), body);
+  }
+
+  @Post("requirements/from-result")
+  @HttpCode(HttpStatus.CREATED)
+  draftFromResult(@Body() body: unknown): Promise<FactoryRequirementView> {
+    return this.prepared.draft(ownerActor(), body);
   }
 
   @Get("requirements/:id")

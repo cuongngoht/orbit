@@ -12,8 +12,9 @@ export class ResultsReader {
 
   // The hand-in of that revision, or the newest there was when mission `missionId` was made: what comes later is not what it
   // began about. In the order asked; one of which nothing was handed in is not there.
-  async of(orbitId: string, missionId: string, asked: readonly { n: number; assignmentId: string; revision: number | null }[]): Promise<HandedIn[]> {
+  async of(orbitId: string, missionId: string, asked: readonly { n: number; assignmentId: string; revision: number | null; before: boolean }[]): Promise<HandedIn[]> {
     if (asked.length === 0) return [];
+    const before = new Set(asked.flatMap((a) => (a.before ? [a.n] : [])));
     const rows = await this.db.query(
       `SELECT x.n, h.id, h.assignment_id, h.revision, h.digest, h.summary, h.status, m.title, e.name AS employee, m.confined IS NOT NULL AS confined, d.system_kind IS NOT NULL AS factory,
               EXISTS (SELECT 1 FROM records.documents r WHERE r.account_id = h.account_id AND r.handoff_id = h.id AND r.classification = 'restricted') AS restricted,
@@ -30,7 +31,7 @@ export class ResultsReader {
       [orbitId, asked.map((a) => a.assignmentId), asked.map((a) => a.revision), missionId, asked.map((a) => a.n)],
     );
     return rows.map((r) => ({
-      n: Number(r.n), handoffId: s(r.id), assignmentId: s(r.assignment_id), revision: Number(r.revision), digest: s(r.digest), summary: s(r.summary), title: s(r.title), employee: s(r.employee), accepted: r.status === "accepted",
+      n: Number(r.n), before: before.has(Number(r.n)), handoffId: s(r.id), assignmentId: s(r.assignment_id), revision: Number(r.revision), digest: s(r.digest), summary: s(r.summary), title: s(r.title), employee: s(r.employee), accepted: r.status === "accepted",
       kept: r.confined === true ? "confined" : r.restricted === true ? "restricted" : r.factory === true ? "factory" : null,
       files: (r.files as { name: unknown; sha256: unknown; size: unknown }[]).map((f) => ({ name: s(f.name), sha256: s(f.sha256), size: Number(f.size) })),
     }));

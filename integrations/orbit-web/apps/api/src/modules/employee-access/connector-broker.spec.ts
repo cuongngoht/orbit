@@ -14,6 +14,8 @@ import type { ApprovalService } from "../governance/approvals.service.js";
 import type { PolicyService } from "../governance/policy.service.js";
 import { ConnectorBroker } from "./connector-broker.js";
 import { ConnectorWrites } from "./connector-writes.js";
+import type { RunFailures } from "../../contexts/automation/infrastructure/run-failures.js";
+import { ProviderError } from "../../infra/providers/transport.js";
 import type { AccessMap, EffectiveAccessService } from "./effective-access.service.js";
 
 interface Held {
@@ -57,7 +59,10 @@ function accessOf(held: readonly Held[]): EffectiveAccessService {
 const FIBER: Held = { id: "11111111-1111-4111-8111-111111111111", source: "azure", owner: "Fabrikam", project: "Fiber", name: "Web", mode: "READ_WRITE" };
 const TOOLKIT: Held = { id: "22222222-2222-4222-8222-222222222222", source: "github", owner: "octo", name: "toolkit", mode: "READ_WRITE" };
 
-function brokerWith(deny: string, held: readonly Held[] = [FIBER]) {
+// What ran is asked of nobody, unless a test says what there is.
+const NOTHING_RAN = {} as unknown as RunFailures;
+
+function brokerWith(deny: string, held: readonly Held[] = [FIBER], ran = NOTHING_RAN) {
   const runs: string[][] = [];
   const proposed: unknown[] = [];
   const decided: string[] = [];
@@ -65,7 +70,7 @@ function brokerWith(deny: string, held: readonly Held[] = [FIBER]) {
   const process = { run: async (_file: string, args: string[]) => (runs.push(args), { code: 0, signal: null, stdout: JSON.stringify({ fields: { "System.TeamProject": "Fiber" } }), stderr: "", timedOut: false, truncated: false, spawnError: null }) } as unknown as ProcessPort;
   const policy = { decide: async (_ctx: unknown, ask: { action: string }) => (decided.push(ask.action), { verdict: ask.action === deny ? "deny" : "allow", reasonCodes: ["RULE_MATCHED"], decisionId: "dec-1" }) } as unknown as PolicyService;
   const writes = { propose: async (_ctx: unknown, w: unknown) => (proposed.push(w), { text: "asked", isError: false }) } as unknown as ConnectorWrites;
-  return { broker: new ConnectorBroker(config, process, accessOf(held), policy, writes), runs, proposed, decided };
+  return { broker: new ConnectorBroker(config, process, accessOf(held), policy, writes, ran), runs, proposed, decided };
 }
 
 const COMMENT = { url: "https://dev.azure.com/Fabrikam/Fiber/_workitems/edit/42", text: "PDF export is in the summary." };
@@ -146,6 +151,62 @@ test("a read refused for its arguments asked nothing, and nothing is told as use
   assert.deepEqual([query.uses, item.uses], [undefined, undefined]);
 });
 
+// ---- what ran (0.9.1) ----------------------------------------------------------------------------------------------------------
+
+const FAILED = [{ job: "test", step: "Run npm test", says: ["✖ rounds to cents"], end: ["line 1", "##[error]Process completed with exit code 1."] }];
+const call = (broker: ConnectorBroker, name: string, args: Record<string, unknown>) => broker.call({} as GovernanceContext, "acct", "emp", name, args);
+
+test("the checks of a commit are told as they came to: what passed, and of what failed the step, its words and the end of its log", async () => {
+  const at: unknown[] = [];
+  const ran = {
+    checksAt: async (r: unknown, ref: string) => (at.push([r, ref]), [{ id: 1, name: "lint", status: "completed", conclusion: "success", by: "github-actions", url: null, says: null }, { id: 2, name: "test", status: "completed", conclusion: "failure", by: "github-actions", url: "https://github.com/octo/toolkit/actions/runs/8/job/2", says: null }]),
+    ofCheck: async (_r: unknown, c: { id: number }) => (at.push(c.id), FAILED),
+  } as unknown as RunFailures;
+  const { broker, decided } = brokerWith("none", [{ ...TOOLKIT, mode: "READ_ONLY" }], ran);
+  const a = await call(broker, "github_checks", { repository: "octo/toolkit", ref: "a".repeat(40) });
+  assert.deepEqual([a.isError, a.uses, decided], [false, [`repository:${TOOLKIT.id}`], ["tool.connector"]], a.text);
+  assert.match(a.text, /lint: success\ntest: failure \(https:\/\/github\.com\/octo\/toolkit\/actions\/runs\/8\/job\/2\)\n {2}test › Run npm test\n {4}! ✖ rounds to cents\n {4}the end of its log:\n {6}line 1\n/);
+  assert.deepEqual(at, [[{ owner: "octo", name: "toolkit" }, "a".repeat(40)], 2], "only what failed is asked why");
+  await call(broker, "github_checks", { repository: "octo/toolkit" });
+  assert.deepEqual(at[2], [{ owner: "octo", name: "toolkit" }, "main"], "the default branch, when none is named");
+});
+
+test("nothing is said of what ran at a branch its employee may not read, nor in a repository nobody registered", async () => {
+  const { broker } = brokerWith("none", [{ ...TOOLKIT, mode: "READ_ONLY", branches: ["release/*"] }]);
+  for (const ref of [undefined, "main", "b".repeat(40)]) {
+    const a = await call(broker, "github_checks", { repository: "octo/toolkit", ...(ref === undefined ? {} : { ref }) });
+    assert.deepEqual([a.isError, a.uses], [true, undefined], a.text);
+    assert.match(a.text, /You may not read/);
+  }
+  assert.match((await call(broker, "github_checks", { repository: "octo/secret" })).text, /not a repository the company registered/);
+});
+
+test("a run of Azure Pipelines is told only of a repository its employee may read, whatever else its project holds", async () => {
+  const [web, secret] = ["278d5cd2-584d-4b63-824a-2ba458937249", "378d5cd2-584d-4b63-824a-2ba458937249"];
+  const build = (repositoryId: string, ref = "refs/heads/main") => ({ id: 501, pipelineId: 11, pipelineName: "Web", repositoryId, reason: "individualCI", status: "completed", result: "failed", ref, commit: "c".repeat(40) });
+  const of = (b: unknown, held: Partial<Held> = {}) => brokerWith("none", [{ ...FIBER, mode: "READ_ONLY", ...held }], { build: async () => b, ofBuild: async () => FAILED, newestOn: async (at: { repositoryId: string; branch: string }) => [build(at.repositoryId, `refs/heads/${at.branch}`)] } as unknown as RunFailures).broker;
+  const url = "https://dev.azure.com/Fabrikam/Fiber/_build/results?buildId=501";
+  const access = { name: web };
+  const told = await call(of(build(web), access), "azure_devops_checks", { url });
+  assert.deepEqual([told.isError, told.uses], [false, [`repository:${FIBER.id}`]], told.text);
+  assert.match(told.text, /Web: failed \(run 501, refs\/heads\/main at c{40}, started by individualCI\)\n {2}test › Run npm test/);
+  for (const [b, why] of [[build(secret), /not one of a repository of Fabrikam\/Fiber you may read/], [null, /not one of a repository/]] as const) {
+    const a = await call(of(b, access), "azure_devops_checks", { url });
+    assert.deepEqual([a.isError, why.test(a.text), a.text.includes("npm test")], [true, true, false], a.text);
+  }
+  const elsewhere = await call(of(build(web, "refs/pull/7/merge"), { ...access, branches: ["main"] }), "azure_devops_checks", { url });
+  assert.match(elsewhere.text, /You may not read refs\/pull\/7\/merge/);
+  const newest = await call(of(null, access), "azure_devops_checks", { organization: "Fabrikam", project: "Fiber", repository: web, branch: "feat/x" });
+  assert.match(newest.text, /Web: failed \(run 501, refs\/heads\/feat\/x/);
+  assert.match((await call(of(null), "azure_devops_checks", { url: "https://dev.azure.com/Fabrikam/Fiber/_workitems/edit/1" })).text, /must be that of a run/);
+});
+
+test("what its provider refuses is an answer, without a word of its sign-in", async () => {
+  const ran = { checksAt: () => Promise.reject(new ProviderError("github", "GitHub asks to wait before the next request", { problem: "rate_limited" })) } as unknown as RunFailures;
+  const a = await call(brokerWith("none", [TOOLKIT], ran).broker, "github_checks", { repository: "octo/toolkit" });
+  assert.deepEqual([a.isError, a.text, a.uses], [true, "GitHub asks to wait before the next request", [`repository:${TOOLKIT.id}`]]);
+});
+
 // The real proposer behind the broker: a write the policy denies, or one a person is asked to approve first, or one
 // refused for its text, asks nothing of the connector -- only a write made now does.
 function writingBroker(write: "allow" | "deny" | "require_approval") {
@@ -154,7 +215,7 @@ function writingBroker(write: "allow" | "deny" | "require_approval") {
   const process = { run: async (_file: string, args: string[]) => (runs.push(args), { code: 0, signal: null, stdout: "{}", stderr: "", timedOut: false, truncated: false, spawnError: null }) } as unknown as ProcessPort;
   const policy = { decide: async (_ctx: unknown, ask: { action: string }) => ({ verdict: ask.action === "connector.write" ? write : "allow", reasonCodes: ["RULE_MATCHED"], decisionId: "dec-w", fingerprint: "fp-w" }) } as unknown as PolicyService;
   const approvals = { request: async () => ({ id: "apr-1" }) } as unknown as ApprovalService;
-  return { broker: new ConnectorBroker(config, process, accessOf([TOOLKIT]), policy, new ConnectorWrites(config, process, policy, approvals)), runs };
+  return { broker: new ConnectorBroker(config, process, accessOf([TOOLKIT]), policy, new ConnectorWrites(config, process, policy, approvals), NOTHING_RAN), runs };
 }
 
 const ctxOf = { principal: { kind: "person" } } as unknown as GovernanceContext;

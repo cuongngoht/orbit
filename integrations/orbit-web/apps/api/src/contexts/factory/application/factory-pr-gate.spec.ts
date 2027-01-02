@@ -100,7 +100,7 @@ class Connector {
       },
     } as unknown as GitGateway;
     const provider = { run: async () => ({ ...ANSWERED, stdout: JSON.stringify({ number: 12, html_url: "https://github.com/octo/Coffee/pull/12" }) }) } as unknown as ProcessPort;
-    this.broker = new ConnectorBroker(config, provider, access, policy, new ConnectorWrites(config, provider, policy, approvals, sources, git, null, access), this.slot);
+    this.broker = new ConnectorBroker(config, provider, access, policy, new ConnectorWrites(config, provider, policy, approvals, sources, git, null, access), {} as never, this.slot);
   }
 
   // `theirs`: what the Factory answers for a pull request of its own (null: it is none of its).

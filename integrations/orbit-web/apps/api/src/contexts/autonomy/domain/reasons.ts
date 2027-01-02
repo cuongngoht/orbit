@@ -64,6 +64,7 @@ export const REASONS = {
   no_grant: "Nobody has said yes to what its responsibility says now.",
   not_ready: "Something it needs is not there.",
   policy_denies: "The account's policy does not let it begin.",
+  same_failure: "It still fails just the same after everything that was done about it: nothing more is begun on it by itself.",
   not_read: "Its employee's AI could not be asked what it is.",
   not_understood: "What its employee's AI said of it cannot be used.",
   went_wrong: "Something went wrong in Orbit Web while it was looked at.",

@@ -248,6 +248,7 @@ import { FactoryPrGateAdapter } from "./factory/application/factory-pr-gate.adap
 import { FactoryTransferredRecordsAdapter } from "./factory/application/factory-transferred-records.adapter.js";
 import { FactoryProvisioningService } from "./factory/application/factory-provisioning.service.js";
 import { FactoryRequirementsService, FACTORY_TRANSFER_FAULT } from "./factory/application/factory-requirements.service.js";
+import { PreparedRequirements } from "./factory/application/prepared-requirements.service.js";
 import { CheckNotes } from "./factory/application/check-notes.service.js";
 import { DeliveryChecks } from "./factory/application/delivery-checks.service.js";
 import { DeliveryGate } from "./factory/application/delivery-gate.js";
@@ -269,6 +270,7 @@ import { CheckHosts } from "./factory/infrastructure/check.hosts.js";
 import { DeliveryChecksRepository } from "./factory/infrastructure/delivery-checks.repository.js";
 import { EffectsRepository } from "./factory/infrastructure/effects.repository.js";
 import { FactoryRepository } from "./factory/infrastructure/factory.repository.js";
+import { PreparedRequirementsReader } from "./factory/infrastructure/prepared-requirements.reader.js";
 import { ProviderEffectDriver } from "./factory/infrastructure/provider-effect.driver.js";
 import { PullRequestHosts } from "./factory/infrastructure/pull-request.hosts.js";
 import { FactoryController } from "./factory/presentation/factory.controller.js";
@@ -280,6 +282,7 @@ import { CompanyUse } from "./autonomy/application/company-use.js";
 import { EmployeeAutonomyService } from "./autonomy/application/employee-autonomy.service.js";
 import { EmployeePolicy } from "./autonomy/application/employee-policy.js";
 import { Duties } from "./autonomy/application/duties.js";
+import { Failures } from "./autonomy/application/failures.js";
 import { FoundResults } from "./autonomy/application/found-results.js";
 import { Leads } from "./autonomy/application/leads.js";
 import { AutonomyEmployment } from "./autonomy/application/employment.consumer.js";
@@ -298,6 +301,7 @@ import { OwnRoom } from "./autonomy/application/own-room.js";
 import { OwnWork } from "./autonomy/application/own-work.js";
 import { Places } from "./autonomy/application/places.js";
 import { ProviderEvents } from "./autonomy/application/provider-events.js";
+import { Chains } from "./autonomy/application/chains.js";
 import { AutonomyQueues } from "./autonomy/application/queue.js";
 import { ReadingRunner } from "./autonomy/application/reading-runner.js";
 import { ResponsibilitiesService } from "./autonomy/application/responsibilities.service.js";
@@ -315,6 +319,7 @@ import { WORK_SOURCES, type WorkSource } from "./autonomy/application/work-sourc
 import { WorkStarts } from "./autonomy/application/work-starts.js";
 import { AutonomyReader } from "./autonomy/infrastructure/autonomy.reader.js";
 import { InHandReader } from "./autonomy/infrastructure/in-hand.reader.js";
+import { ChainReader } from "./autonomy/infrastructure/chain.reader.js";
 import { ClaimsRepository } from "./autonomy/infrastructure/claims.repository.js";
 import { CompanySettingsRepository } from "./autonomy/infrastructure/company-settings.repository.js";
 import { ExistingWorkReader } from "./autonomy/infrastructure/existing-work.reader.js";
@@ -344,6 +349,7 @@ import { ReviewOutlookService } from "./pull-reviews/application/review-outlook.
 import { ReviewRulesService } from "./pull-reviews/application/review-rules.service.js";
 import { ReviewSnapshots } from "./pull-reviews/application/review-snapshots.js";
 import { ReviewStarts } from "./pull-reviews/application/review-starts.js";
+import { ReviewsToCome } from "./pull-reviews/application/reviews-to-come.js";
 import { PullReviewsService } from "./pull-reviews/application/pull-reviews.service.js";
 import { ChangeGit } from "./pull-reviews/infrastructure/change-git.js";
 import { ReviewFiles } from "./pull-reviews/infrastructure/review-files.js";
@@ -355,13 +361,8 @@ import { StandingReader } from "./activity/infrastructure/standing.reader.js";
 import { ActivityController } from "./activity/presentation/activity.controller.js";
 import { ReviewRequestReader } from "./today/infrastructure/review-requests.reader.js";
 import { CONFINED_WORK } from "./work/application/confined-work.port.js";
-import { AzTransport } from "../infra/providers/az.transport.js";
-import { AzureChecksApi } from "../infra/providers/azure-checks.api.js";
-import { AzureDevOpsApi } from "../infra/providers/azure-devops.api.js";
-import { GhTransport } from "../infra/providers/gh.transport.js";
-import { GitHubApi } from "../infra/providers/github.api.js";
-import { GitHubChecksApi } from "../infra/providers/github-checks.api.js";
 import { ProviderProfiles } from "../infra/providers/profiles.js";
+import { ProvidersModule } from "../infra/providers/providers.module.js";
 import { TodayBoardService } from "./today/application/board.service.js";
 import { TodayBriefingMaker } from "./today/application/briefing-maker.js";
 import { TodayBriefingsService } from "./today/application/briefings.service.js";
@@ -691,6 +692,7 @@ const PROVIDERS: Provider[] = [
   Standings,
   Looking,
   ExistingWork,
+  Failures,
   Judging,
   FindingText,
   Asking,
@@ -700,6 +702,8 @@ const PROVIDERS: Provider[] = [
   CompanyAutonomyService,
   Room,
   Turns,
+  ChainReader,
+  Chains,
   AutonomyQueues,
   FindingMoves,
   AutonomyEngine,
@@ -748,15 +752,11 @@ const PROVIDERS: Provider[] = [
   FactoryMetricsService,
   FactoryProvisioningService,
   FactoryRequirementsService,
+  PreparedRequirementsReader,
+  PreparedRequirements,
   { provide: FACTORY_TRANSFER_FAULT, useValue: null },
-  // the providers' own APIs (0.9.0, ADR 0067), asked with the sign-in each request names: through their CLIs, and
-  // Microsoft Graph, which has none for this, with the token Today's Teams accounts give it.
-  GhTransport,
-  AzTransport,
-  GitHubApi,
-  GitHubChecksApi,
-  AzureDevOpsApi,
-  AzureChecksApi,
+  // Microsoft Graph (0.9.0, ADR 0067), which has no CLI for this, asked with the token Today's Teams accounts give it
+  // (GitHub and Azure DevOps: ProvidersModule).
   ProviderProfiles,
   { provide: GRAPH_TOKENS, useExisting: TeamsAccess },
   GraphTransport,
@@ -828,6 +828,7 @@ const PROVIDERS: Provider[] = [
   { provide: CONFINED_WORK, useExisting: ReviewStanding },
   GitRoom,
   ReviewStarts,
+  ReviewsToCome,
   ReviewEndings,
   ReviewSnapshots,
   ReviewChecks,
@@ -903,7 +904,7 @@ export class OfficeModule {
     ];
     return {
       module: OfficeModule,
-      imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, McpServersModule, MicrosoftModule, SourcesModule],
+      imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, McpServersModule, MicrosoftModule, ProvidersModule, SourcesModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
       controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController, CompanyAutonomyController, EmployeeAutonomyController, OccurrencesController, EmployeeResponsibilitiesController, ResponsibilitiesController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],

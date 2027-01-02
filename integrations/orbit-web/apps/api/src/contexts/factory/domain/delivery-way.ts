@@ -69,6 +69,8 @@ export interface WayOf {
   readonly verdict: FactoryTestEvidenceSummary["verdict"];
   readonly pullRequest: FactoryPullRequestReview;
   readonly checks: FactoryChecksReview;
+  // It is not mended any further before its owner sends it back (repairs.ts).
+  readonly spent: boolean;
   readonly release: ReleaseStanding;
   // Of the company's record of it (null: there is none).
   readonly publication: string | null;
@@ -110,6 +112,12 @@ export function checksInWords(c: FactoryChecksReview): string {
     case "passed":
       return `${c.required.map((r) => r.name).join(", ")} passed on ${(c.commit ?? "").slice(0, 12)}`;
   }
+}
+
+// What went wrong in those that failed, as far as anybody could read it (null: nobody could).
+export function failuresInWords(c: FactoryChecksReview): string | null {
+  const said = c.required.flatMap((r) => (r.failed === null ? [] : [`${r.name}: ${r.failed}`]));
+  return said.length === 0 ? null : said.join("; ");
 }
 
 // What keeps a delivery from being what its target says, for whoever has to do something about it (none: it is). What the
@@ -223,7 +231,7 @@ function onceOpened(w: WayOf, engineers: (move: FactoryNextMove) => FactoryNextV
     case "waiting":
       return awaited(w.checks);
     case "failed":
-      return engineers("mend");
+      return engineers(w.spent ? "hand_in" : "mend");
     case "not_configured":
       return YOURS("configure");
     case "changed":
@@ -244,7 +252,7 @@ function untilHandedIn(w: WayOf, engineers: (move: FactoryNextMove) => FactoryNe
     case "not_opened":
     case "outdated":
     case "failed":
-      return engineers("propose");
+      return engineers(w.spent ? "hand_in" : "propose");
     case "pending_approval":
       return YOURS("approve");
     case "opening":

@@ -18,6 +18,7 @@ import { AutonomyReader } from "../infrastructure/autonomy.reader.js";
 import { InHandReader } from "../infrastructure/in-hand.reader.js";
 import { OccurrencesRepository, type DecisionRow } from "../infrastructure/occurrences.repository.js";
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
+import { Chains } from "./chains.js";
 import { Room } from "./room.js";
 import { Standings, type Stand } from "./standings.js";
 
@@ -64,6 +65,7 @@ export class AutonomyQueues {
     @Inject(AutonomyReader) private readonly reader: AutonomyReader,
     @Inject(InHandReader) private readonly hands: InHandReader,
     @Inject(Room) private readonly room: Room,
+    @Inject(Chains) private readonly chains: Chains,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -84,14 +86,14 @@ export class AutonomyQueues {
     });
   }
 
-  // One thing found, where it stands, and everything that was decided about it.
+  // One thing found: where it stands, what came of it, and everything that was decided about it.
   occurrence(orbitId: string, id: string): Promise<AutonomyOccurrenceDetail> {
     const now = this.clock.now().getTime();
     return this.db.snapshot(async () => {
       const o = isWorkforceId(id) ? await this.occurrences.get(orbitId, id) : null;
       const view = o === null ? null : await this.reader.occurrence(orbitId, o.id);
       if (o === null || view === null) throw missing("What was found");
-      return { occurrence: view, queued: o.settledAt !== null || isByHand(o) ? null : await this.queued(orbitId, o, view, now), decisions: (await this.occurrences.decisions(orbitId, o.id)).map(decisionViewOf) };
+      return { occurrence: view, queued: o.settledAt !== null || isByHand(o) ? null : await this.queued(orbitId, o, view, now), chain: await this.chains.of(orbitId, o), decisions: (await this.occurrences.decisions(orbitId, o.id)).map(decisionViewOf) };
     });
   }
 

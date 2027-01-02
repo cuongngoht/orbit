@@ -21,6 +21,8 @@ import { ProviderError, type ProviderProblem } from "../../../infra/providers/tr
 import { redactSecrets } from "../../../infra/security/redact.js";
 import { AccessStore } from "../../../modules/employee-access/access.store.js";
 import type { ProviderSignal, ProviderSignalListener } from "../../automation/application/provider-signals.port.js";
+import { runAt } from "../../automation/domain/run-failure.js";
+import { RunFailures, toldAs } from "../../automation/infrastructure/run-failures.js";
 import { conflictWith, DomainError, missing } from "../../shared/domain.js";
 import { JobQueue } from "../../shared/infrastructure/jobs.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
@@ -41,6 +43,8 @@ const A_ROUND = 200;
 // How long a look may take: by itself, and while somebody waits for it.
 const BY_ITSELF_MS = 2 * MINUTE;
 export const WHILE_WAITING_MS = 25_000;
+// How many runs that failed are asked in one look what went wrong in them: the next look asks the others.
+const FAILURES_A_LOOK = 5;
 // A job has as long as its look, and a little for keeping what it saw.
 const JOB_MS = BY_ITSELF_MS + MINUTE;
 
@@ -74,6 +78,7 @@ export class DeliveryChecks implements ProviderSignalListener, OnModuleInit, OnA
     @Inject(Db) private readonly db: Db,
     @Inject(DeliveryChecksRepository) private readonly checks: DeliveryChecksRepository,
     @Inject(CheckHosts) private readonly hosts: CheckHosts,
+    @Inject(RunFailures) private readonly failures: RunFailures,
     @Inject(DeliveryStanding) private readonly standing: DeliveryStanding,
     @Inject(AccessStore) private readonly access: AccessStore,
     @Inject(JobQueue) private readonly jobs: JobQueue,
@@ -195,13 +200,36 @@ export class DeliveryChecks implements ProviderSignalListener, OnModuleInit, OnA
     const ends = new AbortController();
     try {
       const kept = await this.checks.runsOf(row.orbitId, row.id);
-      await this.kept(row, began, await this.hosts.look({ ...row, baseBranch: row.pull.baseBranch, kept }, { signal: AbortSignal.any([signal, ends.signal]) }));
+      const within = AbortSignal.any([signal, ends.signal]);
+      const seen = await this.hosts.look({ ...row, baseBranch: row.pull.baseBranch, kept }, { signal: within });
+      await this.kept(row, began, { ...seen, runs: await this.withFailures(seen.runs, kept, within) });
       return { at: iso(began), problem: null };
     } catch (err) {
       const problem = signal.aborted ? { why: "it did not answer in time", passes: true } : { why: brief(err), passes: !lasts(err) };
       return this.notRead(row, began, problem, err instanceof ProviderError ? (err.retryAfterMs ?? 0) : 0);
     } finally {
       ends.abort();
+    }
+  }
+
+  // The same runs, each that failed with what went wrong in it, where nobody knows that yet. It is no part of the look: what
+  // cannot be read of it now takes nothing from what was seen, and is asked again with the next one.
+  private async withFailures(runs: readonly CheckRun[], kept: readonly CheckRun[], signal: AbortSignal): Promise<CheckRun[]> {
+    const isKnown = (r: CheckRun): boolean => kept.some((k) => k.workflowId === r.workflowId && k.runKey === r.runKey && k.attempt === r.attempt && k.failure !== null);
+    const ask = runs.filter((r) => r.outcome === "failed" && !isKnown(r)).slice(0, FAILURES_A_LOOK);
+    const said = new Map<CheckRun, CheckRun["failure"]>();
+    for (const r of ask) said.set(r, await this.failureOf(r, signal));
+    return runs.map((r) => ({ ...r, failure: said.get(r) ?? null }));
+  }
+
+  private async failureOf(r: CheckRun, signal: AbortSignal): Promise<CheckRun["failure"]> {
+    const at = runAt(r.url);
+    if (at === null) return null;
+    try {
+      return toldAs(at, await this.failures.of(at, { signal }));
+    } catch (err) {
+      this.logger.warn(`what went wrong in ${r.url} could not be read: ${brief(err)}`);
+      return null;
     }
   }
 

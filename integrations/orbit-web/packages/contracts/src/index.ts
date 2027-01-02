@@ -70,3 +70,4 @@ export * from "./autonomy.js";
 export * from "./responsibilities.js";
 export * from "./occurrences.js";
 export * from "./precedence.js";
+export * from "./autonomy-chain.js";

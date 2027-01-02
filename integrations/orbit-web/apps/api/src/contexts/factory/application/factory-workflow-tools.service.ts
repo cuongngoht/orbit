@@ -191,7 +191,7 @@ export class FactoryWorkflowToolsService implements ConnectorTools {
         const observedDiscoveryCount = evidence.filter((e) => e.classification === "OBSERVED").length;
         const hasDesignCheckpoint = checkpoints.some((c) => c.stage === "DESIGN");
         const latestCp = checkpoints[0] ?? null;
-        const { pullRequest: pull, checks } = fullOrder.deliveryReview;
+        const { pullRequest: pull, checks, repairs } = fullOrder.deliveryReview;
         return {
           text: JSON.stringify(
             {
@@ -231,10 +231,13 @@ export class FactoryWorkflowToolsService implements ConnectorTools {
                 named: (project?.config.requiredWorkflows ?? []).map((w) => ({ name: w.name, file: w.path })),
                 status: checks.status,
                 said: checksInWords(checks),
-                runs: checks.required.map((c) => ({ name: c.name, state: c.state, said: c.said, url: c.url, why: c.why })),
+                runs: checks.required.map((c) => ({ name: c.name, state: c.state, said: c.said, url: c.url, why: c.why, failed: c.failed })),
               },
+              // How often the work was mended for them by itself, and whether it may be once more.
+              repairs,
               readyForPullRequest:
                 MAY_PROPOSE.has(pull.status) &&
+                (repairs === null || repairs.over === null) &&
                 observedDiscoveryCount > 0 &&
                 hasDesignCheckpoint &&
                 gate.ok &&

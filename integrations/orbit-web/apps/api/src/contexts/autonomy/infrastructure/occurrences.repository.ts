@@ -235,6 +235,11 @@ export class OccurrencesRepository {
     );
   }
 
+  // Whether a person had it go on where it could not go on by itself.
+  async hadGoOn(orbitId: string, occurrenceId: string): Promise<boolean> {
+    return (await this.db.one("SELECT 1 AS n FROM autonomy.decisions WHERE account_id = $1 AND occurrence_id = $2 AND by_kind = 'person' AND from_state = 'BLOCKED' AND reason_code = 'taken_up' LIMIT 1", [orbitId, occurrenceId])) !== null;
+  }
+
   async decisions(orbitId: string, occurrenceId: string): Promise<DecisionRow[]> {
     const rows = await this.db.query("SELECT * FROM autonomy.decisions WHERE account_id = $1 AND occurrence_id = $2 ORDER BY seq LIMIT 500", [orbitId, occurrenceId]);
     return rows.map((r) => ({

@@ -16,8 +16,9 @@ import type {
   ProjectRequiredWorkflow,
 } from "@orbit-web/contracts";
 import { checksOf, type CheckRun, type FollowedPullRequest } from "./checks.js";
-import { checksInWords, nextOf, releaseOf, shortOf, stepsOf, type ReleaseFact, type ReleaseStanding } from "./delivery-way.js";
+import { checksInWords, failuresInWords, nextOf, releaseOf, shortOf, stepsOf, type ReleaseFact, type ReleaseStanding } from "./delivery-way.js";
 import { standingOf, type ProposedPullRequest } from "./pull-request-standing.js";
+import { repairsOf } from "./repairs.js";
 import { isVerification } from "./workflow.js";
 
 export const FACTORY_HANDOFF_EVIDENCE_HEADING = "### Software Factory Verification & Review Evidence";
@@ -29,6 +30,8 @@ export interface FollowedDelivery extends FollowedPullRequest {
   // The commit that merged it as it was verified (null: none did, as far as was read).
   readonly mergedAs: string | null;
   readonly runs: readonly CheckRun[];
+  // Its owner has not sent the work back since the attempt that proposed it.
+  readonly sinceTheirWord: boolean;
 }
 
 // What its owner accepted, as it stood then: kept with the order once, and changed by nothing that is read later.
@@ -205,8 +208,11 @@ export function buildFactoryDeliveryReview(input: DeliveryReviewInput): FactoryD
   const checks = accepted?.checks ?? checksOf({ deliveryTarget, pull, required, runs: pull?.runs ?? [] });
   const release = accepted?.release ?? releaseOf(deliveryTarget, input.releases, [pullRequest.headCommit, pull?.mergedAs ?? null]);
   const isAccepted = input.state === "ACCEPTED";
-  const way = { deliveryTarget, accepted: isAccepted, over: !input.active && !isAccepted, handedIn: input.handedIn, verdict: testEvidence.verdict, pullRequest, checks, release, publication: input.publication };
-  return { orderId: input.id, deliveryTarget, stage: input.stage, state: input.state, testEvidence, pullRequest, checks, short: shortOf(way), steps: stepsOf(way), next: nextOf(way) };
+  // (Of the repository its pull request is in; or, while the candidate it stands at has none yet, the last one was.)
+  const mended = pull?.repositoryId ?? input.followed[0]?.repositoryId ?? null;
+  const repairs = accepted !== null || mended === null ? null : repairsOf(input.followed, input.required, mended);
+  const way = { deliveryTarget, accepted: isAccepted, over: !input.active && !isAccepted, handedIn: input.handedIn, verdict: testEvidence.verdict, pullRequest, checks, spent: repairs !== null && repairs.over !== null, release, publication: input.publication };
+  return { orderId: input.id, deliveryTarget, stage: input.stage, state: input.state, testEvidence, pullRequest, checks, repairs, short: shortOf(way), steps: stepsOf(way), next: nextOf(way) };
 }
 
 // A review as it is kept once its owner accepted it. (Accepted, a release its target asks for was verified.)
@@ -252,11 +258,14 @@ function pullRequestLine(pr: FactoryPullRequestReview, target: DeliveryTarget): 
 }
 
 export function formatFactoryHandoffAppendix(review: FactoryDeliveryReviewView): string {
-  const { testEvidence: te, pullRequest: pr, checks } = review;
+  const { testEvidence: te, pullRequest: pr, checks, repairs } = review;
   // Pull Request for review first so even truncated snippets immediately surface the PR URL!
   const lines: string[] = [FACTORY_HANDOFF_EVIDENCE_HEADING, `- **Pull Request for Review**: ${pullRequestLine(pr, review.deliveryTarget)}`];
   if (pr.status === "opened" && pr.title !== null) lines.push(`- **PR Title**: ${pr.title}`);
   if (checks.commit !== null) lines.push(`- **Required Checks on \`${checks.commit.slice(0, 12)}\`** (as they stood when it was handed in): ${checksInWords(checks)}`);
+  const failed = failuresInWords(checks);
+  if (failed !== null) lines.push(`- **What Failed**: ${failed}`);
+  if (repairs !== null && (repairs.made > 0 || repairs.over !== null)) lines.push(`- **Mended for Its Checks**: ${repairs.made} of at most ${repairs.most} times since you last had a word on it${repairs.over === null ? "" : `; no further by itself, because ${repairs.over}`}`);
 
   // Test & Verification Evidence
   const verdictLine =
@@ -315,7 +324,7 @@ const SAID_BY_ITSELF = ["pull_request", "required_checks"];
 
 // `handedInWithout`: what the hand-in lacked.
 export function formatFactoryDecisionReason(review: FactoryDeliveryReviewView, handedInWithout: readonly string[]): string {
-  const { testEvidence: te, pullRequest: pr, checks } = review;
+  const { testEvidence: te, pullRequest: pr, checks, repairs } = review;
   const parts: string[] = [];
   const missing = handedInWithout.filter((name) => !SAID_BY_ITSELF.includes(name));
   if (missing.length > 0) {
@@ -330,6 +339,7 @@ export function formatFactoryDecisionReason(review: FactoryDeliveryReviewView, h
   }
   parts.push(inShort(pr));
   if (checks.commit !== null) parts.push(`Checks: ${checksInWords(checks)}${checks.problem === null ? "" : ` (not read again since: ${checks.problem.why})`}`);
+  if (repairs !== null && repairs.over !== null) parts.push(`Not mended any further before you send it back: ${repairs.over}`);
   return inRoom(parts.join(" · "), 500);
 }
 

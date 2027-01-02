@@ -5,7 +5,7 @@
 // writes nothing out there.
 import { Badge, Button, Link, Text, makeStyles, mergeClasses, shorthands, tokens, type BadgeProps } from "@fluentui/react-components";
 import { ClipboardCheckmark16Regular, Open16Regular } from "@fluentui/react-icons";
-import type { FactoryChecksReview, FactoryCheckState, FactoryChecksStatus, FactoryCheckView } from "@orbit-web/contracts";
+import type { FactoryChecksReview, FactoryCheckState, FactoryChecksStatus, FactoryCheckView, FactoryRepairsView } from "@orbit-web/contracts";
 import { useState } from "react";
 import { officeHref, settingsHref } from "../../hooks/useHashRoute";
 import { useI18n, type I18nContextValue } from "../../i18n";
@@ -67,11 +67,11 @@ function runText(c: FactoryCheckView, t: I18nContextValue["t"]): string | null {
   return [which, c.said, c.at === null ? null : when(c.at)].filter((x) => x !== null).join(" · ");
 }
 
-// Of the checks that failed, what whoever mends the work is told: which, on what, and where its run is.
+// Of the checks that failed, what whoever mends the work is told: which, on what, where its run is, and what went wrong in it.
 export const whatFailed = (c: FactoryChecksReview, t: I18nContextValue["t"]): string =>
   c.required
     .filter((x) => x.state === "failed")
-    .map((x) => t("factory.revise.check", { name: x.name, commit: short(c.commit ?? ""), run: runText({ ...x, at: null }, t) ?? "", url: x.url ?? "" }))
+    .flatMap((x) => [t("factory.revise.check", { name: x.name, commit: short(c.commit ?? ""), run: runText({ ...x, at: null }, t) ?? "", url: x.url ?? "" }), ...(x.failed === null ? [] : [t("factory.checks.failed", { said: x.failed })])])
     .join("\n");
 
 function Check({ check: c }: { check: FactoryCheckView }) {
@@ -101,6 +101,11 @@ function Check({ check: c }: { check: FactoryCheckView }) {
           {c.why}
         </Text>
       )}
+      {c.failed !== null && (
+        <Text size={200} className={o.wrap}>
+          {t("factory.checks.failed", { said: c.failed })}
+        </Text>
+      )}
       {place !== null && (
         <div>
           <Link className={s.link} href={place.url} target="_blank" rel="noopener noreferrer">
@@ -113,9 +118,29 @@ function Check({ check: c }: { check: FactoryCheckView }) {
   );
 }
 
-// `intentId`: of the pull request they are on (null: it cannot be asked about now). `onChanged`: what was read may have changed
-// where the work stands, and it is read again.
-export function FactoryChecks({ review: c, intentId, onChanged }: { review: FactoryChecksReview; intentId: string | null; onChanged: () => Promise<void> }) {
+// How often it was mended for them, and that it is no further before its owner has a word. (That nothing was to be mended yet
+// is not worth a line.)
+function Mended({ repairs: { made, most, over } }: { repairs: FactoryRepairsView }) {
+  const { t } = useI18n();
+  const o = useOfficeStyles();
+  if (made === 0 && over === null) return null;
+  return (
+    <>
+      <Text size={200} className={o.muted}>
+        {t("factory.checks.mended", { made, most })}
+      </Text>
+      {over !== null && (
+        <Text size={200} className={mergeClasses(o.wrap, o.warn)}>
+          {t("factory.checks.mendedOver", { why: over })}
+        </Text>
+      )}
+    </>
+  );
+}
+
+// `intentId`: of the pull request they are on (null: it cannot be asked about now). `repairs`: how often the work was mended for
+// them (null: it was not to be). `onChanged`: what was read may have changed where the work stands, and it is read again.
+export function FactoryChecks({ review: c, intentId, repairs, onChanged }: { review: FactoryChecksReview; intentId: string | null; repairs: FactoryRepairsView | null; onChanged: () => Promise<void> }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
@@ -165,6 +190,7 @@ export function FactoryChecks({ review: c, intentId, onChanged }: { review: Fact
           ))}
         </ul>
       )}
+      {repairs !== null && <Mended repairs={repairs} />}
       {c.problem !== null && (
         <Text size={200} className={mergeClasses(o.wrap, c.problem.passes ? o.warn : o.danger)}>
           {t("factory.checks.problem", { why: c.problem.why })}

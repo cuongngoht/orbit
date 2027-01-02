@@ -1,7 +1,8 @@
 // WORK ABOUT A THING THAT A PERSON OR A RULE GAVE SOMEBODY (0.9.1, ADR 0069), read where whoever gave it keeps that: what was
 // made of it on Orbit Today, or linked to it there; what an automation rule began when it heard of it; its review, where one
-// is prepared; the Factory's order that has a pull request from its branch. Of each: its mission, as that stands now, and
-// which round of the thing it is about, where that is known. Read only.
+// is prepared; the Factory's order that has a pull request from its branch; and the requirement somebody drafted from what was
+// found out about it, with the order that became. Of each: its mission, as that stands now, and which round of the thing it is
+// about, where that is known. Read only.
 import { Inject, Injectable } from "@nestjs/common";
 import type { AssignmentState, MissionState } from "@orbit-web/contracts";
 import { Db, type Row } from "../../../infra/db/db.js";
@@ -13,8 +14,8 @@ const s = (v: unknown): string => String(v);
 const text = (v: unknown): string | null => (v === null || v === undefined ? null : s(v));
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : s(v));
 
-// One thing it is asked of.
-export type Asked = Pick<Item, "subject" | "round" | "workType" | "source" | "entry" | "facts" | "repositories">;
+// One thing it is asked of. (`foundAt`: when it was told of, where that is news.)
+export type Asked = Pick<Item, "subject" | "round" | "workType" | "source" | "entry" | "facts" | "repositories"> & { foundAt?: string };
 export interface Given {
   subject: string;
   round: string | null;
@@ -28,11 +29,16 @@ export interface Naming {
   id: string;
   title: string;
 }
+// A mission somebody found something out about it in.
+type Looked = Pick<Given, "subject" | "round" | "exact"> & { missionId: string };
 
 const STANDS = "m.id AS mission_id, m.state AS mission_state, a.state AS root_state";
 // (Of a mission as `m`: the assignment everything else of it hangs on.)
 const ROOT = "JOIN workforce.assignments a ON a.account_id = m.account_id AND a.mission_id = m.id AND a.parent_id IS NULL";
 const COUNTS = "m.state IN ('open', 'completed')";
+// A requirement (as `q`) nobody has given to anybody since is about to be built, for as long as somebody may still mean to:
+// one that was drafted and left stands in nobody's way.
+const ABOUT_TO_BE_BUILT = "q.state IN ('draft', 'accepted') AND q.updated_at > now() - interval '14 days'";
 
 const givenOf = (r: Row, subject: string, round: string | null = text(r.round), exact = false): Given => ({
   subject, round, began: iso(r.began), exact,
@@ -50,8 +56,10 @@ export class ExistingWorkReader {
   // What was given about each of these. (`reviews`: it is a review that somebody would begin, and nothing else is one.)
   async of(orbitId: string, things: readonly Asked[], reviews: boolean): Promise<Given[]> {
     if (things.length === 0) return [];
-    const [linked, started, other] = await Promise.all([this.linked(orbitId, things), this.started(orbitId, things), reviews ? this.reviews(orbitId, things) : this.orders(orbitId, things)]);
-    return [...linked, ...started, ...other];
+    if (reviews) return (await Promise.all([this.linked(orbitId, things), this.started(orbitId, things), this.reviews(orbitId, things)])).flat();
+    const [given, branches, looked] = await Promise.all([Promise.all([this.linked(orbitId, things, true), this.started(orbitId, things)]), this.orders(orbitId, things), this.lookedInto(orbitId, things)]);
+    const known = given.flat();
+    return [...known, ...branches, ...(await this.required(orbitId, [...looked, ...known.flatMap((g) => (g.work === null ? [] : [{ subject: g.subject, round: g.round, exact: g.exact, missionId: g.work.missionId }]))]))];
   }
 
   // The mission under way that names one of these, in its words or as what it was given, and that nobody here began by
@@ -68,8 +76,9 @@ export class ExistingWorkReader {
 
   // ---- where it is kept -------------------------------------------------------------------------------------------------
 
-  // (Of a pull request the version it was linked at is known while no other was pushed since.)
-  private async linked(orbitId: string, things: readonly Asked[]): Promise<Given[]> {
+  // (Of a pull request the version it was linked at is known while no other was pushed since. `drafted`: a requirement that was
+  // drafted from it counts as well, before it is anybody's.)
+  private async linked(orbitId: string, things: readonly Asked[], drafted = false): Promise<Given[]> {
     const organizations = things.some((t) => t.subject.startsWith("azure:"))
       ? (await this.db.query("SELECT DISTINCT split_part(scope_key, ':', 3) AS id, organization AS name FROM today.sources WHERE account_id = $1 AND scope_key LIKE 'azure:%'", [orbitId])).map((r) => ({ id: s(r.id), name: s(r.name) }))
       : [];
@@ -80,10 +89,11 @@ export class ExistingWorkReader {
               CASE WHEN i.kind = 'pull_request' AND NOT EXISTS (SELECT 1 FROM today.item_events v WHERE v.account_id = i.account_id AND v.item_id = i.id AND v.type = 'head' AND v.observed_at > l.created_at) THEN i.head_sha END AS round
          FROM today.connections c
          JOIN today.items i ON i.account_id = c.account_id AND i.connection_id = c.id AND i.object_key = ANY($2)
-         JOIN today.links l ON l.account_id = i.account_id AND l.item_id = i.id AND l.state = 'active' AND l.mission_id IS NOT NULL
-         JOIN workforce.missions m ON m.account_id = l.account_id AND m.id = l.mission_id AND ${COUNTS} ${ROOT}
-        WHERE c.account_id = $1`,
-      [orbitId, [...called.keys()]],
+         JOIN today.links l ON l.account_id = i.account_id AND l.item_id = i.id AND l.state = 'active' AND (l.mission_id IS NOT NULL OR $3::boolean)
+         LEFT JOIN (workforce.missions m ${ROOT}) ON m.account_id = l.account_id AND m.id = l.mission_id
+         LEFT JOIN factory.requirements q ON q.account_id = l.account_id AND q.id = l.requirement_id
+        WHERE c.account_id = $1 AND CASE WHEN l.mission_id IS NULL THEN ${ABOUT_TO_BE_BUILT} ELSE ${COUNTS} END`,
+      [orbitId, [...called.keys()], drafted],
     );
     return rows.map((r) => givenOf(r, called.get(s(r.object_key)) as string));
   }
@@ -105,6 +115,27 @@ export class ExistingWorkReader {
       if (same !== undefined) return [givenOf(r, same.subject, same.round)];
       return r.thing === null ? [] : [givenOf(r, s(r.thing))];
     });
+  }
+
+  // What employees did about it by themselves, whatever for.
+  private async lookedInto(orbitId: string, things: readonly Asked[]): Promise<Looked[]> {
+    const rows = await this.db.query("SELECT subject, round, among, mission_id FROM autonomy.claims WHERE account_id = $1 AND subject = ANY($2) AND state <> 'let_go'", [orbitId, [...new Set(things.map((t) => t.subject))]]);
+    return rows.map((r) => ({ subject: s(r.subject), round: s(r.round), exact: r.among !== true, missionId: s(r.mission_id) }));
+  }
+
+  // What was drafted from the results of these, and the orders that became: whoever goes on with it is at the thing itself.
+  private async required(orbitId: string, looked: readonly Looked[]): Promise<Given[]> {
+    if (looked.length === 0) return [];
+    const rows = await this.db.query(
+      `SELECT DISTINCT t.subject, t.round, t.exact, coalesce(o.created_at, q.created_at) AS began, ${STANDS} FROM unnest($2::text[], $3::text[], $4::boolean[], $5::text[]) AS t (subject, round, exact, mission)
+         JOIN factory.requirement_revisions v ON v.account_id = $1 AND v.source_mission_ids ? t.mission
+         JOIN factory.requirements q ON q.account_id = $1 AND q.id = v.requirement_id
+         LEFT JOIN factory.orders o ON o.account_id = $1 AND o.requirement_id = q.id
+         LEFT JOIN (workforce.missions m ${ROOT}) ON m.account_id = $1 AND m.id = o.mission_id
+        WHERE CASE WHEN o.id IS NULL THEN ${ABOUT_TO_BE_BUILT} ELSE ${COUNTS} END`,
+      [orbitId, looked.map((l) => l.subject), looked.map((l) => l.round), looked.map((l) => String(l.exact)), looked.map((l) => l.missionId)],
+    );
+    return rows.map((r) => givenOf(r, s(r.subject), text(r.round), r.exact === true));
   }
 
   private async reviews(orbitId: string, things: readonly Asked[]): Promise<Given[]> {

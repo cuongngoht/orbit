@@ -2,7 +2,7 @@
 // commit, why one that is green does not count; an address only where it is its provider's own; and a look that asks once.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { FactoryChecksReview, FactoryCheckView } from "@orbit-web/contracts";
+import type { FactoryChecksReview, FactoryCheckView, FactoryRepairsView } from "@orbit-web/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
 import { INTENT_ID, factoryCheck, factoryChecks, factoryOrder } from "../../testing/factoryFixtures";
@@ -16,9 +16,9 @@ beforeEach(() => rememberSession(authSession()));
 afterEach(() => rememberSession(null));
 
 const HEAD = "1234567890abcdef1234567890abcdef12345678";
-const show = (over: Partial<FactoryChecksReview> = {}, intentId: string | null = INTENT_ID) => {
+const show = (over: Partial<FactoryChecksReview> = {}, intentId: string | null = INTENT_ID, repairs: FactoryRepairsView | null = null) => {
   const onChanged = vi.fn(async () => undefined);
-  renderUi(<FactoryChecks review={factoryChecks({ status: "passed", commit: HEAD, required: [factoryCheck()], ...over })} intentId={intentId} onChanged={onChanged} />);
+  renderUi(<FactoryChecks review={factoryChecks({ status: "passed", commit: HEAD, required: [factoryCheck()], ...over })} intentId={intentId} repairs={repairs} onChanged={onChanged} />);
   return { onChanged, panel: screen.getByRole("region", { name: "Checks" }) };
 };
 const one = (panel: HTMLElement, name = "CI") => within(panel).getByRole("listitem", { name });
@@ -54,6 +54,7 @@ describe("the checks of a delivery", () => {
     ["one that somebody has to let run", { state: "held", said: "action_required", tested: "head", why: "GitHub runs it only once somebody there has approved it" }, ["Waits for somebody", "Run 7 · action_required", "On the commit itself.", "GitHub runs it only once somebody there has approved it"]],
     ["one that passed on a merge", { state: "passed" }, ["Passed", "Run 7 · success", "On a merge of this commit onto the one it was verified on."]],
     ["one that failed on something else", { state: "failed", said: "failure", tested: null, why: "it built a merge onto another commit of main" }, ["Failed", "Run 7 · failure", "it built a merge onto another commit of main"]],
+    ["one whose failure was read", { state: "failed", said: "failure", failed: "test › npm test: ✖ rounds to cents" }, ["Failed", "What went wrong: test › npm test: ✖ rounds to cents"]],
     ["one of a version nobody trusts", { state: "other_version", why: "what ran is version 666666666666 of it" }, ["Another version", "what ran is version 666666666666 of it"]],
     ["one that is green and does not count", { state: "unproven", tested: null, why: "what it built cannot be read" }, ["Does not count", "what it built cannot be read"]],
   ])("of each check, its last run: %s", (_, over, says) => {
@@ -121,5 +122,22 @@ describe("the checks of a delivery", () => {
     const failed = factoryCheck({ workflowId: "502", name: "Lint", state: "failed", said: "failure", runNumber: 8, attempt: 3, url: "https://github.com/acme/tools/actions/runs/9002" });
     expect(whatFailed(factoryChecks({ status: "failed", commit: HEAD, required: [factoryCheck(), failed] }), t)).toBe("Lint did not pass on commit 1234567890ab (Run 8, try 3 · failure): https://github.com/acme/tools/actions/runs/9002");
     expect(whatFailed(factoryChecks({ status: "passed", commit: HEAD, required: [factoryCheck()] }), t)).toBe("");
+    const read = whatFailed(factoryChecks({ status: "failed", commit: HEAD, required: [{ ...failed, failed: "lint › eslint: 'x' is never read" }] }), t);
+    expect(read.split("\n")[1]).toBe("What went wrong: lint › eslint: 'x' is never read");
+  });
+
+  test("how often it was mended for them, once it was; and that it is no further before its owner has a word", () => {
+    const red: Partial<FactoryChecksReview> = { status: "failed", required: [factoryCheck({ state: "failed", said: "failure" })] };
+    const say = (made: number, over: string | null): HTMLElement => show(red, null, { made, most: 2, over }).panel;
+    const { unmount } = renderUi(<FactoryChecks review={factoryChecks(red)} intentId={null} repairs={{ made: 0, most: 2, over: null }} onChanged={vi.fn(async () => undefined)} />);
+    expect(screen.queryByText(/^Mended/)).toBeNull();
+    unmount();
+    expect(within(say(1, null)).getByText("Mended 1 of at most 2 times since you last had a word on it.")).toBeInTheDocument();
+    expect(screen.queryByText(/No other pull request is proposed/)).toBeNull();
+  });
+
+  test("and why it is mended no further", () => {
+    const { panel } = show({ status: "failed" }, null, { made: 2, most: 2, over: "3 pull requests were opened for it since its owner last had a word on it, and none of them has passed its checks" });
+    expect(within(panel).getByText(/^No other pull request is proposed until you send the work back: 3 pull requests were opened .* passed its checks\.$/)).toBeInTheDocument();
   });
 });

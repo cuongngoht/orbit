@@ -20,6 +20,7 @@ import {
   type FactoryOrderView,
   type FactoryPullRequestReview,
   type FactoryReadinessView,
+  type FactoryRepairsView,
   type FactoryRequirementView,
   type FactoryTransferRequest,
   type FactoryTransferResult,
@@ -166,6 +167,8 @@ export abstract class Place {
   abstract starts(c: CheckThere, of: RunFor): string;
   abstract again(run: string): void;
   abstract ends(run: string, how: RunEnd): void;
+  // It fails in its tests, which say this.
+  abstract fails(run: string, ...says: string[]): void;
   // Its provider does not let it go on before somebody there says so.
   abstract waits(run: string): void;
   // What its provider tells of a run in a webhook, saying it ended so.
@@ -328,6 +331,10 @@ export class OnGitHub extends Place {
     this.kit.github.actions.ends(this.run(run), { passed: "success", failed: "failure", cancelled: "cancelled", timed_out: "timed_out" }[how]);
   }
 
+  fails(run: string, ...says: string[]): void {
+    this.kit.github.actions.fails(this.run(run), "test", "Run npm test", ...says);
+  }
+
   // (GitHub says that such a run has ended.)
   waits(run: string): void {
     this.kit.github.actions.ends(this.run(run), "action_required");
@@ -459,6 +466,10 @@ export class InAzureRepos extends Place {
     this.kit.azure.pipelines.ends(this.run(run), { passed: "succeeded", failed: "failed", cancelled: "canceled", timed_out: "failed" }[how]);
   }
 
+  fails(run: string, ...says: string[]): void {
+    this.kit.azure.pipelines.fails(this.run(run), "test", "npm test", ...says);
+  }
+
   waits(run: string): void {
     this.run(run).status = "postponed";
   }
@@ -487,7 +498,8 @@ interface OrderStatus {
   stage: string;
   readyForPullRequest: boolean;
   pullRequest: Pick<FactoryPullRequestReview, "status" | "target" | "headBranch" | "baseBranch" | "number" | "url" | "state" | "reason">;
-  requiredChecks: { named: { name: string; file: string | null }[]; status: string; said: string; runs: { name: string; state: string; said: string | null; url: string | null; why: string | null }[] };
+  requiredChecks: { named: { name: string; file: string | null }[]; status: string; said: string; runs: { name: string; state: string; said: string | null; url: string | null; why: string | null; failed: string | null }[] };
+  repairs: FactoryRepairsView | null;
   latestCheckpoint: { candidateTree: string | null; baseCommit: string | null; waitingReason: string | null } | null;
 }
 

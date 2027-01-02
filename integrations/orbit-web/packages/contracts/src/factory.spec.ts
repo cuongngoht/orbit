@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { checkCreateProjectBinding, checkFactoryCancelProposal, checkFactoryIntentDecision, checkFactoryProposal, checkFactoryReleaseObservation, checkUpdateProjectBinding, FACTORY_ONE_STEP_OPERATIONS, isPathRule, type ProjectBindingConfig } from "./factory.js";
+import {
+  checkCreateProjectBinding,
+  checkDraftFromResult,
+  checkFactoryCancelProposal,
+  checkFactoryIntentDecision,
+  checkFactoryProposal,
+  checkFactoryReleaseObservation,
+  checkPreparedRequirement,
+  checkUpdateProjectBinding,
+  FACTORY_ONE_STEP_OPERATIONS,
+  isPathRule,
+  PREPARED_REQUIREMENT_FORM,
+  readPreparedRequirement,
+  type ProjectBindingConfig,
+} from "./factory.js";
 
 const REPOSITORY = "3f0c2a52-8a5c-4b57-9b1a-2f1d7a6f0c11";
 const config = (over: Record<string, unknown> = {}): Record<string, unknown> => ({ allowedRepositoryIds: [REPOSITORY], ...over });
@@ -91,5 +105,41 @@ describe("what is asked to be done outside Orbit Web", () => {
     assert.match(not({ migrationState: "done" }), /migrationState is one of: applied, pending, failed, not_applicable/);
     assert.match(not({ verified: true }), /verified is not a field/);
     for (const v of [null, undefined, [], "ok"]) assert.equal(checkFactoryReleaseObservation(v).ok, false);
+  });
+});
+
+describe("a requirement an employee prepared", () => {
+  const PREPARED = { objective: "Freight is rounded to whole cents.", acceptanceCriteria: [{ id: "AC-1", description: "12.505 kg cost what the tariff says." }], risks: ["Old invoices keep what they say."] };
+
+  test("says what is to be changed and how that is shown; what it leaves out is nothing to say", () => {
+    const r = checkPreparedRequirement(PREPARED);
+    assert.ok(r.ok);
+    assert.deepEqual(r.value, { ...PREPARED, functionalRequirements: [], nonFunctionalRequirements: [], constraints: [], exclusions: [] });
+  });
+
+  test("and nothing about where, by whom or on whose word: each other field is refused, and so is one that proves nothing", () => {
+    const wrong = (v: unknown): string => {
+      const r = checkPreparedRequirement(v);
+      return r.ok ? "" : r.errors.join("; ");
+    };
+    for (const field of ["projectBindingId", "sourceKind", "sourceRecordIds", "handoffHashes", "deliverables", "deliveryTarget", "approved"]) assert.match(wrong({ ...PREPARED, [field]: null }), new RegExp(`^${field} is not one of its fields`));
+    assert.match(wrong({ ...PREPARED, acceptanceCriteria: [] }), /acceptanceCriteria must contain 1\.\.50/);
+    assert.match(wrong({ acceptanceCriteria: PREPARED.acceptanceCriteria }), /objective is required/);
+    for (const v of [null, [PREPARED], "text"]) assert.equal(wrong(v), "it is not one JSON object");
+  });
+
+  test("it is read from its file as it stands there", () => {
+    assert.equal(readPreparedRequirement(`\uFEFF${JSON.stringify(PREPARED, null, 2)}\n`).ok, true);
+    assert.deepEqual(readPreparedRequirement("# A requirement"), { ok: false, errors: ["it is not valid JSON"] });
+  });
+
+  test("whoever writes one is told every field there is", () => {
+    for (const field of ["objective", "acceptanceCriteria", "functionalRequirements", "nonFunctionalRequirements", "constraints", "exclusions", "risks"]) assert.ok(PREPARED_REQUIREMENT_FORM.includes(`"${field}"`), field);
+  });
+
+  test("a draft is asked for by the mission it came of, and by a project where its owner names one", () => {
+    const [missionId, projectBindingId] = [REPOSITORY, "3f0c2a52-8a5c-4b57-9b1a-2f1d7a6f0c12"];
+    for (const body of [{ missionId }, { missionId, projectBindingId }, { missionId, projectBindingId: null }]) assert.deepEqual(checkDraftFromResult(body), { ok: true, value: body });
+    for (const body of [{}, { missionId: "m1" }, { missionId, projectBindingId: 7 }, { missionId, objective: "Another" }, null]) assert.equal(checkDraftFromResult(body).ok, false, JSON.stringify(body));
   });
 });

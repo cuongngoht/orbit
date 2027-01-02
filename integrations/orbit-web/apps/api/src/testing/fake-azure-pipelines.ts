@@ -4,6 +4,7 @@
 //   - a run says which commit it built -- for a pull request's own run, the merge Azure Repos made to try it;
 //   - parts of a run are started again one by one, and only its timeline says at which try each is.
 import type { AzureContext, AzureRepo, AzureRoute, AzureTeamProject, FakeAzureDevOps } from "./fake-azure-devops.js";
+import { logOf } from "./fake-github-actions.js";
 import type { Asked, Told } from "./fake-provider.js";
 
 export interface AzurePipelineThere {
@@ -33,9 +34,14 @@ export interface AzureRunThere {
   attempt: number;
   queuedAt: string;
   changedAt: string;
+  // The task of it that failed, and what that said (null: nobody said which did).
+  failed: { job: string; task: string; says: string[] } | null;
 }
 
 const refusal = (status: number, message: string): Told => ({ status, body: { $id: "1", innerException: null, message, typeName: "Microsoft.VisualStudio.Services.Common.VssServiceException, Microsoft.VisualStudio.Services.Common", typeKey: "VssServiceException", errorCode: 0, eventId: 3000 } });
+
+// The number of the one log a run has that failed.
+const LOG = 9;
 
 export class AzurePipelines {
   readonly pipelines: AzurePipelineThere[] = [];
@@ -47,7 +53,9 @@ export class AzurePipelines {
     ["GET", /^([^/]+)\/_apis\/build\/(definitions)$/, (a, m, c) => this.of(a, m, c, (p) => this.listed(a, p))],
     ["GET", /^([^/]+)\/_apis\/build\/(definitions)\/(\d+)$/, (a, m, c) => this.of(a, m, c, (p) => this.one(a, p, Number(m[3])))],
     ["GET", /^([^/]+)\/_apis\/build\/(builds)$/, (a, m, c) => this.of(a, m, c, (p) => this.paged(a, this.runsOf(a, p), 1000, (r) => this.runBody(r)))],
+    ["GET", /^([^/]+)\/_apis\/build\/(builds)\/(\d+)$/, (a, m, c) => this.of(a, m, c, (p) => this.run(p, Number(m[3])))],
     ["GET", /^([^/]+)\/_apis\/build\/builds\/(\d+)\/(timeline)$/, (a, m, c) => this.at.work.released(a, m[3], () => this.at.work.inProject(m, c, (p) => this.timeline(p, Number(m[2]))))],
+    ["GET", /^([^/]+)\/_apis\/build\/builds\/(\d+)\/(logs)\/(\d+)$/, (a, m, c) => this.at.work.released(a, m[3], () => this.at.work.inProject(m, c, (p) => this.log(p, Number(m[2]), Number(m[4]))))],
     ["GET", /^([^/]+)\/_apis\/git\/repositories\/([^/]+)\/commits\/([0-9a-f]{40})$/, (_a, m, c) => this.at.work.inRepository(m, c, (r) => this.commit(r, String(m[3])))],
     ["GET", /^([^/]+)\/_apis\/git\/repositories\/([^/]+)\/items$/, (a, m, c) => this.at.work.inRepository(m, c, (r) => this.item(a, r))],
   ];
@@ -62,7 +70,7 @@ export class AzurePipelines {
 
   starts(pipeline: AzurePipelineThere, reason: string, ref: string, commit: string | null): AzureRunThere {
     const now = this.at.now().toISOString();
-    const run: AzureRunThere = { id: 501 + this.runs.length, pipeline, pipelineRevision: pipeline.revision, reason, status: "notStarted", result: null, ref, commit, attempt: 1, queuedAt: now, changedAt: now };
+    const run: AzureRunThere = { id: 501 + this.runs.length, pipeline, pipelineRevision: pipeline.revision, reason, status: "notStarted", result: null, ref, commit, attempt: 1, queuedAt: now, changedAt: now, failed: null };
     this.runs.push(run);
     return run;
   }
@@ -71,8 +79,14 @@ export class AzurePipelines {
     Object.assign(run, { status: "completed", result, changedAt: this.at.now().toISOString() });
   }
 
+  // It failed in one job, at one task, which said this.
+  fails(run: AzureRunThere, job: string, task: string, ...says: string[]): void {
+    run.failed = { job, task, says };
+    this.ends(run, "failed");
+  }
+
   again(run: AzureRunThere): void {
-    Object.assign(run, { attempt: run.attempt + 1, status: "inProgress", result: null, changedAt: this.at.now().toISOString() });
+    Object.assign(run, { failed: null, attempt: run.attempt + 1, status: "inProgress", result: null, changedAt: this.at.now().toISOString() });
   }
 
   // ---- how Azure DevOps answers ----------------------------------------------------------------------------------------------
@@ -106,7 +120,9 @@ export class AzurePipelines {
     const wanted = q.get("definitions")?.split(",").map(Number) ?? null;
     const [repository, ref] = [q.get("repositoryId"), q.get("branchName")];
     const list = this.runs.filter((r) => r.pipeline.project === project && (wanted === null || wanted.includes(r.pipeline.id)) && (repository === null || r.pipeline.repository.id === repository) && (ref === null || r.ref === ref));
-    return list.sort((x, y) => y.queuedAt.localeCompare(x.queuedAt) || y.id - x.id);
+    const sorted = list.sort((x, y) => y.queuedAt.localeCompare(x.queuedAt) || y.id - x.id);
+    const each = q.get("maxBuildsPerDefinition");
+    return each === null ? sorted : sorted.filter((r, n) => sorted.slice(0, n).filter((x) => x.pipeline === r.pipeline).length < Number(each));
   }
 
   private pipelineBody(p: AzurePipelineThere, whole: boolean): Record<string, unknown> {
@@ -142,12 +158,28 @@ export class AzurePipelines {
     };
   }
 
+  private run(project: AzureTeamProject, id: number): Told {
+    const r = this.runs.find((x) => x.pipeline.project === project && x.id === id);
+    return r === undefined ? refusal(404, `The requested build ${id} could not be found.`) : { status: 200, body: this.runBody(r) };
+  }
+
   private timeline(project: AzureTeamProject, id: number): Told {
     const r = this.runs.find((x) => x.pipeline.project === project && x.id === id);
     if (r === undefined) return refusal(404, `The requested build ${id} could not be found.`);
-    const record = (type: string, attempt: number): Record<string, unknown> => ({ id: `${type}-${id}`, type, name: type, attempt, state: r.status === "completed" ? "completed" : "inProgress", result: r.result, previousAttempts: [] });
+    const named: Record<string, string> = r.failed === null ? {} : { Job: r.failed.job, Task: r.failed.task };
+    const within: Record<string, string> = { Job: `Stage-${id}`, Task: `Job-${id}` };
+    const issues = [{ type: "error", category: "General", message: "Bash exited with code '1'." }];
+    const record = (type: string, attempt: number): Record<string, unknown> => ({
+      id: `${type}-${id}`, parentId: within[type] ?? null, type, name: named[type] ?? type, attempt, state: r.status === "completed" ? "completed" : "inProgress", result: r.result, previousAttempts: [], ...(type === "Task" && r.failed !== null ? { issues, log: { id: LOG, type: "Container", url: "" } } : {}),
+    });
     // (What passed the first time is not started again.)
     return { status: 200, body: { id: String(id), changeId: 1, records: [record("Stage", 1), record("Job", r.attempt), record("Task", r.attempt)] } };
+  }
+
+  private log(project: AzureTeamProject, id: number, log: number): Told {
+    const r = this.runs.find((x) => x.pipeline.project === project && x.id === id);
+    if (r === undefined || r.failed === null || log !== LOG) return refusal(404, `The log ${log} of the build ${id} could not be found.`);
+    return { status: 200, headers: { "content-type": "text/plain" }, body: logOf(r.changedAt.replace(/\.\d+Z$/, "Z"), r.failed.task, r.failed.says) };
   }
 
   private commit(r: AzureRepo, sha: string): Told {

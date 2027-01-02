@@ -77,6 +77,22 @@ export class ClaimsRepository {
     return rows.map(workOf);
   }
 
+  // How often somebody began to work on this for one purpose since then, whatever became of that.
+  async begunOn(orbitId: string, subject: string, purpose: string, since: string): Promise<number> {
+    return Number((await this.db.one("SELECT count(DISTINCT mission_id) AS n FROM autonomy.claims WHERE account_id = $1 AND subject = $2 AND purpose = $3 AND claimed_at >= $4", [orbitId, subject, purpose, since]))?.n ?? 0);
+  }
+
+  // What the employee of this mission did about the same before, and for the same: their other missions, the last begun first.
+  async before(orbitId: string, missionId: string, limit: number): Promise<string[]> {
+    const rows = await this.db.query(
+      `SELECT x.mission_id FROM autonomy.claims c
+         JOIN autonomy.claims x ON x.account_id = c.account_id AND x.subject = c.subject AND x.purpose = c.purpose AND x.employee_id = c.employee_id AND x.state <> 'let_go' AND NOT x.among AND x.claimed_at < c.claimed_at AND x.mission_id <> c.mission_id
+        WHERE c.account_id = $1 AND c.mission_id = $2 AND NOT c.among GROUP BY x.mission_id ORDER BY max(x.claimed_at) DESC, x.mission_id LIMIT $3`,
+      [orbitId, missionId, limit],
+    );
+    return rows.map((r) => s(r.mission_id));
+  }
+
   // The claims on these brought up to how their work stands: what was handed in or done is at work no more, and what was let
   // go of stands for nothing -- its round may be begun again. (What was handed in and sent back is at work again, and its claim
   // still says it is over: whoever asks its mission is told so.)

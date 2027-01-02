@@ -7,6 +7,7 @@ import type { ExecutionProfile, RanCommand, ResourceEvidence, RunPurpose, RunSta
 import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import type { AttemptHandle } from "../application/sandbox.port.js";
+import type { Tells } from "../domain/command-line.js";
 
 export interface RunRecord {
   id: string;
@@ -97,9 +98,17 @@ export const TERMINAL_RUN_STATES: readonly RunState[] = ["succeeded", "failed", 
 export class RunRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
 
-  // (0.9.0) A command confined work ran, as Orbit Web saw it: its hand-in says what was found, this says what was run.
-  async ran(orbitId: string, runId: string, c: RanCommand): Promise<void> {
-    await this.db.query("INSERT INTO workforce.run_commands (account_id, run_id, command, exit_code, timed_out, seconds, ran_at) VALUES ($1, $2, $3, $4, $5, $6, $7)", [orbitId, runId, c.command.slice(0, 2000), c.exitCode, c.timedOut, c.seconds, c.at]);
+  // (0.9.0) A command an attempt ran in its sandbox, as Orbit Web saw it: a hand-in says what was found, this says what was run.
+  // (The answer: its number among those of this attempt, 1 for the first. Two at once are numbered one after the other.)
+  async ran(orbitId: string, runId: string, c: RanCommand & { tells: Tells }): Promise<number> {
+    return this.db.tx(async () => {
+      await this.db.query("SELECT 1 AS x FROM workforce.runs WHERE account_id = $1 AND id = $2 FOR NO KEY UPDATE", [orbitId, runId]);
+      await this.db.query(
+        "INSERT INTO workforce.run_commands (account_id, run_id, command, exit_code, timed_out, seconds, ran_at, tells) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        [orbitId, runId, c.command.slice(0, 2000), c.exitCode, c.timedOut, c.seconds, c.at, c.tells],
+      );
+      return Number((await this.db.one("SELECT count(*) AS n FROM workforce.run_commands WHERE account_id = $1 AND run_id = $2", [orbitId, runId]))?.n ?? 0);
+    });
   }
 
   async get(orbitId: string, id: string, lock = false): Promise<RunRecord | null> {

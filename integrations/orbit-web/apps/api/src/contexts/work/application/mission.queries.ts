@@ -109,8 +109,12 @@ function startsWhen(name: string, w: MissionAdmission | null): string {
   return `${name} starts as soon as resources are free.`;
 }
 
+// A RESULT SOMEBODY LOOKS AT FIRST (0.9.1; `m` its mission, `a` the root of it): its owner is not asked about it yet.
+const LOOKED_AT = `(a.state = 'AWAITING_ACCEPTANCE' AND a.apart AND m.shows IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM workforce.decisions d WHERE d.account_id = m.account_id AND d.mission_id = m.id AND d.kind = 'acceptance' AND d.state = 'open'))`;
+
 // The next thing that has to happen for a mission, in words.
-function nextActionOf(a: AssignmentSummary, queuedBehind: QueuedBehind | null = null, admission: MissionAdmission | null = null): string | null {
+function nextActionOf(a: AssignmentSummary, queuedBehind: QueuedBehind | null = null, admission: MissionAdmission | null = null, lookedAt = false): string | null {
   switch (a.state) {
     case "QUEUED": {
       if (queuedBehind !== null && queuedBehind.accessible && queuedBehind.title !== null) {
@@ -125,7 +129,7 @@ function nextActionOf(a: AssignmentSummary, queuedBehind: QueuedBehind | null = 
     case "RUNNING":
       return `${a.employeeName} is working on it.`;
     case "AWAITING_ACCEPTANCE":
-      return "Review the result: accept it or request a revision.";
+      return lookedAt ? "Orbit Web looks for what shows this result, and asks you about it then. You may decide on it already." : "Review the result: accept it or request a revision.";
     case "WAITING_FOR_SUBORDINATES":
       return `${a.employeeName} waits for their team.`;
     case "REVIEWING":
@@ -232,7 +236,7 @@ function sentenceOf(type: string, p: Record<string, unknown>): string {
 
 // WHO HOLDS THE MISSION'S NEXT MOVE NOW, and why: the employees acting, the leads reviewing or asked a question, and the
 // person -- for what is theirs (the root's result, a question asked of them, a block, a pause).
-export function responsibleNow(assignments: readonly AssignmentView[], questions: readonly ClarificationView[], handoffs: readonly HandoffView[]): ResponsibleNow[] {
+export function responsibleNow(assignments: readonly AssignmentView[], questions: readonly ClarificationView[], handoffs: readonly HandoffView[], lookedAt = false): ResponsibleNow[] {
   const out: ResponsibleNow[] = [];
   const byId = new Map(assignments.map((a) => [a.id, a]));
   const you = (a: AssignmentView, what: string, why: string) => out.push({ assignmentId: a.id, employeeId: null, name: "You", what, why });
@@ -242,6 +246,7 @@ export function responsibleNow(assignments: readonly AssignmentView[], questions
     if (a.state === "RUNNING" || a.state === "ASSIGNED" || a.state === "RECOVERING") out.push({ assignmentId: a.id, employeeId: a.employeeId, name: a.employeeName, what: a.parentId === null ? "works on the mission" : `works on "${a.title}"`, why: a.lastRun?.wakeReason ?? "it was given the work" });
     else if (a.state === "REVIEWING") out.push({ assignmentId: a.id, employeeId: a.employeeId, name: a.employeeName, what: "reviews its team's work", why: a.lastRun?.wakeReason ?? "its team handed in" });
     else if (a.state === "ANSWERING") out.push({ assignmentId: a.id, employeeId: a.employeeId, name: a.employeeName, what: "answers its team's questions", why: a.lastRun?.wakeReason ?? "its team asked" });
+    else if (a.state === "AWAITING_ACCEPTANCE" && a.parentId === null && lookedAt) out.push({ assignmentId: a.id, employeeId: null, name: "Orbit Web", what: `looks for what shows revision ${latest?.revision ?? a.handoffRevision}`, why: "it asks you about the result when that is done; you may decide on it already" });
     else if (a.state === "AWAITING_ACCEPTANCE" && a.parentId === null) you(a, `review revision ${latest?.revision ?? a.handoffRevision}`, "the mission's result was handed in to you");
     else if (a.state === "AWAITING_ACCEPTANCE") out.push({ assignmentId: a.id, employeeId: byId.get(a.parentId as string)?.employeeId ?? null, name: a.leadName ?? "its lead", what: `reviews "${a.title}" (revision ${latest?.revision ?? a.handoffRevision})`, why: `${a.employeeName} handed it in` });
     else if (a.state === "BLOCKED" && q !== undefined && q.addressee === "lead") out.push({ assignmentId: a.id, employeeId: q.addresseeAssignmentId === null ? null : (byId.get(q.addresseeAssignmentId)?.employeeId ?? null), name: q.addresseeName ?? "its lead", what: `answers ${a.employeeName}`, why: q.question.slice(0, 300) });
@@ -291,7 +296,7 @@ export class MissionQueries {
     }
     const rows = await this.db.query(
       `SELECT m.id AS m_id, m.title AS mission_title, m.goal, m.state AS m_state, m.deadline AS m_deadline, m.schedule_id, m.created_at AS m_created, m.updated_at AS m_updated,
-              a.*, e.name AS employee_name
+              a.*, e.name AS employee_name, ${LOOKED_AT} AS looked_at
        FROM workforce.missions m
        JOIN workforce.assignments a ON a.account_id = m.account_id AND a.mission_id = m.id
        JOIN workforce.employees e ON e.account_id = a.account_id AND e.id = a.employee_id
@@ -319,7 +324,7 @@ export class MissionQueries {
       state: s(r.m_state) as MissionSummary["state"],
       assignment,
       deadline: sn(r.m_deadline),
-      nextAction: nextActionOf(assignment, queuedBehind, admission),
+      nextAction: nextActionOf(assignment, queuedBehind, admission, r.looked_at === true),
       ...(queuedBehind !== null ? { queuedBehind } : {}),
       admission,
       scheduleId: sn(r.schedule_id),
@@ -415,7 +420,7 @@ export class MissionQueries {
     const m = await this.db.one("SELECT * FROM workforce.missions WHERE account_id = $1 AND id = $2", [orbitId, missionId]);
     if (m === null) throw missing("Mission");
     const rows = await this.db.query(
-      `SELECT a.*, m.title AS mission_title, e.name AS employee_name FROM workforce.assignments a
+      `SELECT a.*, m.title AS mission_title, e.name AS employee_name, ${LOOKED_AT} AS looked_at FROM workforce.assignments a
        JOIN workforce.missions m ON m.account_id = a.account_id AND m.id = a.mission_id
        JOIN workforce.employees e ON e.account_id = a.account_id AND e.id = a.employee_id
        WHERE a.account_id = $1 AND a.mission_id = $2 ORDER BY a.created_at, a.id`,
@@ -460,6 +465,7 @@ export class MissionQueries {
     const root = assignments.find((a) => a.parentId === null) ?? assignments[0];
     if (root === undefined) throw missing("Mission");
     const handoffs = await this.handoffsOf(orbitId, assignments);
+    const lookedAt = rows.find((r) => s(r.id) === root.id)?.looked_at === true;
     const queuedBehind = root.state === "QUEUED" && rows.find((r) => s(r.id) === root.id)?.apart !== true ? ((await this.queuedBehindOf(orbitId, [root.employeeId])).get(root.employeeId) ?? null) : null;
     const admission = (await this.admissionOf(orbitId, [root.id])).get(root.id) ?? null;
     return {
@@ -468,12 +474,12 @@ export class MissionQueries {
       goal: s(m.goal),
       state: s(m.state) as MissionDetail["state"],
       target: root.target,
-      responsibleNow: responsibleNow(assignments, clarifications, handoffs),
+      responsibleNow: responsibleNow(assignments, clarifications, handoffs, lookedAt),
       clarifications,
       dataShares: await this.team.missionShares(orbitId, missionId),
       assignment: root,
       deadline: sn(m.deadline),
-      nextAction: nextActionOf(root, queuedBehind, admission),
+      nextAction: nextActionOf(root, queuedBehind, admission, lookedAt),
       ...(queuedBehind !== null ? { queuedBehind } : {}),
       admission,
       scheduleId: sn(m.schedule_id),
@@ -613,6 +619,7 @@ export class MissionQueries {
           ...(c.basis !== undefined ? { basis: c.basis } : {}),
           ...(c.briefExcerpt ? { briefExcerpt: c.briefExcerpt } : {}),
           ...(c.web ? { web: c.web } : {}),
+          ...(c.from !== undefined && c.from.length > 0 ? { from: c.from } : {}),
         };
         if (base.basis === undefined) {
           if (supported) base.basis = "pinned_source";
@@ -632,6 +639,7 @@ export class MissionQueries {
         return base;
       }),
       missing: r.missing as string[],
+      answers: (r.answers as HandoffView["answers"] | undefined) ?? null,
       submittedAt: s(r.submitted_at),
       submittedBy: s(r.submitted_by),
       review: (r.review as HandoffView["review"]) ?? null,

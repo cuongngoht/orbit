@@ -113,7 +113,20 @@ export class RunFailures {
     return orElse(this.pipelines.build(this.config.data.azure, at.organization, at.project, at.build, o), null);
   }
   newestOn(at: { organization: string; project: string; repositoryId: string; branch: string }, o: Call = {}): Promise<AzureBuild[]> {
-    return this.pipelines.newestOf(this.config.data.azure, at.organization, at.project, at.repositoryId, at.branch, o);
+    return this.pipelines.newestOf(this.config.data.azure, at.organization, at.project, at.repositoryId, `refs/heads/${at.branch}`, o);
+  }
+
+  // The newest run of each pipeline of one commit that was proposed: of its branch, and of its pull request -- which is tried as a
+  // merge of that commit and of where it goes. (One that has not said yet what it builds is one of them.)
+  async buildsOf(at: { organization: string; project: string; repositoryId: string; branch: string; number: number; commit: string }, o: Call = {}): Promise<AzureBuild[]> {
+    const { organization, project, repositoryId, commit } = at;
+    const [own = [], tried = []] = await Promise.all([`refs/heads/${at.branch}`, `refs/pull/${at.number}/merge`].map((ref) => this.pipelines.newestOf(this.config.data.azure, organization, project, repositoryId, ref, o)));
+    const merges = new Map<string, boolean>();
+    for (const built of new Set(tried.flatMap((b) => b.commit ?? []))) {
+      const merge = built === commit ? null : await orElse(this.pipelines.commit(this.config.data.azure, organization, { id: repositoryId, name: repositoryId, project: { id: encodeURIComponent(project) } }, built, o), null);
+      merges.set(built, built === commit || merge?.parents.includes(commit) === true);
+    }
+    return [...own.filter((b) => b.commit === null || b.commit === commit), ...tried.filter((b) => b.commit === null || merges.get(b.commit) === true)];
   }
 
   // The tasks of a run that failed, each by the job it is part of; or the jobs and stages that did, where no task says so.

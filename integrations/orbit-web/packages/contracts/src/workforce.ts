@@ -15,6 +15,7 @@ import type { DeliveryState, DeliveryView } from "./delivery.js";
 import type { CompanyDeletion } from "./company-deletion.js";
 import type { ProtectionEvidence } from "./runtime-security.js";
 import type { Checked } from "./validate.js";
+import type { HandoffAnswers } from "./verification.js";
 import { isRuntimeKind, RUNTIME_KINDS, type RuntimeKind } from "./ai-connections.js";
 import { checkResourceProfile, type ResourceEvidence, type ResourceProfile, type ResourceRevisionView, type RunCeiling, type SandboxState, type SandboxView, type UsageView } from "./resources.js";
 
@@ -933,6 +934,8 @@ export interface HandoffClaim {
   briefExcerpt?: string | null;
   // Web URL cited by the claim (never counts as pinned source verification).
   web?: { url: string; readAt: string } | null;
+  // (0.9.1) Of work an employee began by itself: where it says that is from, each by its name (verification.ts, shownOf).
+  from?: string[];
 }
 
 export const HANDOFF_STATUSES = ["submitted", "revision_requested", "accepted", "superseded"] as const;
@@ -950,6 +953,9 @@ export interface HandoffView {
   claims: HandoffClaim[];
   // Required deliverables the handoff does not carry.
   missing: string[];
+  // (0.9.1) What its employee says of each acceptance criterion, and what it does not know: of work they began by themselves
+  // whose results are checked (null: nobody asked).
+  answers: HandoffAnswers | null;
   submittedAt: string;
   submittedBy: string;
   review: { by: string; at: string; note: string } | null;
@@ -1372,15 +1378,15 @@ export interface ResolveDeliveryRequest {
 
 // WHERE A MISSION CAME FROM: a person (the owner, in their browser), a schedule's occurrence, the owner's CEO conversation,
 // an external system's request through the Enterprise API, an automation's trigger rule, a business objective, a
-// responsibility of the employee who does it (0.9.1). A mission made before 0.8.2 reads as a schedule's when a schedule made
-// it, else as a person's.
-export const MISSION_ORIGIN_KINDS = ["person", "schedule", "ceo_chat", "enterprise", "trigger", "objective", "responsibility"] as const;
+// responsibility of the employee who does it, or the result of such work that a colleague checks (0.9.1). A mission made before
+// 0.8.2 reads as a schedule's when a schedule made it, else as a person's.
+export const MISSION_ORIGIN_KINDS = ["person", "schedule", "ceo_chat", "enterprise", "trigger", "objective", "responsibility", "check"] as const;
 export type MissionOriginKind = (typeof MISSION_ORIGIN_KINDS)[number];
 
 export interface MissionOriginView {
   kind: MissionOriginKind;
   // The record that made it: its schedule, its CEO conversation, the intake request, the trigger rule, the objective, the
-  // responsibility (null: a person's).
+  // responsibility, the mission whose result it checks (null: a person's).
   ref: string | null;
   // The reference the external system gave it -- unique for its origin -- (null: none was given).
   externalRef: string | null;

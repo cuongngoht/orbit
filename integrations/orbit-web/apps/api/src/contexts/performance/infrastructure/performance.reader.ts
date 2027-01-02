@@ -3,6 +3,7 @@
 // breakdowns always agree to the exact same point in time.
 import { Inject, Injectable } from "@nestjs/common";
 import { Db } from "../../../infra/db/db.js";
+import { isACheck } from "../../execution/infrastructure/own-work.reader.js";
 import type { RawAssignmentRow, RawClarificationRow, RawExperienceRow, RawPerformanceSlice, RawRunRow } from "../domain/measures.js";
 
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
@@ -99,8 +100,8 @@ export class PerformanceReader {
 
     const aRows = await this.db.query(
       `SELECT employee_id, state, handoff_revision, rework_count, deadline, created_at, finished_at
-         FROM workforce.assignments
-        WHERE account_id = $1
+         FROM workforce.assignments a
+        WHERE account_id = $1 AND NOT ${isACheck("a")}
           AND ($2::timestamptz IS NULL OR state NOT IN ('COMPLETED', 'CANCELLED', 'FAILED_FINAL') OR COALESCE(finished_at, updated_at) >= $2::timestamptz)${empFilter}`,
       empArgs,
     );

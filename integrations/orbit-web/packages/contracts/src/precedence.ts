@@ -6,6 +6,7 @@ import type { AutonomyStandingView } from "./autonomy.js";
 import type { AutonomyDecisionView, AutonomyOccurrenceView } from "./occurrences.js";
 import { todayInstant } from "./today.js";
 import type { Checked } from "./validate.js";
+import type { WorkVerificationView } from "./verification.js";
 import { isWorkforceId, type AssignmentState } from "./workforce.js";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -89,6 +90,8 @@ export interface AutonomyOccurrenceDetail {
   queued: QueuedFindingView | null;
   // What came of it, and how far that is.
   chain: AutonomyChainView;
+  // Whether what its work came to is what was asked for (null: it began none that is checked).
+  verification: WorkVerificationView | null;
   decisions: AutonomyDecisionView[];
 }
 

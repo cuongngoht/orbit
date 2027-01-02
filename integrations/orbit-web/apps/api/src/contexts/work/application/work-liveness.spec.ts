@@ -116,7 +116,7 @@ function createMissionsHarness(initial: Partial<HarnessState> = {}): { service: 
   };
 
   const missions = {
-    get: async () => (state.confined ? { data: { confined: { commands: false, run: { cpuMillis: 1000, memoryMiB: 1024, timeoutMinutes: 30 } } } } : null),
+    get: async () => (state.confined ? { data: { origin: { kind: "automation" }, confined: { commands: false, run: { cpuMillis: 1000, memoryMiB: 1024, timeoutMinutes: 30 } } } } : null),
     save: async () => 1,
   };
 

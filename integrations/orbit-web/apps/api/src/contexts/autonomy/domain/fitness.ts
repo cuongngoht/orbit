@@ -65,8 +65,9 @@ export interface Surroundings {
   sources: Watched[];
   // The departments its document names that are there.
   departments: LedDepartment[];
-  // The employee its document names to check its results (null: there is no such employee).
-  reviewer: { id: string; name: string; cannot: NoAutonomyReason | null; works: boolean } | null;
+  // The employee its document names to check its results (null: there is no such employee), and what its work reads that they
+  // may not, each by its name.
+  reviewer: { id: string; name: string; role: "ceo" | "manager" | null; cannot: NoAutonomyReason | null; works: boolean; unread: string[] } | null;
   policy: { begins: Effect; actions: ReadonlyMap<ResponsibilityAction, Effect> };
   // Why nothing it begins by itself could ever start, as resources are set up now (null: it could).
   neverStarts: string | null;
@@ -294,8 +295,19 @@ function checkedBy(d: ResponsibilityDocument, s: Surroundings, f: Findings): voi
     ? missing("reviews_itself", "Nobody checks their own work: name somebody else.")
     : r === null ? missing("reviewer_gone", "Who was to check its results is not there any more: name somebody else.")
       : r.cannot !== null ? missing("reviewer_cannot", `${r.name} ${CANNOT_REVIEW[r.cannot]}, and checks nobody's work: name somebody else.`)
-        : r.works ? null : wanting("reviewer_away", `${r.name} does not work now: what it is to check waits.`);
+        : r.unread.length > 0 ? missing("reviewer_cannot_read", `${r.name} may not read ${listed(r.unread)}, and what its work finds there is in its results: let them read it as well, or name somebody else.`)
+          : r.works ? null : wanting("reviewer_away", `${r.name} does not work now: until they do, its results come to you without their check.`);
   f.rests("reviewer", id, id === s.employee.id ? s.employee.name : (r?.name ?? "Somebody who is gone"), "verification.reviewerId", wrong, "Checks its results before you see them.");
+  if (wrong === null && r !== null && r.role !== "ceo" && d.sources.some((x) => x.kind === "orbit" && x.reach !== "own")) f.says("verification.reviewerId", wanting("reviewer_learns", `What it finds out about others' work is in its results: ${r.name} reads it when they check them.`));
+}
+
+// What its results have to show is something they can: where they never could, each would go back to it for nothing.
+function shows(d: ResponsibilityDocument, s: Surroundings, f: Findings): void {
+  const at = "verification.evidence";
+  const asked = d.verification.by === "nobody" ? [] : d.verification.evidence;
+  if (asked.includes("checks") && !d.actions.includes("connector.write")) f.says(at, missing("nothing_to_run_on", "Its results have to show what runs on a change it proposes, and it may propose none: let it (connector.write), or ask its results for something else."));
+  if (asked.includes("commands") && s.employee.role === "ceo") f.says(at, missing("no_shell", `${s.employee.name} leads the company and runs nothing in a sandbox, so nothing it ran can show its results: ask them for something else.`));
+  if (asked.includes("revision") && (d.trigger.kind === "time" || d.trigger.kind === "manual")) f.says(at, wanting("revision_of_many", "Whether what it is about is still as it was is looked at where that is one thing. What begins by the clock or by your hand is about all there is then, and nobody looks."));
 }
 
 // ---- when ----------------------------------------------------------------------------------------------------------
@@ -325,6 +337,7 @@ export function fitnessOf(d: ResponsibilityDocument, s: Surroundings): Fitness {
   actions(d, s, f);
   asked(d, s, f);
   checkedBy(d, s, f);
+  shows(d, s, f);
   when(d, s, f);
   return { uses: f.uses, problems: f.problems, warnings: f.warnings, approvals: f.approvals, next: f.next };
 }

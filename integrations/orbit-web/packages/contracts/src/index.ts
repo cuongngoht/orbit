@@ -68,6 +68,7 @@ export * from "./company-autonomy.js";
 export * from "./company-deletion.js";
 export * from "./autonomy.js";
 export * from "./responsibilities.js";
+export * from "./verification.js";
 export * from "./responsibility-words.js";
 export * from "./responsibility-drafts.js";
 export * from "./responsibility-simulation.js";

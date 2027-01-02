@@ -32,6 +32,7 @@ import { SourcesModule } from "../modules/sources/sources.module.js";
 import { AccessWatch } from "./execution/application/access-watch.js";
 import { AttemptInputs } from "./execution/application/attempt-inputs.js";
 import { AttemptManifest } from "./execution/infrastructure/attempt-manifest.js";
+import { AttemptSeenReader } from "./execution/infrastructure/attempt-seen.reader.js";
 import { composeTools, CONNECTOR_TOOLS } from "./execution/application/connector-tools.port.js";
 import { MANAGED_REPOSITORIES } from "./execution/application/managed-repositories.port.js";
 import { MISSION_REPOSITORIES } from "./work/application/mission-repositories.port.js";
@@ -303,6 +304,14 @@ import { OwnWork } from "./autonomy/application/own-work.js";
 import { Places } from "./autonomy/application/places.js";
 import { ProviderEvents } from "./autonomy/application/provider-events.js";
 import { Chains } from "./autonomy/application/chains.js";
+import { Checking } from "./autonomy/application/checking.js";
+import { GoingOn } from "./autonomy/application/going-on.js";
+import { ResultViews } from "./autonomy/application/result-views.js";
+import { Reviewers } from "./autonomy/application/reviewers.js";
+import { Verifying } from "./autonomy/application/verifying.js";
+import { HandedInReader } from "./autonomy/infrastructure/handed-in.reader.js";
+import { ProposedChecks } from "./autonomy/infrastructure/proposed-checks.js";
+import { VerificationsRepository } from "./autonomy/infrastructure/verifications.repository.js";
 import { AutonomyQueues } from "./autonomy/application/queue.js";
 import { ReadingRunner } from "./autonomy/application/reading-runner.js";
 import { ResponsibilitiesService } from "./autonomy/application/responsibilities.service.js";
@@ -344,6 +353,7 @@ import { TodayToldReader } from "./autonomy/infrastructure/today-told.reader.js"
 import { CompanyAutonomyController } from "./autonomy/presentation/company-autonomy.controller.js";
 import { EmployeeAutonomyController } from "./autonomy/presentation/employee-autonomy.controller.js";
 import { OccurrencesController } from "./autonomy/presentation/occurrences.controller.js";
+import { ResultsController } from "./autonomy/presentation/results.controller.js";
 import { EmployeeResponsibilitiesController, ResponsibilitiesController } from "./autonomy/presentation/responsibilities.controller.js";
 import { EmployeeDraftsController, ResponsibilityDraftsController } from "./autonomy/presentation/responsibility-drafts.controller.js";
 import { ReviewStanding } from "./pull-reviews/application/review-standing.js";
@@ -592,6 +602,7 @@ const PROVIDERS: Provider[] = [
   ArtifactStore,
   ResearchInputs,
   AttemptManifest,
+  AttemptSeenReader,
   ToolsService,
   WorkspacePublisher,
   ExecutionWorker,
@@ -660,6 +671,9 @@ const PROVIDERS: Provider[] = [
   ClaimsRepository,
   ExistingWorkReader,
   OutsideWritesRepository,
+  VerificationsRepository,
+  HandedInReader,
+  ProposedChecks,
   AutonomyReader,
   OwnUseReader,
   CompanySettingsRepository,
@@ -674,6 +688,7 @@ const PROVIDERS: Provider[] = [
   Leads,
   EmployeeAutonomyService,
   AutonomyEmployment,
+  Reviewers,
   ResponsibilityFitness,
   ResponsibilityViews,
   OpenFindings,
@@ -716,6 +731,11 @@ const PROVIDERS: Provider[] = [
   CompanyAutonomyService,
   Room,
   Turns,
+  // (what comes of their work, looked at before its owner is asked)
+  GoingOn,
+  Checking,
+  Verifying,
+  ResultViews,
   ChainReader,
   Chains,
   AutonomyQueues,
@@ -920,7 +940,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, McpServersModule, MicrosoftModule, ProvidersModule, SourcesModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController, CompanyAutonomyController, EmployeeAutonomyController, OccurrencesController, EmployeeDraftsController, ResponsibilityDraftsController, EmployeeResponsibilitiesController, ResponsibilitiesController],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, TeamsController, ExecutiveDayController, PullReviewsController, ActivityController, CompanyAutonomyController, EmployeeAutonomyController, OccurrencesController, ResultsController, EmployeeDraftsController, ResponsibilityDraftsController, EmployeeResponsibilitiesController, ResponsibilitiesController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],
     };
   }

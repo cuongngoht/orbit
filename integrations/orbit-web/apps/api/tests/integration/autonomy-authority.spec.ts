@@ -551,7 +551,7 @@ describe("what an employee's own work may do, and for how long", () => {
     // The yes one company gave is nobody's in another.
     const slot = h.app.get(OwnWorkSlot);
     const grant = (await office.view(r.id)).grant?.id as string;
-    const ask = { action: "workspace.execute", resource: "x", params: {}, runKind: "assignment" } as const;
+    const ask = { action: "workspace.execute", resource: "x", params: {}, runKind: "assignment", missionId: null } as const;
     assert.deepEqual([(await slot.says(an.b.accountId as string, grant, ask)).yes, (await slot.says(theirs.accountId as string, grant, ask)).yes], ["held", "RESPONSIBILITY_GRANT_ENDED"]);
     ok(await office.decides(o.approvalId as string, "reject"));
     // And what somebody there is to look after is nothing of ours, whatever it is called by.

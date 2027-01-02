@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { AutonomyLimits, OwnWorkCeiling, ResponsibilityLimits } from "@orbit-web/contracts";
-import { employeeHeld, minutesLeft, NO_MINUTES, responsibilityHeld, togetherHeld, type EmployeeUse, type Held, type OwnMinutes, type OwnWorkUsed } from "./limits.js";
+import { employeeHeld, leftForAnother, minutesLeft, NO_MINUTES, responsibilityHeld, togetherHeld, type EmployeeUse, type Held, type OwnMinutes, type OwnWorkUsed } from "./limits.js";
 
 const HOUR = 3_600_000;
 const NOW = Date.parse("2027-01-04T04:00:00Z");
@@ -89,5 +89,20 @@ describe("whether a responsibility may", () => {
     assert.deepEqual(of(0, 0, minutes(226)), ["limit_minutes", DAY_ENDS]);
     assert.equal(of(0, 0, NO_MINUTES, 10), null, "a whole day always is");
     assert.deepEqual(of(0, 0, minutes(1), 10), ["limit_minutes", DAY_ENDS]);
+  });
+});
+
+describe("whether there are minutes left for another attempt at what was begun", () => {
+  const of = (who: string, most: number, worked: number, running = 0) => ({ who, most, minutes: { ...NO_MINUTES, worked, running } });
+  test("the least of what its employee, its department and its company have is what it has", () => {
+    assert.deepEqual(leftForAnother([of("It has", 240, 100), of("Your employees have", 600, 500, 40)], 60), { left: 60, words: null });
+  });
+  test("fewer than an attempt is worth starting with are too few, and it says whose they are", () => {
+    assert.deepEqual(leftForAnother([of("It has", 240, 100), of("Your employees have", 600, 590)], 60), { left: 10, words: "Your employees have 10 left of the 600 minutes of today for work nobody gave, and this is given 60 at a time." });
+    assert.deepEqual(leftForAnother([of("It has", 240, 226)], 60).words, "It has 14 left of the 240 minutes of today for work nobody gave, and this is given 60 at a time.");
+    assert.equal(leftForAnother([of("It has", 240, 225)], 60).words, null);
+  });
+  test("a whole day is never too few", () => {
+    assert.deepEqual(leftForAnother([of("It has", 10, 0)], 480), { left: 10, words: null });
   });
 });

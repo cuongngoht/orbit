@@ -20,7 +20,7 @@ interface AssignmentRow {
   employeeId: string;
   // Its mission is confined: it is about files Orbit Web laid out for it.
   confined: boolean;
-  // Its employee began it by themselves (0.9.1), and has it still.
+  // Its employee began it by themselves (0.9.1) and has it still, or checks what a colleague's came to.
   own: boolean;
   // The mission's input (a template's mission), while the mission is open: its digest (null: none, or it ended).
   inputDigest: string | null;
@@ -86,7 +86,7 @@ export class AttemptDataService {
 
   private async row(orbitId: string, assignmentId: string): Promise<AssignmentRow | null> {
     const r = await this.db.one(
-      `SELECT a.id, a.mission_id, a.employee_id, a.parent_id, a.brief, a.apart, m.origin_kind = 'responsibility' AS own, m.confined IS NOT NULL AS confined, m.research_workspace_id, m.source_revision_ids,
+      `SELECT a.id, a.mission_id, a.employee_id, a.parent_id, a.brief, a.apart, m.origin_kind IN ('responsibility', 'check') AS own, m.confined IS NOT NULL AS confined, m.research_workspace_id, m.source_revision_ids,
               (SELECT i.digest FROM workforce.mission_inputs i WHERE i.account_id = m.account_id AND i.mission_id = m.id AND m.state = 'open') AS input_digest
        FROM workforce.assignments a
        JOIN workforce.missions m ON m.account_id = a.account_id AND m.id = a.mission_id

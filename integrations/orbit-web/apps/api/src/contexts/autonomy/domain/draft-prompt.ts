@@ -28,7 +28,7 @@ const SHAPE = {
   may: [{ do: "an action from ACTIONS", said: "the words that ask for it, copied exactly" }],
   never: ["actions from ACTIONS that the words forbid"],
   uses: [{ kind: "repository | mcp_server | database | mailbox | teams_account | department | recipient", said: "the name or mail address, copied exactly, of what its work needs beside what it watches", means: null }],
-  checkedBy: { by: "nobody | evidence | employee", said: "the colleague's name as the words have it, or null", evidence: ["deliverables"] },
+  checkedBy: { by: "nobody | evidence | employee", said: "the colleague's name as the words have it, or null", evidence: ["names from EVIDENCE that the words ask for; [] when they ask for none"] },
   limits: { startsPerDay: 5, minutesPerAttempt: 60, openResults: 3 },
   askBeforeStart: false,
   escalation: { to: "owner | manager", afterHours: 24 },
@@ -74,7 +74,7 @@ export const DRAFT_SYSTEM_PROMPT = [
   listed(RESPONSIBILITY_KINDS, RESPONSIBILITY_KIND_TEXT),
   "ACTIONS. Every work has workspace.execute:",
   listed(RESPONSIBILITY_ACTIONS, RESPONSIBILITY_ACTION_TEXT),
-  "EVIDENCE Orbit itself can see to, for checkedBy:",
+  "EVIDENCE Orbit itself can see to, for checkedBy. What goes with its kind of work is looked for whether the words speak of it or not, so name here only what they ask for:",
   listed(EVIDENCE_KINDS, EVIDENCE_TEXT),
   "Where the words have a colleague check, review or look over the result (\"ask Vy to check it\"), checkedBy is {\"by\":\"employee\",\"said\":\"Vy\"}: Orbit sees to that, and there is nothing to ask about it. The owner always accepts a result themselves: \"send it to me for review\" needs nothing in checkedBy.",
 ].join("\n");

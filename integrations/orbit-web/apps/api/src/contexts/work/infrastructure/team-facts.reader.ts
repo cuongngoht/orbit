@@ -2,6 +2,7 @@
 // however many they are. What is made of it is the domain's (team-facts.ts).
 import { Inject, Injectable } from "@nestjs/common";
 import { Db } from "../../../infra/db/db.js";
+import { isACheck } from "../../execution/infrastructure/own-work.reader.js";
 
 export interface AcceptedThere {
   employeeId: string;
@@ -61,8 +62,8 @@ export class TeamFactsReader {
     const rows = await this.db.query(
       `SELECT employee_id, count(*) AS resolved, count(*) FILTER (WHERE state = 'COMPLETED') AS accepted,
               count(*) FILTER (WHERE state = 'COMPLETED' AND rework_count = 0 AND handoff_revision <= 1) AS at_once
-         FROM workforce.assignments
-        WHERE account_id = $1 AND employee_id = ANY($2::uuid[]) AND updated_at >= $3 AND finished_at >= $3 AND state IN ('COMPLETED', 'FAILED_FINAL')
+         FROM workforce.assignments a
+        WHERE account_id = $1 AND NOT ${isACheck("a")} AND employee_id = ANY($2::uuid[]) AND updated_at >= $3 AND finished_at >= $3 AND state IN ('COMPLETED', 'FAILED_FINAL')
         GROUP BY employee_id`,
       [orbitId, [...employeeIds], new Date(now.getTime() - days * DAY_MS).toISOString()],
     );

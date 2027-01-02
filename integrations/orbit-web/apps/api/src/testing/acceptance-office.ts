@@ -232,7 +232,11 @@ export class AcceptanceOffice extends TeamsOffice {
     // (What a lead is told of whom it may choose from -- what they look after, what they can do -- is no word of its own work.)
     const work = t.prompt.replace(/ -- to these, and nobody else:\n[\s\S]*?\nA part reads only/, "");
     const own = [...this.does].find(([words]) => work.includes(words))?.[1];
-    return own === undefined ? super.works(t) : own(t);
+    return own === undefined ? this.usual(t) : own(t);
+  }
+  // What somebody does of whom a test says nothing.
+  protected usual(t: ToolCaller): Promise<void> {
+    return super.works(t);
   }
 
   // Its departments, and who works there.

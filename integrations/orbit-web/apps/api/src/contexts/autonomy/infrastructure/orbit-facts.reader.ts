@@ -30,6 +30,8 @@ const WHO = `CASE $2::text WHEN 'own' THEN e.id = $3::uuid WHEN 'team' THEN e.de
     ELSE true END`;
 const who = (w: Within): [string, string, string | null] => [w.kind, w.self, w.departmentId];
 
+// (A colleague's check of a result is part of that result's story, and nobody has to look after it.)
+const WORK_OF_ITS_OWN = "m.origin_kind IS DISTINCT FROM 'check'";
 const WORK = `SELECT a.id, a.parent_id, a.state, a.waiting_on, a.reason, m.id AS mission_id, m.title, m.state AS mission_state, m.priority, m.deadline, ${ORIGIN.of},
          e.name AS employee, d.name AS department, h.revision, h.submitted_at, p.at AS moved_at
     FROM workforce.assignments a
@@ -39,7 +41,7 @@ const WORK = `SELECT a.id, a.parent_id, a.state, a.waiting_on, a.reason, m.id AS
     LEFT JOIN workforce.departments d ON d.account_id = e.account_id AND d.id = e.department_id
     LEFT JOIN LATERAL (SELECT x.revision, x.submitted_at FROM workforce.handoffs x WHERE x.account_id = a.account_id AND x.assignment_id = a.id ORDER BY x.revision DESC LIMIT 1) h ON true
     LEFT JOIN LATERAL (SELECT max(x.updated_at) AS at FROM workforce.assignments x WHERE x.account_id = a.account_id AND x.mission_id = a.mission_id) p ON true
-   WHERE a.account_id = $1 AND ${WHO}`;
+   WHERE a.account_id = $1 AND ${WORK_OF_ITS_OWN} AND ${WHO}`;
 const workOf = (r: Row): WorkFact => ({
   assignmentId: s(r.id), root: r.parent_id === null, state: s(r.state), waitingOn: text(r.waiting_on), reason: text(r.reason), missionId: s(r.mission_id), title: s(r.title), missionState: s(r.mission_state), priority: Number(r.priority),
   deadline: maybeIso(r.deadline), employee: s(r.employee), department: text(r.department), ...originOf(r),
@@ -149,13 +151,13 @@ export class OrbitFactsReader {
   // One of Orbit Web's own counts, now.
   async count(orbitId: string, w: Within, measure: ThresholdMeasure, now: string): Promise<number> {
     const roots = (and: string): string => `SELECT count(*) AS n FROM workforce.missions m JOIN workforce.assignments a ON a.account_id = m.account_id AND a.mission_id = m.id AND a.parent_id IS NULL
-      JOIN workforce.employees e ON e.account_id = a.account_id AND e.id = a.employee_id WHERE m.account_id = $1 AND m.state = 'open' AND ${WHO} AND $5::timestamptz IS NOT NULL ${and}`;
+      JOIN workforce.employees e ON e.account_id = a.account_id AND e.id = a.employee_id WHERE m.account_id = $1 AND m.state = 'open' AND ${WORK_OF_ITS_OWN} AND ${WHO} AND $5::timestamptz IS NOT NULL ${and}`;
     const SQL: Record<ThresholdMeasure, string> = {
       open_missions: roots(""),
       results_waiting: roots("AND a.state = 'AWAITING_ACCEPTANCE'"),
       overdue_missions: roots("AND m.deadline <= $5 AND a.state <> 'AWAITING_ACCEPTANCE'"),
       blocked_work: `SELECT count(*) AS n FROM workforce.missions m JOIN workforce.assignments a ON a.account_id = m.account_id AND a.mission_id = m.id JOIN workforce.employees e ON e.account_id = a.account_id AND e.id = a.employee_id
-        WHERE m.account_id = $1 AND m.state = 'open' AND ${WHO} AND $5::timestamptz IS NOT NULL AND a.state = 'BLOCKED' AND a.waiting_on IS DISTINCT FROM 'lead' AND a.waiting_on IS DISTINCT FROM 'information'`,
+        WHERE m.account_id = $1 AND m.state = 'open' AND ${WORK_OF_ITS_OWN} AND ${WHO} AND $5::timestamptz IS NOT NULL AND a.state = 'BLOCKED' AND a.waiting_on IS DISTINCT FROM 'lead' AND a.waiting_on IS DISTINCT FROM 'information'`,
       questions_waiting: `SELECT count(*) AS n FROM workforce.clarifications c JOIN workforce.assignments a ON a.account_id = c.account_id AND a.id = c.asker_assignment_id JOIN workforce.employees e ON e.account_id = a.account_id AND e.id = a.employee_id
         WHERE c.account_id = $1 AND c.state = 'open' AND ${WHO} AND $5::timestamptz IS NOT NULL`,
       problems_open: `SELECT count(*) AS n FROM autonomy.occurrences o JOIN workforce.employees e ON e.account_id = o.account_id AND e.id = o.employee_id WHERE o.account_id = $1 AND o.state = 'BLOCKED' AND ${WHO} AND $5::timestamptz IS NOT NULL`,

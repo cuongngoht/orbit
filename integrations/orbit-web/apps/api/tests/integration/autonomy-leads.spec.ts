@@ -381,7 +381,7 @@ describe("managers and the CEO, set to work by themselves", () => {
     const found = await office.activity(r.id);
     assert.deepEqual(found.map((o) => [o.title, o.began]), [["Prices", true]], "what Operations hands in is not found at all");
     await looked.opened;
-    assert.match(read[0] as string, /^- result-1-summary\.md -- what Tam handed in of "Prices" \(revision 1\): its summary\n- result-1-prices\.md -- what Tam handed in of "Prices" \(revision 1\)$/m);
+    assert.match(read[0] as string, /^- result-1-summary\.md -- what Tam handed in of "Prices" \(revision 1\): its summary\n- result-1-prices\.md -- what Tam handed in of "Prices" \(revision 1\): its prices\.md$/m);
     assert.match(read[1] as string, /Ours are lower/);
     // Tam goes to Operations: what they handed in is their new manager's to know of now.
     await moves("Tam", "Operations");

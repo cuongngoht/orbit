@@ -1,7 +1,7 @@
 // What Execution reports to Work about a run (synchronous port, in the worker's transaction). Execution says what HAPPENED
 // (the run started, a handoff was submitted, a question was asked, the run ended and how); Work decides what it MEANS
 // for the assignment. Work registers its implementation, so Execution imports nothing of Work.
-import type { ClarificationKind, Confinement, EmployeeProfile, HireAssistantRequest, RunState } from "@orbit-web/contracts";
+import type { ClarificationKind, Confinement, EmployeeProfile, EvidenceKind, HandoffAnswers, HireAssistantRequest, RunState } from "@orbit-web/contracts";
 import type { Actor } from "../../shared/application/commands.js";
 import type { AttemptRepository } from "./managed-repositories.port.js";
 
@@ -23,11 +23,13 @@ export interface SubmittedHandoff {
   runId: string;
   summary: string;
   artifacts: StagedArtifact[];
-  claims: { text: string; sources: { label: string; sourceId: string; revisionId: string; locator: string; excerpt: string }[]; supported: boolean; web?: { url: string; readAt: string } | null }[];
+  claims: { text: string; sources: { label: string; sourceId: string; revisionId: string; locator: string; excerpt: string }[]; supported: boolean; web?: { url: string; readAt: string } | null; from?: string[] }[];
   // Idempotency of a submission: the same key never makes a second handoff.
   submissionKey: string;
   // Software Factory diagnostic-only report (records incomplete evidence without claiming verified completion).
   diagnosticOnly?: boolean;
+  // (0.9.1) Of work that has to show something: what is said of each criterion, and what it does not know.
+  answers?: HandoffAnswers;
 }
 
 export interface RunEnd {
@@ -130,6 +132,10 @@ export interface AttemptContext {
   // What the yes such work began under lets it do, by the policy's words -- of a colleague's part of it too (null: somebody
   // gave the work, or took it over since).
   lets: readonly string[] | null;
+  // What it has to show with its result (null: nobody looks at that before its owner does; the root's alone).
+  shows: readonly EvidenceKind[] | null;
+  // It checks what a colleague's work came to (0.9.1), and how many criteria that had to meet (null: it does not).
+  checks: { criteria: number } | null;
   // The repositories the mission brings in (the root assignment's attempts only).
   repositories: AttemptRepository[];
   // Its team: whether this employee may give parts of the work to colleagues (and who they are), the parts it gave and

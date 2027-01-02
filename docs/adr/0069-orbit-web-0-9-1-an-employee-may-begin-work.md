@@ -342,6 +342,22 @@ since asking would be neither free nor unseen.
 Two kinds of not knowing are kept apart from "nothing". What could not be read is said to be unknown. And what is counted on from a
 few days to many is called an estimate, with what it rests on.
 
+### A result shows what it says
+
+An employee's AI that says "done, and every criterion is met" has written a sentence, and it writes the same one when that is not so. Its
+owner was not there, and did not ask for this at that moment: they would have to find out each time whether to believe it. So whoever
+says that something is met names what shows it, and that is looked up, in what Orbit Web wrote down by itself while the work went on. A
+command is not believed because it is named, but because it ran and ended well. What is not there is said at once, while whoever wrote it
+can still mend it. And "no" is always an answer: a form that can only be filled in with "yes" teaches to lie.
+
+That something is there does not say that it is right. Who says so is a colleague who had no part in it and may read what it rests on,
+or its owner. That colleague can read and do nothing else, and is nobody's superior by it: what they say goes to whoever did the work,
+or to its owner.
+
+What is wrong goes back, and that is where money is lost: two AIs can send work back and forth for a week. So it goes back twice, and
+once only where it comes back with exactly the same wrong. What cannot be mended does not go back at all. In every other case its owner
+is asked, with what was found, which is more than they had before.
+
 ### A person accepts
 
 Nothing that began by itself is accepted, merged or deployed by itself. A result can be *verified* first, by evidence that
@@ -389,6 +405,11 @@ decides, and never their decision.
 | Try it for real in a transaction that is rolled back | It holds the rows other people's work waits for, and one thing done outside of it is not rolled back. A transaction that cannot write needs no trust. |
 | Keep each simulation as a record | It is out of date with the next event, and it would be one more place where the titles of a company's issues are. |
 | Let the sources be asked at the provider again, to be sure | It costs the company's rate limit each time somebody looks at a page, and the real thing knows no more than what was told either. |
+| Ask an AI whether the result is good, and take its number | It would be one more sentence that nothing shows. What can be looked up is looked up; what cannot is read by somebody who says of each criterion whether it is met, and why. |
+| Let whoever did the work check it once more before they hand it in | They do that anyway. It finds what they overlooked, and not what they misunderstood. |
+| Hold a result back from its owner until it passes | They may know better, or need half of it now. It is theirs to take at any time, and then nobody looks any more. |
+| Let whoever checks a result mend it | Nobody would be left who had no part in it. |
+| Ask for evidence in work that a person gives as well | They ask for what they want, and are there to judge it. It would change what everybody's work looks like because somebody switched a responsibility on. |
 | Let the software engineer of the Factory own responsibilities | The Factory takes work only from a requirement a person accepted. This is how it stays so. |
 
 ## Consequences

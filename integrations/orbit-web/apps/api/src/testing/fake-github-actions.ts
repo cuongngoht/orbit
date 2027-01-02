@@ -37,7 +37,8 @@ export interface GitHubRunThere {
 export interface GitHubJobThere {
   id: number;
   name: string;
-  conclusion: string;
+  // (Null: it has not ended.)
+  conclusion: string | null;
   steps: { name: string; conclusion: string }[];
   // What it says went wrong: in its log, as the step that failed wrote it.
   says: string[];
@@ -89,6 +90,20 @@ export class GitHubActions {
 
   ends(run: GitHubRunThere, conclusion: string): void {
     Object.assign(run, { status: "completed", conclusion, updatedAt: this.now() });
+  }
+
+  // It is at one job; and that went well, and the run with it.
+  isAt(run: GitHubRunThere, job: string): GitHubJobThere {
+    const now: GitHubJobThere = { id: this.at.next(), name: job, conclusion: null, steps: [], says: [] };
+    run.jobs = [now];
+    Object.assign(run, { status: "in_progress", updatedAt: this.now() });
+    return now;
+  }
+  passes(run: GitHubRunThere, job: string): GitHubJobThere {
+    const passed: GitHubJobThere = { id: this.at.next(), name: job, conclusion: "success", steps: [{ name: "Set up job", conclusion: "success" }], says: [] };
+    run.jobs = [passed];
+    this.ends(run, "success");
+    return passed;
   }
 
   // It failed in one job, at one step, which said this.
@@ -167,15 +182,15 @@ export class GitHubActions {
 
   private jobBody(j: GitHubJobThere, x: GitHubRunThere): Record<string, unknown> {
     return {
-      id: j.id, run_id: x.id, run_attempt: x.attempt, workflow_name: x.workflow.name, head_sha: x.head.sha, head_branch: x.head.branch, status: "completed", conclusion: j.conclusion, name: j.name,
+      id: j.id, run_id: x.id, run_attempt: x.attempt, workflow_name: x.workflow.name, head_sha: x.head.sha, head_branch: x.head.branch, status: j.conclusion === null ? "in_progress" : "completed", conclusion: j.conclusion, name: j.name,
       steps: j.steps.map((s, n) => ({ name: s.name, status: "completed", conclusion: s.conclusion, number: n + 1, started_at: x.updatedAt, completed_at: x.updatedAt })),
-      started_at: x.updatedAt, completed_at: x.updatedAt, html_url: `${web(x.workflow.repository)}/actions/runs/${x.id}/job/${j.id}`, labels: ["ubuntu-latest"],
+      started_at: x.updatedAt, completed_at: j.conclusion === null ? null : x.updatedAt, html_url: `${web(x.workflow.repository)}/actions/runs/${x.id}/job/${j.id}`, labels: ["ubuntu-latest"],
     };
   }
 
   private checkBody(j: GitHubJobThere, x: GitHubRunThere): Record<string, unknown> {
     return {
-      id: j.id, name: j.name, head_sha: x.head.sha, status: "completed", conclusion: j.conclusion, html_url: `${web(x.workflow.repository)}/actions/runs/${x.id}/job/${j.id}`, started_at: x.updatedAt, completed_at: x.updatedAt,
+      id: j.id, name: j.name, head_sha: x.head.sha, status: j.conclusion === null ? "in_progress" : "completed", conclusion: j.conclusion, html_url: `${web(x.workflow.repository)}/actions/runs/${x.id}/job/${j.id}`, started_at: x.updatedAt, completed_at: j.conclusion === null ? null : x.updatedAt,
       output: { title: null, summary: null, text: null, annotations_count: j.says.length }, app: { id: 15368, slug: "github-actions", name: "GitHub Actions" }, pull_requests: [],
     };
   }

@@ -526,7 +526,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
 
     // The CLI, in the model plane.
     const p = ctx.employee.profile;
-    const systemPrompt = systemPromptOf({ name: ctx.employee.name, title: p.title, duties: p.duties, instructions: p.instructions, handoffStandard: p.handoffStandard, reportingRule: p.reportingRule, shell: attestation.shell, shellReason: attestation.shell ? null : attestation.detail, network: NETWORK_TEXT(prep.network), cites: ctx.sources.length > 0, experience: this.experience !== null && ctx.confined === null, confined: ctx.confined !== null, own: ctx.own });
+    const systemPrompt = systemPromptOf({ name: ctx.employee.name, title: p.title, duties: p.duties, instructions: p.instructions, handoffStandard: p.handoffStandard, reportingRule: p.reportingRule, shell: attestation.shell, shellReason: attestation.shell ? null : attestation.detail, network: NETWORK_TEXT(prep.network), cites: ctx.sources.length > 0, experience: this.experience !== null && ctx.confined === null && ctx.checks === null, confined: ctx.confined !== null, own: ctx.own, shows: ctx.shows !== null, checks: ctx.checks !== null });
     const rt = EMPLOYEE_RUNTIMES[resolved.profile.runtime];
     const modelFile = resolved.modelFile === null ? null : posix.join(handle.modelPlaneCwd, CODEX_MODEL_FILE);
     if (modelFile !== null && resolved.modelFile !== null) {
@@ -553,9 +553,9 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const env = rt.env(this.modelPlaneBase(handle), home, apiKey);
     const promptUnits = this.withStagedNames(run.orbitId, ctx.team.units, staged);
     const known = await this.knownOf(run, ctx, prep.plan);
-    const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: told, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason, own: ctx.own, held: ctx.lets !== null, known } }), resolved.profile.webSearch, profile.timeoutMinutes));
+    const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ shows: ctx.shows, repositories: told, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason, own: ctx.own, held: ctx.lets !== null, checks: ctx.checks !== null, known } }), resolved.profile.webSearch, profile.timeoutMinutes));
     if (room !== null) await this.roomAfter(handle, run, room.id);
-    if (ctx.confined === null) await this.notesAfter(handle, run);
+    if (ctx.confined === null && ctx.checks === null) await this.notesAfter(handle, run);
     const end = this.endOf(entry, watched, profile);
     await this.limits?.ran(run.orbitId, resolved.connection.id, { began: watched.began, answered: end.state === "succeeded", said: saidAtTheEnd(watched), told: watched.facts.limit });
     await this.settle(entry, run, actor, prep.plan, watched, { ...end, reviewedUnits: shownUnits });

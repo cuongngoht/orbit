@@ -85,6 +85,11 @@ flowchart LR
   /api/factory/requirements/from-result {missionId, projectBindingId?}` has its owner draft one requirement from a result they
   accepted ([how](0.9.1-architecture.md#technical-work-and-the-software-factory)). Accepting it and giving it to the Factory are
   acts of their own, as before.
+- **What a result names is looked up (0.9.1)**, where the work was its employee's own: files, commands, queries, pages and
+  repositories are looked for in what Orbit Web wrote down itself while the attempt went on (`execution/domain/shown.ts`,
+  `execution/infrastructure/attempt-seen.reader.ts`), when it is handed in and again before its owner is asked about it. A
+  colleague's check of it is a mission of origin `check` that hands in `verdict.json`, completes itself and leaves no record
+  ([how](0.9.1-architecture.md#what-a-result-has-to-show)). Work that a person gives is handed in as before.
 - **Pure rules of Work** (`contexts/work/domain/`): `authority.ts` (whom a lead may give work to: its appointment in force
   and its grants), `target.ts` (who a mission goes to), `team.ts` (a plan's rules, `leadNext`: review, answer or wait),
   `data-authorization.ts` (what one attempt may read), `assignment.ts` (the state machine). Workforce keeps

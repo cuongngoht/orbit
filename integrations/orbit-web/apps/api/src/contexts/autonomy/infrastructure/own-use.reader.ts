@@ -3,9 +3,11 @@
 // is counted with it from the start, so nobody spends the same minutes twice, and with what it took once it has ended.
 //
 // It counts every attempt of what an employee began, whoever of the team made it and whether it found that itself or a person
-// had it run, and what its AI was asked about what was found. What was handed over since is nobody's own work any more.
+// had it run; what colleagues looked at of what came of it; and what its AI was asked about what was found. What was handed over
+// since is nobody's own work any more.
 import { Inject, Injectable } from "@nestjs/common";
 import { Db } from "../../../infra/db/db.js";
+import { begunAs } from "../../execution/infrastructure/own-work.reader.js";
 import { AT_WORK, NO_MINUTES, type OwnMinutes, type OwnWorkUsed } from "../domain/limits.js";
 import { READING_MINUTES } from "../domain/reading.js";
 
@@ -31,6 +33,9 @@ export interface Said {
 // As many of the last pieces of work of one responsibility as what an attempt takes is measured by.
 const MEASURED = 50;
 
+// The missions of something an employee began (`o`: its occurrence): what it was begun as, and every check of what came of that.
+const ITS_MISSIONS = `LATERAL (SELECT its.* FROM workforce.missions its WHERE its.account_id = o.account_id AND its.id = o.mission_id
+  UNION ALL SELECT its.* FROM workforce.missions its WHERE its.account_id = o.account_id AND its.origin_kind = 'check' AND its.origin_ref = o.mission_id::text)`;
 const APART = "EXISTS (SELECT 1 FROM workforce.assignments root WHERE root.account_id = m.account_id AND root.mission_id = m.id AND root.parent_id IS NULL AND root.apart)";
 
 @Injectable()
@@ -60,7 +65,7 @@ export class OwnUseReader {
          SELECT d.employee_id, d.day, r.state, r.started_at, r.ended_at, (r.resources->'requested'->>'timeoutMinutes')::numeric AS given, (m.run_ceiling->>'timeoutMinutes')::numeric AS asked
            FROM days d
            JOIN autonomy.occurrences o ON o.account_id = $1 AND o.employee_id = d.employee_id AND o.began_at IS NOT NULL
-           JOIN workforce.missions m ON m.account_id = $1 AND m.id = o.mission_id AND (m.state = 'open' OR m.updated_at >= d.day) AND ${APART}
+           JOIN ${ITS_MISSIONS} m ON (m.state = 'open' OR m.updated_at >= d.day) AND ${APART}
            JOIN workforce.assignments a ON a.account_id = $1 AND a.mission_id = m.id
            JOIN workforce.runs r ON r.account_id = $1 AND r.assignment_id = a.id AND COALESCE(r.ended_at, $4) > d.day
          UNION ALL
@@ -92,12 +97,12 @@ export class OwnUseReader {
          LEFT JOIN (SELECT o.employee_id, count(*) AS n
                       FROM workforce.missions m
                       JOIN workforce.assignments a ON a.account_id = m.account_id AND a.mission_id = m.id AND a.parent_id IS NULL AND a.apart AND a.state = ANY($3)
-                      JOIN autonomy.occurrences o ON o.account_id = m.account_id AND o.mission_id = m.id AND o.began_at IS NOT NULL
-                     WHERE m.account_id = $1 AND m.state = 'open' AND m.origin_kind = 'responsibility' GROUP BY o.employee_id) w ON w.employee_id = e.id
+                      JOIN autonomy.occurrences o ON o.account_id = m.account_id AND o.mission_id = ${begunAs("m")} AND o.began_at IS NOT NULL
+                     WHERE m.account_id = $1 AND m.state = 'open' AND m.origin_kind IN ('responsibility', 'check') GROUP BY o.employee_id) w ON w.employee_id = e.id
          LEFT JOIN (SELECT DISTINCT employee_id FROM workforce.conversation_runs WHERE account_id = $1 AND purpose = 'triage' AND started_at > $2::timestamptz - interval '1 day') q ON q.employee_id = e.id
          LEFT JOIN (SELECT DISTINCT o.employee_id
-                      FROM workforce.missions m JOIN autonomy.occurrences o ON o.account_id = m.account_id AND o.mission_id = m.id AND o.began_at IS NOT NULL
-                     WHERE m.account_id = $1 AND m.origin_kind = 'responsibility' AND m.updated_at >= $2) l ON l.employee_id = e.id
+                      FROM workforce.missions m JOIN autonomy.occurrences o ON o.account_id = m.account_id AND o.mission_id = ${begunAs("m")} AND o.began_at IS NOT NULL
+                     WHERE m.account_id = $1 AND m.origin_kind IN ('responsibility', 'check') AND m.updated_at >= $2) l ON l.employee_id = e.id
         WHERE e.account_id = $1 AND (t.n IS NOT NULL OR w.n IS NOT NULL OR q.employee_id IS NOT NULL OR l.employee_id IS NOT NULL)
         ORDER BY e.id`,
       [orbitId, dayBegan, AT_WORK],
@@ -106,11 +111,14 @@ export class OwnUseReader {
     return rows.map((r) => ({ employeeId: String(r.id), departmentId: r.department_id === null ? null : String(r.department_id), atWork: Number(r.at_work), startedToday: Number(r.today), minutes: minutes.get(String(r.id)) ?? NO_MINUTES }));
   }
 
-  // Who began each of these missions by themselves.
+  // Who began each of these missions by themselves (of a check: whose work it is about).
   async beginners(orbitId: string, missions: readonly string[]): Promise<Map<string, string>> {
     if (missions.length === 0) return new Map();
-    const rows = await this.db.query("SELECT mission_id, employee_id FROM autonomy.occurrences WHERE account_id = $1 AND mission_id = ANY($2::uuid[]) AND began_at IS NOT NULL", [orbitId, missions]);
-    return new Map(rows.map((r) => [String(r.mission_id), String(r.employee_id)]));
+    const rows = await this.db.query(
+      `SELECT m.id, o.employee_id FROM workforce.missions m JOIN autonomy.occurrences o ON o.account_id = m.account_id AND o.mission_id = ${begunAs("m")} AND o.began_at IS NOT NULL WHERE m.account_id = $1 AND m.id = ANY($2::uuid[])`,
+      [orbitId, missions],
+    );
+    return new Map(rows.map((r) => [String(r.id), String(r.employee_id)]));
   }
 
   // What was said to have cost, of everything of theirs that ended since. (A run that never came to ask its AI cost nothing, and
@@ -122,7 +130,7 @@ export class OwnUseReader {
            FROM workforce.missions m
            JOIN workforce.assignments a ON a.account_id = m.account_id AND a.mission_id = m.id
            JOIN workforce.runs r ON r.account_id = a.account_id AND r.assignment_id = a.id AND r.started_at IS NOT NULL AND r.ended_at >= $2
-          WHERE m.account_id = $1 AND m.origin_kind = 'responsibility' AND (m.state = 'open' OR m.updated_at >= $2) AND ${APART}
+          WHERE m.account_id = $1 AND m.origin_kind IN ('responsibility', 'check') AND (m.state = 'open' OR m.updated_at >= $2) AND ${APART}
          UNION ALL
          SELECT (c.model_usage->>'costUsd')::numeric FROM workforce.conversation_runs c WHERE c.account_id = $1 AND c.purpose = 'triage' AND c.started_at IS NOT NULL AND c.ended_at >= $2
        ) x`,

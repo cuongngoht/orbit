@@ -22,7 +22,7 @@ import { agingMinutesOf } from "../../../config/scheduling-config.js";
 import { cutText } from "../../../common/plain-text.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { Inject, Injectable, type OnModuleInit, Optional } from "@nestjs/common";
-import type { Confinement, MissionDelegation, MissionRepositoryRequest, RunPurpose } from "@orbit-web/contracts";
+import type { Confinement, HandoffAnswers, MissionDelegation, MissionRepositoryRequest, RunPurpose } from "@orbit-web/contracts";
 import { MISSION_REPOSITORIES, type ConnectorRefusals, type MissionRepositories, type MissionRepository as ResolvedRepository, type RepositoryHolders } from "./mission-repositories.port.js";
 import {
   checkAccept,
@@ -52,7 +52,7 @@ import { scopeIsEmpty } from "../domain/authority.js";
 import { guardFactoryCreation, guardFactoryHandover, isFactoryDestination } from "../domain/factory-guard.js";
 import { CEO_NEEDS_DEPARTMENTS, resolveMissionTarget, sameAssignee, type ResolvedMissionTarget } from "../domain/target.js";
 import { currentFactoryTransfer } from "./factory-transfer-context.js";
-import { confinedRules, handInRefusal, heldRules, ownRules, rulesOf } from "../domain/roles.js";
+import { checkingRules, confinedRules, handInRefusal, heldRules, ownRules, rulesOf } from "../domain/roles.js";
 import { allEnded, DONE } from "../domain/team.js";
 import { retryPurpose, runPurposeIn } from "../domain/run-purpose.js";
 import { OrgReader } from "../infrastructure/org.reader.js";
@@ -68,14 +68,22 @@ import { EmployeeEligibility, type Eligibility } from "../../workforce/applicati
 import { HiringService } from "../../workforce/application/hiring.service.js";
 import { Assignment, type Pinned } from "../domain/assignment.js";
 import { Mission, type MissionData } from "../domain/mission.js";
-import { AUTOMATED_ORIGIN_KINDS, isAutomated, originFits, originRecord, type MissionOrigin, type TemplatePin } from "../domain/origin.js";
+import { AUTOMATED_ORIGIN_KINDS, isAutomated, isHeldToAYes, originFits, originRecord, type MissionOrigin, type TemplatePin } from "../domain/origin.js";
 import { MissionInputRepository, type MissionInput } from "../infrastructure/mission-inputs.js";
 import { acceptanceKey, DecisionRepository } from "../infrastructure/decisions.js";
-import { AssignmentRepository, HandoffRepository, MissionRepository } from "../infrastructure/repositories.js";
+import { AssignmentRepository, HandoffRepository, MissionRepository, type HandoffRecord } from "../infrastructure/repositories.js";
 import { SourcesCheck } from "../infrastructure/sources.check.js";
 import { AttemptDataService } from "./attempt-data.service.js";
 import { CONFINED_WORK, type ConfinedWork } from "./confined-work.port.js";
 import { TeamService } from "./team.service.js";
+
+// One hand-in of work that has to show something (0.9.1), as it stands while it waits for somebody's decision.
+export interface HandedInResult {
+  missionId: string;
+  assignmentId: string;
+  handoffId: string;
+  revision: number;
+}
 
 // What a mission is given beside its words: an input, kept as data, never in its brief. A template's mission (0.8.2) names the
 // revision it was made from, and its input was held to that revision's schema already; one in a person's own words names
@@ -96,7 +104,12 @@ export interface GivenInput {
   // asked for it or it waited for days (`asked`) -- else nobody waits for it, and what anybody gave goes before it.
   runCeiling?: MissionData["runCeiling"];
   pressing?: "critical" | "asked";
+  // ... and what it has to show with its result (null, or left out: nobody looks at that before its owner does).
+  shows?: MissionData["shows"];
 }
+
+// Who takes what nobody has to accept.
+const BY_ITSELF = "system:orbit-web";
 
 // How much of what an employee began by itself is taken up in one look at their queue: the rest at the next one.
 const OWN_CLAIMS_A_PASS = 20;
@@ -112,8 +125,9 @@ const canonical = (v: unknown): string => {
   return JSON.stringify(v ?? null);
 };
 
-// The digest an acceptance names: the handoff's manifest and every artifact's hash.
-export const handoffDigest = (o: { assignmentId: string; revision: number; summary: string; artifacts: { name: string; sha256: string; size: number }[]; claims: unknown[] }): string =>
+// The digest an acceptance names: the handoff's manifest and every artifact's hash (and what was said of its criteria, where
+// that was asked).
+export const handoffDigest = (o: { assignmentId: string; revision: number; summary: string; artifacts: { name: string; sha256: string; size: number }[]; claims: unknown[]; answers?: HandoffAnswers }): string =>
   createHash("sha256").update(canonical({ ...o, artifacts: [...o.artifacts].sort((a, b) => a.name.localeCompare(b.name)).map((a) => ({ name: a.name, sha256: a.sha256, size: a.size })) })).digest("hex");
 
 
@@ -188,7 +202,8 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
   // from a caller that makes it in a transaction of its own and so asked before (connectorRefusals).
   //
   // (0.9.1) What an employee begins by itself (an origin of a responsibility) is done apart: what they hold is no reason to
-  // refuse it or to have it wait, and it holds them from nothing. A CEO's or a manager's own is theirs to do.
+  // refuse it or to have it wait, and it holds them from nothing. A CEO's or a manager's own is theirs to do. So is a
+  // colleague's check of what came of that.
   async create(actor: Actor, body: unknown, key: unknown, origin: MissionOrigin, given: GivenInput | null = null, delegation: MissionDelegation | null = null, against: ConnectorRefusals | null = null): Promise<StoredAnswer> {
     if (!originFits(origin, actor.principal.kind)) throw refused("origin_not_a_person", "Only a person gives a person's mission: whatever else gives one says where it came from.");
     if (isRecord(body) && body.target !== undefined && body.targetEmployeeId !== undefined) {
@@ -203,7 +218,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     // made of then, its deadline among it, follows from them).
     const template = given?.template ?? null;
     const shaped = { ...(given?.title === undefined ? {} : { title: given.title }), ...(given?.confined === undefined ? {} : { confined: given.confined }) };
-    const own = origin.kind === "responsibility";
+    const own = isHeldToAYes(origin);
     const asked: unknown = template !== null ? { template, input: given?.input, ...shaped } : { ...req, ...(given === null ? {} : { input: given.input }), ...(delegation === null ? {} : { delegation: delegation.departments }) };
     const refusals = against ?? (await this.connectorRefusals(scope, req.repositories));
     try {
@@ -255,7 +270,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         const held = own ? null : await this.assignments.heldBy(orbitId, employeeId);
         if ((held !== null || !el.eligible) && req.whenBusy === "reject") throw await this.busy(orbitId, employeeId, held, el, actor.command.correlationId);
         const at = new Date().toISOString();
-        const mission = Mission.create({ id: randomUUID(), orbitId, title: req.title, goal: req.goal, createdBy: actor.command.actor, acceptanceMode: req.acceptanceMode, acceptanceCriteria: req.acceptanceCriteria, deliverables: req.deliverables, researchWorkspaceId: req.workspaceId, sourceRevisionIds: req.sourceRevisionIds, deadline: req.deadline, priority: req.priority, origin: originRecord(origin, template), delegation, confined: given?.confined ?? null, runCeiling: given?.runCeiling ?? null, critical: given?.pressing === "critical", createdAt: at });
+        const mission = Mission.create({ id: randomUUID(), orbitId, title: req.title, goal: req.goal, createdBy: actor.command.actor, acceptanceMode: req.acceptanceMode, acceptanceCriteria: req.acceptanceCriteria, deliverables: req.deliverables, researchWorkspaceId: req.workspaceId, sourceRevisionIds: req.sourceRevisionIds, deadline: req.deadline, priority: req.priority, origin: originRecord(origin, template), delegation, confined: given?.confined ?? null, runCeiling: given?.runCeiling ?? null, critical: given?.pressing === "critical", shows: given?.shows ?? null, createdAt: at });
         const target = { kind: req.target.kind, departmentId: req.target.kind === "department" ? req.target.departmentId : null, appointmentId: resolved.appointmentId, appointmentRevision: resolved.appointmentRevision };
         const a = Assignment.queued({ id: randomUUID(), orbitId, missionId: mission.id, parentId: null, unitKey: "root", employeeId, brief: { goal: req.goal, deliverables: req.deliverables, acceptanceCriteria: req.acceptanceCriteria, revisions: [], answers: [] }, execution: req.execution ?? null, priority: req.priority, eligibleAt: at, deadline: req.deadline, createdBy: actor.command.actor, createdAt: at, target, apart: own });
         await this.missions.insert(mission);
@@ -267,7 +282,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         if (claimNow) a.claim(this.pinOf(el, execution, req.execution ?? null), at);
         await this.assignments.save(a);
         const events: RaisedEvent[] = [...mission.pullEvents(), ...a.pullEvents()];
-        if (claimNow) events.push(await this.runs.request({ orbitId, assignmentId: a.id, missionId: mission.id, employeeId: a.data.employeeId, fence: a.data.fence, priority: a.data.priority, execution, purpose: "work", wake: own ? "its responsibility found this to do" : "given the work", own: own && given?.pressing !== "asked" }));
+        if (claimNow) events.push(await this.runs.request({ orbitId, assignmentId: a.id, missionId: mission.id, employeeId: a.data.employeeId, fence: a.data.fence, priority: a.data.priority, execution, purpose: "work", wake: origin.kind === "check" ? "a colleague's result is to be checked" : own ? "its responsibility found this to do" : "given the work", own: own && given?.pressing !== "asked" }));
         await this.outbox.append(actor.command, events);
         const resourceVersion = await this.outbox.touched(orbitId, ["roster", "missions"], mission.id);
         await this.governance.recorded(actor, "mission.create", "mission", mission.id, 1, `${claimNow ? "claimed" : "queued"} for ${el.name}`);
@@ -560,6 +575,8 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       if (!handoverVerdict.allowed) {
         throw refused(handoverVerdict.code ?? "factory_handover_forbidden", handoverVerdict.message ?? "Software Factory assignments cannot be handed over.");
       }
+      // Whoever checks a result had no part in it, and was named for that: it is not handed on to somebody else.
+      if (await this.isCheck(a)) throw conflictWith("check_not_handed_over", "This is a colleague's check of somebody's result, and is not handed over: cancel it, and the result comes to you with what Orbit Web found.");
       if ((await this.runs.started(orbitId, a.id)) !== null) throw conflictWith("attempt_live", "An attempt of this work is running (or still stopping): pause it first and let it stop, then hand it over.");
       const el = await this.eligibility.of(orbitId, req.employeeId, true);
       if (el === null) throw missing("Employee");
@@ -719,7 +736,8 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     const assistants = confined === null ? quota : null;
     const ordinary = a.data.apart ? ownRules(rulesOf(role, true)) : rulesOf(role, a.data.parentId === null);
     const held = lets === null ? ordinary : heldRules(ordinary, lets);
-    const rules = confined === null ? held : confinedRules(held);
+    const checks = m?.data.origin.kind === "check" ? { criteria: (await this.missions.get(orbitId, m.data.origin.ref ?? ""))?.data.acceptanceCriteria.length ?? 0 } : null;
+    const rules = confined !== null ? confinedRules(held) : checks !== null ? checkingRules(held) : held;
     const stopped = confined === null || this.confined === null ? null : await this.confined.standing(orbitId, a.data.missionId);
     const lead = a.data.parentId === null ? null : await this.assignments.get(orbitId, a.data.parentId);
     const leadName = lead === null ? null : await this.employeeName(orbitId, lead.data.employeeId);
@@ -738,6 +756,8 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       confined,
       own: a.data.apart,
       lets,
+      shows: a.data.apart ? (m?.data.shows ?? null) : null,
+      checks,
       // The mission's repositories come to the root and to delegated parts whose lead shared them (each attempt held again to what its own employee may read).
       repositories: data?.repositories === true && this.repositories !== null ? await this.repositories.of(orbitId, a.data.missionId) : [],
       team: {
@@ -836,13 +856,14 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         if (h.diagnosticOnly !== true) throw refusedBy(factoryEnrichment.refusal);
         if (factoryEnrichment.lacks !== null && !missingNames.includes(factoryEnrichment.lacks)) missingNames.push(factoryEnrichment.lacks);
       }
-      const confined = a.data.parentId === null && this.confined !== null && ((await this.missions.get(orbitId, a.data.missionId))?.data.confined ?? null) !== null;
+      const m = a.data.parentId === null ? ((await this.missions.get(orbitId, a.data.missionId))?.data ?? null) : null;
+      const confined = this.confined !== null && (m?.confined ?? null) !== null;
       const keep = confined ? await this.confined?.answered(orbitId, a.data.missionId, h.artifacts) : undefined;
       const finalSummary = factoryEnrichment !== null ? factoryEnrichment.summary : h.summary;
-      const digest = handoffDigest({ assignmentId, revision, summary: finalSummary, artifacts: h.artifacts, claims: h.claims });
+      const digest = handoffDigest({ assignmentId, revision, summary: finalSummary, artifacts: h.artifacts, claims: h.claims, ...(h.answers === undefined ? {} : { answers: h.answers }) });
       const at = new Date().toISOString();
       const id = randomUUID();
-      await this.handoffs.insert({ id, orbitId, assignmentId, runId: h.runId, revision, digest, summary: finalSummary, status: "submitted", claims: h.claims, missing: missingNames, submissionKey: h.submissionKey, submittedBy: actor.command.actor, submittedAt: at, review: null });
+      await this.handoffs.insert({ id, orbitId, assignmentId, runId: h.runId, revision, digest, summary: finalSummary, status: "submitted", claims: h.claims, missing: missingNames, answers: h.answers ?? null, submissionKey: h.submissionKey, submittedBy: actor.command.actor, submittedAt: at, review: null });
       for (const x of h.artifacts) {
         const sourceId = x.sourceArtifactId ?? null;
         if (sourceId !== null) {
@@ -864,31 +885,95 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       await this.db.query("UPDATE workforce.handoffs SET status = 'superseded' WHERE account_id = $1 AND assignment_id = $2 AND revision < $3 AND status = 'submitted'", [orbitId, assignmentId, revision]);
       await keep?.(id);
       a.handoffSubmitted(revision, digest, fence, at, confined || a.data.apart);
-      // A part of a manager's work is reviewed by that manager (it wakes when every part handed in).
-      if (a.data.parentId !== null) {
-        out = { revision, digest, missing: missingNames };
-        return;
-      }
-      await this.decisions.open({
-        orbitId,
-        kind: "acceptance",
-        missionId: a.data.missionId,
-        assignmentId,
-        title: `Review revision ${revision}`,
-        reason:
-          factoryEnrichment !== null
-            ? factoryEnrichment.decisionReason
-            : missingNames.length > 0
-              ? `Handed in without the required ${missingNames.join(", ")}.`
-              : "A result was handed in for your review.",
-        waiting: actor.command.actor,
-        deadline: a.data.deadline,
-        pin: { assignmentVersion: a.nextVersion, handoffDigest: digest, deliveryId: null },
-        dedupKey: acceptanceKey(assignmentId),
-      });
       out = { revision, digest, missing: missingNames };
+      // A part of a manager's work is reviewed by that manager (it wakes when every part handed in).
+      if (a.data.parentId !== null) return;
+      if (m?.origin.kind === "check") return this.concludes(a, revision, at);
+      // What it has to show is looked for before its owner is asked about it: whoever asked for that finds it waiting so, and
+      // opens its review when that is over (forItsOwner), or has it sent back (sendBack). Its owner may decide meanwhile.
+      if (a.data.apart && (m?.shows ?? null) !== null) return;
+      const reason =
+        factoryEnrichment !== null
+          ? factoryEnrichment.decisionReason
+          : missingNames.length > 0
+            ? `Handed in without the required ${missingNames.join(", ")}.`
+            : "A result was handed in for your review.";
+      await this.reviewedNext(a, a.nextVersion, { revision, digest, submittedBy: actor.command.actor }, reason);
     }, { admission: true });
     return out;
+  }
+
+  // The owner's review of a hand-in, in Needs me.
+  private reviewedNext(a: Assignment, version: number, h: Pick<HandoffRecord, "revision" | "digest" | "submittedBy">, reason: string): Promise<void> {
+    return this.decisions.open({
+      orbitId: a.orbitId,
+      kind: "acceptance",
+      missionId: a.data.missionId,
+      assignmentId: a.id,
+      title: `Review revision ${h.revision}`,
+      reason,
+      waiting: h.submittedBy,
+      deadline: a.data.deadline,
+      pin: { assignmentVersion: version, handoffDigest: h.digest, deliveryId: null },
+      dedupKey: acceptanceKey(a.id),
+    });
+  }
+
+  // What a colleague says of a result was all that was asked of them: nobody accepts that, and their part in it is over. (Their
+  // attempt may still be ending: it is asked to stop.)
+  private async concludes(a: Assignment, revision: number, at: string): Promise<void> {
+    await this.runs.stop(a.orbitId, a.id, "accepted");
+    a.accept(revision, BY_ITSELF, at);
+    await this.handoffs.review(a.orbitId, a.id, revision, "accepted", { by: BY_ITSELF, at, note: "" });
+    const m = await this.missions.get(a.orbitId, a.data.missionId, true);
+    if (m === null || m.data.state !== "open") return;
+    m.conclude(at);
+    await this.missions.save(m);
+    await this.team.freezeRooms(a.orbitId, m.id, at);
+  }
+
+  // ---- a result that was looked at first (0.9.1) ----------------------------------------------------------------------
+
+  // A hand-in that still waits for somebody's decision, its work held: whoever began that by themselves has it still, and no
+  // later one was handed in (null: it does not).
+  private async stillWaiting(orbitId: string, r: HandedInResult): Promise<{ a: Assignment; h: HandoffRecord } | null> {
+    const a = await this.assignments.get(orbitId, r.assignmentId, true);
+    if (a === null || a.state !== "AWAITING_ACCEPTANCE" || !a.data.apart || a.data.parentId !== null) return null;
+    const h = await this.handoffs.latest(orbitId, a.id);
+    return h !== null && h.id === r.handoffId && h.status === "submitted" ? { a, h } : null;
+  }
+
+  // Its owner is asked about it now, and told what was found. (The answer: whether it still waited for anybody.)
+  async forItsOwner(actor: Actor, r: HandedInResult, found: string): Promise<boolean> {
+    return this.db.tx(async () => {
+      const w = await this.stillWaiting(actor.command.orbitId, r);
+      if (w === null) return false;
+      await this.reviewedNext(w.a, w.a.data.version, w.h, found);
+      await this.outbox.touched(actor.command.orbitId, ["missions", "inbox"], r.missionId);
+      return true;
+    });
+  }
+
+  // It goes back to whoever did it, by itself, as it would at its owner's word. (The answer: whether it still waited for
+  // anybody.) Nobody's work goes back so but what they began by themselves.
+  async sendBack(actor: Actor, r: HandedInResult, criteria: string): Promise<boolean> {
+    const orbitId = actor.command.orbitId;
+    return this.governance.command(actor, "assignment.request_revision", r.assignmentId, async () => {
+      await this.governance.holdChain(actor);
+      const w = await this.stillWaiting(orbitId, r);
+      if (w === null) return false;
+      const { a, h } = w;
+      await this.governance.authorize(actor, "work.assign", a.data.employeeId, { employee: a.data.employeeId });
+      const at = new Date().toISOString();
+      const fence = a.requestRevision(criteria, actor.command.actor, at);
+      await this.handoffs.review(orbitId, a.id, h.revision, "revision_requested", { by: actor.command.actor, at, note: criteria });
+      const asked = fence === null ? [] : [await this.requestRun(a, fence, "revision", "what it had to show is not there yet")];
+      const version = await this.assignments.save(a);
+      await this.outbox.append(actor.command, [...asked, ...a.pullEvents()]);
+      await this.outbox.touched(orbitId, ["roster", "missions", "inbox"], r.missionId);
+      await this.governance.recorded(actor, "assignment.request_revision", "assignment", a.id, version, a.state);
+      return true;
+    });
   }
 
   async handedIn(orbitId: string, assignmentId: string, runId: string): Promise<{ revision: number } | null> {
@@ -1007,7 +1092,9 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     }, { endOfRun: true });
   }
 
+  // (A colleague's check is asked of them again, or left, by whoever asked for it: its owner has nothing to decide there.)
   private async openBlocked(orbitId: string, a: Assignment, reason: string): Promise<void> {
+    if (await this.isCheck(a)) return;
     await this.decisions.open({ orbitId, kind: "blocked", missionId: a.data.missionId, assignmentId: a.id, title: "Work is blocked", reason, waiting: null, deadline: a.data.deadline, pin: { assignmentVersion: a.nextVersion, handoffDigest: null, deliveryId: null }, dedupKey: `blocked:${a.id}` });
   }
 
@@ -1072,6 +1159,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     await this.onRun(actor, assignmentId, fence, async (a) => {
       if (!["ASSIGNED", "RUNNING", "REVIEWING", "ANSWERING"].includes(a.state)) return;
       a.recovering(reason, new Date().toISOString());
+      if (await this.isCheck(a)) return;
       await this.decisions.open({ orbitId: actor.command.orbitId, kind: "reconciliation", missionId: a.data.missionId, assignmentId, title: "A run needs reconciling", reason, waiting: null, deadline: null, pin: { assignmentVersion: a.nextVersion, handoffDigest: null, deliveryId: null }, dedupKey: `reconciliation:${assignmentId}` });
     });
   }
@@ -1120,11 +1208,16 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     });
   }
 
+  private async isCheck(a: Assignment): Promise<boolean> {
+    return (await this.missions.get(a.orbitId, a.data.missionId))?.data.origin.kind === "check";
+  }
+
   // Whether an attempt that was stopped from outside is simply made again: one that never started did nothing, and one of
-  // work kept apart (0.9.0) left nothing anywhere but in its own workspace. Of any other nobody knows what it did: a person
-  // decides.
+  // work kept apart (0.9.0), or of a check (0.9.1), left nothing anywhere but in its own workspace. Of any other nobody knows
+  // what it did: a person decides.
   private async mayGoAgain(a: Assignment, e: RunEnd): Promise<boolean> {
-    const apart = ((await this.missions.get(a.orbitId, a.data.missionId))?.data.confined ?? null) !== null;
+    const m = (await this.missions.get(a.orbitId, a.data.missionId))?.data;
+    const apart = m !== undefined && (m.confined !== null || m.origin.kind === "check");
     return (e.startedAt === null || apart) && (await this.consecutiveInterruptions(a.orbitId, a.id, apart)) <= 2;
   }
 

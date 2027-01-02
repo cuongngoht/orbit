@@ -236,7 +236,7 @@ export class PolicyService {
   // What the yes a run is bound to says of this (null: it is bound to none). Whose yes it is is the binding's to say.
   private async ownWorkSays(binding: RunBinding | null, ask: PolicyAsk): Promise<OwnWorkAnswer | null> {
     const id = binding?.authorizationId ?? null;
-    return binding === null || id === null ? null : this.ownWork.says(binding.accountId, id, { action: ask.action, resource: ask.resource, params: ask.params ?? {}, runKind: binding.kind });
+    return binding === null || id === null ? null : this.ownWork.says(binding.accountId, id, { action: ask.action, resource: ask.resource, params: ask.params ?? {}, runKind: binding.kind, missionId: binding.missionId ?? null });
   }
 
   // A decision whose record went with a transaction that rolled back -- a refused office command's -- written again as

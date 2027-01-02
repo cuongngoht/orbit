@@ -422,6 +422,7 @@ export function handoff(over: Partial<HandoffView> = {}): HandoffView {
       { text: "Revenue was 2,000,000 VND.", sources: [{ label: "S1", sourceId: "s", revisionId: "r", locator: "page 3", excerpt: "Total: 2,000,000" }], supported: true },
       { text: "Costs fell by a tenth.", sources: [], supported: false },
     ],
+    answers: null,
     missing: ["summary.xlsx"],
     submittedAt: "2026-11-21T08:50:00.000Z",
     submittedBy: "Ana",

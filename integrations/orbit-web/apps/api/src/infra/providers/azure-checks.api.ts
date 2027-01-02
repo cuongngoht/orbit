@@ -140,10 +140,10 @@ export class AzureChecksApi {
     return (Array.isArray(records) ? records : []).flatMap((x) => parseAzurePart(x) ?? []);
   }
 
-  // The newest run of each pipeline that builds a repository, for one branch. `repository`: by its id.
-  async newestOf(profile: string, organization: string, project: string, repository: string, branch: string, o: AzureCall = {}): Promise<AzureBuild[]> {
-    const query = { repositoryId: repository, repositoryType: "TfsGit", branchName: `refs/heads/${branch}`, maxBuildsPerDefinition: "1", queryOrder: "queueTimeDescending", $top: String(AZURE_BUILDS_A_PAGE) };
-    return valuesOf(await this.api.versioned(profile, "builds", organization, `${encodeURIComponent(project)}/_apis/build/builds`, query, o), `the runs of ${branch}`, parseAzureBuild);
+  // The newest run of each pipeline that builds a repository, for one ref of it. `repository`: by its id.
+  async newestOf(profile: string, organization: string, project: string, repository: string, ref: string, o: AzureCall = {}): Promise<AzureBuild[]> {
+    const query = { repositoryId: repository, repositoryType: "TfsGit", branchName: ref, maxBuildsPerDefinition: "1", queryOrder: "queueTimeDescending", $top: String(AZURE_BUILDS_A_PAGE) };
+    return valuesOf(await this.api.versioned(profile, "builds", organization, `${encodeURIComponent(project)}/_apis/build/builds`, query, o), `the runs of ${ref}`, parseAzureBuild);
   }
 
   // Everything one part of a run wrote. (Azure DevOps answers it as text, or as a list of its lines.)
@@ -160,7 +160,7 @@ export class AzureChecksApi {
     return found;
   }
 
-  async commit(profile: string, organization: string, r: AzureRepository, commit: string, o: AzureCall = {}): Promise<GitCommit> {
+  async commit(profile: string, organization: string, r: { id: string; name: string; project: { id: string } }, commit: string, o: AzureCall = {}): Promise<GitCommit> {
     const a = await this.api.transport.send(profile, { target: organizationUrl(organization, `${r.project.id}/_apis/git/repositories/${r.id}/commits/${encodeURIComponent(commit)}`), ...o });
     const found = parseAzureCommit(a.body);
     if (found === null || found.sha !== commit) throw unreadable(`the commit ${commit.slice(0, 12)} of ${r.name}`);

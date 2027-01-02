@@ -5,7 +5,7 @@
 // and the database itself refuses one employee holding two assignments (primary key) and a holding state without its
 // reservation (a constraint trigger at commit).
 import { Inject, Injectable } from "@nestjs/common";
-import type { AssignmentState, HandoffStatus } from "@orbit-web/contracts";
+import type { AssignmentState, HandoffAnswers, HandoffStatus } from "@orbit-web/contracts";
 import { Db, jsonParam, pgCode, UNIQUE_VIOLATION, type Row } from "../../../infra/db/db.js";
 import { conflictWith, stale } from "../../shared/domain.js";
 import { Assignment, type AssignmentData } from "../domain/assignment.js";
@@ -49,6 +49,7 @@ const missionOf = (r: Row): Mission =>
     confined: (r.confined as MissionData["confined"] | undefined) ?? null,
     runCeiling: (r.run_ceiling as MissionData["runCeiling"] | undefined) ?? null,
     critical: r.critical === true,
+    shows: (r.shows as MissionData["shows"] | undefined) ?? null,
     createdAt: str(r.created_at),
     updatedAt: str(r.updated_at),
     version: Number(r.version),
@@ -108,9 +109,9 @@ export class MissionRepository {
     const o = d.origin;
     await this.db.query(
       `INSERT INTO workforce.missions (id, account_id, title, goal, state, created_by, acceptance_mode, acceptance_criteria, deliverables, research_workspace_id, source_revision_ids, deadline, priority, plan_revision, schedule_id, occurrence_id,
-                                       origin_kind, origin_ref, external_ref, template_id, template_revision, causal_depth, delegation, confined, created_at, updated_at, version, run_ceiling, critical)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25, $25, 1, $26::jsonb, $27)`,
-      [d.id, d.orbitId, d.title, d.goal, d.state, d.createdBy, d.acceptanceMode, jsonParam(d.acceptanceCriteria), jsonParam(d.deliverables), d.researchWorkspaceId, jsonParam(d.sourceRevisionIds), d.deadline, d.priority, d.planRevision, o.scheduleId, o.occurrenceId, o.kind, o.ref, o.externalRef, o.template?.id ?? null, o.template?.revision ?? null, o.causalDepth, d.delegation === null ? null : jsonParam(d.delegation), d.confined === null ? null : jsonParam(d.confined), d.createdAt, d.runCeiling === null ? null : jsonParam(d.runCeiling), d.critical],
+                                       origin_kind, origin_ref, external_ref, template_id, template_revision, causal_depth, delegation, confined, created_at, updated_at, version, run_ceiling, critical, shows)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25, $25, 1, $26::jsonb, $27, $28::text[])`,
+      [d.id, d.orbitId, d.title, d.goal, d.state, d.createdBy, d.acceptanceMode, jsonParam(d.acceptanceCriteria), jsonParam(d.deliverables), d.researchWorkspaceId, jsonParam(d.sourceRevisionIds), d.deadline, d.priority, d.planRevision, o.scheduleId, o.occurrenceId, o.kind, o.ref, o.externalRef, o.template?.id ?? null, o.template?.revision ?? null, o.causalDepth, d.delegation === null ? null : jsonParam(d.delegation), d.confined === null ? null : jsonParam(d.confined), d.createdAt, d.runCeiling === null ? null : jsonParam(d.runCeiling), d.critical, d.shows === null ? null : [...d.shows]],
     );
   }
 
@@ -240,6 +241,8 @@ export interface HandoffRecord {
   status: HandoffStatus;
   claims: unknown[];
   missing: string[];
+  // (0.9.1) What its employee says of each criterion, and what they do not know (null: nobody asked).
+  answers: HandoffAnswers | null;
   submissionKey: string;
   submittedBy: string;
   submittedAt: string;
@@ -257,6 +260,7 @@ const handoffOf = (r: Row): HandoffRecord => ({
   status: str(r.status) as HandoffStatus,
   claims: r.claims as unknown[],
   missing: r.missing as string[],
+  answers: (r.answers as HandoffAnswers | undefined) ?? null,
   submissionKey: str(r.submission_key),
   submittedBy: str(r.submitted_by),
   submittedAt: str(r.submitted_at),
@@ -296,9 +300,9 @@ export class HandoffRepository {
 
   async insert(h: HandoffRecord): Promise<void> {
     await this.db.query(
-      `INSERT INTO workforce.handoffs (id, account_id, assignment_id, run_id, revision, digest, summary, status, claims, missing, submission_key, submitted_by, submitted_at, review)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, NULL)`,
-      [h.id, h.orbitId, h.assignmentId, h.runId, h.revision, h.digest, h.summary, h.status, jsonParam(h.claims), jsonParam(h.missing), h.submissionKey, h.submittedBy, h.submittedAt],
+      `INSERT INTO workforce.handoffs (id, account_id, assignment_id, run_id, revision, digest, summary, status, claims, missing, submission_key, submitted_by, submitted_at, review, answers)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, NULL, $14::jsonb)`,
+      [h.id, h.orbitId, h.assignmentId, h.runId, h.revision, h.digest, h.summary, h.status, jsonParam(h.claims), jsonParam(h.missing), h.submissionKey, h.submittedBy, h.submittedAt, h.answers === null ? null : jsonParam(h.answers)],
     );
   }
 

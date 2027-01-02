@@ -102,6 +102,7 @@ function setupFixture(o: { verdict?: "allow" | "require_approval"; whom?: Outsid
     ghCalls,
     originBare,
     branches: () => execFileSync("git", ["--git-dir", originBare, "branch", "--list", "--format=%(refname:short)"], { encoding: "utf8" }).split("\n").filter(Boolean),
+    tip: (branch: string) => execFileSync("git", ["--git-dir", originBare, "rev-parse", branch], { encoding: "utf8" }).trim(),
     setBranches: (b: BranchList["branches"]) => {
       remoteBranches = b;
     },
@@ -224,10 +225,11 @@ test("what its provider tells of again is told before it is written, and its num
     },
   });
   try {
-    const PULL = { what: "pull_request", connector: "github", repository: "octo/toolkit", branch: "orbit/add-status" };
+    // (And exactly which change it is: the one commit, and the files it touches.)
+    const pull = (of: ReturnType<typeof setupFixture>): unknown => ({ what: "pull_request", connector: "github", repository: "octo/toolkit", branch: "orbit/add-status", change: { commit: of.tip("orbit/add-status"), files: ["README.md"] } });
     const opened = await f.writes.propose(f.ctx, PR_BASE);
     assert.equal(opened.isError, false, opened.text);
-    assert.deepEqual([told.splice(0), f.branches()], [[["acct-1", "m-1", PULL, { there: ["main"], asked: 0 }], 7], ["main", "orbit/add-status"]]);
+    assert.deepEqual([told.splice(0), f.branches()], [[["acct-1", "m-1", pull(f), { there: ["main"], asked: 0 }], 7], ["main", "orbit/add-status"]]);
     const resolved = await f.writes.propose(f.ctx, STATE);
     assert.equal(resolved.isError, false, resolved.text);
     assert.deepEqual(told.splice(0), [["acct-1", "m-1", { what: "state", connector: "azure", organization: "fabrikam", item: 42, state: "Resolved" }, { there: ["main", "orbit/add-status"], asked: 1 }]]);
@@ -240,7 +242,7 @@ test("what its provider tells of again is told before it is written, and its num
     const [ask] = asking.asked;
     const done = await asking.writes.run(asking.ctx, { id: "apr-pr-1", accountId: "acct-1", runId: ask?.runId, params: ask?.params, environment: ask?.environment } as ApprovalRecord);
     assert.equal(done.ok, true, done.outcome);
-    assert.deepEqual(told.splice(0), [["acct-1", "m-2", PULL, { there: ["main"], asked: 0 }], 7]);
+    assert.deepEqual(told.splice(0), [["acct-1", "m-2", pull(asking), { there: ["main"], asked: 0 }], 7]);
   } finally {
     f.cleanup();
     asking.cleanup();

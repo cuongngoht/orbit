@@ -74,6 +74,13 @@ export function heldRules(r: RoleRules, lets: readonly string[]): RoleRules {
   return { ...r, denied: [...r.denied, ...given, { name: "propose_policy", why: "Work that an employee began by itself proposes no policy." }] };
 }
 
+// A COLLEAGUE'S RESULT, CHECKED (0.9.1): whoever checks it says what they find in what they were given, and where they cannot tell.
+// They ask nobody: what they could not find out is an answer, too.
+export function checkingRules(r: RoleRules): RoleRules {
+  const asks = { name: "ask_question", why: "You check a colleague's result with what you were given: where nothing shows whether something is met, say that you cannot tell, and hand in." };
+  return { ...r, denied: [...r.denied, asks, { name: "experience_validate", why: "A check of a colleague's result leaves nothing behind but what it says of that." }] };
+}
+
 // `isRoot`: the work was given to it by a person (it has no lead in this mission).
 export function rulesOf(role: WorkRole, isRoot: boolean): RoleRules {
   if (role === "ceo")

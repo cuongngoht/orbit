@@ -44,8 +44,9 @@ export interface InHand {
   isPart: boolean;
   state: AssignmentState;
   waitingOn: string | null;
-  // Its employee began it by itself.
+  // Its employee began it by itself, or checks what came of something a colleague began so (`checks`).
   own: boolean;
+  checks: boolean;
   // It gave its employee free: it is handed in, and waits for its decision.
   letGo: boolean;
   // How often it was sent back.
@@ -82,6 +83,7 @@ const WAITS_ON: Record<string, string> = {
 
 // What its attempt is for, as a step (an attempt that goes on with what was sent back is that again).
 const ofAttempt = (w: InHand): WorkStep => {
+  if (w.checks) return "review";
   if (w.sentBack > 0 || w.run?.purpose === "revision") return "revision";
   return w.run?.purpose === "answer" || w.run?.purpose === "information" || w.run?.purpose === "recovery" ? "unblock" : "under_way";
 };
@@ -95,6 +97,8 @@ function goesOn(w: InHand, step: WorkStep, since: string, words: string): Stands
   return stands(step, since, true, words);
 }
 
+// What it is at with an attempt of its own.
+const AT_IT = (w: InHand): string => (w.checks ? "It checks what a colleague handed in." : w.sentBack > 0 ? "It was sent back, and is done again." : "It is at work on it.");
 const DONE = "Its team is done: it puts the results together.";
 // (A lead that looks at what its team handed in, and one that has nothing of it left to decide on.)
 const reviews = (w: InHand): Stands => (w.parts.open === 0 ? goesOn(w, "under_way", w.since, DONE) : goesOn(w, "review", w.parts.since ?? w.since, "It decides on what its team handed in."));
@@ -116,8 +120,8 @@ function ofQueued(w: InHand, holder: InHand | undefined): Stands {
 
 const BY_STATE: Partial<Record<AssignmentState, (w: InHand, holder: InHand | undefined) => Stands>> = {
   QUEUED: ofQueued,
-  ASSIGNED: (w) => goesOn(w, ofAttempt(w), w.since, w.sentBack > 0 ? "It was sent back, and is done again." : "It is at work on it."),
-  RUNNING: (w) => goesOn(w, ofAttempt(w), w.since, w.sentBack > 0 ? "It was sent back, and is done again." : "It is at work on it."),
+  ASSIGNED: (w) => goesOn(w, ofAttempt(w), w.since, AT_IT(w)),
+  RUNNING: (w) => goesOn(w, ofAttempt(w), w.since, AT_IT(w)),
   REVIEWING: reviews,
   ANSWERING: (w) => goesOn(w, "unblock", w.questions.since ?? w.since, "It answers a question of its team."),
   WAITING_FOR_SUBORDINATES: ofTeam,
@@ -158,12 +162,15 @@ const NAMES: Partial<Record<WorkStep, readonly [string, string]>> = {
   given: ["piece of work it was given", "pieces of work it was given"],
 };
 
+const CHECKS: readonly [string, string] = ["check of a colleague's result", "checks of colleagues' results"];
+const namesOf = (c: Commitment): readonly [string, string] | undefined => (c.of.checks && c.step === "review" ? CHECKS : NAMES[c.step]);
+
 // Why something found waits for that: how much of what, never what it is called.
 export function otherWorkFirst(before: readonly Commitment[]): Reason {
-  const parts = WORK_STEPS.flatMap((s) => {
-    const n = before.filter((c) => c.step === s).length;
-    const names = NAMES[s];
-    return n === 0 || names === undefined ? [] : [counted(n, ...names)];
+  const names = WORK_STEPS.flatMap((s) => [...(NAMES[s] === undefined ? [] : [NAMES[s]]), ...(s === "review" ? [CHECKS] : [])]);
+  const parts = names.flatMap((of) => {
+    const n = before.filter((c) => namesOf(c) === of).length;
+    return n === 0 ? [] : [counted(n, ...of)];
   });
   const list = parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1] as string}`;
   return reasonOf("other_work_first", `${list} ${before.length === 1 ? "goes" : "go"} first.`);

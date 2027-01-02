@@ -30,6 +30,25 @@ test("work about something nobody here has approved is told what it has: no desk
   assert.match(held, /submit_handoff/, "it hands in as any work does");
 });
 
+test("a result that has to be shown is told so, each criterion by its number; and whoever checks one is told that they do", () => {
+  const who = { name: "Mai", title: "Lead", duties: "Code.", instructions: "", handoffStandard: "", reportingRule: "", shell: true, shellReason: null, network: "nothing", experience: false, own: true };
+  const asked = { goal: "Look into it", deliverables: [{ name: "summary.md", required: true }], criteria: ["Somebody can tell", "It says what is next"], revisions: [], answers: [], inputs: [] };
+  const given = promptOf(asked);
+  const shown = promptOf({ ...asked, shows: ["criteria", "limits"] });
+  assert.match(given, /Acceptance criteria:\n- Somebody can tell\n- It says what is next/);
+  assert.match(shown, /Acceptance criteria:\n1\. Somebody can tell\n2\. It says what is next/);
+  assert.match(shown, /Saying that it is done is not enough\. Orbit Web looks for what shows it when you hand in:\n- you answer each acceptance criterion by its number/);
+  assert.doesNotMatch(given, /Saying that it is done/);
+  assert.match(systemPromptOf({ ...who, shows: true }), /how each acceptance criterion is met and what shows that/);
+  // Whoever checks something is no author of it: they ask nobody, and write what they found where it is read.
+  const checks = systemPromptOf({ ...who, checks: true });
+  assert.match(checks, /You had no part in it\./);
+  assert.match(checks, /write what you found into \/output\/verdict\.json/);
+  assert.doesNotMatch(checks, /a responsibility you hold found it/);
+  const team: TeamPrompt = { role: "employee", canDelegate: false, scope: { employees: [], departments: [] }, units: [], questions: [], lead: null, planCount: 0, room: null, own: true, checks: true };
+  assert.match(promptOf({ ...asked, shows: null, team }), /What you find goes to the result you check, and with it to its owner\. You ask nobody\./);
+});
+
 test("work it began by itself is told as what it is: on a copy of its desk, nothing of it kept there, and a lead need not give it away first", () => {
   const of = (own: boolean): string => systemPromptOf({ name: "Mai", title: "Lead", duties: "Code.", instructions: "", handoffStandard: "", reportingRule: "", shell: true, shellReason: null, network: "nothing", experience: false, own });
   assert.match(of(true), /a responsibility you hold found it/);

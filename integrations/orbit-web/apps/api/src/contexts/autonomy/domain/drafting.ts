@@ -13,7 +13,7 @@
 // What comes of it is a draft: it is neither kept nor switched on by any of this, and what its AI says of either is not heard.
 import {
   ACCESS_CONNECTOR_LABELS, checkResponsibilityDocument, checkTrigger, EVIDENCE_KINDS, isDeliverableName, isLocalDay, isMailRecipient, isOutsideAction, isTeamsRecipient, isTimeZone, noResources, ORBIT_REACHES, RESPONSIBILITY_ACTION_TEXT,
-  RESPONSIBILITY_ACTIONS, RESPONSIBILITY_KINDS, RESPONSIBILITY_LIMITS, usualResponsibility, WORK_TYPES, WORKFORCE_LIMITS,
+  RESPONSIBILITY_ACTIONS, RESPONSIBILITY_KINDS, RESPONSIBILITY_LIMITS, usualEvidence, usualResponsibility, WORK_TYPES, WORKFORCE_LIMITS,
   type ConditionGroup, type ConditionNode, type DraftCannot, type DraftChoice, type DraftChoiceKind, type DraftQuestion, type EventSourceKind, type RepositorySource, type ResponsibilityAction, type ResponsibilityDocument, type ResponsibilityResources,
   type ResponsibilitySource, type WorkType,
 } from "@orbit-web/contracts";
@@ -658,15 +658,18 @@ class Drafting {
 
   // ---- how it is held ----------------------------------------------------------------------------------------------------------------------
 
+  // (What goes with its kind of work is looked for in a new one whatever its words name besides.)
   private isChecked(): void {
+    const usual = this.isNew ? usualEvidence(this.d.kind) : [];
+    if (this.isNew) this.d.verification.evidence = usual;
     const v = this.a.checkedBy;
     if (!isRecord(v)) return;
-    const asked = EVIDENCE_KINDS.filter((e) => lines(v.evidence).includes(e));
+    const asked = EVIDENCE_KINDS.filter((e) => usual.includes(e) || lines(v.evidence).includes(e));
     const evidence = asked.length > 0 ? asked : this.base.verification.evidence;
     const name = said(v.said);
-    if (v.by === "nobody") this.d.verification = { by: "nobody", reviewerId: null, evidence: asked };
+    if (v.by === "nobody") this.d.verification = { by: "nobody", reviewerId: null, evidence: [] };
     else if (v.by === "employee" && name === null) this.ask({ key: "reviewer", at: "verification.reviewerId", code: "missing", words: "Your words do not say who checks its results before you. Until you do, Orbit Web looks at them itself.", kinds: ["employee"], choices: LISTED.employee(this.here).slice(0, MANY).map(({ id, name: n }) => ({ id, name: n })) });
-    else if (name === null) this.d.verification = { by: "evidence", reviewerId: null, evidence: evidence.length > 0 ? evidence : ["deliverables"] };
+    else if (name === null) this.d.verification = { by: "evidence", reviewerId: null, evidence: evidence.length > 0 ? evidence : usualEvidence(this.d.kind) };
     const who = v.by !== "employee" ? null : name === null ? this.answered("reviewer", ["employee"]) ?? null : this.called("verification.reviewerId", name, ["employee"], { inPart: true, means: said(v.means) });
     if (who !== null) this.d.verification = { by: "employee", reviewerId: idIn(who), evidence };
   }

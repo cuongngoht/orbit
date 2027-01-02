@@ -31,6 +31,7 @@ import { isOfWork } from "../domain/fitness.js";
 import { isOneThing, type Occurrence } from "../domain/occurrence.js";
 import { cannotHave, CANNOT_WORDS } from "../domain/profile.js";
 import type { Responsibility } from "../domain/responsibility.js";
+import { showsOf } from "../domain/verification.js";
 import { depthOf, inputOf, pressingOf, priorityOf, titleOf, workedOn, worksOn, workOf, type Pressing } from "../domain/work.js";
 import { ClaimsRepository } from "../infrastructure/claims.repository.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
@@ -43,6 +44,12 @@ export const BEGIN = "autonomy.execute";
 const ENVIRONMENT = "local";
 // What a connector's own refusal is, among the office's.
 const KINDS: Partial<Record<number, string>> = { [HttpStatus.FORBIDDEN]: "forbidden", [HttpStatus.TOO_MANY_REQUESTS]: "limited", [HttpStatus.BAD_GATEWAY]: "unavailable", [HttpStatus.SERVICE_UNAVAILABLE]: "unavailable", [HttpStatus.GATEWAY_TIMEOUT]: "unavailable" };
+
+// What the office or a connector has against something, as an answer: why, and what kind of failure that is (null: it is no refusal).
+export function refusalOf(err: unknown): { why: string; failure: FailureClass } | null {
+  if (err instanceof DomainError) return { why: err.message, failure: failureOf(err.kind, err.code) };
+  return err instanceof ApiError ? { why: err.message, failure: failureOf(KINDS[err.getStatus()] ?? "invalid", err.code) } : null;
+}
 
 // One that may begin: what was found, whose it is, and what its responsibility said when it was last looked at.
 export interface Start {
@@ -154,7 +161,7 @@ export class WorkStarts {
       const answer = await this.missions.create(
         this.actorOf(s), { ...workOf(s.e.id, document, s.repositories), priority: priorityOf(document, o) }, this.keyOf(s),
         { kind: "responsibility", responsibilityId: o.responsibilityId, occurrenceId: o.id, causalDepth: depthOf(o) },
-        { template: null, title: titleOf(document, o), input: inputOf(document, o, reading?.said ?? null), runCeiling: { timeoutMinutes: document.limits.minutesPerAttempt }, ...(pressing === null ? {} : { pressing }) }, null, against,
+        { template: null, title: titleOf(document, o), input: inputOf(document, o, reading?.said ?? null), runCeiling: { timeoutMinutes: document.limits.minutesPerAttempt }, shows: showsOf(document, o), ...(pressing === null ? {} : { pressing }) }, null, against,
       );
       const { missionId } = answer.body as { missionId?: unknown };
       if (typeof missionId !== "string") throw conflictWith("not_made", "The office did not make its mission.");
@@ -182,9 +189,9 @@ export class WorkStarts {
     try {
       return { missionId: await this.make(s, against) };
     } catch (err) {
-      if (err instanceof DomainError) return { why: err.message, failure: failureOf(err.kind, err.code) };
-      if (err instanceof ApiError) return { why: err.message, failure: failureOf(KINDS[err.getStatus()] ?? "invalid", err.code) };
-      throw err;
+      const refused = refusalOf(err);
+      if (refused === null) throw err;
+      return refused;
     }
   }
 

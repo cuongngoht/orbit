@@ -2,7 +2,7 @@
 // person does about it -- and nothing else said with it.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { noResources, usualAutonomySettings, type ResponsibilityDocument, type ResponsibilityProblem, type TimeRule } from "@orbit-web/contracts";
+import { type EvidenceKind, noResources, usualAutonomySettings, type ResponsibilityDocument, type ResponsibilityProblem, type TimeRule } from "@orbit-web/contracts";
 import { fitnessOf, isOfWork, type Fitness, type Held, type HeldRepository, type LedDepartment, type Surroundings, type Watched } from "./fitness.js";
 
 // Friday, 09:00 in Hanoi.
@@ -35,6 +35,8 @@ const around = (over: Partial<Surroundings> = {}): Surroundings => ({
   },
   sources: [source()], departments: [], reviewer: null, policy: { begins: "allow", actions: new Map() }, neverStarts: null, started: 0, now: NOW, ...over,
 });
+const vy = (over: Partial<NonNullable<Surroundings["reviewer"]>> = {}): Surroundings["reviewer"] => ({ id: VY, name: "Vy", role: null, cannot: null, works: true, unread: [], ...over });
+const shownBy = (...evidence: EvidenceKind[]): Partial<ResponsibilityDocument> => ({ verification: { by: "evidence", reviewerId: null, evidence } });
 const heldBy = (over: Partial<Surroundings["held"]>): Partial<Surroundings> => ({ held: { ...around().held, ...over } });
 const said = (of: ResponsibilityProblem[]): string[] => of.map((p) => `${p.at} ${p.code}`);
 const read = (d: Partial<ResponsibilityDocument> = {}, s: Partial<Surroundings> = {}): Fitness => fitnessOf(document(d), around(s));
@@ -81,7 +83,10 @@ describe("what it cannot be switched on with", () => {
     ["a department its employee gives no work to", gives, { departments: [department({ theirs: false })] }, ["resources.departments department_not_theirs"]],
     ["its own employee to check its results", { verification: { by: "employee", reviewerId: TAM, evidence: [] } }, {}, ["verification.reviewerId reviews_itself"]],
     ["nobody any more to check its results", { verification: { by: "employee", reviewerId: VY, evidence: [] } }, {}, ["verification.reviewerId reviewer_gone"]],
-    ["a temporary assistant to check its results", { verification: { by: "employee", reviewerId: VY, evidence: [] } }, { reviewer: { id: VY, name: "Vy", cannot: "assistant", works: true } }, ["verification.reviewerId reviewer_cannot"]],
+    ["a temporary assistant to check its results", { verification: { by: "employee", reviewerId: VY, evidence: [] } }, { reviewer: vy({ cannot: "assistant" }) }, ["verification.reviewerId reviewer_cannot"]],
+    ["somebody to check its results who may not read what they rest on", { verification: { by: "employee", reviewerId: VY, evidence: [] } }, { reviewer: vy({ unread: ["support@acme.example"] }) }, ["verification.reviewerId reviewer_cannot_read"]],
+    ["results to show by what runs on a change it may not propose", shownBy("checks"), {}, ["verification.evidence nothing_to_run_on"]],
+    ["results to show by what the CEO ran, who runs nothing", shownBy("commands"), { employee: { id: TAM, name: "Tam", role: "ceo" }, above: null }, ["verification.evidence no_shell"]],
     ["an end that is past", { expiry: { at: "2026-12-31T00:00:00.000Z", afterStarts: null } }, {}, ["expiry already_ended"]],
     ["as many starts as it says already", { expiry: { at: null, afterStarts: 3 } }, { started: 3 }, ["expiry already_ended"]],
     ["a time that is past", { trigger: { ...time, rule: { kind: "once", on: "2026-12-31", at: "09:00" } }, sources: [] }, {}, ["trigger.rule never_comes"]],
@@ -118,7 +123,9 @@ describe("what a person should know, and may switch on all the same", () => {
     ["the policy denies one thing it would do", { actions: ["workspace.execute", "repository.read", "tool.web"] }, { policy: { begins: "allow", actions: new Map([["tool.web", "deny"], ["repository.read", "require_approval"]]) } }, ["actions policy_denies_action"]],
     ["it would write outside, and its employee's mode does not reach that", { actions: ["workspace.execute", "connector.write"] }, {}, ["actions beyond_its_mode"]],
     ["it has nothing to ask of a connector", { actions: ["workspace.execute", "tool.connector"], resources: noResources() }, {}, ["actions nothing_to_call"]],
-    ["who checks its results is away", { verification: { by: "employee", reviewerId: VY, evidence: [] } }, { reviewer: { id: VY, name: "Vy", cannot: null, works: false } }, ["verification.reviewerId reviewer_away"]],
+    ["who checks its results is away", { verification: { by: "employee", reviewerId: VY, evidence: [] } }, { reviewer: vy({ works: false }) }, ["verification.reviewerId reviewer_away"]],
+    ["who checks its results reads what it finds out about others", { trigger: { kind: "event", events: ["orbit.result_submitted"] }, sources: [{ kind: "orbit", reach: "team" }], verification: { by: "employee", reviewerId: VY, evidence: [] } }, { employee: { id: TAM, name: "Tam", role: "manager" }, reviewer: vy() }, ["verification.reviewerId reviewer_learns"]],
+    ["what it is about is asked of one thing only, and it is about all there is then", { ...shownBy("revision"), trigger: { kind: "time", rule: { kind: "daily", at: "09:30" }, timezone: null, missed: "skip", catchUp: 1 } }, {}, ["verification.evidence revision_of_many"]],
   ];
   for (const [what, d, s, warnings] of cases)
     test(what, () => {

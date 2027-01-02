@@ -33,6 +33,7 @@
   "origin.trigger": "Automation",
   "origin.objective": "Objective",
   "origin.responsibility": "An employee's responsibility",
+  "origin.check": "A colleague's check of a result",
   "filter.publication": "Publication",
   "filter.allPublication": "Any publication state",
   "publication.pending": "Publishing",

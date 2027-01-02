@@ -21,6 +21,7 @@ import {
   PREPARED_REQUIREMENT,
   PREPARED_REQUIREMENT_FORM,
   readPreparedRequirement,
+  VERDICT_FILE,
   type HireAssistantRequest,
 } from "@orbit-web/contracts";
 import { createHash } from "node:crypto";
@@ -30,10 +31,15 @@ import { Db } from "../../../infra/db/db.js";
 import { redactSecrets } from "../../../infra/security/redact.js";
 import { DepartmentPoliciesService } from "../../../modules/governance/department-policies.service.js";
 import { RevisionsService } from "../../../modules/governance/revisions.service.js";
+import { tellsOf } from "../domain/command-line.js";
+import { saysNothing } from "../domain/file-says.js";
+import { inTheWay, namedIn, type HandedIn, type SeenFile } from "../domain/shown.js";
 import { ArtifactStore } from "../infrastructure/artifact-store.js";
+import { AttemptSeenReader } from "../infrastructure/attempt-seen.reader.js";
 import { AllocatorError, areaWords, FILE_AREAS, readOnlyAreaOf, TOOLBOX } from "../infrastructure/sandbox/allocator-protocol.js";
 import { RunRepository, type RunRecord } from "../infrastructure/runs.repository.js";
 import type { GovernanceContext } from "../../../modules/auth/principal.js";
+import { notYet, NUMBERED, readToShow, submitToShow, unreadVerdict, type ToShow } from "./answering.js";
 import { CONNECTOR_TOOLS, type ConnectorTools, type RunToolScope } from "./connector-tools.port.js";
 import { validateDocx } from "./docx-validate.js";
 import { EXPERIENCE_INTAKE, type AttemptRef, type ExperienceIntake } from "./experience-intake.port.js";
@@ -56,6 +62,20 @@ const MAX_OUTPUT = 64 * 1024;
 
 const obj = (properties: Record<string, unknown>, required: string[]): Record<string, unknown> => ({ type: "object", properties, required, additionalProperties: false });
 const str = (description: string) => ({ type: "string", description });
+
+// Files of a direct part, handed on as they are.
+const ATTACH = {
+  type: "array",
+  description: "Attach files verbatim (byte-for-byte, preserving exact binary integrity and lineage) from your authorized direct parts' accepted hand-ins without reading or rebuilding them.",
+  items: obj(
+    {
+      part: str("The direct part's key (e.g. research or report)"),
+      name: str("Exact artifact file name from that part's accepted hand-in (e.g. report.docx)"),
+      as: str("Optional file name in your hand-in if you want to rename it (defaults to name)"),
+    },
+    ["part", "name"],
+  ),
+};
 
 const TOOLS: ToolSpec[] = [
   { name: "list_files", description: `List a directory of your workspace: ${areaWords()}. /input holds what was handed to you.`, inputSchema: obj({ path: str("A directory, e.g. /work or /output/reports") }, ["path"]) },
@@ -83,18 +103,7 @@ const TOOLS: ToolSpec[] = [
             ["text"],
           ),
         },
-        attach_artifacts: {
-          type: "array",
-          description: "Attach files verbatim (byte-for-byte, preserving exact binary integrity and lineage) from your authorized direct parts' accepted hand-ins without reading or rebuilding them.",
-          items: obj(
-            {
-              part: str("The direct part's key (e.g. research or report)"),
-              name: str("Exact artifact file name from that part's accepted hand-in (e.g. report.docx)"),
-              as: str("Optional file name in your hand-in if you want to rename it (defaults to name)"),
-            },
-            ["part", "name"],
-          ),
-        },
+        attach_artifacts: ATTACH,
         diagnostic_only: {
           type: "boolean",
           description: "Software Factory only: set true to submit an incomplete diagnostic report without claiming verified completion (owner acceptance stays blocked until independent verification passes).",
@@ -253,6 +262,7 @@ export class ToolsService {
     @Inject(RevisionsService) private readonly revisions: RevisionsService,
     @Inject(DepartmentPoliciesService) private readonly departmentPolicies: DepartmentPoliciesService,
     @Inject(Db) private readonly db: Db,
+    @Inject(AttemptSeenReader) private readonly seen: AttemptSeenReader,
     @Optional() @Inject(CONNECTOR_TOOLS) private readonly connectors: ConnectorTools | null = null,
     // What an attempt's work taught its employee, and the grants it used (Employee intelligence, 0.8.2).
     @Optional() @Inject(EXPERIENCE_INTAKE) private readonly experience: ExperienceIntake | null = null,
@@ -321,8 +331,14 @@ export class ToolsService {
     const counts = new Map<string, number>();
     for (const t of rawConnectors) counts.set(t.name, (counts.get(t.name) ?? 0) + 1);
     const connectors = rawConnectors.filter((t) => !BUILTIN_TOOL_NAMES.has(t.name) && (counts.get(t.name) ?? 0) === 1);
-    const offered = [...TOOLS, askOf(team.lead), ...(team.canDelegate ? [DELEGATE] : []), ...(team.units.length > 0 ? [REVIEW_UNIT] : []), ...(team.questions.length > 0 ? [ANSWER_QUESTION, ESCALATE_QUESTION] : []), ...(ctx.employee.appointment?.active === true ? [PROPOSE_POLICY] : []), ...(this.experience === null ? [] : [EXPERIENCE_VALIDATE]), ...connectors];
+    const offered = [...this.ofItsOwn(ctx), askOf(team.lead), ...(team.canDelegate ? [DELEGATE] : []), ...(team.units.length > 0 ? [REVIEW_UNIT] : []), ...(team.questions.length > 0 ? [ANSWER_QUESTION, ESCALATE_QUESTION] : []), ...(ctx.employee.appointment?.active === true ? [PROPOSE_POLICY] : []), ...(this.experience === null ? [] : [EXPERIENCE_VALIDATE]), ...connectors];
     return offered.filter((t) => !team.denied.some((d) => d.name === t.name));
+  }
+
+  // Everybody's tools; where its result has to be shown (0.9.1), what it ran has a number, and it hands in with what shows it.
+  private ofItsOwn({ shows, brief }: AttemptContext): ToolSpec[] {
+    if (shows === null) return TOOLS;
+    return TOOLS.map((t) => (t.name === "submit_handoff" ? submitToShow(shows, brief.acceptanceCriteria.length, ATTACH) : t.name === "shell" ? { ...t, description: `${t.description}${NUMBERED}` } : t));
   }
 
   // `governance`: the run's own context (its token's), which a connector's ask is decided as.
@@ -390,7 +406,7 @@ export class ToolsService {
       case "shell":
         // What an employee began by itself is asked about at each command: the yes it runs under may have been taken back since.
         if (cur.lets !== null && run.sandbox?.shell === true) await this.governance.authorizeRead(this.actorOf(run, governance), "workspace.execute", run.employeeId);
-        return this.shell(run, h, args, scope, cur.confined !== null);
+        return this.shell(run, h, args, scope, cur);
       case "submit_handoff":
         return this.submit(run, h, args, this.actorOf(run, governance));
       case "delegate":
@@ -530,18 +546,19 @@ export class ToolsService {
     return r === null ? null : String(r.id);
   }
 
-  // `confined`: what the work ran is written down by Orbit Web (RunRepository.ran), never taken from its report; and it is
-  // given nothing of the connectors' in its environment.
-  private async shell(run: RunRecord, h: AttemptHandle, args: Record<string, unknown>, scope: RunToolScope, confined: boolean): Promise<ToolAnswer> {
+  // What confined work ran, and what ran for a result that has to be shown, is written down by Orbit Web (RunRepository.ran),
+  // never taken from its report. Confined work is given nothing of the connectors' in its environment.
+  private async shell(run: RunRecord, h: AttemptHandle, args: Record<string, unknown>, scope: RunToolScope, { confined, shows }: Pick<AttemptContext, "confined" | "shows">): Promise<ToolAnswer> {
     if (run.sandbox?.shell !== true) return { text: `The shell is not available in this attempt: ${run.sandbox?.detail ?? "the sandbox was not attested for it"}. Use the file tools.`, isError: true };
     const command = text(args.command, "command", 64 * 1024);
     const cwd = args.cwd === undefined ? "/work" : pathOf(args.cwd, false);
     if (!(cwd === "/work" || cwd.startsWith("/work/"))) throw invalid("bad_path", "The shell runs in /work or a directory under it.");
     const timeout = typeof args.timeout_seconds === "number" ? Math.min(3600, Math.max(1, Math.floor(args.timeout_seconds))) : 600;
-    const extraEnv = this.connectors?.shellEnv && !confined ? await this.connectors.shellEnv(run.orbitId, run.employeeId, scope) : null;
+    const extraEnv = this.connectors?.shellEnv && confined === null ? await this.connectors.shellEnv(run.orbitId, run.employeeId, scope) : null;
     const at = new Date().toISOString();
     const from = performance.now();
     let r: ExecResult | null = null;
+    let number: number | null = null;
     try {
       r = await this.provider!.exec(h, {
         argv: ["bash", "-lc", command],
@@ -551,10 +568,10 @@ export class ToolsService {
         maxOutputBytes: MAX_OUTPUT,
       });
     } finally {
-      if (confined) await this.runs.ran(run.orbitId, run.id, { at, command: redactSecrets(command), exitCode: r?.code ?? null, timedOut: r?.timedOut === true, seconds: Math.round((performance.now() - from) / 1000) });
+      if (confined !== null || shows !== null) number = await this.runs.ran(run.orbitId, run.id, { at, command: redactSecrets(command), exitCode: r?.code ?? null, timedOut: r?.timedOut === true, seconds: Math.round((performance.now() - from) / 1000), tells: tellsOf(command) });
     }
     const status = r.timedOut ? "timed out" : r.signal !== null ? `stopped by ${r.signal}` : `exit code ${r.code}`;
-    return { text: `${status}${r.truncated ? " (output cut)" : ""}\n--- stdout ---\n${r.stdout}\n--- stderr ---\n${r.stderr}`, isError: r.code !== 0 };
+    return { text: `${shows === null ? "" : `[command ${number}] `}${status}${r.truncated ? " (output cut)" : ""}\n--- stdout ---\n${r.stdout}\n--- stderr ---\n${r.stderr}`, isError: r.code !== 0 };
   }
 
   // What is wrong with the requirement an employee prepares in work they began by themselves (null: nothing, or there is none).
@@ -566,6 +583,19 @@ export class ToolsService {
     return r.ok ? null : `Cannot hand in "${PREPARED_REQUIREMENT}": ${r.errors.join("; ")}. ${PREPARED_REQUIREMENT_FORM} Mend the file, or leave it out and say in your summary why no requirement follows, and hand in again.`;
   }
 
+  // What a result that has to be shown is shown with, and -- while it can still be mended -- what is not there.
+  private async shown(run: RunRecord, ctx: AttemptContext, args: Record<string, unknown>, claims: readonly ClaimInput[], files: readonly SeenFile[]): Promise<{ ok: true; value: ToShow } | { ok: false; errors: string[] }> {
+    const shows = ctx.shows ?? [];
+    const criteria = ctx.brief.acceptanceCriteria;
+    const read = readToShow(args, shows, criteria.length);
+    if (!read.ok) return read;
+    const { answers, from } = read.value;
+    const h: HandedIn = { answers, claims: claims.map((c, i) => ({ text: c.text, from: from[i] ?? [] })), deliverables: ctx.deliverables };
+    const known = await this.seen.of(run.orbitId, run.id, { ...namedIn(h), web: ctx.lets?.includes("tool.web") === true });
+    const errors = inTheWay(h, { ...known, files, shell: known.shell && !ctx.team.denied.some((d) => d.name === "shell") }, { shows, criteria });
+    return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { answers, from: h.claims.map((c) => [...c.from]) } };
+  }
+
   private async submit(run: RunRecord, h: AttemptHandle, args: Record<string, unknown>, actor: Actor): Promise<ToolAnswer> {
     const summary = text(args.summary, "summary", 8000).trim();
     if (summary.length === 0) throw invalid("bad_argument", "summary must say what was done.");
@@ -573,6 +603,7 @@ export class ToolsService {
     await this.outcomes.mayPublish(actor, run.assignmentId, run.fence);
     const entries = (await this.provider!.list(h, "/output", 200)).filter((e) => e.type === "file");
     const staged: StagedArtifact[] = [];
+    const files: SeenFile[] = [];
     const seenNames = new Set<string>();
     let total = 0;
     for (const e of entries) {
@@ -594,6 +625,7 @@ export class ToolsService {
       }
       const stored = await this.artifacts.put(run.orbitId, bytes);
       seenNames.add(name);
+      files.push({ name, size: bytes.length, wrong: saysNothing(name, bytes) });
       staged.push({ name, kind: "deliverable", mediaType: mediaOf(name), size: stored.size, sha256: stored.sha256, sourceArtifactId: null });
     }
     if (args.attach_artifacts !== undefined) {
@@ -623,6 +655,7 @@ export class ToolsService {
           }
         }
         seenNames.add(targetName);
+        files.push({ name: targetName, size: bytes.length, wrong: saysNothing(targetName, bytes) });
         staged.push({
           name: targetName,
           kind: "deliverable",
@@ -636,25 +669,32 @@ export class ToolsService {
     const asked: ClaimInput[] = Array.isArray(args.claims)
       ? args.claims.slice(0, 100).map((c) => {
           const x = (typeof c === "object" && c !== null ? c : {}) as Record<string, unknown>;
-          const url = typeof x.url === "string" && /^https?:\/\//.test(x.url) ? x.url.slice(0, 2000) : null;
+          const pages = [x.url, ...(Array.isArray(x.from) ? x.from : [])].filter((u): u is string => typeof u === "string" && /^https?:\/\//.test(u));
+          const url = pages[0]?.slice(0, 2000) ?? null;
           const labels = Array.isArray(x.sources) ? x.sources.filter((l): l is string => typeof l === "string").slice(0, 10).map((l) => l.slice(0, 20)) : [];
           const basis = x.basis === "source" || x.basis === "brief" || x.basis === "web" || x.basis === "external" ? x.basis : null;
           return { text: String(x.text ?? "").slice(0, 2000), sources: labels, quote: typeof x.quote === "string" ? x.quote.slice(0, 1000) : null, url, basis };
         })
       : [];
     const ctx = await this.outcomes.current(run.orbitId, run.assignmentId, run.fence);
-    const unfit = ctx?.own === true ? this.unfitRequirement(run.orbitId, staged) : null;
+    const verdict = staged.find((a) => a.name === VERDICT_FILE);
+    const unread = (ctx?.checks ?? null) === null ? null : unreadVerdict(verdict === undefined ? null : this.artifacts.read(run.orbitId, verdict.sha256), ctx?.checks?.criteria ?? 0);
+    const unfit = unread ?? (ctx?.own === true ? this.unfitRequirement(run.orbitId, staged) : null);
     if (unfit !== null) return { text: unfit, isError: true };
+    const shown = ctx === null || ctx.shows === null ? null : await this.shown(run, ctx, args, asked, files);
+    if (shown !== null && !shown.ok) return { text: notYet(shown.errors), isError: true };
+    const toShow = shown?.value ?? null;
     const briefText =
       ctx === null
         ? ""
         : [ctx.brief.goal, ...ctx.brief.acceptanceCriteria, ...ctx.brief.answers.map((a) => a.answer)].filter((s) => s.length > 0).join("\n");
-    const claims = await this.research.verify(run.orbitId, ctx?.sources ?? [], asked, briefText);
+    const claims = (await this.research.verify(run.orbitId, ctx?.sources ?? [], asked, briefText)).map((c, i) => ({ ...c, ...((toShow?.from[i]?.length ?? 0) > 0 ? { from: toShow?.from[i] } : {}) }));
     const diagnosticOnly = args.diagnostic_only === true;
-    const submissionKey = `${run.id}:${createHash("sha256").update(JSON.stringify({ summary, staged, claims: claims.map((c) => c.text), diagnosticOnly })).digest("hex").slice(0, 32)}`;
+    const submissionKey = `${run.id}:${createHash("sha256").update(JSON.stringify({ summary, staged, claims: claims.map((c) => c.text), diagnosticOnly, ...(toShow ?? {}) })).digest("hex").slice(0, 32)}`;
     try {
-      const r = await this.outcomes.handoff(actor, run.assignmentId, run.fence, { runId: run.id, summary, artifacts: staged, claims, submissionKey, diagnosticOnly });
+      const r = await this.outcomes.handoff(actor, run.assignmentId, run.fence, { runId: run.id, summary, artifacts: staged, claims, submissionKey, diagnosticOnly, ...(toShow === null ? {} : { answers: toShow.answers }) });
       const missingNote = r.missing.length > 0 ? ` The required ${r.missing.join(", ")} ${r.missing.length === 1 ? "is" : "are"} missing from your hand-in -- the reviewer will see that.` : "";
+      if ((ctx?.checks ?? null) !== null) return { text: "Taken: what you found goes to the result you checked. Stop here.", isError: false };
       return { text: `Handed in as revision ${r.revision} (${staged.length} file(s)).${missingNote} Stop here: the reviewer decides next.`, isError: false };
     } catch (err) {
       if (err instanceof Error && "code" in err && (err as { code?: string }).code === "stale_fence") throw conflictWith("attempt_replaced", "This attempt was replaced: its hand-in was not recorded.");

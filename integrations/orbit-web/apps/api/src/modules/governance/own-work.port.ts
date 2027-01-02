@@ -26,6 +26,8 @@ export interface OwnWorkAsk {
   params: Readonly<Record<string, unknown>>;
   // An attempt at the work, or a question its employee's AI is asked with no tool at all.
   runKind: RunKind;
+  // The work it is asked for (null: that question's).
+  missionId: string | null;
 }
 
 export interface OwnWorkAnswer {

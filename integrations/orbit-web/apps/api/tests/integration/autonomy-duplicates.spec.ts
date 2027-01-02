@@ -8,9 +8,7 @@
 //   - another commit and another life of an issue are work of their own, and what was done before says that it is about before;
 //   - what came of somebody's own work is no work of theirs again, and whatever goes round all the same comes to an end.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import {
   noResources,
@@ -30,8 +28,6 @@ import {
 import { HCM } from "../../src/testing/acceptance-office.js";
 import { AutonomyOffice, fresh, timed } from "../../src/testing/autonomy-office.js";
 import { document } from "../../src/testing/autonomy-rows.js";
-import { program } from "../../src/testing/fake-process.js";
-import type { AzureWorkItem } from "../../src/testing/fake-azure-work.js";
 import type { GitHubPullThread, GitHubThread } from "../../src/testing/fake-github-work.js";
 import { AZURE, type Harness, type Reply } from "../../src/testing/harness.js";
 import { ofCheck, ofIssue, ofItem, ofNewItem, ofPull } from "../../src/testing/provider-events.js";
@@ -473,35 +469,10 @@ describe("nothing is done twice, and nothing goes round in a circle", () => {
 
   // ---- nothing in a circle --------------------------------------------------------------------------------------------------------
 
-  // What the connector's own sign-in writes there, as GitHub and Azure DevOps answer it.
-  const pulls: GitHubPullThread[] = [];
-  const connected = (...items: AzureWorkItem[]): void => {
-    const isClone = (file: string, args: string[]): boolean => program("gh", "repo", "clone")(file, args) && args[2] === "https://github.com/acme/tools.git";
-    office.fake.on(isClone, { run: ({ cwd, args }) => ({ stdout: execFileSync("git", ["clone", "--quiet", "--branch", office.tools.base, office.tools.git.url, join(cwd, args[3] as string)], { encoding: "utf8" }) }) });
-    const isPull = (file: string, args: string[]): boolean => program("gh", "api")(file, args) && args.includes("POST") && args.includes("repos/acme/tools/pulls");
-    office.fake.on(isPull, {
-      run: ({ args }) => {
-        const [title, head] = ["title=", "head="].map((k) => args.find((a) => a.startsWith(k))?.slice(k.length) as string) as [string, string];
-        const t = github.work.pullRequest(tools, title, { by: an.gh, head: office.tools.tip(head) as string });
-        t.pull.head.ref = head;
-        pulls.push(t);
-        return { stdout: JSON.stringify({ number: t.number, html_url: `https://github.com/acme/tools/pull/${t.number}` }) };
-      },
-    });
-    const isItem = (file: string, args: string[]): boolean => program("az", "rest")(file, args) && args.some((a) => /\/_apis\/wit\/workitems\/\d+\?/.test(a));
-    office.fake.on(isItem, {
-      run: ({ args }) => {
-        const [, id] = /\/workitems\/(\d+)\?/.exec(args.find((a) => a.includes("/workitems/")) as string) as unknown as [string, string];
-        const item = items.find((w) => w.id === Number(id)) ?? assert.fail(`no work item ${id}`);
-        if (args.includes("patch")) azure.work.change(item, { state: (JSON.parse(args[args.indexOf("--body") + 1] as string) as { value: string }[])[0]?.value as string });
-        return { stdout: JSON.stringify({ id: item.id, fields: { "System.TeamProject": item.project.name, "System.State": item.state } }) };
-      },
-    });
-  };
   const depthOf = async (missionId: string | null | undefined): Promise<number> => Number((await sql("SELECT causal_depth FROM workforce.missions WHERE id = $1", [missionId ?? null]))[0]?.causal_depth);
 
   test("whoever mends what failed is not set to work by what their own change breaks; a colleague is, one step further on (A059)", async () => {
-    connected();
+    office.connects();
     const mends = (words: string): ResponsibilityDocument => does("maintenance", words, { ...waitsFor("github.check_failed"), actions: ["workspace.execute", "repository.read", "connector.write"] });
     const branch = (n: number): string => `orbit/count-once-${n}`;
     const answers: string[] = [];
@@ -518,6 +489,7 @@ describe("nothing is done twice, and nothing goes round in a circle", () => {
     await fails("unit", office.tools.tip(office.tools.base) as string, office.tools.base, 501);
     await settles(1, tams);
     const mended = await only(tams);
+    const { pulls } = office;
     const [opened] = pulls as [GitHubPullThread];
     assert.equal(pulls.length, 1, answers.join("\n"));
     assert.deepEqual([mended.began, opened.pull.head.ref, await depthOf(mended.missionId)], [true, branch(1), 0]);
@@ -550,7 +522,7 @@ describe("nothing is done twice, and nothing goes round in a circle", () => {
 
   test("a state its own work set is no news to it; what somebody does with the thing afterwards is (A059)", async () => {
     const item = azure.work.item(fabrikam, fiber, "The printer is out of paper", { type: "Bug", by: an.az, state: "New" });
-    connected(item);
+    office.connects(item);
     office.does.set("Take it up", async (t) => {
       const r = await t.call("azure_devops_set_state", { url: `https://dev.azure.com/${AZURE.organization}/${AZURE.project}/_workitems/edit/${item.id}`, state: "Active" });
       assert.equal(r.isError, false, r.text);

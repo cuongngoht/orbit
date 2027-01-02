@@ -71,6 +71,22 @@ export function togetherHeld(code: "limit_department" | "limit_company", who: st
   return null;
 }
 
+// The minutes of a day that an attempt is taken from: its employee's own, and those its department or its company has together
+// (`who`: as a sentence says that they have them).
+export interface OfADay {
+  who: string;
+  most: number;
+  minutes: OwnMinutes;
+}
+
+// What is left today for one more attempt at something that was begun already, and why that is too little to start one with
+// (null: it is enough).
+export function leftForAnother(of: readonly OfADay[], perAttempt: number): { left: number; words: string | null } {
+  const spent = of.find((d) => isSpent(d.most, d.minutes, leastMinutes(perAttempt)));
+  const left = Math.min(...of.map((d) => minutesLeft(d.most, d.minutes)));
+  return { left, words: spent === undefined ? null : `${spent.who} ${minutesLeft(spent.most, spent.minutes)} left of the ${spent.most} minutes of today for work nobody gave, and this is given ${perAttempt} at a time.` };
+}
+
 // `day`: what its employee may work by itself in a day, and did.
 export function responsibilityHeld(l: ResponsibilityLimits, u: ResponsibilityUse, day: { most: number; minutes: OwnMinutes }, dayEnds: number): Held | null {
   if (u.resultsWaiting >= l.openResults) return { reason: reasonOf("results_waiting", `${u.resultsWaiting} of its results wait for you: it begins nothing new until one is settled.`), until: null };

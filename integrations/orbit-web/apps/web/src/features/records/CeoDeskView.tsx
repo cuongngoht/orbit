@@ -332,7 +332,8 @@ function RecordsPage({ filters, setFilters, open }: { filters: RecordFilters; se
           <Text size={200}>{t("records.filter.origin")}</Text>
           <Select value={filters.origin ?? ""} onChange={(_, d) => set({ origin: d.value === "" ? null : (d.value as MissionOriginKind) })}>
             <option value="">{t("records.filter.allOrigins")}</option>
-            {MISSION_ORIGIN_KINDS.map((k) => (
+            {/* (A colleague's check of a result leaves no record of its own.) */}
+            {MISSION_ORIGIN_KINDS.filter((k) => k !== "check").map((k) => (
               <option key={k} value={k}>
                 {originText(t, k)}
               </option>

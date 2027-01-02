@@ -127,7 +127,9 @@ describe("work an employee begins by itself", () => {
     assert.deepEqual(desk("Vy").filter((f) => /mine|list/.test(f)), ["work/list.md"]);
     assert.equal(office.sandbox.desks.get(sandbox.Vy as string)?.files.get("work/list.md")?.toString(), "one\n");
     assert.deepEqual((await sql("SELECT state FROM workforce.desk_publications WHERE assignment_id = $1", [id])).map((r) => r.state), ["let_go"]);
-    assert.deepEqual(await sql("SELECT 1 FROM workforce.storage_usage WHERE category = 'scratch' AND owner_ref = $1", [id]), [], "the room it took is given back");
+    // (Once it was seen to be gone, and no sooner, so a moment after that.)
+    const room = async (): Promise<unknown[]> => sql("SELECT 1 FROM workforce.storage_usage WHERE category = 'scratch' AND owner_ref = $1", [id]);
+    assert.deepEqual(await eventually(room, (held) => held.length === 0), [], "the room it took is given back");
     assert.equal((await office.mission(own)).handoffs[0]?.artifacts[0]?.name, "summary.md", "what it handed in stays");
   });
 

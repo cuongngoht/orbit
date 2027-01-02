@@ -8,6 +8,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { checkResponsibilityDocument, RESPONSIBILITY_STATES, type ResponsibilityAction, type ResponsibilityCounts, type ResponsibilityDocument, type ResponsibilityKind, type ResponsibilityResources, type ResponsibilitySource, type ResponsibilityState } from "@orbit-web/contracts";
 import { notDeleting } from "../../../infra/db/company-fence.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
+import { begunAs } from "../../execution/infrastructure/own-work.reader.js";
 import { stale } from "../../shared/domain.js";
 import { listensTo } from "../domain/listens.js";
 import type { Responsibility } from "../domain/responsibility.js";
@@ -238,16 +239,21 @@ export class ResponsibilitiesRepository {
   }
 
   // What a mission is held to that an employee began by itself, whoever works at it: the yes it began under (null: it is
-  // known no more). Null: somebody gave it -- or took it over since, and it is work like any other.
-  async heldTo(orbitId: string, missionId: string): Promise<{ yes: Authorization | null } | null> {
+  // known no more). Null: somebody gave it -- or took it over since, and it is work like any other. A colleague's check of what
+  // came of such work (`checking`) is held to the same one.
+  async heldTo(orbitId: string, missionId: string): Promise<{ yes: Authorization | null; checking: boolean } | null> {
     const r = await this.db.one(
-      `SELECT y.* FROM workforce.missions m JOIN workforce.assignments a ON a.account_id = m.account_id AND a.mission_id = m.id AND a.parent_id IS NULL AND a.apart
-         LEFT JOIN autonomy.occurrences o ON o.account_id = m.account_id AND o.mission_id = m.id AND o.began_at IS NOT NULL
+      `SELECT y.*, m.origin_kind = 'check' AS checking FROM workforce.missions m JOIN workforce.assignments a ON a.account_id = m.account_id AND a.mission_id = m.id AND a.parent_id IS NULL AND a.apart
+         LEFT JOIN autonomy.occurrences o ON o.account_id = m.account_id AND o.mission_id = ${begunAs("m")} AND o.began_at IS NOT NULL
          LEFT JOIN autonomy.authorizations y ON y.account_id = o.account_id AND y.id = o.authorization_id
-        WHERE m.account_id = $1 AND m.id = $2 AND m.origin_kind = 'responsibility'`,
+        WHERE m.account_id = $1 AND m.id = $2 AND m.origin_kind IN ('responsibility', 'check')`,
       [orbitId, missionId],
     );
-    return r === null ? null : { yes: r.id === null ? null : authorizationOf(r) };
+    return r === null ? null : { yes: r.id === null ? null : authorizationOf(r), checking: r.checking === true };
+  }
+  // Whether a mission is a colleague's check of what somebody else's work came to.
+  async isCheck(orbitId: string, missionId: string): Promise<boolean> {
+    return (await this.db.one("SELECT 1 AS x FROM workforce.missions WHERE account_id = $1 AND id = $2 AND origin_kind = 'check'", [orbitId, missionId])) !== null;
   }
   // One that work began under, and the one its responsibility looks for work by now (null each: there is none).
   async thenAndNow(orbitId: string, id: string): Promise<{ began: Authorization | null; standing: Authorization | null }> {

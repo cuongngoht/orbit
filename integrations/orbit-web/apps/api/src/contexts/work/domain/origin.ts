@@ -22,7 +22,10 @@ export type MissionOrigin =
   // (0.9.1) What an employee looks after: the responsibility (origin_ref), and what it found (external_ref, unique for that
   // responsibility: what was found once begins one mission), and how many automated steps led to that. Whether it began by
   // itself or a person had it run once, the work is its employee's own: done apart from what they were given.
-  | { kind: "responsibility"; responsibilityId: string; occurrenceId: string; causalDepth: number };
+  | { kind: "responsibility"; responsibilityId: string; occurrenceId: string; causalDepth: number }
+  // (0.9.1) The result of such work, checked by a colleague who had no part in it: the mission it is of (origin_ref), and the
+  // one time it is asked of them (external_ref). Theirs to do apart from what they were given, as that work was.
+  | { kind: "check"; missionId: string; askedAs: string; causalDepth: number };
 
 export const BY_A_PERSON: MissionOrigin = { kind: "person" };
 
@@ -33,8 +36,13 @@ export const originFits = (o: MissionOrigin, principalKind: string): boolean => 
 // Work nobody gave in person, nor by a standing instruction of the owner's (a schedule), nor in the owner's CEO
 // conversation: an external system's or an automation's, or what an employee began by itself. Such work waits for no person
 // -- so none of it goes to an employee a security incident holds for a person's review.
-export const AUTOMATED_ORIGIN_KINDS: readonly MissionOriginKind[] = ["enterprise", "trigger", "responsibility"];
+export const AUTOMATED_ORIGIN_KINDS: readonly MissionOriginKind[] = ["enterprise", "trigger", "responsibility", "check"];
 export const isAutomated = (o: MissionOrigin): boolean => AUTOMATED_ORIGIN_KINDS.includes(o.kind);
+
+// (0.9.1) Work that is held to the yes of a responsibility, and done apart from what its employee was given: what they began by
+// themselves, and a colleague's check of what came of that.
+export const HELD_TO_A_YES: readonly MissionOriginKind[] = ["responsibility", "check"];
+export const isHeldToAYes = (o: Pick<MissionOrigin, "kind">): boolean => HELD_TO_A_YES.includes(o.kind);
 
 // The template revision a mission was made from.
 export interface TemplatePin {
@@ -64,6 +72,7 @@ export function originRecord(o: MissionOrigin, template: TemplatePin | null = nu
   if (o.kind === "trigger") return { ...none, kind: "trigger", ref: o.ruleId, externalRef: o.eventId, causalDepth: o.causalDepth };
   if (o.kind === "objective") return { ...none, kind: "objective", ref: o.objectiveId, externalRef: o.proposalId };
   if (o.kind === "responsibility") return { ...none, kind: "responsibility", ref: o.responsibilityId, externalRef: o.occurrenceId, causalDepth: o.causalDepth };
+  if (o.kind === "check") return { ...none, kind: "check", ref: o.missionId, externalRef: o.askedAs, causalDepth: o.causalDepth };
   return { ...none, kind: "person", ref: null };
 }
 

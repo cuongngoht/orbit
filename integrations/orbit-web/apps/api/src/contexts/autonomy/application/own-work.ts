@@ -11,7 +11,7 @@ import { registeredAt } from "../../../modules/employee-access/connector-access.
 import { OwnWorkSlot, type OwnWorkAnswer, type OwnWorkAsk, type OwnWorkGiven, type OwnWorkRights } from "../../../modules/governance/own-work.port.js";
 import { McpRegistry } from "../../../modules/mcp-servers/mcp-registry.js";
 import type { RunToolScope } from "../../execution/application/connector-tools.port.js";
-import { asksTheMode, databasesLet, hasPlace, inForce, placeOf, says, stillNamed, type Asked, type Located, type Place, type Under } from "../domain/authority.js";
+import { asksTheMode, databasesLet, hasPlace, inForce, onlyReads, placeOf, says, stillNamed, type Asked, type Located, type Place, type Under } from "../domain/authority.js";
 import { AutonomyProfilesRepository } from "../infrastructure/profiles.repository.js";
 import { ResponsibilitiesRepository, type Authorization } from "../infrastructure/responsibilities.repository.js";
 
@@ -33,11 +33,13 @@ export class OwnWork implements DatabasesGiven, OwnWorkRights, OnModuleInit {
   async behind(orbitId: string, missionId: string): Promise<OwnWorkGiven | null> {
     const held = await this.responsibilities.heldTo(orbitId, missionId);
     if (held === null) return null;
-    const { yes } = held;
+    const { yes, checking } = held;
     if (yes === null) return { authorizationId: null, responsibilityId: null, responsibilityRevision: null, actions: [], departments: [] };
     const under = { began: yes, standing: (await this.responsibilities.thenAndNow(orbitId, yes.id)).standing, stopped: false };
     const now = this.clock.now().getTime();
-    const actions = stillNamed(under, now, (y) => y.actions);
+    const named = stillNamed(under, now, (y) => y.actions);
+    // (A check is offered a look at what the work it is about could write to.)
+    const actions = !checking ? named : [...new Set([...onlyReads(named), ...(named.includes("connector.write") ? (["tool.connector"] as const) : [])])];
     return {
       authorizationId: yes.id, responsibilityId: yes.responsibilityId, responsibilityRevision: yes.revision, actions,
       departments: actions.includes("work.delegate") ? stillNamed(under, now, (y) => y.scope.resources.departments) : [],
@@ -45,15 +47,24 @@ export class OwnWork implements DatabasesGiven, OwnWorkRights, OnModuleInit {
   }
 
   async says(orbitId: string, authorizationId: string, ask: OwnWorkAsk): Promise<OwnWorkAnswer> {
-    const a: Asked = { action: ask.action, resource: ask.resource, params: ask.params, answering: ask.runKind === "executive" };
     const now = this.clock.now().getTime();
-    const under = await this.under(orbitId, authorizationId);
+    const [under, checking] = await Promise.all([this.under(orbitId, authorizationId), ask.missionId === null ? false : this.responsibilities.isCheck(orbitId, ask.missionId)]);
+    const a: Asked = { action: ask.action, resource: ask.resource, params: ask.params, answering: ask.runKind === "executive", checking };
     const mode = asksTheMode(a.action) && under.began !== null ? await this.modeOf(orbitId, under.began.employeeId, now) : { set: null, on: false };
     const yes = says(under, a, hasPlace(a.action) ? await this.located(orbitId, placeOf(a)) : null, mode, now);
     // (The record names the yes that was asked: another than it began under, where one was given since.)
     const f = inForce(under, now);
     const asked = "why" in f ? under.began : (f.by.at(-1) ?? null);
     return { yes, authorizationId: asked?.id ?? authorizationId, responsibilityId: asked?.responsibilityId ?? null, responsibilityRevision: asked?.revision ?? null };
+  }
+
+  // What keeps a piece of own work from doing anything more (null: nothing): the company's emergency stop, or that the yes it
+  // began under does not hold any more.
+  async heldUp(orbitId: string, missionId: string): Promise<"stopped" | "ended" | null> {
+    const yes = (await this.responsibilities.heldTo(orbitId, missionId))?.yes ?? null;
+    if (yes === null) return "ended";
+    const under = await this.under(orbitId, yes.id);
+    return under.stopped ? "stopped" : "why" in inForce(under, this.clock.now().getTime()) ? "ended" : null;
   }
 
   async databasesOf(orbitId: string, { missionId }: Pick<RunToolScope, "missionId">): Promise<readonly string[]> {

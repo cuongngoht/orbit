@@ -6,12 +6,18 @@ import type { RuntimeKind } from "@orbit-web/contracts";
 import { Db } from "../../../infra/db/db.js";
 import type { OwnHeld } from "../domain/own-work.js";
 
+// The mission something was begun as that a responsibility found, of a mission (`m`: its alias) or of a check of what came of it.
+export const begunAs = (m: string): string => `(CASE WHEN ${m}.origin_kind = 'check' THEN ${m}.origin_ref::uuid ELSE ${m}.id END)`;
+
+// A PIECE OF WORK THAT IS A COLLEAGUE'S CHECK of what such a mission came to (`a`: an assignment's alias): it is no result of its own.
+export const isACheck = (a: string): string => `EXISTS (SELECT 1 FROM workforce.missions checks WHERE checks.account_id = ${a}.account_id AND checks.id = ${a}.mission_id AND checks.origin_kind = 'check')`;
+
 // A MISSION THAT NOBODY GAVE (`m`: its alias): something a responsibility of an employee found began it -- not a person who had
 // it run -- and it is its employee's own still: whoever hands it over gives it like any other work. What its employee gives
-// colleagues of it is part of it.
-export const isOwnWork = (m: string): string => `(${m}.origin_kind IS NOT DISTINCT FROM 'responsibility'
+// colleagues of it is part of it, and so is a colleague's check of what came of it.
+export const isOwnWork = (m: string): string => `(COALESCE(${m}.origin_kind IN ('responsibility', 'check'), false)
   AND EXISTS (SELECT 1 FROM workforce.assignments own_root WHERE own_root.account_id = ${m}.account_id AND own_root.mission_id = ${m}.id AND own_root.parent_id IS NULL AND own_root.apart)
-  AND EXISTS (SELECT 1 FROM autonomy.occurrences own_start WHERE own_start.account_id = ${m}.account_id AND own_start.mission_id = ${m}.id AND own_start.began_at IS NOT NULL AND own_start.what <> 'manual'))`;
+  AND EXISTS (SELECT 1 FROM autonomy.occurrences own_start WHERE own_start.account_id = ${m}.account_id AND own_start.mission_id = ${begunAs(m)} AND own_start.began_at IS NOT NULL AND own_start.what <> 'manual'))`;
 
 // AN ATTEMPT IN THAT LANE (`r`: a run's alias): of a mission that is its employee's own still, whether that found it or a person
 // had it run.

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { noResources, RESPONSIBILITY_ACTIONS, type AutonomyMode, type ResponsibilityAction, type ResponsibilityResources } from "@orbit-web/contracts";
+import { noResources, OUTSIDE_ACTIONS, RESPONSIBILITY_ACTIONS, type AutonomyMode, type ResponsibilityAction, type ResponsibilityResources } from "@orbit-web/contracts";
 import { ACTION_KINDS } from "@orbit-web/governance-core";
 import { recipientsParam } from "../../email/domain/outbound.js";
-import { asksTheMode, databasesLet, hasPlace, inForce, placeOf, says, stillNamed, type Asked, type Located, type Under, type Yes } from "./authority.js";
+import { asksTheMode, databasesLet, hasPlace, inForce, onlyReads, placeOf, says, stillNamed, type Asked, type Located, type Under, type Yes } from "./authority.js";
 
 const NOW = Date.parse("2027-01-04T02:00:00.000Z");
 const at = (minutes: number): string => new Date(NOW + minutes * 60_000).toISOString();
@@ -13,7 +13,7 @@ const yes = (id: string, over: Partial<Omit<Yes, "scope">> & { resources?: Parti
   return { id, once: false, employeeId: "binh", digest: "d1", actions: ["workspace.execute", "tool.connector"], scope: { resources: { ...noResources(), repositories: ["tools"], ...resources }, until: until ?? null }, expiresAt: null, endedAt: null, ...rest };
 };
 const under = (began: Yes | null, standing: Yes | null = began, stopped = false): Under => ({ began, standing, stopped });
-const asked = (action: string, resource = "binh", params: Asked["params"] = {}, answering = false): Asked => ({ action, resource, params, answering });
+const asked = (action: string, resource = "binh", params: Asked["params"] = {}, answering = false): Asked => ({ action, resource, params, answering, checking: false });
 const inRepo = (...ids: string[]): Located => ({ in: "repositories", ids, to: [] });
 const FREE = { set: "governed_external" as AutonomyMode | null, on: true };
 const ALL = [...RESPONSIBILITY_ACTIONS];
@@ -156,6 +156,18 @@ describe("what a yes lets", () => {
     // ... and it is told how work goes there, and nowhere else.
     const know = asked("performance.read", "department:operations");
     assert.deepEqual([said(w, know, of("operations")), said(w, know, of("engineering")), said(under(yes("a")), know, of("operations"))], ["held", "RESPONSIBILITY_RESOURCE_NOT_NAMED", "RESPONSIBILITY_ACTION_NOT_NAMED"]);
+  });
+
+  test("whoever checks what came of it reads under the same yes, and writes, sends and gives away nothing, whatever that names", () => {
+    const w = under(yes("a", { actions: ALL, resources: { mailboxes: ["c1"], departments: ["ops"] } }));
+    const check = (action: string, l: Located | null = null, of = w): string => said(of, { ...asked(action, action === "tool.connector" ? "github:acme/tools" : "x"), checking: true }, l);
+    const reads: [string, Located | null][] = [["workspace.execute", null], ["tool.web", null], ["network.egress", null], ["repository.read", inRepo("tools")], ["tool.connector", inRepo("tools")], ["email.read", { in: "mailboxes", ids: ["c1"], to: [] }]];
+    for (const [action, l] of reads) assert.equal(check(action, l), "held", action);
+    for (const action of [...OUTSIDE_ACTIONS, "work.delegate", "performance.read"]) assert.equal(check(action, inRepo("tools")), "RESPONSIBILITY_ACTION_NOT_NAMED", action);
+    assert.deepEqual(onlyReads(ALL), ALL.filter((a) => a !== "work.delegate" && !(OUTSIDE_ACTIONS as string[]).includes(a)));
+    // What the work could write to, a check of it may look at.
+    assert.equal(check("tool.connector", inRepo("tools"), under(yes("b", { actions: ["connector.write"] }))), "held");
+    assert.equal(check("tool.connector", inRepo("other")), "RESPONSIBILITY_RESOURCE_NOT_NAMED");
   });
 
   test("what is offered to it is what every yes it is held to names; of one that holds no more, what that named", () => {

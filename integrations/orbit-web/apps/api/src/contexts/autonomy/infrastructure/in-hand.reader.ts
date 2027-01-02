@@ -25,6 +25,7 @@ const inHandOf = (r: Row): InHand => ({
   state: s(r.state) as AssignmentState,
   waitingOn: r.waiting_on === null ? null : s(r.waiting_on),
   own: r.apart === true,
+  checks: r.checks === true,
   letGo: r.let_go === true,
   sentBack: Number(r.sent_back),
   priority: Number(r.priority),
@@ -42,7 +43,7 @@ export class InHandReader {
 
   async of(orbitId: string, employeeId: string): Promise<InHand[]> {
     const rows = await this.db.query(
-      `SELECT a.id, a.mission_id, a.parent_id, m.title AS mission, a.brief->>'goal' AS goal, a.state, a.waiting_on, a.apart, a.let_go, a.priority, jsonb_array_length(a.brief->'revisions') AS sent_back, a.eligible_at > now() AS not_yet,
+      `SELECT a.id, a.mission_id, a.parent_id, m.title AS mission, a.brief->>'goal' AS goal, a.state, a.waiting_on, a.apart, m.origin_kind = 'check' AS checks, a.let_go, a.priority, jsonb_array_length(a.brief->'revisions') AS sent_back, a.eligible_at > now() AS not_yet,
               CASE WHEN a.state = 'QUEUED' THEN a.created_at ELSE a.updated_at END AS since, p.parts_open, p.parts_to_decide, p.parts_since, q.questions, q.questions_since, y.purpose, y.state AS run_state,
               EXISTS (SELECT 1 FROM workforce.desk_publications k WHERE k.account_id = a.account_id AND k.employee_id = a.employee_id AND k.state = 'kept') AS desk_waits
          FROM workforce.assignments a

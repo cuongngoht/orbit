@@ -11,6 +11,9 @@
 // Three things ask for less. Handing in what was made is always let: it is how its owner learns of it. An attempt starting,
 // and the line from an employee's AI to its own provider while it only answers a question, need a yes that holds and name
 // nothing.
+//
+// A COLLEAGUE WHO CHECKS WHAT CAME OF IT READS UNDER THE SAME YES, and no more than reads: nothing is written anywhere, sent to
+// anybody, or given away, whatever that names.
 import { isOutsideAction, isTeamsRecipient, modeReaches, RESPONSIBILITY_ACTIONS, type AutonomyMode, type ResponsibilityAction, type ResponsibilityResources } from "@orbit-web/contracts";
 import type { OwnWorkReason } from "@orbit-web/governance-core";
 import { recipientsIn } from "../../email/domain/outbound.js";
@@ -59,6 +62,8 @@ export interface Asked {
   params: Readonly<Record<string, unknown>>;
   // An employee's AI is asked a question, and has no tool.
   answering: boolean;
+  // It is asked for a check of what the work came to.
+  checking: boolean;
 }
 
 // Where it is asked for, as the policy is asked about it (null: nowhere that can be told).
@@ -137,9 +142,12 @@ export interface Located {
 // (Whoever may write to a repository's issues has to look at them first.)
 const namesIt = (y: Yes, action: ResponsibilityAction, at: Located | null): boolean => y.actions.includes(action) || (action === "tool.connector" && at?.in === "repositories" && y.actions.includes("connector.write"));
 
+// What a check may do of what the work it is about may.
+export const onlyReads = (actions: readonly ResponsibilityAction[]): ResponsibilityAction[] => actions.filter((x) => !isOutsideAction(x) && x !== "work.delegate");
+
 function lacks(y: Yes, a: Asked, at: Located | null): OwnWorkReason | null {
   const action = namedAs(a.action);
-  if (action === null || !namesIt(y, action, at)) return "RESPONSIBILITY_ACTION_NOT_NAMED";
+  if (action === null || (a.checking && onlyReads([action]).length === 0) || !namesIt(y, action, at)) return "RESPONSIBILITY_ACTION_NOT_NAMED";
   if (!hasPlace(a.action)) return null;
   const { resources } = y.scope;
   return at !== null && at.ids.some((id) => resources[at.in].includes(id)) && at.to.every((r) => resources.recipients.includes(r)) ? null : "RESPONSIBILITY_RESOURCE_NOT_NAMED";

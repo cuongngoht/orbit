@@ -46,6 +46,6 @@ export class OwnDoing implements OutsideWrites, OnModuleInit {
   private async known(orbitId: string, w: OutsideWriting): Promise<ToWrite | null> {
     if (w.what === "state") return { thing: azureWorkItem(w.organization, w.item), state: w.state };
     const entry = await this.catalog.entryOf(orbitId, w.connector, w.repository);
-    return entry === null ? null : { repositoryId: entry.id, branch: w.branch };
+    return entry === null ? null : { repositoryId: entry.id, branch: w.branch, ...w.change };
   }
 }

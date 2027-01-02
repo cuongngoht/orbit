@@ -4,30 +4,20 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { usualAutonomySettings, type AutonomyMode, type ResponsibilityDocument, type ResponsibilityProblem } from "@orbit-web/contracts";
 import { CLOCK, type Clock } from "../../../core/clock.js";
-import { EffectiveAccessService, readable, writable, type AccessMap } from "../../../modules/employee-access/effective-access.service.js";
+import { EffectiveAccessService } from "../../../modules/employee-access/effective-access.service.js";
 import { ReadingRights } from "../../automation/application/reading-rights.js";
 import { EventSourceRepository } from "../../automation/infrastructure/sources.repository.js";
 import { ResourcesService } from "../../execution/application/resources.service.js";
 import { unprocessable, type DomainError } from "../../shared/domain.js";
 import { EmployeeEligibility } from "../../workforce/application/eligibility.js";
 import { EmployeeRepository } from "../../workforce/infrastructure/repositories.js";
-import { fitnessOf, type Fitness, type Held, type Surroundings } from "../domain/fitness.js";
+import { fitnessOf, type Fitness, type Surroundings } from "../domain/fitness.js";
 import { cannotHave } from "../domain/profile.js";
 import { CompanySettingsRepository } from "../infrastructure/company-settings.repository.js";
 import { AutonomyProfilesRepository, type EmployeeOfProfile } from "../infrastructure/profiles.repository.js";
 import { EmployeePolicy, NOTHING_HELD } from "./employee-policy.js";
 import { Leads } from "./leads.js";
-
-type Access = AccessMap["repositories"][number]["access"];
-const held = (id: string, name: string, access: Access): Held => ({ id, name, reads: readable(access), writes: writable(access) });
-
-const heldOf = (m: AccessMap): Surroundings["held"] => ({
-  repositories: m.repositories.map((r) => ({ ...held(r.entry.id, r.entry.fullName, r.access), source: r.entry.source })),
-  mcpServers: m.mcpServers.map((x) => held(x.server.id, x.server.name, x.access)),
-  databases: (m.databases ?? []).map((x) => held(x.database.id, x.database.name, x.access)),
-  mailboxes: m.mailboxes.map((x) => held(x.connection.id, x.connection.mailbox, x.access)),
-  teamsAccounts: m.teams.map((x) => held(x.connection.id, x.connection.account, x.access)),
-});
+import { heldOf, Reviewers } from "./reviewers.js";
 
 export type TakenAs = { mode: AutonomyMode; backgroundAllowed: boolean } | null;
 
@@ -44,6 +34,7 @@ export class ResponsibilityFitness {
     @Inject(ResourcesService) private readonly resources: ResourcesService,
     @Inject(CompanySettingsRepository) private readonly company: CompanySettingsRepository,
     @Inject(Leads) private readonly leads: Leads,
+    @Inject(Reviewers) private readonly reviewers: Reviewers,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -71,7 +62,7 @@ export class ResponsibilityFitness {
       this.profiles.above(orbitId, e),
       this.sources.named(orbitId, d.sources.flatMap((s) => (s.kind === "event_source" ? [s.sourceId] : []))),
       this.leads.of(orbitId, e.id, departments, d.actions.includes("repository.read") ? repositories : []),
-      reviewerId === null ? null : this.profiles.employee(orbitId, reviewerId),
+      reviewerId === null ? null : this.reviewer(orbitId, reviewerId, d),
       this.policy.begins(orbitId, e),
       this.neverStarts(orbitId, e.id),
       Promise.all(d.actions.map(async (a) => [a, (await this.policy.atWork(orbitId, e, a, e.id, null)).policy] as const)),
@@ -84,12 +75,19 @@ export class ResponsibilityFitness {
       held: heldOf(access?.map ?? NOTHING_HELD),
       sources: await Promise.all(sources.map(async (s) => ({ ...s, unread: await this.rights.unread(orbitId, s, e) }))),
       departments: led,
-      reviewer: reviewer === null ? null : { id: reviewer.id, name: reviewer.name, cannot: cannotHave(reviewer), works: reviewer.employment === "active" || reviewer.employment === "probation" },
+      reviewer,
       policy: { begins: begins.policy, actions: new Map(says) },
       neverStarts,
       started,
       now: this.clock.now().getTime(),
     };
+  }
+
+  private async reviewer(orbitId: string, id: string, d: ResponsibilityDocument): Promise<Surroundings["reviewer"]> {
+    const r = await this.profiles.employee(orbitId, id);
+    if (r === null) return null;
+    const cannot = cannotHave(r);
+    return { id: r.id, name: r.name, role: r.role, cannot, works: r.employment === "active" || r.employment === "probation", unread: cannot === null ? await this.reviewers.unread(orbitId, r, d) : [] };
   }
 
   // Said before anything is begun that would only wait for good.

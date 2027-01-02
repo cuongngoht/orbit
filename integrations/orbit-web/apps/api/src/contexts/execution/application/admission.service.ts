@@ -129,6 +129,9 @@ interface PendingRow {
   // (0.9.1) Nobody gave it; and whether a person marked what it is for as critical.
   own: boolean;
   critical: boolean;
+  // (0.9.1) It is a colleague's check of a result: where it can never start, that result goes to its owner without it, and
+  // nobody is asked about the check.
+  checking: boolean;
 }
 
 // What own work is held to now, where any of it waits: of each company, and which budgets of minutes each run spends from.
@@ -396,7 +399,7 @@ export class AdmissionService {
   // Of the accounts whose chains the pass holds only.
   private async pending(accounts: readonly string[]): Promise<PendingRow[]> {
     const rows = await this.db.query(
-      `SELECT r.*, e.resource_revision AS current_resources, er.profile AS resource_profile, a.mission_id, COALESCE(m.confined->'run', m.run_ceiling) AS run_ceiling, m.critical, ${isOwnWork("m")} AS own, b.busy, d.desk,
+      `SELECT r.*, e.resource_revision AS current_resources, er.profile AS resource_profile, a.mission_id, COALESCE(m.confined->'run', m.run_ceiling) AS run_ceiling, m.critical, ${isOwnWork("m")} AS own, m.origin_kind IS NOT DISTINCT FROM 'check' AS checking, b.busy, d.desk,
               fp.resource_strategy AS factory_strategy,
               fo.work_order_cpu_ceiling_millis, fo.work_order_memory_ceiling_mib,
               EXISTS (SELECT 1 FROM workforce.storage_usage su WHERE su.account_id = r.account_id AND su.category = 'scratch' AND su.owner_ref = r.assignment_id::text) AS scratch_committed,
@@ -445,6 +448,7 @@ export class AdmissionService {
         runtime: String((r.requested as { runtime?: string }).runtime ?? "claude"),
         connectionId: (r.requested as { connectionId?: string | null }).connectionId ?? null,
         own: r.own === true,
+        checking: r.checking === true,
         critical: r.critical === true,
         scratchCommitted: r.scratch_committed === true,
         missionId: String(r.mission_id),
@@ -532,7 +536,7 @@ export class AdmissionService {
     const actor = systemActor(orbitId, "admission", `admission:${runId}`);
     if (String(p.run.state) !== state) await this.outbox.append(actor.command, [{ type: state === "unschedulable" ? "RunUnschedulable" : "RunWaitingForResources", aggregateType: "run", aggregateId: runId, aggregateVersion: Number(p.run.version) + 1, missionId: p.missionId, payload: { code: v.code, reason: v.reason } }]);
     const dedupKey = `unschedulable:${String(p.run.assignment_id)}`;
-    if (state === "unschedulable") {
+    if (state === "unschedulable" && !p.checking) {
       await this.db.query(
         `INSERT INTO workforce.decisions (id, account_id, kind, state, mission_id, assignment_id, run_id, title, reason, waiting, deadline, pin, dedup_key, created_at)
          VALUES (gen_random_uuid(), $1, 'unschedulable', 'open', $2, $3, $4, 'Work that can never start as configured', $5, NULL, NULL, $6::jsonb, $7, $8)

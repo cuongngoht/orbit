@@ -8,8 +8,8 @@ import { Injectable } from "@nestjs/common";
 import type { AccessConnector } from "@orbit-web/contracts";
 
 export type OutsideWriting =
-  // (`repository`: as its connector calls it.)
-  | { what: "pull_request"; connector: AccessConnector; repository: string; branch: string }
+  // (`repository`: as its connector calls it. `change`: the one commit it proposes, and the files that touches.)
+  | { what: "pull_request"; connector: AccessConnector; repository: string; branch: string; change: { commit: string; files: string[] } }
   | { what: "state"; connector: "azure"; organization: string; item: number; state: string };
 export interface OutsideWrites {
   // Something of a mission's is about to be written. Returns whom to tell the number it was given (of a pull request).

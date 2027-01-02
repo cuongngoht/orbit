@@ -68,7 +68,7 @@ export class ExistingWorkReader {
     if (names.length === 0) return null;
     const r = await this.db.one(
       `SELECT m.id, m.title FROM workforce.missions m LEFT JOIN workforce.mission_inputs i ON i.account_id = m.account_id AND i.mission_id = m.id
-        WHERE m.account_id = $1 AND m.state = 'open' AND m.origin_kind IS DISTINCT FROM 'responsibility' AND (m.title ~* $2 OR m.goal ~* $2 OR i.input ->> 'url' = ANY($3::text[])) ORDER BY m.updated_at DESC, m.id LIMIT 1`,
+        WHERE m.account_id = $1 AND m.state = 'open' AND COALESCE(m.origin_kind, '') NOT IN ('responsibility', 'check') AND (m.title ~* $2 OR m.goal ~* $2 OR i.input ->> 'url' = ANY($3::text[])) ORDER BY m.updated_at DESC, m.id LIMIT 1`,
       [orbitId, wordIn(names), names],
     );
     return r === null ? null : { id: s(r.id), title: s(r.title) };

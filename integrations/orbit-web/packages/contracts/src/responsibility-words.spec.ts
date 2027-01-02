@@ -2,13 +2,14 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
-  EVIDENCE_KINDS, FINDING_FIELDS, noResources, ORBIT_REACHES, RESPONSIBILITY_ACTIONS, RESPONSIBILITY_EVENT_NAMES, RESPONSIBILITY_KINDS, STANDING_KINDS, THRESHOLD_MEASURES, WORK_TYPES,
+  FINDING_FIELDS, noResources, ORBIT_REACHES, RESPONSIBILITY_ACTIONS, RESPONSIBILITY_EVENT_NAMES, RESPONSIBILITY_KINDS, STANDING_KINDS, THRESHOLD_MEASURES, WORK_TYPES,
   type ResponsibilityDocument, type StandingCondition, type TimeRule,
 } from "./responsibilities.js";
 import {
   conditionsInWords, daysInWords, EVIDENCE_TEXT, MEASURE_TEXT, ORBIT_REACH_TEXT, RESPONSIBILITY_ACTION_TEXT, RESPONSIBILITY_EVENT_TEXT, RESPONSIBILITY_KIND_TEXT, responsibilityInWords, standingInWords, timeInWords, WORK_TYPE_TEXT,
   type ResponsibilityPart,
 } from "./responsibility-words.js";
+import { EVIDENCE_KINDS } from "./verification.js";
 
 test("every word of the vocabulary says something to a person", () => {
   for (const [names, text] of [
@@ -82,7 +83,8 @@ describe("a whole document", () => {
     assert.equal(says({}, "sources"), "It watches what is yours on your Orbit Today, in acme/tools and what Acme on GitHub hears of something that is gone.");
     assert.equal(says({}, "workTypes"), "It is about bugs only.");
     assert.equal(says({}, "work"), "Tìm nguyên nhân.\nIt hands in analysis.md and fix.patch (if there is one).\nIt is done when The cause is named.");
-    assert.equal(says({}, "verification"), "Orbit Web sees to it that every file it had to hand in is there and says something and the commands it ran ended well. Vy checks it next. You accept a result, or do not: nothing is accepted for you.");
+    assert.equal(says({}, "verification"), "Orbit Web sees to it that every file it had to hand in can be opened and says something and what it ran to try its result ended well. Vy checks it next. What is wrong goes back to David as often as their limits allow, and then to you with what was found. You accept a result, or do not: nothing is accepted for you.");
+    assert.equal(says({ verification: { by: "nobody", reviewerId: null, evidence: [] } }, "verification"), "Nobody looks at a result before you do. You accept a result, or do not: nothing is accepted for you.");
     assert.equal(says({}, "limits"), "At most 3 pieces of work a day, 60 minutes an attempt. While 3 results wait for you it begins nothing new.");
   });
   test("other triggers, and what it may use and write to", () => {

@@ -4,9 +4,10 @@
 import type { ConditionNode, FieldCondition } from "./automation.js";
 import {
   WEBHOOK_FIELD_PREFIX,
-  type EvidenceKind, type FindingField, type OrbitReach, type ResponsibilityAction, type ResponsibilityDocument, type ResponsibilityEvent, type ResponsibilityKind, type ResponsibilityResources, type ResponsibilitySource,
+  type FindingField, type OrbitReach, type ResponsibilityAction, type ResponsibilityDocument, type ResponsibilityEvent, type ResponsibilityKind, type ResponsibilityResources, type ResponsibilitySource,
   type ResponsibilityTrigger, type StandingCondition, type ThresholdMeasure, type TimeRule, type TimeWindow, type WorkType,
 } from "./responsibilities.js";
+import type { EvidenceKind } from "./verification.js";
 
 // ---- the vocabulary ------------------------------------------------------------------------------------------------
 
@@ -72,11 +73,13 @@ export const RESPONSIBILITY_ACTION_TEXT: Record<ResponsibilityAction, string> = 
 
 // As what is seen to of a result.
 export const EVIDENCE_TEXT: Record<EvidenceKind, string> = {
-  deliverables: "every file it had to hand in is there and says something",
+  deliverables: "every file it had to hand in can be opened and says something",
+  criteria: "it answers each of its criteria, with what shows it",
   sources: "what it claims says where it is from",
-  revision: "it worked on the newest version of what it is about",
-  commands: "the commands it ran ended well",
-  criteria: "it speaks to every one of its criteria",
+  limits: "it says what it does not know, took for granted or is unsure of",
+  revision: "what it is about is still what it was when the work began",
+  commands: "what it ran to try its result ended well",
+  checks: "what runs on the change it proposes went well there",
 };
 
 export const ORBIT_REACH_TEXT: Record<OrbitReach, string> = { own: "its own work", team: "the work of whoever it manages", department: "its department's work", company: "the whole company's work" };
@@ -213,10 +216,12 @@ function resourceWords(r: ResponsibilityResources, n: ResponsibilityNames): stri
   return `${uses.length === 0 ? "It uses nothing beside its own sandbox." : `It uses ${listed(uses)}.`}${to}`;
 }
 
+const YOURS = "You accept a result, or do not: nothing is accepted for you.";
 function verificationWords({ verification: v }: ResponsibilityDocument, n: ResponsibilityNames): string {
+  if (v.by === "nobody") return `Nobody looks at a result before you do. ${YOURS}`;
   const seen = v.evidence.length === 0 ? "" : `Orbit Web sees to it that ${listed(v.evidence.map((e) => EVIDENCE_TEXT[e]))}. `;
   const by = v.by === "employee" ? `${n.of[v.reviewerId ?? ""] ?? GONE} checks it next. ` : "";
-  return `${seen}${by}You accept a result, or do not: nothing is accepted for you.`;
+  return `${seen}${by}What is wrong goes back to ${n.employee} as often as their limits allow, and then to you with what was found. ${YOURS}`;
 }
 
 const line = (s: string): string => s.trim().replace(/\s+/g, " ").replace(/[.;:\s]+$/, "");

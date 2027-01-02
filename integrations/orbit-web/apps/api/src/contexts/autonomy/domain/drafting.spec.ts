@@ -42,7 +42,7 @@ describe("what somebody asks for in Vietnamese", () => {
     when: { kind: "time", rule: { kind: "every", minutes: 30, hours: { from: "08:00", until: "17:00" } }, timezone: null },
     looksAt: [{ kind: "project", said: "Logistics", provider: "azure_devops", mine: true }], workTypes: ["bug"], conditions: { all: [] }, asks: null,
     work: { instructions: "Tìm nguyên nhân, đề xuất cách sửa và chạy kiểm thử trong sandbox. Không push code.", deliverables: ["phan-tich.md", "ban-va.patch"], acceptanceCriteria: ["Nêu rõ nguyên nhân và chỗ trong code", "Có kết quả chạy kiểm thử"] },
-    may: [{ do: "workspace.execute" }, { do: "repository.read" }, { do: "tool.connector" }], never: ["connector.write"], checkedBy: { by: "evidence", evidence: ["deliverables", "commands"] },
+    may: [{ do: "workspace.execute" }, { do: "repository.read" }, { do: "tool.connector" }], never: ["connector.write"], checkedBy: { by: "evidence", evidence: ["commands"] },
   }, WORDS);
 
   it("is the schedule, the place, the kind of thing and the limits it says -- and can be kept as it is", () => {
@@ -51,7 +51,7 @@ describe("what somebody asks for in Vietnamese", () => {
     assert.deepEqual(d.document.sources, [{ kind: "today", repositories: ["#api", "#web"] }], "what is assigned to them is on their Orbit Today; a project is every repository of it");
     assert.deepEqual([d.document.workTypes, d.document.conditions], [["bug"], { all: [{ field: "open", op: "eq", value: true }] }]);
     assert.deepEqual([d.document.actions, d.document.resources], [["workspace.execute", "repository.read", "tool.connector"], { ...noResources(), repositories: ["#api", "#web"] }], "it uses what it watches, and writes nowhere");
-    assert.deepEqual(d.document.verification, { by: "evidence", reviewerId: null, evidence: ["deliverables", "commands"] });
+    assert.deepEqual(d.document.verification, { by: "evidence", reviewerId: null, evidence: ["deliverables", "criteria", "sources", "limits", "commands"] }, "what its words ask for, and what goes with its kind of work whatever they say");
     assert.ok(checkResponsibilityDocument(real(d.document)).ok);
   });
   it("keeps every letter of it", () => {
@@ -130,9 +130,15 @@ describe("a name", () => {
   });
   it("of somebody is theirs by a part of it, and of nobody is asked", () => {
     const by = (name: string): Draft => made(whole({ checkedBy: { by: "employee", said: name, evidence: ["criteria"] } }), `${name} checks it`);
-    assert.deepEqual(by("Vy").document.verification, { by: "employee", reviewerId: "#vy", evidence: ["criteria"] });
+    assert.deepEqual(by("Vy").document.verification, { by: "employee", reviewerId: "#vy", evidence: ["deliverables", "criteria"] });
     assert.deepEqual([asked(by("Lan")), by("Lan").document.verification.by], [["verification.reviewerId ambiguous: employee:#lan1 employee:#lan2"], "evidence"]);
     assert.deepEqual(asked(by("Hùng")), ["verification.reviewerId unknown"]);
+  });
+  it("is what goes with its kind where no words say what is looked for, and nothing where nobody is to look", () => {
+    const of = (over: Json): unknown => made(whole({ kind: "verify", ...over }), "it").document.verification;
+    assert.deepEqual(of({}), { by: "evidence", reviewerId: null, evidence: ["deliverables", "criteria", "revision"] });
+    assert.deepEqual(of({ checkedBy: { by: "evidence", evidence: [] } }), { by: "evidence", reviewerId: null, evidence: ["deliverables", "criteria", "revision"] });
+    assert.deepEqual(of({ checkedBy: { by: "nobody", evidence: ["commands"] } }), { by: "nobody", reviewerId: null, evidence: [] });
   });
   it("of somebody else than it is written for is said", () => {
     assert.deepEqual(asked(made(whole({ employee: "Vy" }), "Vy looks after this")), ["employee unclear"]);

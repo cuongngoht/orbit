@@ -14,11 +14,12 @@
 // the passage found is kept (page, characters) as the citation. A claim resting on a web page is kept as "web, not
 // pinned" -- never as verified evidence.
 import { Inject, Injectable } from "@nestjs/common";
-import type { HandoffClaim } from "@orbit-web/contracts";
+import type { HandoffAnswers, HandoffClaim } from "@orbit-web/contracts";
 import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { Db } from "../../../infra/db/db.js";
 import { ObjectStore } from "../../../modules/research/sources/object-store.js";
+import { handInText, type SaidOfIt } from "../domain/hand-in-text.js";
 import { ArtifactStore } from "../infrastructure/artifact-store.js";
 import type { StagedInput } from "./attempt-inputs.js";
 import type { AttemptData, PinnedSource } from "./run-outcomes.port.js";
@@ -133,7 +134,8 @@ export class ResearchInputs {
         const [as, why] = h.about === undefined ? ["record", `accepted Company Record "${h.unitKey}" (revision ${h.revision}), transferred with this mission`] : ["result", h.about];
         const summary: StagedInput = { name: file(as, "summary.md"), storePath: `handoff-summary:${orbitId}/${h.handoffId}`, origin: "mission", ref: null, why: `${why}: its summary` };
         if (h.mode === "summary") return [summary];
-        return [summary, ...h.artifacts.map((a) => ({ name: file(as, a.name), storePath: `artifact:${orbitId}/${a.sha256}`, origin: "mission" as const, ref: null, why }))];
+        // (Its own name is said where the one it is given here may not be it: a result has a summary.md of its own often enough.)
+        return [summary, ...h.artifacts.map((a) => ({ name: file(as, a.name), storePath: `artifact:${orbitId}/${a.sha256}`, origin: "mission" as const, ref: null, why: h.about === undefined ? why : `${why}: its ${a.name}` }))];
       }
       const why = `"${h.unitKey}"'s accepted hand-in (revision ${h.revision}), shared by your lead`;
       const summary: StagedInput = { name: file("from", "summary.md"), storePath: `handoff-summary:${orbitId}/${h.handoffId}`, origin: "share", ref: h.ref, why: `${why}: its summary` };
@@ -155,9 +157,13 @@ export class ResearchInputs {
     }
     const sum = /^handoff-summary:([0-9a-f-]{36})\/([0-9a-f-]{36})$/.exec(storePath);
     if (sum !== null) {
-      const h = await this.db.one("SELECT revision, summary FROM workforce.handoffs WHERE account_id = $1 AND id = $2", [sum[1], sum[2]]);
+      const h = await this.db.one(
+        `SELECT h.revision, h.summary, h.answers, h.claims, a.brief->'acceptanceCriteria' AS criteria FROM workforce.handoffs h JOIN workforce.assignments a ON a.account_id = h.account_id AND a.id = h.assignment_id
+          WHERE h.account_id = $1 AND h.id = $2`,
+        [sum[1], sum[2]],
+      );
       if (h === null) throw new Error("the hand-in is not there");
-      return Buffer.from(`# Hand-in summary (revision ${Number(h.revision)})\n\n${String(h.summary)}\n`, "utf8");
+      return Buffer.from(handInText({ revision: Number(h.revision), summary: String(h.summary), answers: (h.answers ?? null) as HandoffAnswers | null, claims: h.claims as SaidOfIt["claims"] }, (h.criteria ?? []) as string[]), "utf8");
     }
     const art = /^artifact:([0-9a-f-]{36})\/([0-9a-f]{64})$/.exec(storePath);
     if (art !== null) {

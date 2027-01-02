@@ -8,7 +8,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { CompanyAutonomySettings } from "@orbit-web/contracts";
 import { ConnectionStore } from "../../../infra/connections/stores.js";
 import { EmployeeEligibility } from "../../workforce/application/eligibility.js";
-import { employeeHeld, NO_MINUTES, responsibilityHeld, togetherHeld, type Held } from "../domain/limits.js";
+import { employeeHeld, leftForAnother, NO_MINUTES, responsibilityHeld, togetherHeld, type Held, type OfADay } from "../domain/limits.js";
 import type { Occurrence } from "../domain/occurrence.js";
 import { commitmentsOf, inFront, type Commitment } from "../domain/precedence.js";
 import { reasonOf } from "../domain/reasons.js";
@@ -62,6 +62,22 @@ export class Room {
     if (held !== null || o.approvalId !== null) return held;
     const asked = await this.occurrences.asked(orbitId, r.id);
     return asked < limits.openResults ? null : { reason: reasonOf("approvals_waiting", `${asked} of it wait for your approval already.`), until: null };
+  }
+
+  // What is left today for one more attempt at something it began already -- of its own minutes, and of those its department and
+  // its company have together -- and why that is too little (null: it is enough).
+  async forAnother(orbitId: string, s: Stand, perAttempt: number, now: number): Promise<{ left: number; words: string | null }> {
+    const its = (await this.own.minutes(orbitId, [{ id: s.e.id, dayBegan: s.dayBegan }], iso(now))).get(s.e.id) ?? NO_MINUTES;
+    const { limits, departments } = (await this.company.of([orbitId])).get(orbitId) as CompanyAutonomySettings;
+    const department = departments.find((d) => d.departmentId === s.e.departmentId);
+    const of: OfADay[] = [{ who: "It has", most: s.settings.limits.dailyMinutes, minutes: its }];
+    const ofIts = department?.dailyMinutes ?? null;
+    if (ofIts !== null || limits.dailyMinutes !== null) {
+      const today = await this.together.today(orbitId, now);
+      if (department !== undefined && ofIts !== null) of.push({ who: `The employees of ${await this.nameOf(orbitId, department.departmentId)} have`, most: ofIts, minutes: today.of(department.departmentId).minutes });
+      if (limits.dailyMinutes !== null) of.push({ who: "Your employees have", most: limits.dailyMinutes, minutes: today.all.minutes });
+    }
+    return leftForAnother(of, perAttempt);
   }
 
   // What its department, and then its company, lets everybody begin together (nothing is looked up where neither says).

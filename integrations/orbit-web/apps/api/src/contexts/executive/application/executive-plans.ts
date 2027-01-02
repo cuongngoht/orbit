@@ -54,7 +54,7 @@ export class ExecutivePlans {
       const manager = row?.manager === "active" || row?.manager === "suspended" ? (row.manager as "active" | "suspended") : null;
       departments.push({ id: planned.id, name: row === undefined ? planned.name : String(row.name), live, systemKind, manager, reads });
     }
-    const open = await this.db.query("SELECT id, title, goal FROM workforce.missions WHERE account_id = $1 AND state = 'open' ORDER BY updated_at DESC LIMIT $2", [orbitId, OPEN_COMPARED]);
+    const open = await this.db.query("SELECT id, title, goal FROM workforce.missions WHERE account_id = $1 AND state = 'open' AND origin_kind IS DISTINCT FROM 'check' ORDER BY updated_at DESC LIMIT $2", [orbitId, OPEN_COMPARED]);
     return {
       departments,
       repositories: entries.map((x) => ({ request: x.request, fullName: x.entry === null || x.entry.archivedAt !== null ? null : x.entry.fullName })),

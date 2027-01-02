@@ -164,8 +164,9 @@ const writeOf = (p: ApprovalRecord["params"]): ConnectorWrite => {
 };
 
 // What of a write its provider tells of again, as an event somebody may watch (null: a comment is none).
-function writingOf(w: ConnectorWrite, repoId: string): OutsideWriting | null {
-  if (w.operation === "pull_request") return { what: "pull_request", connector: w.connector, repository: repoId, branch: w.headBranch };
+type Change = Extract<OutsideWriting, { what: "pull_request" }>["change"];
+function writingOf(w: ConnectorWrite, repoId: string, change: Change): OutsideWriting | null {
+  if (w.operation === "pull_request") return { what: "pull_request", connector: w.connector, repository: repoId, branch: w.headBranch, change };
   return w.operation === "state" && w.connector === "azure" ? { what: "state", connector: "azure", organization: w.owner, item: w.item, state: w.value } : null;
 }
 
@@ -287,8 +288,8 @@ export class ConnectorWrites implements Executor, OnModuleInit {
   }
 
   // Told before it is written: where that cannot be kept, this fails, and nothing is written.
-  private async told(w: ConnectorWrite, repoId: string, of: For | null): Promise<Numbered> {
-    const writing = writingOf(w, repoId);
+  private async told(w: ConnectorWrite, repoId: string, of: For | null, change: Change = { commit: "", files: [] }): Promise<Numbered> {
+    const writing = writingOf(w, repoId, change);
     return writing === null || of === null || this.whom === null ? untold : this.whom.before(of.orbitId, of.missionId, writing);
   }
 
@@ -444,8 +445,10 @@ export class ConnectorWrites implements Executor, OnModuleInit {
         }
       }
       await runGit(["-c", "user.name=Orbit Web", "-c", "user.email=orbit-web@localhost", "-c", "commit.gpgsign=false", "commit", "--no-verify", "-m", w.commitMessage]);
+      const files = (await runGit(["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "HEAD"])).stdout.split("\0").filter((f) => f !== "");
+      const change = { commit: (await runGit(["rev-parse", "HEAD"])).stdout.trim(), files };
       const remote = await this.sources.pushRemote(w.connector, repo.id);
-      const numbered = await this.told(w, repo.id, of);
+      const numbered = await this.told(w, repo.id, of, change);
       await runGit([...remote.helper, "push", "--no-verify", "--", remote.url, `HEAD:refs/heads/${w.headBranch}`], remote.env);
       return w.connector === "github" ? await this.createGitHubPr(w, baseBranch, numbered) : await this.createAzurePr(w, baseBranch, numbered);
     } catch (err) {

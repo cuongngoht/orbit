@@ -16,6 +16,7 @@ import { checkConditions, type ConditionGroup } from "./automation.js";
 import type { AutonomyActionView, AutonomyMode } from "./autonomy.js";
 import { checkLocalHours, isLocalDay, isLocalTime, todayInstant, type LocalHours } from "./today.js";
 import type { Checked } from "./validate.js";
+import { EVIDENCE_KINDS, usualEvidence, type EvidenceKind } from "./verification.js";
 import { isDeliverableName, isTimeZone, isWorkforceId, WORKFORCE_LIMITS, type Deliverable } from "./workforce.js";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -258,14 +259,7 @@ export const isOutsideAction = (a: ResponsibilityAction): boolean => OUTSIDE_ACT
 export const VERIFIERS = ["nobody", "evidence", "employee"] as const;
 export type Verifier = (typeof VERIFIERS)[number];
 
-//   deliverables   every file it had to hand in is there, and says something
-//   sources        what it claims names where it is from
-//   revision       it worked on the version that was asked about, and that is still the newest
-//   commands       it ran commands in its sandbox, and they ended well
-//   criteria       its hand-in speaks to every acceptance criterion
-export const EVIDENCE_KINDS = ["deliverables", "sources", "revision", "commands", "criteria"] as const;
-export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
-
+// What is looked for: EVIDENCE_KINDS (verification.ts).
 export interface ResponsibilityVerification {
   by: Verifier;
   // `employee`: who (never its own employee).
@@ -326,7 +320,7 @@ export const usualResponsibility = (): ResponsibilityDocument => ({
   trigger: { kind: "manual" }, sources: [], workTypes: [], conditions: { all: [] }, triage: { ai: false, question: "" },
   work: { instructions: "", deliverables: [{ name: "summary.md", required: true }], acceptanceCriteria: [] },
   actions: ["workspace.execute"], resources: noResources(),
-  verification: { by: "evidence", reviewerId: null, evidence: ["deliverables", "criteria"] },
+  verification: { by: "evidence", reviewerId: null, evidence: usualEvidence("custom") },
   limits: { startsPerDay: RESPONSIBILITY_LIMITS.startsPerDay.usual, minutesPerAttempt: RESPONSIBILITY_LIMITS.minutesPerAttempt.usual, openResults: RESPONSIBILITY_LIMITS.openResults.usual },
   askBeforeStart: false, escalation: { to: "owner", afterHours: 24 }, notify: { findings: true, problems: true }, priority: 5, critical: false, independent: false, expiry: { at: null, afterStarts: null },
 });

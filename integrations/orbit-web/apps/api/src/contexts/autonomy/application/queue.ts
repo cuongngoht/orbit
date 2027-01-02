@@ -19,6 +19,7 @@ import { InHandReader } from "../infrastructure/in-hand.reader.js";
 import { OccurrencesRepository, type DecisionRow } from "../infrastructure/occurrences.repository.js";
 import { ResponsibilitiesRepository } from "../infrastructure/responsibilities.repository.js";
 import { Chains } from "./chains.js";
+import { ResultViews } from "./result-views.js";
 import { Room } from "./room.js";
 import { Standings, type Stand } from "./standings.js";
 
@@ -66,6 +67,7 @@ export class AutonomyQueues {
     @Inject(InHandReader) private readonly hands: InHandReader,
     @Inject(Room) private readonly room: Room,
     @Inject(Chains) private readonly chains: Chains,
+    @Inject(ResultViews) private readonly results: ResultViews,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -93,7 +95,7 @@ export class AutonomyQueues {
       const o = isWorkforceId(id) ? await this.occurrences.get(orbitId, id) : null;
       const view = o === null ? null : await this.reader.occurrence(orbitId, o.id);
       if (o === null || view === null) throw missing("What was found");
-      return { occurrence: view, queued: o.settledAt !== null || isByHand(o) ? null : await this.queued(orbitId, o, view, now), chain: await this.chains.of(orbitId, o), decisions: (await this.occurrences.decisions(orbitId, o.id)).map(decisionViewOf) };
+      return { occurrence: view, queued: o.settledAt !== null || isByHand(o) ? null : await this.queued(orbitId, o, view, now), chain: await this.chains.of(orbitId, o), verification: o.beganAt === null || o.missionId === null ? null : await this.results.of(orbitId, o.missionId), decisions: (await this.occurrences.decisions(orbitId, o.id)).map(decisionViewOf) };
     });
   }
 

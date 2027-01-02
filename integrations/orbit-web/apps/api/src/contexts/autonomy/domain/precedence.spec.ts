@@ -12,7 +12,7 @@ const ago = (hours: number): string => new Date(NOW - hours * 3_600_000).toISOSt
 const WORKS: WorkingTime = { timezone: "Asia/Ho_Chi_Minh", workingDays: [1, 2, 3, 4, 5], workingHours: { from: "08:00", until: "18:00" }, quietHours: null, daysOff: [] };
 
 const hand = (state: AssignmentState, over: Partial<InHand> = {}): InHand => ({
-  assignmentId: `a-${state}`, missionId: "m", title: "Publish the docs", isPart: false, state, waitingOn: null, own: false, letGo: false, sentBack: 0, priority: 5, notYet: false, since: ago(1),
+  assignmentId: `a-${state}`, missionId: "m", title: "Publish the docs", isPart: false, state, waitingOn: null, own: false, checks: false, letGo: false, sentBack: 0, priority: 5, notYet: false, since: ago(1),
   parts: { open: 0, toDecide: 0, since: null }, questions: { open: 0, since: null }, run: null, deskWaits: false, ...over,
 });
 const live = (purpose: NonNullable<InHand["run"]>["purpose"]): InHand["run"] => ({ purpose, state: "live" });
@@ -122,6 +122,13 @@ describe("what goes before what it found", () => {
     const words = otherWorkFirst(goesBefore(all, "found")).words;
     assert.equal(words, "2 reviews of what its team handed in, 1 piece of work that was sent back, 1 thing somebody waits for and 1 piece of work it is at go first.");
     assert.equal(otherWorkFirst(commitmentsOf([hand("QUEUED")])).words, "1 piece of work it was given goes first.");
+  });
+
+  test("whoever checks a colleague's result does that before anything it finds, though nobody gave it that", () => {
+    const check = hand("RUNNING", { own: true, checks: true, run: live("work") });
+    assert.deepEqual([said(check), only(check).words, goesFirst(only(check), false)], ["review first", "It checks what a colleague handed in.", true]);
+    const team = hand("REVIEWING", { parts: { open: 1, toDecide: 1, since: ago(2) } });
+    assert.equal(otherWorkFirst(goesBefore(commitmentsOf([check, team]), "found")).words, "1 review of what its team handed in and 1 check of a colleague's result go first.");
   });
 });
 

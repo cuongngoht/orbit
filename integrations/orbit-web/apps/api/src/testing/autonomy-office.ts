@@ -2,9 +2,12 @@
 // (acceptance-office.ts), and what a person does on an employee's Autonomy page, over the same routes. Nothing is looked for
 // by itself: a test says when what is due by now is looked at (`sweep`), by one server or by several at once.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
+import { join } from "node:path";
 import {
   usualAutonomySettings,
+  VERDICT_FILE,
   type ApprovalView,
   type AutonomyOccurrencePage,
   type AutonomyOccurrenceView,
@@ -25,9 +28,11 @@ import { AzureAuthService } from "../modules/azure-auth/azure-auth.service.js";
 import { AcceptanceOffice, HCM } from "./acceptance-office.js";
 import { document } from "./autonomy-rows.js";
 import { draftRun, executiveAnswer, readingRun } from "./executive-fixtures.js";
+import type { AzureWorkItem } from "./fake-azure-work.js";
 import type { GitHubRepo } from "./fake-github.js";
+import type { GitHubPullThread } from "./fake-github-work.js";
 import { program } from "./fake-process.js";
-import { scriptedEmployee } from "./fake-sandbox.js";
+import { scriptedEmployee, type ToolCaller } from "./fake-sandbox.js";
 import { GitRepository } from "./git-repository.js";
 import { AZURE_REPOSITORY, eventually, ghApi, type Browser, type Harness, type HarnessOptions, type Reply } from "./harness.js";
 import type { Said } from "./provider-events.js";
@@ -53,6 +58,18 @@ export const aReading = (over: Record<string, unknown> = {}): string =>
 
 // What an employee's AI makes of words, as it is asked to say it.
 export const aDraft = (said: Record<string, unknown>): string => `\`\`\`orbit-responsibility\n${JSON.stringify(said)}\n\`\`\``;
+
+interface Answer {
+  text: string;
+  isError: boolean;
+}
+// What an attempt's work asks of it, as its AI reads that.
+export const A_CHECK = "What you find goes to the result you check";
+export const isACheck = (t: ToolCaller): boolean => t.prompt.includes(A_CHECK);
+export const hasToShow = (t: ToolCaller): boolean => t.prompt.includes("Saying that it is done is not enough");
+export const criteriaOf = (t: ToolCaller): string[] => (/Acceptance criteria:\n((?:\d+\. .*(?:\n|$))+)/.exec(t.prompt)?.[1] ?? "").trim().split("\n").filter((x) => x !== "").map((x) => x.replace(/^\d+\. /, ""));
+// One criterion, as somebody answers it who met it.
+export const met = (n: number, over: Record<string, unknown> = {}): Record<string, unknown> => ({ number: n, met: "yes", how: "It is in there.", shown_by: ["file:summary.md"], ...over });
 
 export class AutonomyOffice extends AcceptanceOffice {
   // What its employees' AIs were asked about things found, whole, the first first -- and what each answers (null: its CLI
@@ -112,6 +129,26 @@ export class AutonomyOffice extends AcceptanceOffice {
       },
     });
     return h;
+  }
+
+  // Of whom a test says nothing: whoever has to show something does, and whoever checks what somebody handed in finds all of it met.
+  protected override async usual(t: ToolCaller): Promise<void> {
+    if (isACheck(t)) await this.finds(t);
+    else if (hasToShow(t)) await this.shows(t);
+    else await super.usual(t);
+  }
+  // Hands in with what shows it: each criterion met, and shown by its file, but for what a test has it say.
+  async shows(t: ToolCaller, over: Record<string, unknown> = {}, content = "Done.\n"): Promise<Answer> {
+    await t.call("write_file", { path: "/output/summary.md", content });
+    const said = { claims: [{ text: "It is as the summary says.", from: ["file:summary.md"] }], limits: ["Nobody else was asked."] };
+    return t.call("submit_handoff", { summary: "Done.", criteria: criteriaOf(t).map((_, i) => met(i + 1)), ...said, ...over });
+  }
+  // Says what it finds of what a colleague handed in (`not`: what it says of some criteria, by their numbers).
+  async finds(t: ToolCaller, not: Record<number, { met: string; why: string }> = {}, corrections: string[] = []): Promise<Answer> {
+    const many = Number(/Say of each of its (\d+) acceptance criteria/.exec(t.prompt)?.[1] ?? 1);
+    const criteria = Array.from({ length: many }, (_, i) => ({ number: i + 1, ...(not[i + 1] ?? { met: "yes", why: "I opened it, and it is." }) }));
+    await t.call("write_file", { path: `/output/${VERDICT_FILE}`, content: JSON.stringify({ criteria, corrections, summary: "I looked at all of it." }) });
+    return t.call("submit_handoff", { summary: "I looked at all of it." });
   }
 
   // Every answer stays half said until it is let go on.
@@ -265,6 +302,36 @@ export class AutonomyOffice extends AcceptanceOffice {
   }
   may = async (name: string, kind: "repository" | "mcp_server" | "database", resourceId: string, mode: "READ_ONLY" | "READ_WRITE" | "NO_ACCESS" | "INHERIT"): Promise<void> => void ok(await this.b.send("PUT", `${this.of(name)}/access`, { rules: [{ kind, resourceId, mode }] }));
 
+  // What its employees write where GitHub and Azure DevOps are, as the connector's own sign-in writes it there: pull requests of
+  // acme/tools, the first first, and the state of these work items.
+  readonly pulls: GitHubPullThread[] = [];
+  connects(...items: AzureWorkItem[]): void {
+    const { git, base, there } = this.tools;
+    // (Whoever is signed in on the machine is asked what runs there, too.)
+    this.tools.signIn(this.h);
+    const isClone = (file: string, args: string[]): boolean => program("gh", "repo", "clone")(file, args) && args[2] === "https://github.com/acme/tools.git";
+    this.fake.on(isClone, { run: ({ cwd, args }) => ({ stdout: execFileSync("git", ["clone", "--quiet", "--branch", base, git.url, join(cwd, args[3] as string)], { encoding: "utf8" }) }) });
+    const isPull = (file: string, args: string[]): boolean => program("gh", "api")(file, args) && args.includes("POST") && args.includes("repos/acme/tools/pulls");
+    this.fake.on(isPull, {
+      run: ({ args }) => {
+        const [title, head] = ["title=", "head="].map((k) => args.find((a) => a.startsWith(k))?.slice(k.length) as string) as [string, string];
+        const t = this.github.work.pullRequest(there, title, { by: this.an.gh, head: this.tools.tip(head) as string });
+        t.pull.head.ref = head;
+        this.pulls.push(t);
+        return { stdout: JSON.stringify({ number: t.number, html_url: `https://github.com/acme/tools/pull/${t.number}` }) };
+      },
+    });
+    const isItem = (file: string, args: string[]): boolean => program("az", "rest")(file, args) && args.some((a) => /\/_apis\/wit\/workitems\/\d+\?/.test(a));
+    this.fake.on(isItem, {
+      run: ({ args }) => {
+        const [, id] = /\/workitems\/(\d+)\?/.exec(args.find((a) => a.includes("/workitems/")) as string) as unknown as [string, string];
+        const item = items.find((w) => w.id === Number(id)) ?? assert.fail(`no work item ${id}`);
+        if (args.includes("patch")) this.azure.work.change(item, { state: (JSON.parse(args[args.indexOf("--body") + 1] as string) as { value: string }[])[0]?.value as string });
+        return { stdout: JSON.stringify({ id: item.id, fields: { "System.TeamProject": item.project.name, "System.State": item.state } }) };
+      },
+    });
+  }
+
   // An employee whose work has these words in it stays at it until `go`.
   private readonly staying: (() => void)[] = [];
   heldBack(words: string): () => void {
@@ -273,7 +340,8 @@ export class AutonomyOffice extends AcceptanceOffice {
     this.staying.push(() => go());
     this.does.set(words, async (t) => {
       await held;
-      await this.handsIn(t);
+      if (hasToShow(t) || isACheck(t)) await this.usual(t);
+      else await this.handsIn(t);
     });
     return () => go();
   }

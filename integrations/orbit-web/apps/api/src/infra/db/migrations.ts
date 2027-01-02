@@ -6741,6 +6741,117 @@ CREATE INDEX drafts_by_responsibility ON autonomy.drafts (account_id, responsibi
 CREATE TRIGGER drafts_account_fixed BEFORE UPDATE ON autonomy.drafts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+// WHETHER WHAT OWN WORK CAME TO IS WHAT WAS ASKED FOR (Orbit Web 0.9.1, ADR 0069):
+// - workforce.missions.shows: what its employee has to show with each result, as its responsibility said when it began
+//   (contracts/verification.ts; null: nobody looks at it before its owner does). And a mission may be a colleague's check of
+//   another one's result (`check`): that mission is its origin_ref, and the look it is for its external_ref.
+// - workforce.handoffs.answers: what was said of each criterion with a hand-in, and what its employee does not know.
+// - workforce.run_commands.tells: whether how a command line ended says how everything in it did.
+// - autonomy.outside_writes: of a change that was proposed, the commit it is and the files it touches. What a provider runs on
+//   it is asked for by exactly that commit.
+// - autonomy.verifications: one look at one hand-in, from when that was handed in until it came to something. Nothing in it
+//   accepts anything: a result is its owner's to accept whatever stands here.
+const CHECKED_RESULTS = String.raw`
+ALTER TABLE workforce.missions
+  ADD COLUMN shows text[] CONSTRAINT mission_shows CHECK (shows IS NULL OR (origin_kind IS NOT DISTINCT FROM 'responsibility' AND shows <@ ARRAY['deliverables', 'criteria', 'sources', 'limits', 'revision', 'commands', 'checks'])),
+  DROP CONSTRAINT missions_origin_kind_check,
+  ADD CONSTRAINT missions_origin_kind_check CHECK (origin_kind IN ('person', 'schedule', 'ceo_chat', 'enterprise', 'trigger', 'objective', 'responsibility', 'check')),
+  ADD CONSTRAINT mission_of_a_check CHECK (origin_kind IS DISTINCT FROM 'check' OR (origin_ref IS NOT NULL AND external_ref IS NOT NULL)),
+  DROP CONSTRAINT mission_critical,
+  ADD CONSTRAINT mission_critical CHECK (NOT critical OR COALESCE(origin_kind IN ('responsibility', 'check'), false));
+-- Every check of one mission's results, whether it goes on or not; and the missions whose results have something to show yet.
+CREATE INDEX missions_checking ON workforce.missions (account_id, origin_ref) WHERE origin_kind = 'check';
+CREATE INDEX missions_to_show ON workforce.missions (account_id, id) WHERE shows IS NOT NULL AND state = 'open';
+
+ALTER TABLE workforce.handoffs ADD COLUMN answers jsonb CONSTRAINT handoff_answers CHECK (answers IS NULL OR (jsonb_typeof(answers) = 'object' AND octet_length(answers::text) <= 524288));
+CREATE OR REPLACE FUNCTION workforce.handoff_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.assignment_id <> OLD.assignment_id OR NEW.revision <> OLD.revision OR NEW.digest <> OLD.digest OR NEW.summary <> OLD.summary OR NEW.claims <> OLD.claims
+     OR NEW.missing <> OLD.missing OR NEW.run_id IS DISTINCT FROM OLD.run_id OR NEW.submission_key <> OLD.submission_key OR NEW.submitted_by <> OLD.submitted_by OR NEW.submitted_at <> OLD.submitted_at
+     OR NEW.answers IS DISTINCT FROM OLD.answers THEN
+    RAISE EXCEPTION 'hand-in % is kept as it was handed in', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  IF NEW.status <> OLD.status AND OLD.status <> 'submitted' THEN
+    RAISE EXCEPTION 'hand-in % was reviewed: its status stays %', OLD.id, OLD.status USING ERRCODE = 'P0001';
+  END IF;
+  IF NEW.review IS DISTINCT FROM OLD.review AND OLD.review IS NOT NULL THEN
+    RAISE EXCEPTION 'hand-in % keeps the review it was given', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+
+-- What its exit code tells: how everything in it ended, how what it ran last did, or nothing (null: it was run before 0.9.1).
+ALTER TABLE workforce.run_commands ADD COLUMN tells text CHECK (tells IN ('all', 'last', 'nothing'));
+-- What one attempt read from a database.
+CREATE INDEX db_intelligence_query_receipts_by_run ON db_intelligence.query_receipts (account_id, run_id) WHERE run_id IS NOT NULL;
+
+-- Of a pull request: the commit it proposes, the files that touches, and how often its mission had handed in by then.
+ALTER TABLE autonomy.outside_writes
+  ADD COLUMN head_commit text CHECK (head_commit ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  ADD COLUMN files text[] CHECK (cardinality(files) <= 200),
+  ADD COLUMN handed_in integer NOT NULL DEFAULT 0 CHECK (handed_in >= 0),
+  ADD CONSTRAINT outside_write_change CHECK (what = 'pull_request' OR (head_commit IS NULL AND files IS NULL));
+
+CREATE TABLE autonomy.verifications (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  occurrence_id uuid NOT NULL,
+  responsibility_id uuid NOT NULL,
+  -- The revision of its responsibility the work was begun under.
+  revision integer NOT NULL,
+  employee_id uuid NOT NULL,
+  mission_id uuid NOT NULL,
+  assignment_id uuid NOT NULL,
+  handoff_id uuid NOT NULL,
+  handoff_revision integer NOT NULL CHECK (handoff_revision >= 1),
+  state text NOT NULL CHECK (state IN ('looking', 'with_colleague', 'settled', 'let_go')),
+  outcome text CHECK (outcome IN ('PASSED', 'FAILED', 'PARTIAL', 'BLOCKED', 'INSUFFICIENT_EVIDENCE')),
+  -- What was found, one of each kind, and of everything it names as showing something whether that is there.
+  evidence jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(evidence) = 'array' AND octet_length(evidence::text) <= 1048576),
+  shown jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(shown) = 'object' AND octet_length(shown::text) <= 524288),
+  -- Everything that is wrong with it, in one name: the same again is the same.
+  failing text CHECK (length(failing) BETWEEN 1 AND 64),
+  -- The colleague who checks it, their work on it, and what they say.
+  reviewer_id uuid,
+  check_mission_id uuid,
+  verdict jsonb CHECK (jsonb_typeof(verdict) = 'object' AND octet_length(verdict::text) <= 262144),
+  -- What followed, why that, and what its employee was asked to mend.
+  then_to text CHECK (then_to IN ('owner', 'employee')),
+  reason_code text CHECK (length(reason_code) BETWEEN 1 AND 40),
+  reason text CHECK (length(reason) BETWEEN 1 AND 500),
+  corrections text[] NOT NULL DEFAULT '{}' CHECK (cardinality(corrections) <= 40),
+  -- When it is looked at next (null: it is over), who is at it, how often in a row it could not be looked at, and since when it
+  -- waits for what somebody else runs or says.
+  due_at timestamptz,
+  taken_by uuid,
+  tries integer NOT NULL DEFAULT 0 CHECK (tries >= 0),
+  waits_since timestamptz,
+  asked_at timestamptz NOT NULL,
+  settled_at timestamptz,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  CONSTRAINT verification_of_a_hand_in UNIQUE (account_id, handoff_id),
+  FOREIGN KEY (account_id, occurrence_id) REFERENCES autonomy.occurrences (account_id, id),
+  FOREIGN KEY (account_id, responsibility_id, revision) REFERENCES autonomy.responsibility_revisions (account_id, responsibility_id, revision),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, reviewer_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, check_mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  FOREIGN KEY (account_id, handoff_id) REFERENCES workforce.handoffs (account_id, id),
+  CONSTRAINT verification_goes_on CHECK ((state IN ('looking', 'with_colleague')) = (due_at IS NOT NULL) AND (due_at IS NULL) = (settled_at IS NOT NULL)),
+  CONSTRAINT verification_settled CHECK ((state = 'settled') = (outcome IS NOT NULL) AND (state = 'settled') = (then_to IS NOT NULL) AND (reason_code IS NULL) = (reason IS NULL) AND (then_to IS NULL OR reason_code IS NOT NULL)),
+  CONSTRAINT verification_checked_by CHECK (reviewer_id IS DISTINCT FROM employee_id AND (state <> 'with_colleague' OR (reviewer_id IS NOT NULL AND check_mission_id IS NOT NULL)))
+);
+CREATE INDEX verifications_due ON autonomy.verifications (due_at) WHERE due_at IS NOT NULL;
+CREATE INDEX verifications_by_mission ON autonomy.verifications (account_id, mission_id, handoff_revision DESC);
+CREATE INDEX verifications_by_occurrence ON autonomy.verifications (account_id, occurrence_id);
+CREATE INDEX verifications_by_check ON autonomy.verifications (account_id, check_mission_id) WHERE check_mission_id IS NOT NULL;
+CREATE INDEX verifications_by_responsibility ON autonomy.verifications (account_id, responsibility_id, asked_at DESC);
+CREATE TRIGGER verifications_account_fixed BEFORE UPDATE ON autonomy.verifications FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -6990,5 +7101,10 @@ ALTER TABLE workforce.assignments
     version: 43,
     name: "autonomy_drafts",
     sql: AUTONOMY_DRAFTS,
+  },
+  {
+    version: 44,
+    name: "checked_results",
+    sql: CHECKED_RESULTS,
   },
 ];

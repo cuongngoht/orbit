@@ -13,6 +13,7 @@ const ORIGIN_KEYS: Record<MissionOriginKind, MessageKey> = {
   trigger: "records.origin.trigger",
   objective: "records.origin.objective",
   responsibility: "records.origin.responsibility",
+  check: "records.origin.check",
 };
 
 const PUBLICATION_KEYS: Record<RecordPublicationState, MessageKey> = {

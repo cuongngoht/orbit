@@ -34,6 +34,7 @@ import { HiringService, type Engagement } from "../../workforce/application/hiri
 import { Assignment, type AssignmentTargetData } from "../domain/assignment.js";
 import { placeHire, type Quota } from "../domain/assistants.js";
 import { delegationScope, resolveTarget, scopeIsEmpty, type AuthorityFacts, type ConfirmedDepartment, type DelegationScope } from "../domain/authority.js";
+import { isHeldToAYes } from "../domain/origin.js";
 import { roleFrom, type WorkRole } from "../domain/roles.js";
 import { allEnded, DONE, leadNext, ownPlanProblems, planProblems } from "../domain/team.js";
 import { ClarificationRepository } from "../infrastructure/clarifications.repository.js";
@@ -153,7 +154,7 @@ export class TeamService implements OnModuleInit {
   // (`own`), what it is held to: whoever works at it gives parts only where that lets it, and engages nobody.
   async standing(orbitId: string, a: Assignment): Promise<{ scope: DelegationScope; role: WorkRole; facts: AuthorityFacts; assistants: Quota | null; own: OwnWorkGiven | null }> {
     const [chain, mission] = [await this.org.chainOf(orbitId, a.id), (await this.missions.get(orbitId, a.data.missionId))?.data ?? null];
-    const own = mission?.origin.kind === "responsibility" ? await this.ownWork.behind(orbitId, a.data.missionId) : null;
+    const own = mission !== null && isHeldToAYes(mission.origin) ? await this.ownWork.behind(orbitId, a.data.missionId) : null;
     const facts: AuthorityFacts = { ...(await this.org.authority(orbitId, a.data.employeeId, chain, a.data.missionId)), confirmed: confirmedPlan(a, mission?.delegation?.departments), within: own?.departments ?? null };
     const assistants = facts.appointment === null || own !== null ? null : await this.hiring.assistantQuota(orbitId, a.data.employeeId);
     return { scope: delegationScope(facts), role: roleFrom(facts), facts, assistants, own };
